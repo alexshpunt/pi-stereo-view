@@ -87,7 +87,7 @@ export class TreeClient {
   }
 
   /** The trailing newline is explicit: if the API appends one too, Pi ignores the empty line. */
-  send(request) { if (!this.closed) this.process.write(JSON.stringify(request) + "\n"); }
+  send(request) { if (!this.closed && this.process) this.process.write(JSON.stringify(request) + "\n"); }
 
   request(request) {
     const rq = this.nextRq++;
