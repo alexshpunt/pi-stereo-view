@@ -68,7 +68,7 @@ export class TreeModel {
 
   /** A header arrived with its body: it replaces anything held for the id, including an expansion. */
   setBody(item) {
-    this.full.delete(item.id); this.folded.delete(item.id); this.visualBodies.delete(item.id);
+    this.full.delete(item.id); this.folded.delete(item.id);
     if (item.b) { this.bodies.set(item.id, item.b); delete item.b; } else this.bodies.delete(item.id);
   }
 

@@ -82,4 +82,7 @@ test("a streaming change keeps the old Pi rows until the current revision arrive
   view.changed(next); view.frame();
   expect(view.layout.fallbackRows.get("x")?.lines).toEqual(["current"]);
   expect(pending).toHaveLength(3);
+  expect(model.bodyFor("x")?.t).toBe("current");
+  pending[2](["newer"]); await Promise.resolve();
+  expect(model.bodyFor("x")?.t).toBe("newer");
 });
