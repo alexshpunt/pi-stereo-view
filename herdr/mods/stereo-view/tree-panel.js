@@ -18,6 +18,8 @@ export function createTreePanels(gpui, deps) {
   const panes = new Map();
 
   const RETRIES = 5, RETRY_MS = 1500;
+  /** A stream that has died this many times in a row stops supplying the pane: the old pages take over (a Pi without the tree ops never answers). */
+  const FALLBACK_AFTER = 2;
 
   /** A stream that died (Pi was still starting, a restart) is opened again, a few times with growing pauses. */
   function revive(name) {
@@ -40,7 +42,7 @@ export function createTreePanels(gpui, deps) {
     try { savedCols = Number(globalThis.localStorage?.getItem(`stereo-tree-cols-${name}`)) || 0; } catch { /* no storage */ }
     entry.savedCols = savedCols;
     const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name, cols: savedCols }, {
-      change: change => { entry.view.changed(change); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
+      change: change => { entry.retries = 0; entry.view.changed(change); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
       bodies: () => { entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
       heights: message => { if (entry.view.applyHeights(message)) { entry.dirty = true; entry.notify?.(); } },
       // A stream that ends stays as a dead entry: the old list draws and nothing retries in a loop.
@@ -198,7 +200,7 @@ export function createTreePanels(gpui, deps) {
     /** Whether the pane's tree is in use (its stream exists); the old per-page polling stays off then. */
     active(name) { const entry = panes.get(name); return !!entry && !entry.dead; },
     /** Like `active`, but opens the stream first: the old per-page request of a huge history must never run ahead of it. */
-    claim(name) { const entry = revive(name) ?? ensure(name, undefined); return !!entry && (!entry.dead || (entry.retries ?? 0) < RETRIES); },
+    claim(name) { const entry = revive(name) ?? ensure(name, undefined); return !!entry && (!entry.dead || (entry.retries ?? 0) < FALLBACK_AFTER); },
     /** True while a stream delivered something the next frame must draw, or heights/bodies are still settling. */
     wantsRender() {
       for (const entry of panes.values()) {

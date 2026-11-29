@@ -202,8 +202,8 @@ function terminalAddress() {
 }
 
 /**
- * LPT-1943 element-tree GUI, behind a switch while it is built: localStorage `stereo-view.tree` = "live" (herdr-app's
- * streaming process API) or "replay:<base url>" (recordings of a stream, for tests until that API is released).
+ * LPT-1943 element-tree GUI, the default: "live" (herdr-app's streaming process API, `spawnStream`) or
+ * "replay:<base url>" (recordings of a stream, for tests). A host without `spawnStream` gets null: the old pages.
  * @returns {((command: string, args: string[], options?: any) => any) | null}
  */
 function treeSpawn(/** @type {string | null} */ mode) {
@@ -311,11 +311,10 @@ export default class StereoView extends View {
       this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list }, { spawnStream, target: () => bridge() });
       cx.notify();
     };
+    // The tree is the default. `stereo-view.tree` = "off" forces the old pages (to compare); `replay:<url>` plays a recording.
     let mode = null;
     try { mode = localStorage.getItem("stereo-view.tree"); } catch { /* no storage */ }
-    if (mode === "live" || mode?.startsWith("replay:")) startTrees(mode);
-    // Development switch without a UI: the mode in a file of the app's home (read once).
-    else readFile(`${appHome()}/stereo-tree.txt`, "utf8").then(text => startTrees(text.trim()), () => { /* no file: the old pages */ });
+    if (mode !== "off") startTrees(mode?.startsWith("replay:") ? mode : "live");
     try { this.debugFrames = localStorage.getItem("stereo-view.debug") === "1"; } catch { this.debugFrames = false; }
     this.chat = paneState();
     this.activity = paneState();
