@@ -316,8 +316,6 @@ export default class StereoView extends View {
     try { mode = localStorage.getItem("stereo-view.tree"); } catch { /* no storage */ }
     if (mode !== "off") startTrees(mode?.startsWith("replay:") ? mode : "live");
     try { this.debugFrames = localStorage.getItem("stereo-view.debug") === "1"; } catch { this.debugFrames = false; }
-    // The same switch as a file (an empty `stereo-debug.txt` in the app home), for a home whose localStorage is not at hand.
-    if (!this.debugFrames) readFile(`${appHome()}/stereo-debug.txt`, "utf8").then(() => { this.debugFrames = true; }, () => {});
     this.chat = paneState();
     this.activity = paneState();
     this.combined = paneState();
@@ -382,6 +380,8 @@ export default class StereoView extends View {
     }
     this.available = !checking() && !!bridge();
     if (checking()) return;
+    // The file switch lives in the mod's granted data directory.
+    if (!this.debugFrames) readFile(`${appHome()}/data/stereo-view/stereo-debug.txt`, "utf8").then(() => { this.debugFrames = true; }, () => {});
     this.focus = cx.focus_handle();
     cx.spawn(async (/** @type {any} */ cx) => {
       for (;;) {
@@ -564,7 +564,7 @@ export default class StereoView extends View {
 
   /**
    * Debug setting (localStorage `stereo-view.debug` = "1"): the host's frame statistics (frames drawn since the last call,
-   * window level) are sampled four times a second and written to `stereo-frames.json` in the app's home, once a second.
+   * window level) are sampled four times a second and written to `data/stereo-view/stereo-frames.json` in the app's home, once a second.
    */
   sampleFrames() {
     const frameStats = /** @type {any} */ (hostApi).frameStats;
@@ -575,7 +575,7 @@ export default class StereoView extends View {
     if ((this.frameStatsLog?.length ?? 0) > 2400) this.frameStatsLog.splice(0, 1200);
     if (this.frameStatsLog && Date.now() - (this.frameStatsWrittenAt ?? 0) >= 1000) {
       this.frameStatsWrittenAt = Date.now();
-      writeFile(`${appHome()}/stereo-frames.json`, JSON.stringify(this.frameStatsLog)).catch(() => {});
+      writeFile(`${appHome()}/data/stereo-view/stereo-frames.json`, JSON.stringify(this.frameStatsLog)).catch(() => {});
     }
   }
 
