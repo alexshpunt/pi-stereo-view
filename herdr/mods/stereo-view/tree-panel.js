@@ -63,7 +63,7 @@ export function createTreePanels(gpui, deps) {
     entry.savedCols = savedCols;
     const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name, cols: savedCols }, {
       change: change => { entry.retries = 0; entry.view.changed(change); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
-      bodies: () => { entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
+      bodies: ids => { for (const id of ids ?? []) entry.view.layout.remeasure(id); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
       heights: message => { if (entry.view.applyHeights(message)) { entry.dirty = true; entry.notify?.(); } },
       // A stream that ends stays as a dead entry: the old list draws and nothing retries in a loop.
       exit: (code, why) => { entry.dead = true; entry.deadAt = Date.now(); entry.error = `exit ${code ?? "?"}${why ? `: ${why}` : ""}`; entry.notify?.(); },
@@ -259,8 +259,10 @@ export function createTreePanels(gpui, deps) {
       for (const line of plan.lines.slice(1)) box.child(lines([line], ctx, t.muted)[0]);
       return box;
     }
-    const fallback = item.k === "rows" ? layout.fallbackRows.get(item.id) : null;
-    if (item.k === "rows" ? !fallback : !body) {
+    const nativeRows = layout.needsRows(item);
+    const fallback = nativeRows ? layout.fallbackRows.get(item.id) : null;
+    // A previously rendered semantic body stays visible while a narrow native rendition arrives.
+    if (nativeRows ? !fallback && !body?.s : !body) {
       // The body is still in flight. Build a bounded window of full-height skeleton rows; spacers retain the item's exact height.
       const top = (entry.handle?.offset?.().y ?? 0) / ctx.lineHeight - layout.prefix(index);
       const margin = Math.max(ROW_MARGIN, view.viewport);
@@ -279,8 +281,7 @@ export function createTreePanels(gpui, deps) {
       if (to < count) box.child(spacer(count - to, ctx));
       return box;
     }
-    if (item.k === "rows") {
-      for (const el of lines(layout.headerRows(item), ctx, t.muted)) box.child(el);
+    if (nativeRows && fallback) {
       const nativeFooter = fallback.lines.at(-1);
       const controls = layout.messageChrome(item);
       const plain = nativeFooter ? parseAnsi(nativeFooter).map(run => run.text).join("") : "";
@@ -325,7 +326,23 @@ export function createTreePanels(gpui, deps) {
         .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(row.slice(0, offset)).child(button.child(clock)).child(row.slice(offset + clock.length)));
     }
     const headerSize = header.length;
-    if (item.k === "user") {
+    if (wrapped.styled) {
+      let skipped = 0;
+      for (let n = 0; n < wrapped.styled.length; n++) {
+        if (n + headerSize < from || n + headerSize >= to) { skipped++; continue; }
+        if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
+        const row = wrapped.styled[n];
+        const nativeBg = row.background ? parseAnsi(row.background)[0]?.bg : undefined;
+        const shifted = item.k === "user" ? layer?.backgrounds?.user : item.k === "native-tool" ? layer?.backgrounds?.[item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess"] : undefined;
+        const bg = turnColor(shifted ?? nativeBg, t);
+        let el = div().relative().w_full().h(ctx.lineHeight).flex_none();
+        if (bg) el = el.bg(bg);
+        for (const mark of marks?.t?.[n] ?? []) el = el.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)));
+        el = el.child(ctx.styledRow ? ctx.styledRow(row.runs) : div().h(ctx.lineHeight).child(row.text || " "));
+        box.child(el);
+      }
+      if (skipped) box.child(spacer(skipped, ctx));
+    } else if (item.k === "user") {
       const userBg = turnColor(layer?.backgrounds?.user, t) ?? t.raised ?? t.background;
       if (!item.m?.projected) box.child(div().h(ctx.lineHeight).flex_none().bg(userBg));
       for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(headerSize + (item.m?.projected ? 0 : 1)) })) box.child(el.w_full().bg(userBg));

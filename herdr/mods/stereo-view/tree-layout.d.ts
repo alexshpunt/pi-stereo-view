@@ -5,7 +5,7 @@ export function imageRows(image: { w: number; h: number }, cols: number, ratio?:
 export class TreeLayout {
   constructor(model: TreeModel);
   cols: number; version: number; touched: Set<number> | null; heights: Int32Array; measured: Uint8Array;
-  fallbackRows: Map<string, { rows: number; lines: readonly string[] }>;
+  fallbackRows: Map<string, { rows: number; lines: readonly string[]; cols: number }>;
   readonly count: number; readonly totalRows: number;
   setPresentation(preferences: Record<string, unknown>, pane: string): void;
   headerRows(item: import("./tree-model.js").TreeHeader): string[];
@@ -29,6 +29,6 @@ export class TreeLayout {
   setCellRatio(ratio: number): void;
   applyPi(cols: number, ids: string[], rows: number[]): boolean;
   rowsOf(item: { id: string }, body: TreeBody): { parts: { t?: string[]; a?: string[]; o?: string[] }; total: number };
-  setFallback(id: string, lines: readonly string[], cols: number): boolean;
+  setFallback(id: string, lines: readonly string[], cols: number, bodyCols?: number): boolean;
   window(top: number, rows: number): { index: number; row: number }[];
 }

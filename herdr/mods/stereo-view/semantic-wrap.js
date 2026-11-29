@@ -13,17 +13,19 @@ export function wrapSemanticLines(lines, cols) {
   for (const line of lines) {
     const runs = parseAnsi(line.ansi);
     const plain = runs.map(run => run.text).join("");
-    if (!plain) { out.push({ text: "", runs: [] }); continue; }
+    if (!plain) { out.push({ text: "", runs: [], background: line.background }); continue; }
+    const continuationRuns = parseAnsi(line.continuation);
+    const continuation = continuationRuns.map(run => run.text).join("");
     const first = wrapRows(plain, width)[0];
     const restStart = first.length + (plain[first.length] === " " ? 1 : 0);
-    const capacity = Math.max(1, width - stringWidth(line.continuation));
+    const capacity = Math.max(1, width - stringWidth(continuation));
     const pieces = [{ text: first, prefix: "" }, ...(restStart < plain.length
-      ? wrapRows(plain.slice(restStart), capacity).map(text => ({ text, prefix: line.continuation })) : [])];
+      ? wrapRows(plain.slice(restStart), capacity).map(text => ({ text, prefix: continuation })) : [])];
     let start = 0;
     for (const { text: piece, prefix } of pieces) {
       const at = plain.indexOf(piece, start);
       const firstCell = at < 0 ? start : at, end = firstCell + piece.length;
-      const styled = prefix ? [{ text: prefix }] : [];
+      const styled = prefix ? continuationRuns.map(run => ({ ...run })) : [];
       let offset = 0;
       for (const run of runs) {
         const next = offset + run.text.length;
@@ -32,7 +34,7 @@ export function wrapSemanticLines(lines, cols) {
         offset = next;
         if (offset >= end) break;
       }
-      out.push({ text: prefix + piece, runs: styled });
+      out.push({ text: prefix + piece, runs: styled, background: line.background });
       start = end;
       if (plain[start] === " ") start++;
     }

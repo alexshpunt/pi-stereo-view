@@ -8,6 +8,7 @@ import { NativeRenderCache, sameValues } from "./render-cache.ts";
 import { nativeToolText } from "./content.ts";
 import type { SearchClock } from "./search-highlight.ts";
 import { messageChrome } from "../herdr/mods/stereo-view/message-chrome.js";
+import { semanticBody, type SemanticBody } from "./gui-semantic-body.ts";
 type Message = ReturnType<typeof sessionEntryToContextMessages>[number];
 type TimedSource = { message: Message; time: unknown };
 type UserSlot = { kind: string; text?: string; time: unknown };
@@ -304,6 +305,7 @@ export class CompactMessage extends Container {
   private bodyRows = 0;
   private bodyText?: string;
   private nativeText?: string;
+  private semanticCache?: { version: number; colors: unknown; value: SemanticBody };
   private copyRow?: number;
   private copyColumn?: number;
   private copyWidth = 0;
@@ -362,6 +364,28 @@ export class CompactMessage extends Container {
   }
   activateCopy(): void { if (this.copyColumn !== undefined) this.copy?.(); }
   activateGoTo(): void { if (this.goToColumn !== undefined || (this.hasClock && this.goTo?.clock())) this.goTo?.go(); }
+
+  /** Lazily extract the same native body, without changing the live component's render cache. */
+  semantic(): SemanticBody {
+    const version = this.nativeCache.version, colors = Reflect.get(this.theme(), "colors");
+    if (this.semanticCache?.version === version && this.semanticCache.colors === colors) return this.semanticCache.value;
+    let value = semanticBody(this.component);
+    // Pi's assistant always installs a transform wrapper. It is width-independent only when its extension list is empty.
+    if (value.kind === "logical" && value.widthDependent === "unknown") {
+      const transformers = Reflect.get(this.component, "markdownTransformers");
+      if (!Array.isArray(transformers) || transformers.length) value = { kind: "unsupported", reason: "width-dependent Markdown transform" };
+    }
+    if (value.kind === "logical") {
+      const lines = value.lines.slice();
+      if (!this.nativeCache.hasImagePlacement) {
+        while (lines.length && blank(lines[0].ansi)) lines.shift();
+        while (lines.length && blank(lines[lines.length - 1].ansi)) lines.pop();
+      }
+      value = { ...value, lines };
+    }
+    this.semanticCache = { version, colors, value };
+    return value;
+  }
 
   /** Exclude presentation rows when mapping saved-text search matches. */
   searchClock(): SearchClock | undefined {

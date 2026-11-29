@@ -1,4 +1,6 @@
-import type { Component } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { CompactMessage } from "./timestamps.ts";
+import type { SemanticLine } from "./gui-semantic-body.ts";
 import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
 import { GuiImages } from "./gui-images.ts";
 import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
@@ -15,7 +17,7 @@ export type Pane = NativePane | "combined";
  * Text travels unwrapped; wrapping, layout and selection are the GUI's work.
  */
 export type ItemKind = "user" | "md" | "think" | "tool" | "bash" | "rows" | "tool-header" | "gap" | "separator" | "native-tool";
-export interface ItemBody { t?: string; a?: string; o?: string }
+export interface ItemBody { t?: string; a?: string; o?: string; s?: SemanticLine[]; r?: boolean }
 export interface TreeItem {
   id: string;
   k: ItemKind;
@@ -129,6 +131,7 @@ function pair(k: ItemKind, a: string, o: string, meta: TreeItem["m"]): Described
   return { k, body: { a, o }, meta, chars: a.length + o.length, lines: lineCount(a) + (o ? lineCount(o) : 0) };
 }
 const bodyChars = (body: ItemBody): number => (body.t?.length ?? 0) + (body.a?.length ?? 0) + (body.o?.length ?? 0);
+const wireChars = (body: ItemBody): number => bodyChars(body) + (body.s?.reduce((n, line) => n + line.ansi.length + line.continuation.length + (line.background?.length ?? 0) + 64, 0) ?? 0);
 const head = (value: string, lines: number, chars: number): string => {
   let end = 0;
   for (let n = 0; n < lines; n++) { const at = value.indexOf("\n", end); if (at < 0) { end = value.length; break; } end = at + 1; }
@@ -203,19 +206,35 @@ class PaneModel {
   }
 }
 
+function projectedBody(row: ScannedRow, body: ItemBody): ItemBody {
+  const component = row.projected?.component;
+  if (!(component instanceof CompactMessage) || row.d.k === "rows") return body;
+  const semantic = component.semantic();
+  if (semantic.kind !== "logical") return { ...body, r: true };
+  const text = semantic.lines.map(line => stripTerminalSequences(line.ansi)).join("\n");
+  const size = semantic.lines.reduce((n, line) => n + line.ansi.length + line.continuation.length + (line.background?.length ?? 0), 0);
+  // Do not silently discard native output: large bodies stay on Pi's width-aware fallback.
+  if (size > BODY_LIMIT) return { ...body, r: true };
+  return { t: text, s: semantic.lines };
+}
+
 /** `full`: the whole body (the tail, which streams); otherwise the folded one. */
-function header(row: { id: string; d: Described }, full: boolean): { item: TreeItem; truncated: boolean } {
+function header(row: ScannedRow, full: boolean, includeBody = true): { item: TreeItem; truncated: boolean } {
   const item: TreeItem = { id: row.id, k: row.d.k, n: row.d.lines, c: row.d.chars };
   if (row.d.meta) item.m = row.d.meta;
   if (row.d.images) item.im = row.d.images;
   let truncated = false;
-  if (row.d.body && full) {
+  if (includeBody && row.d.body && full) {
     const cut = limited(row.d.body);
     item.b = cut.body; truncated = cut.truncated;
-  } else if (row.d.body) {
+  } else if (includeBody && row.d.body) {
     const folded = collapse(row.d);
     item.b = folded.body;
     if (folded.hidden) item.x = folded.hidden;
+  }
+  if (item.b) {
+    item.b = projectedBody(row, item.b);
+    if (item.b.s || item.b.r) delete item.x;
   }
   return { item, truncated };
 }
@@ -320,18 +339,20 @@ export class TreeStream {
     this.sentBodies.clear();
     const messages: ServerMessage[] = [];
     const total = rows.length;
-    for (let at = 0; at < total || at === 0; at += SNAPSHOT_CHUNK) {
-      // Headers and heights for every item, bodies only around the tail (where the GUI opens): the rest follows in `bodyChunks`.
-      const items = rows.slice(at, at + SNAPSHOT_CHUNK).map((row, i) => {
-        const index = at + i;
-        if (index >= total - FIRST_BODIES) { this.sentBodies.add(row.id); return header(row, index >= total - TAIL).item; }
-        const item = header(row, false).item;
-        delete item.b;
-        return item;
-      });
-      messages.push({ t: "snap", pane: this.pane, epoch, rev: this.rev, total, at, items, last: at + SNAPSHOT_CHUNK >= total });
-      if (total === 0) break;
+    let at = 0, chunk: TreeItem[] = [], bytes = 0;
+    for (let index = 0; index < total; index++) {
+      let item: TreeItem;
+      if (index >= total - FIRST_BODIES) { this.sentBodies.add(rows[index].id); item = header(rows[index], index >= total - TAIL).item; }
+      else if (rows[index].projected?.component instanceof CompactMessage) item = header(rows[index], false, false).item;
+      else { item = header(rows[index], false).item; delete item.b; }
+      const size = Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (chunk.length && (chunk.length >= SNAPSHOT_CHUNK || bytes + size > 1_000_000)) {
+        messages.push({ t: "snap", pane: this.pane, epoch, rev: this.rev, total, at, items: chunk, last: false });
+        at += chunk.length; chunk = []; bytes = 0;
+      }
+      chunk.push(item); bytes += size;
     }
+    messages.push({ t: "snap", pane: this.pane, epoch, rev: this.rev, total, at, items: chunk, last: true });
     return messages;
   }
 
@@ -368,16 +389,17 @@ export class TreeStream {
       if (up >= 0) order.push(up--);
     }
     let bodies: Record<string, ItemBody | null> = {};
-    let size = 0;
+    let size = 0, count = 0;
     for (const i of order) {
       const row = rows[i];
       if (!row || this.sentBodies.has(row.id)) continue;
       this.sentBodies.add(row.id);
       if (!row.d.body) continue;
-      const folded = collapse(row.d).body;
+      const folded = projectedBody(row, collapse(row.d).body);
       bodies[row.id] = folded;
-      size += bodyChars(folded) + row.id.length + 16;
-      if (size >= budget) { yield { t: "bodies", rq: 0, bodies, folded: true }; bodies = {}; size = 0; }
+      size += wireChars(folded) + row.id.length + 16;
+      count++;
+      if (size >= budget || count >= 16) { yield { t: "bodies", rq: 0, bodies, folded: true }; bodies = {}; size = 0; count = 0; }
     }
     if (size > 0) yield { t: "bodies", rq: 0, bodies, folded: true };
     yield { t: "bodiesDone", pane: this.pane };
@@ -436,7 +458,7 @@ export class TreeStream {
         if (cut.truncated) truncated.push(row.id);
         continue;
       }
-      if (!full) { bodies[row.id] = collapse(row.d).body; continue; }
+      if (!full) { bodies[row.id] = projectedBody(row, collapse(row.d).body); continue; }
       const cut = limited(row.d.body);
       bodies[row.id] = cut.body;
       if (cut.truncated) truncated.push(row.id);

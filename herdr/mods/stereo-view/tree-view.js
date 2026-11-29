@@ -134,7 +134,7 @@ export class TreeView {
       const item = this.model.items[i];
       if (item.k === "tool-header") { if (!layout.measured[i]) { layout.measure(i); measuredCount++; } continue; }
       if (isStructuralRow(item)) continue;
-      if (item.k === "rows") { this.wantRows(i); continue; }
+      if (layout.needsRows(item)) { this.wantRows(i); continue; }
       if (!this.model.bodies.has(item.id)) { if (!this.askedBodies.has(item.id)) lacking.push(item.id); continue; }
       if (layout.measure(i) !== undefined && !layout.measured[i]) measuredCount++;
     }
@@ -157,7 +157,7 @@ export class TreeView {
     const pending = [];
     for (const entry of windowItems) {
       const item = this.model.items[entry.index];
-      if (!isStructuralRow(item) && (item.k === "rows" ? !layout.fallbackRows.has(item.id) : !this.model.bodies.has(item.id))) pending.push(entry.index);
+      if (!isStructuralRow(item) && (layout.needsRows(item) ? !layout.fallbackRows.has(item.id) && !this.model.bodies.get(item.id)?.s : !this.model.bodies.has(item.id))) pending.push(entry.index);
     }
     // Spare budget makes the rest of the pane exact, so far jumps and the scrollbar stop drifting.
     // While the pane moves the frame stays cheap (1 ms of background work); a still pane measures on in bigger slices.
@@ -180,6 +180,7 @@ export class TreeView {
     if (this.requestedRows.has(key)) return;
     this.requestedRows.add(key);
     this.client.rows(item.id, bodyCols).then(lines => {
+      this.requestedRows.delete(key);
       if (lines && this.layout.setFallback(item.id, lines, cols, bodyCols)) this.onRows();
     }, () => { this.requestedRows.delete(key); });
   }

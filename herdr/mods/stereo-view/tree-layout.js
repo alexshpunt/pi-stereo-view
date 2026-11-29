@@ -4,6 +4,7 @@
 import { estimateRows, wrapRows, stringWidth } from "./wrap.js";
 import { messageChrome } from "./message-chrome.js";
 import { projectedToolHeader } from "./tool-header.js";
+import { wrapSemanticLines } from "./semantic-wrap.js";
 
 /** Rows of padding/headers an item kind adds around its text. */
 const CHROME = { user: 2, md: 1, think: 2, tool: 2, bash: 2, rows: 1 };
@@ -77,6 +78,8 @@ export class TreeLayout {
       if (i < 0) { this.piRows.set(ids[k], rows[k]); continue; }
       const item = this.model.items[i];
       if (isStructuralRow(item)) continue;
+      const body = this.model.bodies.get(item.id);
+      if (body?.s || body?.r) continue;
       // Pi's generic body height is at the full pane width; projected nested bodies wrap after ToolIndent.
       if (item.m?.chrome && item.m.depth > 0 && item.k !== "rows") continue;
       this.piRows.set(ids[k], rows[k]);
@@ -103,6 +106,13 @@ export class TreeLayout {
   bodyCols(item) {
     const depth = item.m?.projected ? Math.max(0, Math.floor(Number(item.m.depth) || 0)) : 0;
     return Math.max(1, this.cols - (depth ? depth * 2 + 1 : 0));
+  }
+
+  /** Width-sensitive native components remain Pi rows; semantic rows wrap locally when their native minimum fits. */
+  needsRows(item) {
+    if (item.k === "rows") return true;
+    const body = this.model.bodies.get(item.id);
+    return !!body?.r || !!body?.s?.some(line => (line.minWidth ?? 0) > this.bodyCols(item));
   }
 
   /** Chrome comes from the measured native message; only width changes in the GUI. */
@@ -189,7 +199,7 @@ export class TreeLayout {
 
   /** Rebuild everything from the model: after a snapshot or a width change. */
   rebuild(cols = this.cols) {
-    if (cols !== this.cols) { this.cols = cols; this.wrapped.clear(); this.fallbackRows.clear(); this.piRows.clear(); }
+    if (cols !== this.cols) { this.cols = cols; this.wrapped.clear(); this.piRows.clear(); }
     const items = this.model.items;
     this.heights = new Int32Array(items.length);
     this.measured = new Uint8Array(items.length);
@@ -198,7 +208,8 @@ export class TreeLayout {
     this.touched = null; // structure changed: the owner rebuilds whatever it derived
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      const exact = item.m?.chrome && item.m.depth > 0 && item.k !== "rows" ? undefined : this.piRows.get(item.id);
+      const body = this.model.bodies.get(item.id);
+      const exact = body?.s || body?.r || (item.m?.chrome && item.m.depth > 0 && item.k !== "rows") ? undefined : this.piRows.get(item.id);
       if (isStructuralRow(item)) { this.heights[i] = this.estimate(item); this.measured[i] = 1; }
       else if (exact !== undefined && item.k === "rows") this.heights[i] = exact;
       else if (exact !== undefined && !(item.x && this.model.full.has(item.id))) { this.heights[i] = this.chrome(item) + exact; this.measured[i] = 1; }
@@ -303,9 +314,10 @@ export class TreeLayout {
     const item = this.model.items[i];
     if (this.measured[i]) return 0;
     if (item.k === "tool-header") return this.setHeight(i, this.estimate(item));
+    if (this.needsRows(item)) return this.setHeight(i, this.fallbackRows.get(item.id)?.rows ?? this.heights[i]);
     const body = this.model.bodies.get(item.id);
     if (!body) return undefined;
-    if (keep) return this.setHeight(i, this.chrome(item) + this.rowsOf(item, body).total);
+    if (keep || body.s) return this.setHeight(i, this.chrome(item) + this.rowsOf(item, body).total);
     // Background measuring far from the screen: count the rows, keep nothing.
     let total = 0;
     for (const key of ["t", "a", "o"]) if (typeof body[key] === "string") total += wrapRows(body[key], this.bodyCols(item)).length;
@@ -343,12 +355,14 @@ export class TreeLayout {
     if (rows && rows.body === body) return rows;
     const parts = {};
     let total = 0;
-    for (const key of ["t", "a", "o"]) {
+    const styled = body.s ? wrapSemanticLines(body.s, this.bodyCols(item)) : undefined;
+    if (styled) { parts.t = styled.map(row => row.text); total = styled.length; }
+    for (const key of styled ? [] : ["t", "a", "o"]) {
       if (typeof body[key] !== "string") continue;
       parts[key] = wrapRows(body[key], this.bodyCols(item));
       total += parts[key].length;
     }
-    rows = { body, parts, total };
+    rows = { body, parts, total, styled };
     // Only what is near the screen is kept; far items are re-wrapped when they come back.
     if (this.wrapped.size > 1500) this.wrapped.clear();
     this.wrapped.set(item.id, rows);
