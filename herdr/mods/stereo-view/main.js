@@ -227,7 +227,7 @@ function bridge() {
   return { socket: label.socket, machine: split < 0 ? undefined : address.slice(0, split), address };
 }
 
-/** @returns {{total: number | null, revision: number, items: Map<number, {id: string, lines: string[], footer: ReturnType<typeof footerControls>}>, blockHover: number | null, heights: number[], width: number, height: number, handle: any, fetching: boolean, error: string | null, initial: boolean, lastSize: {width: number, height: number} | null, frameTop: number, frameHeight: number, pressed: boolean, following: boolean, searchState: any, searchBar: any, selectionRows: Map<number, any>, selection: any, selecting: boolean, pressPoint: {row: number, col: number, moved: boolean} | null, images: any[], jumpSerial: number, copying: boolean, selectionOnly: boolean, autoScroll: number, autoScrollTimer: boolean, selectionFocus: {row: number, col: number} | null, stale: boolean, unusable: number, settling: boolean}} */
+/** @returns {{total: number | null, revision: number, items: Map<number, {id: string, lines: string[], footer: ReturnType<typeof footerControls>}>, blockHover: number | null, heights: number[], width: number, height: number, handle: any, fetching: boolean, error: string | null, initial: boolean, lastSize: {width: number, height: number} | null, frameTop: number, frameHeight: number, pressed: boolean, following: boolean, searchState: any, searchBar: any, selectionRows: Map<number, any>, selection: any, selecting: boolean, pressPoint: {row: number, col: number, moved: boolean} | null, images: any[], jumpSerial: number, copying: boolean, selectionOnly: boolean, autoScroll: number, autoScrollTimer: boolean, selectionFocus: {row: number, col: number} | null, stale: boolean, unusable: number, settling: boolean, scrollTimer: boolean, scrollOffset: number | null, scrollPending: boolean}} */
 function paneState() {
   const selectionRows = new Map();
   return { total: null, revision: -1, items: new Map(), blockHover: null, heights: [], width: 80, height: 300,
@@ -235,7 +235,7 @@ function paneState() {
     frameTop: 0, frameHeight: 0, pressed: false, following: true, searchState: null, searchBar: null,
     selectionRows, selection: createSelection(index => selectionRows.get(index)), selecting: false, pressPoint: null, images: [], jumpSerial: 0,
     copying: false, selectionOnly: false, autoScroll: 0, autoScrollTimer: false, selectionFocus: null, stale: false,
-    unusable: 0, settling: false };
+    unusable: 0, settling: false, scrollTimer: false, scrollOffset: null, scrollPending: false };
 }
 
 /** Render the visible terminal rows, including one extra row for a partial scroll. */
@@ -587,6 +587,27 @@ export default class StereoView extends View {
       this.readScheduled = false;
       const connection = bridge();
       if (connection && isLive()) this.fetchPanes(connection, next);
+    });
+  }
+
+  /** Read the page at a scrollbar's new position after the host updates its scroll handle. */
+  /** @param {string} name @param {ReturnType<typeof paneState>} state @param {any} cx */
+  scrollPage(name, state, cx) {
+    if (state.scrollTimer) return;
+    state.scrollTimer = true;
+    cx.timer.after(16, (/** @type {any} */ next) => {
+      state.scrollTimer = false;
+      const offset = state.handle.offset().y;
+      if (offset === state.scrollOffset) return;
+      state.scrollOffset = offset;
+      const viewport = state.handle.viewport_size().height || state.height;
+      state.following = offset + viewport >= state.handle.content_size().height - 2;
+      if (state.blockHover !== null) { state.blockHover = null; next.notify(); }
+      const connection = bridge();
+      if (connection) {
+        if (state.fetching) state.scrollPending = true;
+        else this.fetchPane(name, state, connection, next);
+      }
     });
   }
 
@@ -1212,6 +1233,11 @@ export default class StereoView extends View {
       } finally {
         state.fetching = false;
         cx.notify();
+        if (state.scrollPending) {
+          state.scrollPending = false;
+          const connection = bridge();
+          if (connection && isLive()) this.fetchPane(pane, state, connection, cx);
+        }
         // The panel was resized while this page was in flight: it is for the old width, so ask again now.
         if (state.width !== width) this.scheduleRead(cx, 0);
         // Pi has not finished measuring the history at this width (or sent a page not to be drawn): its total can still change.
@@ -1672,6 +1698,7 @@ export default class StereoView extends View {
             const offset = state.handle.offset().y;
             const viewport = state.handle.viewport_size().height || state.height;
             state.following = offset + viewport >= state.handle.content_size().height - 2;
+            state.scrollOffset = offset;
             const connection = bridge(); if (connection) this.fetchPane(name, state, connection, next);
           });
         })
@@ -1700,7 +1727,10 @@ export default class StereoView extends View {
             this.trees.track(name, state, inside ? y : null, () => cx.notify());
             return;
           }
-          if (!state.pressed) { this.trackBlockHover(state, event, cx); this.sendHover(name, state, event, cx); return; }
+          if (!state.pressed) {
+            if (event.pressed_button === "left") this.scrollPage(name, state, cx);
+            this.trackBlockHover(state, event, cx); this.sendHover(name, state, event, cx); return;
+          }
           if (event.pressed_button !== "left") { this.cancelPaneCapture(name, state, cx); return; }
           if (!event.local_position) return;
           const z = settings().zoom;
@@ -1726,7 +1756,10 @@ export default class StereoView extends View {
         })
         .on_window_mouse_up("left", (event, cx) => {
           if (this.trees?.dragging(name)) { this.trees.pointerUp(name); cx.notify(); return; }
-          if (!state.pressed) return;
+          if (!state.pressed) {
+            if (!this.trees?.active(name)) this.scrollPage(name, state, cx);
+            return;
+          }
           if (!event.local_position) { this.cancelPaneCapture(name, state, cx); return; }
           state.autoScroll = 0;
           if (state.selectionOnly) {

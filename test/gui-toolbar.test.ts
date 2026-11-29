@@ -32,6 +32,7 @@ function harness(stored?: string) {
   let pointerHandled = true;
   let stopped = 0;
   let focusCount = 0;
+  let holdViews: Promise<void> | undefined;
   let paneView = false;
   let shownView = "gui";
   let paneFocused = true;
@@ -121,6 +122,7 @@ function harness(stored?: string) {
     if (args.length === 3) return { code: 0, stdout: `owner-1-${"a".repeat(32)}\n` };
     if (args.length === 5) { decoded.push(args[3]); return { code: 0, stdout: "" }; }
     const request = JSON.parse(args[3]); calls.push(request);
+    if (request.op === "view" && holdViews) await holdViews;
     const data: any = request.op === "image" ? { v: 1, total: 4, data: "AAAA" } : request.op === "overlays" ? { v: 1, revision: 1, columns: 80, rows: 24, overlays } : request.op === "overlay-key" || request.op === "overlay-mouse" || request.op === "overlay-paste" || request.op === "surface-paste" ? { v: 1, ok: true } : request.op === "surface" ? { v: 1, mouseFrame: 1, piWindow: false, ...surface } : request.op === "surface-key" || request.op === "surface-mouse" ? { v: 1, ok: true } : request.op === "state" ? state : request.op === "search" ? { v: 1, open: true, count: 1, current: 1, pending: false, top: 0 } : request.op === "action" || request.op === "setting" || request.op === "mouse" ? { v: 1, ok: true } :
       { v: 1, frame: 1, total, top: request.following ? Math.max(0, total - request.height) : request.top, width: request.width, height: request.height, scrollShift: 0,
         images: [], jump: request.pane === "activity" ? jump : undefined, lines: request.top === 0 ? ["native rendered row"] : [],
@@ -145,6 +147,7 @@ function harness(stored?: string) {
   const flush = async () => { while (pending.length) await Promise.all(pending.splice(0)); };
   const find = (node: Element, id: string): Element | undefined => node.name === id ? node : node.nodes.flatMap(child => find(child, id) ?? [])[0];
   return { view, ui, cx, calls, decoded, state, flush, find, opened, copied, saved: () => saved, setTotal(value: number) { total = value; },
+    holdViews(value?: Promise<void>) { holdViews = value; },
     setJump(value: { serial: number; top: number }) { jump = value; },
     setRows(value: string[]) { rows = value; total = value.length; }, setZoom(value: number) { zoom = value; }, setFont(value: string | undefined) { terminalFont = value; }, setFontSize(value: number | undefined) { terminalSize = value; },
     setSurface(value: typeof surface) { surface = value; }, setOverlays(value: any[]) { overlays = value; },
@@ -154,6 +157,26 @@ function harness(stored?: string) {
     runs, setComposerLabel(stamp?: number) { (terminal.labels as any)["herdr.composer"] = stamp === undefined ? undefined : String(stamp); },
     setPaneView(value: boolean) { paneView = value; }, setShownView(value: string) { shownView = value; }, setPaneFocused(value: boolean) { paneFocused = value; }, focused: () => focusCount };
 }
+
+test("dragging a fallback scrollbar fetches the uncached viewport without a wheel event", async () => {
+  const h = harness(); h.setPaneView(true);
+  h.setRows(Array.from({ length: 1000 }, (_, i) => `row ${i}`));
+  h.view.init({}, h.cx); await h.flush();
+  const state = h.view.chat;
+  let offset = 500 * 17;
+  state.handle.offset = () => ({ y: offset });
+  state.handle.content_size = () => ({ height: 1000 * 17 });
+  const box = h.find(h.view.panel("chat", "chat", state, {}), "stereo-chat-box")!;
+  let release!: () => void;
+  h.holdViews(new Promise<void>(resolve => { release = resolve; }));
+  box.windowMove!({ pressed_button: "left", local_position: { x: 600, y: 150 } }, h.cx);
+  offset = 800 * 17;
+  box.windowMove!({ pressed_button: "left", local_position: { x: 600, y: 200 } }, h.cx);
+  h.holdViews(); release();
+  await h.flush();
+  expect(state.following).toBe(false);
+  expect(state.items.get(800)?.lines).toEqual(["row 800"]);
+});
 
 test("tree and fallback panels attach a visible scrollbar to their own list", async () => {
   const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
