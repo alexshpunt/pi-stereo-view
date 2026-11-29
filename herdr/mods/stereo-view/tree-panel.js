@@ -69,6 +69,7 @@ export function createTreePanels(gpui, deps) {
 
   /** Least rows built above and below the viewport inside a tall item (a row builds a styled element, shapes text and costs layout). */
   const ROW_MARGIN = 12;
+  const SKELETON_WIDTH = 120, SKELETON_HEIGHT = 4, SKELETON_RADIUS = 2, SKELETON_OPACITY = 0.35; // Muted loading bar within a history row.
 
   /** An empty stand-in for `count` rows that are not on screen. */
   function spacer(count, ctx) { return div().h(count * ctx.lineHeight).flex_none(); }
@@ -174,14 +175,22 @@ export function createTreePanels(gpui, deps) {
     const box = v_flex().id(`stereo-tree-${entry.name}-${item.id}`).relative().w_full().h(height).flex_none().overflow_hidden().px(ctx.gutter);
     const body = model.bodies.get(item.id);
     const t = ctx.theme;
-    if (item.k === "rows") {
-      const fallback = layout.fallbackRows.get(item.id);
-      for (const line of fallback?.lines ?? []) box.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
+    const fallback = item.k === "rows" ? layout.fallbackRows.get(item.id) : null;
+    if (item.k === "rows" ? !fallback : !body) {
+      // The body is still in flight. Build a bounded window of full-height skeleton rows; spacers retain the item's exact height.
+      const top = (entry.handle?.offset?.().y ?? 0) / ctx.lineHeight - layout.prefix(index);
+      const margin = Math.max(ROW_MARGIN, view.viewport);
+      const count = layout.heights[index];
+      const from = Math.max(0, Math.min(count, Math.floor(top - margin)));
+      const to = Math.max(from, Math.min(count, Math.ceil(top + view.viewport + margin)));
+      if (from) box.child(spacer(from, ctx));
+      for (let row = from; row < to; row++) box.child(h_flex().id(`stereo-loading-row-${row}`).h(ctx.lineHeight).flex_none().items_center()
+        .child(div().w(SKELETON_WIDTH).h(SKELETON_HEIGHT).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY)));
+      if (to < count) box.child(spacer(count - to, ctx));
       return box;
     }
-    if (!body) {
-      // Its body is on the way (the background stream or a priority fetch, ~10 ms): a quiet label of the exact height, never empty rows.
-      box.child(div().h(ctx.lineHeight).flex_none().text_color(t.muted).italic().child(`${item.k === "tool" ? item.m?.name ?? "tool" : item.k} …`));
+    if (item.k === "rows") {
+      for (const line of fallback.lines) box.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
       return box;
     }
     const wrapped = layout.rowsOf(item, body);

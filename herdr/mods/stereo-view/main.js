@@ -63,6 +63,7 @@ const LATEST_GAP = 6; // Gap between its arrow and its label.
 const LATEST_MIN_HEIGHT = 24; // Hit area of a control (WCAG 2.5.8).
 const AT_BOTTOM_SLACK = 2; // Pixels short of the end that still count as the bottom.
 const ROW_GUTTER = 8; // Space before a history row's text; its background runs through it.
+const SKELETON_WIDTH = 120, SKELETON_HEIGHT = 4, SKELETON_RADIUS = 2, SKELETON_OPACITY = 0.35; // Muted loading bar inside a full-height history row.
 const SCROLLBAR_LANE = 8; // Strip at a panel's right edge that holds no text, for the scrollbar.
 const ROW_CHROME = 2 * ROW_GUTTER + SCROLLBAR_LANE; // What a panel spends beside its terminal cells.
 const DIVIDER_SIZE = 5; // The draggable line between the two panels.
@@ -1417,7 +1418,8 @@ export default class StereoView extends View {
    */
   entry(state, index, t) {
     const item = state.items.get(index);
-    if (!item) return div().h(LINE_HEIGHT).flex_none();
+    if (!item) return h_flex().h(LINE_HEIGHT).flex_none().items_center().px(ROW_GUTTER).overflow_hidden()
+      .child(div().id("stereo-loading-row").w(SKELETON_WIDTH).h(SKELETON_HEIGHT).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY));
     const line = item.lines[0] ?? "";
     const row = h_flex().relative().w_full().pl(ROW_GUTTER).pr(ROW_GUTTER).h(LINE_HEIGHT).flex_none().whitespace_nowrap().overflow_hidden();
     let runs = selectedRuns(parseAnsi(line), state.selectionRows.get(index), state.selection.columns(index));

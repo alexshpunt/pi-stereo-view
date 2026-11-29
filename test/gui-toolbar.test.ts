@@ -91,7 +91,7 @@ function harness(stored?: string) {
     focus() { inputFocused = true; }, blur() { inputFocused = false; }, release() {},
   };
   const ui = { View: class {}, div: el("div"), image: el("image"), svg: el("svg"), h_flex: el("horizontal"), v_flex: el("vertical"),
-    v_virtual_list: (id: string) => (new Element("list") as any).id(id), VirtualListScrollHandle: { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 300 }), content_size: () => ({ height: 0 }), scroll_to_bottom() {}, scroll_to_item() {} }) },
+    v_virtual_list: (id: string, _count: number, _sizes: unknown, _key: unknown, render: unknown) => { const list: any = new Element("list"); list.renderRange = render; return list.id(id); }, VirtualListScrollHandle: { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 300 }), content_size: () => ({ height: 0 }), scroll_to_bottom() {}, scroll_to_item() {} }) },
     ScrollHandle: { new: () => ({ y: 0, offset() { return { y: this.y }; }, viewport_size: () => ({ height: 34 }), scroll_to_item(index: number) { this.y = index * 17; }, release() {} }) },
     Scrollbar: { vertical: (id: string) => (new Element("scrollbar") as any).id(id) }, Input: { new: () => new Element("input") }, InputState: { new: () => input } };
   const opened: string[] = [];
@@ -158,6 +158,29 @@ function harness(stored?: string) {
     setPaneView(value: boolean) { paneView = value; }, setShownView(value: string) { shownView = value; }, setPaneFocused(value: boolean) { paneFocused = value; }, focused: () => focusCount };
 }
 
+test("an uncached page row shows a skeleton while cached rows stay visible", async () => {
+  const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
+  const state = h.view.chat;
+  state.items.set(4, { id: "cached", lines: ["cached row"] });
+  const cached = h.view.entry(state, 4, { muted: "muted-color" });
+  const missing = h.view.entry(state, 5, { muted: "muted-color" });
+  expect(cached.nodes.some((node: any) => node.name === "stereo-loading-row")).toBe(false);
+  expect(missing.styles.h).toEqual([17]);
+  expect(missing.nodes.some((node: any) => node.name === "stereo-loading-row" && node.styles.bg?.[0] === "muted-color")).toBe(true);
+});
+
+test("a tree item awaiting its body fills visible rows with skeletons", async () => {
+  const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
+  let receive!: (line: string) => void;
+  const panels = createTreePanels(h.ui, { target: () => ({ socket: "unused" }), spawnStream: () => ({ onLine: (cb: any) => { receive = cb; }, onExit() {}, write() {}, kill() {} }) });
+  panels.claim("chat");
+  receive(JSON.stringify({ t: "snap", pane: "chat", epoch: 1, rev: 1, total: 1, at: 0, items: [{ id: "one", k: "md", n: 12, c: 100 }], last: true }));
+  const state = h.view.chat; state.width = 80; state.height = 170;
+  const list: any = panels.list("chat", state, { theme: { muted: "muted-color" }, lineHeight: 17, font: "mono", fontSize: 12, gutter: 0, notify() {} });
+  const item = list.renderRange({ start: 0, end: 1 })[0];
+  expect(item.nodes.filter((node: any) => node.name?.startsWith("stereo-loading-row-")).length).toBeGreaterThan(1);
+  panels.close();
+});
 test("dragging a fallback scrollbar fetches the uncached viewport without a wheel event", async () => {
   const h = harness(); h.setPaneView(true);
   h.setRows(Array.from({ length: 1000 }, (_, i) => `row ${i}`));
