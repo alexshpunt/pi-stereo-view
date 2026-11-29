@@ -21,7 +21,7 @@ export class TreeClient {
   /**
    * @param spawnStream the streaming process API
    * @param target `{ socket, pane, on?, cwd? }`
-   * @param hooks `{ change(change), message(message, parseMs), exit(), error(text) }`
+   * @param hooks `{ change(change), exit(), error(text) }`
    */
   constructor(spawnStream, target, hooks = {}) {
     this.spawnStream = spawnStream;
@@ -36,7 +36,6 @@ export class TreeClient {
 
   start() {
     const { socket, pane, on, cwd, cols } = this.target;
-    this.startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     // The width of the last session: Pi sends exact heights right behind the snapshot, before the first frame asks.
     if (cols) this.sentCols = cols;
     this.process = this.spawnStream("node", ["-e", RELAY, socket, pane, String(cols || 0)], { on, cwd });
@@ -52,15 +51,9 @@ export class TreeClient {
 
   line(line) {
     if (!line) return;
-    const started = typeof performance !== "undefined" ? performance.now() : Date.now();
-    this.marks ??= { start: this.startedAt }; // TEMPORARY LPT-1943: where cold-start time goes
-    this.marks.first ??= Math.round(started - this.startedAt);
-    this.marks.bytes = (this.marks.bytes ?? 0) + line.length;
     let message;
     try { message = JSON.parse(line); } catch { this.hooks.error?.("Bad line from the relay"); return; }
-    const parseMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - started;
     if (message.error) { this.hooks.error?.(message.error); return; }
-    this.hooks.message?.(message, parseMs);
     if (message.t === "bodies") {
       const loaded = message.folded ? this.model.storeFolded(message.bodies) : this.model.storeBodies(message.bodies);
       const waiter = this.pending.get(message.rq);
@@ -69,8 +62,8 @@ export class TreeClient {
       waiter?.resolve(loaded);
       return;
     }
-    if (message.t === "bodiesDone") { this.allLoaded = true; this.marks.bodies = Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - this.startedAt); this.hooks.bodies?.([], []); return; }
-    if (message.t === "heights") { if (message.last) this.marks.heights = Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - this.startedAt); this.hooks.heights?.(message); return; }
+    if (message.t === "bodiesDone") { this.allLoaded = true; this.hooks.bodies?.([], []); return; }
+    if (message.t === "heights") { this.hooks.heights?.(message); return; }
     if (message.t === "cp") {
       const waiter = this.pending.get(message.rq);
       this.pending.delete(message.rq);
@@ -84,7 +77,6 @@ export class TreeClient {
       return;
     }
     const change = this.model.apply(message);
-    if (message.t === "snap" && message.last) this.marks.snapshot = Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - this.startedAt);
     if (change?.resync) { this.send({ op: "resync" }); return; }
     if (change) this.hooks.change?.(change);
   }

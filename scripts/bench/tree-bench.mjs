@@ -41,7 +41,6 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const t0 = performance.now();
 let view;
 const client = new TreeClient(spawnStream, { socket, pane }, {
-  message: (message, parseMs) => { record(`parse ${message.t}`, parseMs); },
   change: change => { const t = performance.now(); view.changed(change); record(`apply ${change.kind}${change.last ? " (last)" : ""}`, performance.now() - t); },
 });
 view = new TreeView(client, { viewport: 150, cols: 120 });
@@ -55,9 +54,10 @@ const snapshotWall = performance.now() - t0;
 const first = time("first frame", () => view.frame());
 const firstPending = first.pending.length;
 
-// Every body (folded) arrived with the snapshot; frames run while the background measuring makes heights exact.
+// The snapshot has headers and the tail's bodies; every other body streams in the background (`bodiesDone`). Frames run
+// meanwhile; a visible item without its body asks Pi for it. Heights from Pi are exact once they arrive.
 const loadStart = performance.now();
-while (!view.settled && performance.now() - loadStart < 120000) { time("frame while loading", () => view.frame()); await sleep(1); }
+while (!(view.settled && client.allLoaded) && performance.now() - loadStart < 120000) { time("frame while loading", () => view.frame()); await sleep(1); }
 const loadWall = performance.now() - loadStart;
 const exactStart = performance.now();
 while (!view.exact && performance.now() - exactStart < 60000) { time("frame while measuring", () => view.frame()); await sleep(0); }

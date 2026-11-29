@@ -4,7 +4,7 @@ export interface StreamProcess { onLine(cb: (line: string) => void): void; onExi
 export type SpawnStream = (command: string, args: string[], options?: { on?: string; cwd?: string }) => StreamProcess;
 export class TreeClient {
   constructor(spawnStream: SpawnStream, target: { socket: string; pane: string; on?: string; cwd?: string }, hooks?: {
-    change?(change: import("./tree-model.js").TreeChange): void; message?(message: { t: string }, parseMs: number): void;
+    change?(change: import("./tree-model.js").TreeChange): void;
     bodies?(loaded: string[], truncated: string[]): void; exit?(code?: number | null, why?: string): void; error?(text: string): void });
   model: TreeModel; closed: boolean;
   start(): this;
@@ -13,7 +13,6 @@ export class TreeClient {
   counterpart(id: string): Promise<{ pane: string; id: string } | undefined>;
   sentCols?: number;
   allLoaded?: boolean;
-  marks?: Record<string, number>;
   fetchFolded(ids: string[]): Promise<string[] | undefined>;
   focus(id: string): void;
   setCols(cols: number): void;

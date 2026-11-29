@@ -16,12 +16,6 @@ import { replaySpawn } from "./replay-stream.js";
 import { blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd } from "./history-blocks.js";
 
 const LABEL = "herdr.stereo.bridge";
-// LPT-1943 benchmark instrumentation (temporary): how long exec takes as the mod sees it.
-const BENCH_SAMPLES = [];
-function benchRecord(op, pane, execMs, parseMs, bytes, piMs) {
-  BENCH_SAMPLES.push({ op, pane, execMs, parseMs, bytes, piMs, at: Date.now() });
-  if (BENCH_SAMPLES.length % 10 === 0) writeFile(`${appHome()}/stereo-bench.json`, JSON.stringify(BENCH_SAMPLES)).catch(() => {});
-}
 
 const DEFAULT_LINE_HEIGHT = 17; // Used until the terminal's text size is known.
 const LINE_HEIGHT_RATIO = 1.32; // Row height per point of terminal text, matching the terminal's own rows.
@@ -217,12 +211,6 @@ function treeSpawn(/** @type {string | null} */ mode) {
     const spawn = /** @type {any} */ (hostApi).spawnStream;
     return typeof spawn === "function" ? spawn : null;
   }
-  if (mode === "live-wsl") {
-    // TEMPORARY (LPT-1943): the real spawnStream, run on this Windows host through wsl.exe with a relay file (the test
-    // machine's own core predates machine.exec_stream).
-    const spawn = /** @type {any} */ (hostApi).spawnStream;
-    return typeof spawn === "function" ? (/** @type {string} */ _command, /** @type {string[]} */ args) => spawn("wsl.exe", ["-e", "node", "/tmp/lpt1943-relay.js", args[2], args[3]], {}) : null;
-  }
   if (mode?.startsWith("replay:")) return replaySpawn(mode.slice(7), path => readFile(path, "utf8"));
   return null;
 }
@@ -327,9 +315,8 @@ export default class StereoView extends View {
     try { mode = localStorage.getItem("stereo-view.tree"); } catch { /* no storage */ }
     if (mode === "live" || mode?.startsWith("replay:")) startTrees(mode);
     // Development switch without a UI: the mode in a file of the app's home (read once).
-    else readFile(`${appHome()}/stereo-tree.txt`, "utf8").then(text => startTrees(text.trim()), error => {
-      writeFile(`${appHome()}/stereo-tree-status.json`, JSON.stringify({ switchError: String(error) })).catch(() => {}); // TEMPORARY (LPT-1943)
-    });
+    else readFile(`${appHome()}/stereo-tree.txt`, "utf8").then(text => startTrees(text.trim()), () => { /* no file: the old pages */ });
+    try { this.debugFrames = localStorage.getItem("stereo-view.debug") === "1"; } catch { this.debugFrames = false; }
     this.chat = paneState();
     this.activity = paneState();
     this.combined = paneState();
@@ -566,9 +553,7 @@ export default class StereoView extends View {
     }
     // Warm the tree streams of both panes as soon as the Pi is known, before any pane is shown or switched to
     // (Combined opens on demand: it holds every body a second time).
-    this.mark("bridge");
     if (this.trees) { this.trees.claim("chat"); this.trees.claim("activity"); }
-    this.mark("claimed");
     this.fetchState(connection, cx);
     this.fetchSurface(connection, cx);
     this.fetchOverlays(connection, cx);
@@ -576,8 +561,22 @@ export default class StereoView extends View {
     this.fetchPanes(connection, cx);
   }
 
-  /** TEMPORARY (LPT-1943): when things first happened in this copy, ms after it was created. @param {string} key */
-  mark(key) { (this.tl ??= {})[key] ??= Date.now() - this.created; }
+  /**
+   * Debug setting (localStorage `stereo-view.debug` = "1"): the host's frame statistics (frames drawn since the last call,
+   * window level) are sampled four times a second and written to `stereo-frames.json` in the app's home, once a second.
+   */
+  sampleFrames() {
+    const frameStats = /** @type {any} */ (hostApi).frameStats;
+    if (typeof frameStats !== "function" || Date.now() - (this.frameStatsAt ?? 0) < 250) return;
+    this.frameStatsAt = Date.now();
+    const sample = frameStats();
+    if (sample?.count) (this.frameStatsLog ??= []).push({ at: Date.now(), ...sample });
+    if ((this.frameStatsLog?.length ?? 0) > 2400) this.frameStatsLog.splice(0, 1200);
+    if (this.frameStatsLog && Date.now() - (this.frameStatsWrittenAt ?? 0) >= 1000) {
+      this.frameStatsWrittenAt = Date.now();
+      writeFile(`${appHome()}/stereo-frames.json`, JSON.stringify(this.frameStatsLog)).catch(() => {});
+    }
+  }
 
   /** Read again soon, once, after a resize: the panels' width changed, so the rows on screen have the old wrapping. @param {any} cx @param {number} [delay] */
   scheduleRead(cx, delay = 16) {
@@ -617,9 +616,7 @@ export default class StereoView extends View {
         lastViewState = state;
         saveRemembered();
         this.controlError = null;
-        this.mark("state");
       } catch {
-        this.mark("stateErr");
         if (bridge()?.socket === connection.socket && generation === this.stateGeneration) this.controlError = "Could not read Stereo View controls.";
       } finally {
         this.statePending = false;
@@ -1133,12 +1130,9 @@ export default class StereoView extends View {
     const request = JSON.stringify({ v: 1, op: "view", pane, top: start, height: count, width, following });
     cx.spawn(async (/** @type {any} */ cx) => {
       try {
-        const benchT0 = Date.now();
         const result = await exec("node", ["-e", CLIENT, connection.socket, request], { on: connection.machine, timeout: 5000 });
-        const benchT1 = Date.now();
         if (result.code !== 0) throw new Error("Bridge unavailable");
         const page = JSON.parse(result.stdout);
-        benchRecord("view", pane, benchT1 - benchT0, Date.now() - benchT1, result.stdout.length, page.bench?.pageMs);
         if (!validView(page, start, count, width, following)) throw new Error("Invalid bridge response");
         const now = bridge();
         if (!isLive() || !now || now.socket !== connection.socket || state.width !== width) return;
@@ -1432,7 +1426,7 @@ export default class StereoView extends View {
     /** @param {any} next */
     const poll = next => {
       if (!this.preparing) return;
-      if (this.preparedEnough()) { this.preparing = false; (this.prepareLog ??= []).push(Date.now() - startedAt); ready(); return; } // prepareLog: TEMPORARY (LPT-1943)
+      if (this.preparedEnough()) { this.preparing = false; ready(); return; }
       next.notify();
       next.timer.after(16, poll);
     };
@@ -1612,7 +1606,6 @@ export default class StereoView extends View {
     const id = `stereo-${name}`;
     const hovered = this.hoveredBlock(state);
     // LPT-1943: with the element tree on, the list is drawn from the local tree (no per-scroll request to Pi).
-    const frameStart = typeof performance !== "undefined" ? performance.now() : Date.now();
     const treeRows = this.trees ? this.trees.list(name, state, {
       theme: t, lineHeight: LINE_HEIGHT, font: historyFont(), fontSize: historyFontSize(), gutter: ROW_GUTTER,
       notify: () => this.viewCx?.notify(), svg, scrollbarLane: SCROLLBAR_LANE + 2, cellWidth: this.cellWidth,
@@ -1630,24 +1623,7 @@ export default class StereoView extends View {
       },
     }) : null;
     if (treeRows) this.drewTree = true;
-    if (this.trees) { // TEMPORARY (LPT-1943): per-render timings for the live test, written to the app home
-      const end = typeof performance !== "undefined" ? performance.now() : Date.now();
-      (this.treeFrames ??= []).push({ name, at: end, spent: end - frameStart });
-      if (this.treeFrames.length > 2000) this.treeFrames.splice(0, 1000);
-      const frameStats = /** @type {any} */ (hostApi).frameStats; // frames the host drew since the last call (window level)
-      if (typeof frameStats === "function" && Date.now() - (this.frameStatsAt ?? 0) >= 250) {
-        this.frameStatsAt = Date.now();
-        const sample = frameStats();
-        if (sample?.count) (this.frameStatsLog ??= []).push({ at: Date.now(), ...sample });
-        if ((this.frameStatsLog?.length ?? 0) > 2400) this.frameStatsLog.splice(0, 1200);
-      }
-      if (treeRows) this.mark("drawn");
-      if (!(Date.now() - (this.treeStatusAt ?? 0) < 1000)) {
-        this.treeStatusAt = Date.now();
-        if (this.frameStatsLog) writeFile(`${appHome()}/stereo-frames.json`, JSON.stringify(this.frameStatsLog)).catch(() => {});
-        writeFile(`${appHome()}/stereo-tree-status.json`, JSON.stringify({ prepareMs: this.prepareLog?.slice(-10), tl: this.tl, name, drawn: !!treeRows, chat: this.trees.status("chat"), activity: this.trees.status("activity"), combined: this.trees.status("combined"), width: state.width, height: state.height, perf: typeof performance !== "undefined", frames: this.treeFrames.slice(-600), ranges: { chat: this.trees.ranges("chat"), activity: this.trees.ranges("activity") } })).catch(() => {});
-      }
-    }
+    if (this.debugFrames) this.sampleFrames();
     const rows = treeRows ?? v_virtual_list(id, state.total ?? 0, LINE_HEIGHT,
       index => `${name}-${index}`,
       range => Array.from({ length: range.end - range.start }, (_, n) => this.entry(state, range.start + n, t)))
@@ -1921,7 +1897,6 @@ export default class StereoView extends View {
     // Until the first state arrives the layout is a guess: draw the background only, so the first frame does not
     // show the default layout and then jump to the real one.
     const loading = this.loading();
-    this.mark("render");
     let content;
     if (loading) {
       content = div();
