@@ -63,12 +63,30 @@ export function createTreePanels(gpui, deps) {
     return kind === "sel" ? t.selection ?? t.accent ?? "#526b83" : kind === "cur" ? t.findCurrent ?? t.warning ?? "#b8891a" : t.findMatch ?? "#6b5a1f";
   }
 
+  /** Rows built above and below the viewport inside a tall item (a row builds a styled element, shapes text and costs layout). */
+  const ROW_MARGIN = 12;
+
+  /** An empty stand-in for `count` rows that are not on screen. */
+  function spacer(count, ctx) { return div().h(count * ctx.lineHeight).flex_none(); }
+
   /**
    * Text rows of one body part, as GPUI lines. `opts.marks[i]` lists the highlighted cell ranges of row i
    * (`{ c0, c1, kind }`, from tree-select / tree-find): each is an absolute rectangle under the text.
+   * `opts.win` = `{ from, to, at }`: the part starts at row `at` of its item and only rows in [from, to) are built; a run of
+   * the others is one spacer of the same height, so the item's height is unchanged and a 100-row item far from the
+   * viewport costs a handful of elements.
    */
   function lines(rows, ctx, color, opts = {}) {
-    return rows.map((text, i) => {
+    const win = opts.win;
+    const out = [];
+    let skipped = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (win) {
+        const row = win.at + i;
+        if (row < win.from || row >= win.to) { skipped++; continue; }
+        if (skipped) { out.push(spacer(skipped, ctx)); skipped = 0; }
+      }
+      const text = rows[i];
       const marks = opts.marks?.[i];
       let el = div().h(ctx.lineHeight).flex_none().whitespace_nowrap().font_family(ctx.font).text_size(ctx.fontSize)
         .line_height(`${ctx.lineHeight}px`).text_color(color);
@@ -79,8 +97,10 @@ export function createTreePanels(gpui, deps) {
       el = el.child(text || " ");
       if (opts.italic) el = el.italic();
       if (opts.bold) el = el.font_semibold();
-      return el;
-    });
+      out.push(el);
+    }
+    if (skipped) out.push(spacer(skipped, ctx));
+    return out;
   }
 
   /** Text of one item as the user would paste it: the source text, not the wrapped rows. */
@@ -163,16 +183,25 @@ export function createTreePanels(gpui, deps) {
     const wrapped = layout.rowsOf(item, body);
     const rows = wrapped.parts;
     const marks = entry.ui.marks(index, item, body, wrapped); // selection and find highlights: { [part]: rows of { c0, c1, kind }[] }
+    // Only the rows near the viewport are built; the item keeps its height, the others are spacers. `from`/`to` are rows of
+    // this item (the window is the list's visible rows plus a margin, taken from this frame's top).
+    const itemTop = layout.prefix(index);
+    const winTop = entry.frame?.top ?? view.top;
+    const from = winTop - itemTop - ROW_MARGIN, to = winTop + view.viewport - itemTop + ROW_MARGIN;
+    const win = at => ({ from, to, at });
     if (item.k === "user") {
       box.bg(t.raised ?? t.background);
       box.child(div().h(ctx.lineHeight).flex_none());
-      for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t })) box.child(el);
+      for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(1) })) box.child(el);
       box.child(div().h(ctx.lineHeight).flex_none());
     } else if (item.k === "md") {
-      let n = 0;
-      for (const { text, style } of styleMarkdown(rows.t ?? [])) {
+      const styled = styleMarkdown(rows.t ?? []);
+      let skipped = 0;
+      for (let n = 0; n < styled.length; n++) {
+        if (n < from || n >= to) { skipped++; continue; }
+        if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
+        const { text, style } = styled[n];
         const own = { marks: marks?.t?.[n] ? [marks.t[n]] : undefined };
-        n++;
         const [el] = style === "h1" || style === "h2" ? lines([text], ctx, t.accent ?? t.foreground, { bold: true, ...own })
           : style === "h3" ? lines([text], ctx, t.foreground, { bold: true, ...own })
           : style === "quote" ? lines([text], ctx, t.muted, { italic: true, ...own })
@@ -180,15 +209,16 @@ export function createTreePanels(gpui, deps) {
           : lines([text], ctx, t.foreground, own);
         box.child(style === "code" ? el.bg(t.raised ?? t.background) : el);
       }
+      if (skipped) box.child(spacer(skipped, ctx));
     } else if (item.k === "think") {
       for (const el of lines(["thinking"], ctx, t.muted, { bold: true })) box.child(el);
-      for (const el of lines(rows.t ?? [], ctx, t.muted, { italic: true, marks: marks?.t })) box.child(el);
+      for (const el of lines(rows.t ?? [], ctx, t.muted, { italic: true, marks: marks?.t, win: win(1) })) box.child(el);
     } else {
       // tool and bash: a header line with the name or "$", the call text, then the output.
       const title = item.k === "bash" ? "$ shell" : `${item.m?.name ?? "tool"}${item.m?.status && item.m.status !== "success" ? ` (${item.m.status})` : ""}`;
       for (const el of lines([title], ctx, t.accent ?? t.foreground, { bold: true })) box.child(el);
-      for (const el of lines(rows.a ?? [], ctx, t.muted, { marks: marks?.a })) box.child(el);
-      for (const el of lines(rows.o ?? [], ctx, t.foreground, { marks: marks?.o })) box.child(el);
+      for (const el of lines(rows.a ?? [], ctx, t.muted, { marks: marks?.a, win: win(1) })) box.child(el);
+      for (const el of lines(rows.o ?? [], ctx, t.foreground, { marks: marks?.o, win: win(1 + (rows.a?.length ?? 0)) })) box.child(el);
     }
     // Images of a tool result under its text (their rows are part of the item's height: layout.chrome).
     if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, imageCols(im, layout.cols), imageRows(im, layout.cols) - 1) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
