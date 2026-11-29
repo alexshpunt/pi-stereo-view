@@ -160,6 +160,13 @@ function harness(stored?: string) {
     setPaneView(value: boolean) { paneView = value; }, setShownView(value: string) { shownView = value; }, setPaneFocused(value: boolean) { paneFocused = value; }, focused: () => focusCount };
 }
 
+test("placeholder widths are stable, varied, and fit the panel", () => {
+  const widths = Array.from({ length: 30 }, (_, row) => Number.parseInt(skeletonWidth(row), 10));
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(35);
+  expect(Math.max(...widths)).toBeLessThanOrEqual(90);
+  expect(new Set(widths).size).toBeGreaterThan(10);
+  expect(skeletonWidth(12)).toBe(skeletonWidth(12));
+});
 test("an uncached page row shows a skeleton while cached rows stay visible", async () => {
   const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
   const state = h.view.chat;

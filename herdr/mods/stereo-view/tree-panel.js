@@ -186,8 +186,13 @@ export function createTreePanels(gpui, deps) {
       const from = Math.max(0, Math.min(count, Math.floor(top - margin)));
       const to = Math.max(from, Math.min(count, Math.ceil(top + view.viewport + margin)));
       if (from) box.child(spacer(from, ctx));
-      for (let row = from; row < to; row++) box.child(h_flex().id(`stereo-loading-row-${row}`).h(ctx.lineHeight).flex_none().items_center()
-        .child(div().w(skeletonWidth(row, index)).h(Math.round(ctx.lineHeight * SKELETON_HEIGHT_RATIO)).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY)));
+      for (let row = from; row < to; row++) {
+        // Preserve the item boundary and the user-message padding; tool output is indented below its header.
+        if (count > 2 && (row === count - 1 || (item.k === "user" && row === 0))) { box.child(spacer(1, ctx)); continue; }
+        const line = h_flex().id(`stereo-loading-row-${row}`).h(ctx.lineHeight).flex_none().items_center();
+        if ((item.k === "tool" || item.k === "bash") && row > 0) line.pl((ctx.cellWidth ?? 8) * 2);
+        box.child(line.child(div().w(skeletonWidth(row, index)).h(Math.round(ctx.lineHeight * SKELETON_HEIGHT_RATIO)).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY)));
+      }
       if (to < count) box.child(spacer(count - to, ctx));
       return box;
     }
