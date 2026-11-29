@@ -1,5 +1,5 @@
 import type { TreeModel, TreeBody } from "./tree-model.js";
-export function fallbackRowRuns(fallback: { lines: readonly string[] }, index: number): ReturnType<typeof import("./ansi.js").parseAnsi>;
+export function fallbackRowRuns(fallback: { lines: readonly string[] }, index: number): { text: string }[];
 export function imageCols(image: { w: number; h: number }, cols: number): number;
 export function imageBox(image: { w: number; h: number }, cols: number, ratio?: number): { cols: number; rows: number };
 export function imageRows(image: { w: number; h: number }, cols: number, ratio?: number): number;
