@@ -102,7 +102,7 @@ const SWEEP_ENTRIES = 64;
 
 /** A node emitted by the same decisions that build a terminal segment. */
 export interface NativeProjectionNode {
-  kind: "group" | "tool" | "body" | "native" | "tree" | "separator" | "gap";
+  kind: "group" | "tool" | "body" | "native" | "tree" | "separator" | "gap" | "excerpt";
   source: Component;
   entry: ContentEntry;
   component: Component;
@@ -741,8 +741,10 @@ export class NativeDocument extends Container {
       const routed = entry.component;
       const result: Component[] = [];
       const projection: NativeProjectionNode[] = [];
+      const projectedAt: number[] = [];
       const project = (kind: NativeProjectionNode["kind"], component: Component, depth = 0): void => {
         projection.push({ kind, component, source: entry.source, entry, depth, turn });
+        projectedAt.push(result.length - 1);
       };
       const visibleIn = visibleBlock;
       const toolRunIn = toolRun;
@@ -795,8 +797,8 @@ export class NativeDocument extends Container {
         toolRun = false;
         // Pi's own spacing separates this block from the one above; a rule already does.
         const spacing = rule === undefined ? entry.spacing : [];
-        result.push(...spacing, routed);
-        for (const gap of spacing) project("gap", gap);
+        for (const gap of spacing) { result.push(gap); project("gap", gap); }
+        result.push(routed);
         project("native", routed, bodyDepth);
       } else if (nativeBody) {
         if (!rowed) toolRun = false;
@@ -816,12 +818,15 @@ export class NativeDocument extends Container {
         let excerptRow: number | undefined;
         if (this.excerpt?.entry.source === component) {
           if (!lines.length && visibleIn) {
-            result.push(new Spacer(1));
+            const gap = new Spacer(1);
+            result.push(gap);
+            project("gap", gap);
             lines.push("");
           }
           excerptRow = row + lines.length;
           const decorated = this.searchExcerpt();
           result.push(decorated);
+          project("excerpt", decorated, bodyDepth);
           lines.push(...decorated.render(bodyWidth));
           visibleBlock = true;
         }
@@ -852,11 +857,13 @@ export class NativeDocument extends Container {
         heights.push(childLines.length);
         for (const line of childLines) lines.push(line);
       }
+      // Native components that render no rows have no corresponding GUI item.
+      const visibleProjection = projection.filter((_node, index) => heights[projectedAt[index]] > 0);
       const print: unknown[] = [];
       this.fingerprint(entry, rowed, tree, print);
       let segment = this.segments.get(component);
       if (!segment) {
-        segment = { source: component, turn, components: result, projection, heights, lines, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn,
+        segment = { source: component, turn, components: result, projection: visibleProjection, heights, lines, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn,
           ruleIn: rule, visibleOut: visibleBlock, toolRunOut: toolRun, print, start: row, build };
         this.segments.set(component, segment);
         return segment;
@@ -864,7 +871,7 @@ export class NativeDocument extends Container {
       // Keep unchanged arrays, so the document can reuse the rows before the first changed entry.
       if (segment.estimate || !sameValues(segment.lines, lines)) segment.lines = lines;
       if (!sameValues(segment.components, result)) segment.components = result;
-      Object.assign(segment, { projection, heights, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn, ruleIn: rule,
+      Object.assign(segment, { projection: visibleProjection, heights, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn, ruleIn: rule,
         visibleOut: visibleBlock, toolRunOut: toolRun, print });
       return segment;
     };

@@ -3,6 +3,7 @@ import { Container, Text, stripTerminalSequences, visibleWidth, type Component, 
 import { expect, test } from "vitest";
 import { NativeContentIndex } from "../src/content.ts";
 import { NativeDocument } from "../src/native.ts";
+import { GuiProjection } from "../src/gui-projection.ts";
 import { timestampLabel, TOOL_START_ENTRY, TranscriptTimestamps } from "../src/timestamps.ts";
 
 class ToolExecutionComponent extends Text {
@@ -98,6 +99,25 @@ test("projected group exposes the same header and toggle as the terminal", () =>
   render();
   expect(header.projection().expanded).toBe(true);
   expect(document.projection().map(node => node.kind)).toEqual(["group", "tool", "tool"]);
+});
+
+test("GUI projection preserves native disclosure order, identity and actions", () => {
+  const first = new ToolExecutionComponent("one", { path: "first" });
+  const second = new ToolExecutionComponent("two", { path: "second" });
+  complete(first); complete(second);
+  const { document, render } = setup(first, second);
+  const projection = new GuiProjection("activity");
+  render();
+  const closed = projection.scan(document.projection());
+  expect(closed.map(row => row.kind)).toEqual(["group"]);
+  expect(closed[0].header).toMatchObject({ count: 2, expanded: false });
+  closed[0].activate?.();
+  render();
+  const opened = projection.scan(document.projection());
+  expect(opened.map(row => row.kind)).toEqual(["group", "tool", "tool"]);
+  expect(opened[0].id).toBe(closed[0].id);
+  expect(opened[0].header?.expanded).toBe(true);
+  expect(opened.slice(1).map(row => row.depth)).toEqual([1, 1]);
 });
 
 test("an unchanged history regroups when a finished call's result changes without invalidation", () => {

@@ -27,6 +27,21 @@ test("renders the copy control as readable single-cell text at the right edge", 
     expect(visibleWidth(row)).toBe(30);
   } finally { message.dispose(); }
 });
+test("message projection exposes the measured rows and the native control actions", () => {
+  let copied = 0, navigated = 0;
+  const message = new CompactMessage(new Text("body", 0, 0), () => "12:34:56", () => theme, () => 0,
+    () => true, () => { copied++; }, () => true, () => "icons", undefined, undefined,
+    { clock: () => true, button: () => true, go: () => { navigated++; } });
+  try {
+    message.prepare(30, true);
+    expect(message.projection()).toMatchObject({ leadingRows: 1, headerRows: 1, bodyRows: 1,
+      clock: "12:34:56", copy: true, goTo: true, clockAction: true });
+    message.activateCopy();
+    message.activateGoTo();
+    expect([copied, navigated]).toEqual([1, 1]);
+  } finally { message.dispose(); }
+});
+
 test("hides the footer immediately without hiding time or disabling keyboard copies", () => {
   class UserMessageComponent extends Text {}
   const user = new UserMessageComponent("USER SOURCE", 0, 0);

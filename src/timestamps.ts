@@ -352,6 +352,17 @@ export class CompactMessage extends Container {
     return this.renderContent(width);
   }
 
+  /** Rows and controls from the last native measurement. */
+  projection() {
+    return { leadingRows: this.leadingRows, headerRows: this.headerRows, bodyRows: this.bodyRows,
+      clock: this.hasClock ? this.formatted?.time.trimStart() ?? "" : "",
+      annotation: this.formatted?.annotation ?? "", inline: this.formatted?.inline ?? false,
+      copy: this.copyColumn !== undefined, goTo: this.goToColumn !== undefined,
+      clockAction: this.hasClock && !!this.goTo?.clock() };
+  }
+  activateCopy(): void { if (this.copyColumn !== undefined) this.copy?.(); }
+  activateGoTo(): void { if (this.goToColumn !== undefined || (this.hasClock && this.goTo?.clock())) this.goTo?.go(); }
+
   /** Exclude presentation rows when mapping saved-text search matches. */
   searchClock(): SearchClock | undefined {
     if (!this.headerRows && this.copyRow === undefined) return undefined;

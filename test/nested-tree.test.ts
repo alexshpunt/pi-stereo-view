@@ -5,6 +5,7 @@ import { NestedCalls } from "../src/nested-calls.ts";
 import { NestedTree, type NativeTreeBody } from "../src/nested-tree.ts";
 import { NativeContentIndex, type ContentEntry } from "../src/content.ts";
 import { NativeDocument } from "../src/native.ts";
+import { GuiProjection } from "../src/gui-projection.ts";
 import { TranscriptTimestamps } from "../src/timestamps.ts";
 
 const theme = { fg: (_color: string, value: string) => value, style: (value: string) => value } as unknown as Theme;
@@ -68,6 +69,26 @@ test("the nested projection follows the native disclosure tree", () => {
   expect(tree.projection().map(node => [node.kind, node.depth])).toEqual([
     ["group", 0], ["tool", 1], ["tool", 1], ["body", 1], ["output", 0],
   ]);
+});
+
+test("GUI projection carries nested native nodes and stable identities", () => {
+  const { tree, parent, panel } = setup();
+  const projection = new GuiProjection("activity");
+  const scan = () => projection.scan([{ kind: "tree", source: parent.entry.source, entry: parent.entry,
+    component: tree, depth: 1, turn: 2 }]);
+  render(tree);
+  const closed = scan();
+  expect(closed.map(row => [row.kind, row.depth])).toEqual([["group", 1], ["output", 1]]);
+  closed[0].activate?.();
+  render(tree);
+  const open = scan();
+  expect(open.map(row => [row.kind, row.depth])).toEqual([
+    ["group", 1], ["tool", 2], ["tool", 2], ["body", 2], ["output", 1],
+  ]);
+  expect(open[0].id).toBe(closed[0].id);
+  expect(open.at(-1)?.id).toBe(closed.at(-1)?.id);
+  expect(open[3].entry.source).toBe(panel);
+  expect(open.every(row => row.turn === 2)).toBe(true);
 });
 
 test("closed groups hide opaque and cross-group panels until the caller output is opened", () => {

@@ -11,9 +11,10 @@ import { ToolIndent } from "./tool-indent.ts";
 export interface NativeTreeBody { entry: ContentEntry; component: Component; excerpt?: Component; clock?(): SearchClock | undefined }
 interface Node { key: string; summary: ToolSummary; children: Node[]; count?: number }
 export interface NestedProjectionNode {
-  kind: "group" | "tool" | "output" | "body" | "notice";
+  kind: "group" | "tool" | "output" | "body" | "notice" | "excerpt";
   component: Component;
   source?: Component;
+  entry?: ContentEntry;
   depth: number;
   key?: string;
   expanded?: boolean;
@@ -151,10 +152,13 @@ export class NestedTree extends Container {
     };
     const appendBody = (body: NativeTreeBody, depth: number): void => {
       const start = row;
-      this.projected.push({ kind: "body", component: body.component, source: body.entry.source, depth });
       const lines = append(body.component, depth, depth > 0);
+      if (lines.length) this.projected.push({ kind: "body", component: body.component, source: body.entry.source, entry: body.entry, depth });
       const excerptRow = body.excerpt ? row : undefined;
-      if (body.excerpt) append(body.excerpt, depth, depth > 0);
+      if (body.excerpt) {
+        this.projected.push({ kind: "excerpt", component: body.excerpt, source: body.entry.source, entry: body.entry, depth });
+        append(body.excerpt, depth, depth > 0);
+      }
       this.positions.set(body.entry.source, { row: start, lines, clock: body.clock?.(), excerptRow });
     };
     const paint = (node: Node, depth: number): void => {
