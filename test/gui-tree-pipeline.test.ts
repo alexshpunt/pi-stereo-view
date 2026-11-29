@@ -148,6 +148,35 @@ describe("tree pipeline", () => {
     expect(withPi.layout.unmeasured).toBe(0);
   });
 
+  it("changes the width without walking the items: heights stay until measured here or sent by Pi", () => {
+    const many = Array.from({ length: 60 }, (_, i) => new UserMessageComponent(`message ${i}\n${"lorem ipsum ".repeat(i * 2)}`));
+    const tree = new GuiTree(() => fakeIndex(many));
+    const { client, stream, out } = connect(tree);
+    const view = new TreeView(client, { viewport: 30, cols: 80 });
+    (client as unknown as { hooks: { heights: (message: never) => void } }).hooks.heights = () => {}; // Pi's answer is held back
+    view.changed({ kind: "snapshot", at: 0, removed: 0, inserted: many.length, last: true });
+    for (const chunk of stream.bodyChunks()) out(chunk);
+    for (let i = 0; i < view.layout.count; i++) view.layout.measure(i);
+    view.scrollTo(100);
+    const before = Array.from(view.layout.heights);
+    const version = view.layout.version;
+    const anchor = view.anchor.index;
+    view.setCols(40);
+    expect(view.layout.cols).toBe(40);
+    // Items away from the top keep their old heights (no pass over everything), nothing was re-sent to the list...
+    const same = before.filter((height, i) => i !== anchor && height === view.layout.heights[i]).length;
+    expect(same).toBe(before.length - 1);
+    expect(view.layout.version).toBe(version + (view.layout.heights[anchor] === before[anchor] ? 0 : 1));
+    // ...the item at the top is exact at the new width at once, the rest are measured when they come on screen.
+    const local = new TreeLayout(client.model);
+    local.rebuild(40);
+    local.measure(anchor);
+    expect(view.layout.heights[anchor]).toBe(local.heights[anchor]);
+    expect(view.layout.unmeasured).toBe(view.layout.count - 1);
+    const frame = view.frame();
+    for (const entry of frame.window) expect(view.layout.measured[entry.index]).toBe(1);
+  });
+
   it("sends headers and tail bodies, then loads the rest on request", async () => {
     const index = fakeIndex(sources());
     const tree = new GuiTree(() => index);
