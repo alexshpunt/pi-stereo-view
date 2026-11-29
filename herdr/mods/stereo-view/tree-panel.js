@@ -18,6 +18,8 @@ const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout
 export function createTreePanels(gpui, deps) {
   const { div, h_flex, v_flex, v_virtual_list } = gpui;
   const COPIED_MS = 1500;
+  const ACTION_WIDTH = 24; // Width of an action on its transcript row.
+  const ACTION_ICON = 14; // Edge of an action icon.
   /** @type {Map<string, any>} */
   const panes = new Map();
 
@@ -141,14 +143,14 @@ export function createTreePanels(gpui, deps) {
     });
   }
 
-  /** One small icon button of the floating bar. */
+  /** One small icon button on the message's action row. */
   function iconButton(ctx, item, which, label, icon, active, onClick) {
     const t = ctx.theme;
     return h_flex().id(`stereo-tree-${which}-${item.id}`).accessibility_label(label).tooltip(label)
-      .items_center().justify_center().w(24).h(24).rounded(4).cursor_pointer().hover(s => s.bg(t.hover))
+      .items_center().justify_center().w(ACTION_WIDTH).h(ctx.lineHeight).rounded(4).cursor_pointer().hover(s => s.bg(t.hover))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
       .on_click((_event, cx) => onClick(cx))
-      .child(ctx.svg(`mods/stereo-view/icons/${icon}.svg`).id(`stereo-tree-${which}-icon-${item.id}`).size(14)
+      .child(ctx.svg(`mods/stereo-view/icons/${icon}.svg`).id(`stereo-tree-${which}-icon-${item.id}`).size(ACTION_ICON)
         .text_color(active ? t.accent ?? t.foreground : t.foreground));
   }
 
@@ -219,7 +221,16 @@ export function createTreePanels(gpui, deps) {
     const from = stale ? -1e9 : winTop - itemTop - margin, to = stale ? 1e9 : winTop + view.viewport - itemTop + margin;
     const win = at => ({ from, to, at });
     const header = layout.headerRows(item);
-    for (const el of lines(header, ctx, t.muted)) box.child(el);
+    for (const row of header) {
+      const clock = item.m?.clock;
+      const jump = clock && row.startsWith(clock) && ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo);
+      if (!jump) { box.child(lines([row], ctx, t.muted)[0]); continue; }
+      const button = div().id(`stereo-tree-clock-${item.id}`).cursor_pointer().tooltip("Go to the other pane")
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); }).child(clock);
+      box.child(h_flex().h(ctx.lineHeight).flex_none().font_family(ctx.font).text_size(ctx.fontSize)
+        .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(button).child(row.slice(clock.length)));
+    }
     const headerSize = header.length;
     if (item.k === "user") {
       box.bg(t.raised ?? t.background);
@@ -255,7 +266,7 @@ export function createTreePanels(gpui, deps) {
     // Images of a tool result under its text (their rows are part of the item's height: layout.chrome).
     if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, ...imageArgs(im, layout)) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
     if (model.isFolded(item)) for (const el of lines([`… ${item.x} more line${item.x === 1 ? "" : "s"}`], ctx, t.muted, { italic: true })) box.child(el);
-    if (layout.footer(item) && ctx.svg) box.child(h_flex().h(ctx.lineHeight * 2).flex_none().items_center().justify_end().child(buildBar(entry, item, ctx)));
+    if (layout.footer(item) && ctx.svg) box.child(h_flex().h(ctx.lineHeight).flex_none().items_center().justify_end().child(buildBar(entry, item, ctx)));
     return box;
   }
 

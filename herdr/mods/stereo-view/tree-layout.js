@@ -115,7 +115,7 @@ export class TreeLayout {
 
   /** Padding rows, the "N more lines" marker row of a folded item, and the rows of its images (shape kept, cell ratio 1:2). */
   chrome(item) {
-    let rows = (CHROME[item.k] ?? 1) + this.headerRows(item).length + (this.footer(item) ? 2 : 0) + (this.model.isFolded(item) ? 1 : 0);
+    let rows = (CHROME[item.k] ?? 1) + this.headerRows(item).length + (this.footer(item) ? 1 : 0) + (this.model.isFolded(item) ? 1 : 0);
     if (item.im) {
       for (const image of item.im) {
         this.imageOwners.set(image.id, item.id);
