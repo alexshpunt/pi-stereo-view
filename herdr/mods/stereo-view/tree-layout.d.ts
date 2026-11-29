@@ -7,6 +7,9 @@ export class TreeLayout {
   cols: number; version: number; touched: Set<number> | null; heights: Int32Array; measured: Uint8Array;
   fallbackRows: Map<string, { rows: number; lines: readonly string[] }>;
   readonly count: number; readonly totalRows: number;
+  setPresentation(preferences: Record<string, unknown>, pane: string): void;
+  headerRows(item: import("./tree-model.js").TreeHeader): string[];
+  footer(item: import("./tree-model.js").TreeHeader): boolean;
   rebuild(cols?: number): void;
   splice(at: number, removed: number, inserted: number): void;
   prefix(i: number): number;

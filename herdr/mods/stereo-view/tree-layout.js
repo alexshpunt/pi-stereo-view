@@ -52,6 +52,8 @@ export class TreeLayout {
     this.imageOwners = new Map();
     /** Width of a text cell over the height of a row (set by the owner once the cell is measured). */
     this.cellRatio = 0.5;
+    this.presentation = {};
+    this.pane = "combined";
   }
 
   /** The cell's shape is known or changed: the items with a loaded image take the rows its drawn box needs. */
@@ -80,9 +82,40 @@ export class TreeLayout {
     return true;
   }
 
+  /** Display settings share the terminal's controls and determine the reserved rows. */
+  setPresentation(preferences, pane) {
+    const next = { showTimestamps: !!preferences?.showTimestamps, showCopyButtons: !!preferences?.showCopyButtons,
+      showModelUsage: !!preferences?.showModelUsage, showToolDurations: !!preferences?.showToolDurations,
+      turns: !!preferences?.turns, turnSeparator: !!preferences?.turnSeparator, goTo: preferences?.goTo };
+    const key = JSON.stringify([pane, next]);
+    if (key === this.presentationKey) return;
+    this.presentationKey = key; this.presentation = next; this.pane = pane;
+    this.rebuild();
+  }
+
+  headerRows(item) {
+    if (item.k === "rows") return [];
+    const p = this.presentation, m = item.m ?? {};
+    const clock = p.showTimestamps ? m.clock : "";
+    const usage = p.showModelUsage ? m.usage : "";
+    const metrics = [p.showToolDurations ? m.duration : "", p.showModelUsage ? m.toolUsage : ""].filter(Boolean).join(" · ");
+    const inline = clock && usage && this.pane === "chat" && clock.length + 2 + usage.length <= this.cols;
+    const rows = [];
+    if (p.turns && p.turnSeparator && m.turnStart) rows.push("─".repeat(this.cols));
+    if (clock) rows.push(clock + (inline ? `  ${usage}` : ""));
+    const note = [!inline && usage ? (this.pane === "chat" ? usage : `Model usage: ${usage}`) : "", metrics].filter(Boolean).join(" · ");
+    if (note) rows.push(...wrapRows(note, Math.max(1, this.cols - 1)));
+    return rows;
+  }
+
+  footer(item) {
+    if (item.k === "rows" || !item.m?.clock) return false;
+    return this.presentation.showCopyButtons || (this.presentation.turns && this.pane !== "combined" && ["button", "both"].includes(this.presentation.goTo));
+  }
+
   /** Padding rows, the "N more lines" marker row of a folded item, and the rows of its images (shape kept, cell ratio 1:2). */
   chrome(item) {
-    let rows = (CHROME[item.k] ?? 1) + (this.model.isFolded(item) ? 1 : 0);
+    let rows = (CHROME[item.k] ?? 1) + this.headerRows(item).length + (this.footer(item) ? 2 : 0) + (this.model.isFolded(item) ? 1 : 0);
     if (item.im) {
       for (const image of item.im) {
         this.imageOwners.set(image.id, item.id);

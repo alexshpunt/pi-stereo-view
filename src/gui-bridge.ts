@@ -13,7 +13,7 @@ import type { TranscriptLayout } from "./layout.ts";
 type GuiControls = { state(): ReturnType<TranscriptLayout["guiState"]>; action(action: GuiAction): void;
   setting(setting: GuiSetting): void; renderer(): ReturnType<TranscriptLayout["guiRenderer"]>;
   search(): ReturnType<TranscriptLayout["guiSearchModel"]>; surface?(target?: "dock"): ReturnType<TranscriptLayout["guiSurface"]>;
-  overlays?(): ReturnType<TranscriptLayout["guiOverlays"]> };
+  overlays?(): ReturnType<TranscriptLayout["guiOverlays"]>; clock?(entry: import("./content.ts").ContentEntry): string };
 
 const LABEL = "herdr.stereo.bridge";
 const REQUEST_LIMIT = 4096;
@@ -47,7 +47,7 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
   const sockets = new Set<Socket>();
   let currentIndex: NativeContentIndex | undefined;
   let content: GuiContent | undefined;
-  const tree = new GuiTree(index);
+  const tree = new GuiTree(index, () => 100, entry => controls?.()?.clock?.(entry) ?? "");
   type PasteChunk = Extract<import("./gui-protocol.ts").GuiRequest, { op: "surface-paste" | "overlay-paste" }>;
   type PendingPaste = { key: string; surface: object; frame: number; count: number; next: number; bytes: number; pieces: string[]; expires: number };
   const pastes = new Map<string, PendingPaste>();

@@ -145,7 +145,7 @@ export function createTreePanels(gpui, deps) {
   function iconButton(ctx, item, which, label, icon, active, onClick) {
     const t = ctx.theme;
     return h_flex().id(`stereo-tree-${which}-${item.id}`).accessibility_label(label).tooltip(label)
-      .items_center().justify_center().w(22).h(22).rounded(4).cursor_pointer().hover(s => s.bg(t.hover))
+      .items_center().justify_center().w(24).h(24).rounded(4).cursor_pointer().hover(s => s.bg(t.hover))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
       .on_click((_event, cx) => onClick(cx))
       .child(ctx.svg(`mods/stereo-view/icons/${icon}.svg`).id(`stereo-tree-${which}-icon-${item.id}`).size(14)
@@ -154,17 +154,16 @@ export function createTreePanels(gpui, deps) {
 
   /** Expand/fold, Go to and Copy of one item. */
   function buildBar(entry, item, ctx) {
-    const t = ctx.theme;
     const copied = entry.copied?.id === item.id && Date.now() - entry.copied.at < COPIED_MS;
     const model = entry.view.model;
-    const bar = h_flex().id(`stereo-tree-bar-${item.id}`).items_center().gap(2).p(2).rounded(6).bg(t.raised ?? t.surface).border_1().border_color(t.border);
+    const bar = h_flex().id(`stereo-tree-bar-${item.id}`).items_center().gap(2);
     if (item.x) {
       const folded = model.isFolded(item);
       bar.child(iconButton(ctx, item, "expand", folded ? `Show ${item.x} more lines` : "Fold", folded ? "full" : "compact", false,
         () => { if (folded) entry.view.expand(item.id).then(() => ctx.notify()); else { entry.view.fold(item.id); ctx.notify(); } }));
     }
-    if (entry.name !== "combined") bar.child(iconButton(ctx, item, "goto", "Go to the same point in the other panel", "go-to", false, () => goTo(entry, item, ctx)));
-    bar.child(iconButton(ctx, item, "copy", copied ? "Copied" : "Copy this item", copied ? "check" : "copy", copied, cx => copyItem(entry, item, cx, ctx)));
+    if (ctx.preferences?.turns && ["button", "both"].includes(ctx.preferences.goTo) && entry.name !== "combined") bar.child(iconButton(ctx, item, "goto", "Go to the same point in the other panel", "go-to", false, () => goTo(entry, item, ctx)));
+    if (ctx.preferences?.showCopyButtons) bar.child(iconButton(ctx, item, "copy", copied ? "Copied" : "Copy this item", copied ? "check" : "copy", copied, cx => copyItem(entry, item, cx, ctx)));
     return bar;
   }
 
@@ -197,6 +196,7 @@ export function createTreePanels(gpui, deps) {
       return box;
     }
     if (item.k === "rows") {
+      for (const el of lines(layout.headerRows(item), ctx, t.muted)) box.child(el);
       for (const line of fallback.lines) box.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
       return box;
     }
@@ -218,16 +218,19 @@ export function createTreePanels(gpui, deps) {
     const margin = Math.max(ROW_MARGIN, view.viewport);
     const from = stale ? -1e9 : winTop - itemTop - margin, to = stale ? 1e9 : winTop + view.viewport - itemTop + margin;
     const win = at => ({ from, to, at });
+    const header = layout.headerRows(item);
+    for (const el of lines(header, ctx, t.muted)) box.child(el);
+    const headerSize = header.length;
     if (item.k === "user") {
       box.bg(t.raised ?? t.background);
       box.child(div().h(ctx.lineHeight).flex_none());
-      for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(1) })) box.child(el);
+      for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(headerSize + 1) })) box.child(el);
       box.child(div().h(ctx.lineHeight).flex_none());
     } else if (item.k === "md") {
       const styled = styleMarkdown(rows.t ?? []);
       let skipped = 0;
       for (let n = 0; n < styled.length; n++) {
-        if (n < from || n >= to) { skipped++; continue; }
+        if (n + headerSize < from || n + headerSize >= to) { skipped++; continue; }
         if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
         const { text, style } = styled[n];
         const own = { marks: marks?.t?.[n] ? [marks.t[n]] : undefined };
@@ -241,17 +244,18 @@ export function createTreePanels(gpui, deps) {
       if (skipped) box.child(spacer(skipped, ctx));
     } else if (item.k === "think") {
       for (const el of lines(["thinking"], ctx, t.muted, { bold: true })) box.child(el);
-      for (const el of lines(rows.t ?? [], ctx, t.muted, { italic: true, marks: marks?.t, win: win(1) })) box.child(el);
+      for (const el of lines(rows.t ?? [], ctx, t.muted, { italic: true, marks: marks?.t, win: win(headerSize + 1) })) box.child(el);
     } else {
       // tool and bash: a header line with the name or "$", the call text, then the output.
       const title = item.k === "bash" ? "$ shell" : `${item.m?.name ?? "tool"}${item.m?.status && item.m.status !== "success" ? ` (${item.m.status})` : ""}`;
       for (const el of lines([title], ctx, t.accent ?? t.foreground, { bold: true })) box.child(el);
-      for (const el of lines(rows.a ?? [], ctx, t.muted, { marks: marks?.a, win: win(1) })) box.child(el);
-      for (const el of lines(rows.o ?? [], ctx, t.foreground, { marks: marks?.o, win: win(1 + (rows.a?.length ?? 0)) })) box.child(el);
+      for (const el of lines(rows.a ?? [], ctx, t.muted, { marks: marks?.a, win: win(headerSize + 1) })) box.child(el);
+      for (const el of lines(rows.o ?? [], ctx, t.foreground, { marks: marks?.o, win: win(headerSize + 1 + (rows.a?.length ?? 0)) })) box.child(el);
     }
     // Images of a tool result under its text (their rows are part of the item's height: layout.chrome).
     if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, ...imageArgs(im, layout)) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
     if (model.isFolded(item)) for (const el of lines([`… ${item.x} more line${item.x === 1 ? "" : "s"}`], ctx, t.muted, { italic: true })) box.child(el);
+    if (layout.footer(item) && ctx.svg) box.child(h_flex().h(ctx.lineHeight * 2).flex_none().items_center().justify_end().child(buildBar(entry, item, ctx)));
     return box;
   }
 
@@ -284,19 +288,6 @@ export function createTreePanels(gpui, deps) {
         if (item && item.k !== "rows") id = item.id;
       }
       if (entry.hover !== id) { entry.hover = id; notify?.(); }
-    },
-    /** The buttons (expand, Go to, Copy) floating over the right edge of the hovered item, or null. */
-    copyButton(name, state, ctx) {
-      const entry = panes.get(name);
-      if (!entry || entry.dead || !entry.hover || !ctx.svg || !state.handle) return null;
-      const index = entry.view.model.indexOf(entry.hover);
-      if (index < 0) return null;
-      const item = entry.view.model.items[index];
-      const size = 28;
-      const viewport = state.handle.viewport_size().height || state.height;
-      const itemTop = entry.view.layout.prefix(index) * ctx.lineHeight - state.handle.offset().y;
-      const top = Math.max(2, Math.min(viewport - size - 2, itemTop + 2));
-      return buildBar(entry, item, ctx).absolute().top(top).right(ctx.scrollbarLane ?? 14);
     },
     // LPT-1943 selection and find (tree-interact.js). Positions are px of the list box, already divided by the zoom.
     /** Press in the list: starts a selection gesture. `pos`: `{ x, y, count, shift, maxX? }`. Returns whether it did. */
@@ -337,6 +328,7 @@ export function createTreePanels(gpui, deps) {
       entry.lineHeight = ctx.lineHeight;
       entry.dirty = false;
       const { view } = entry;
+      view.layout.setPresentation(ctx.preferences ?? {}, name);
       const lineHeight = ctx.lineHeight;
       // GPUI owns the scroll offset; the view follows it (rows from the handle), then plans around it.
       view.setViewport(Math.max(1, Math.floor(state.height / lineHeight)));

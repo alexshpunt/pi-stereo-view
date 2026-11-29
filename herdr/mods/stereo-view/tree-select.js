@@ -56,7 +56,7 @@ export class TreeSelection {
     const body = model.bodies.get(item.id);
     const keys = presentParts(item, body);
     if (!keys.length) return { id: item.id, part: null, off: 0, ch: 0 };
-    let r = offset - (HEAD_ROWS[item.k] ?? 0);
+    let r = offset - (HEAD_ROWS[item.k] ?? 0) - layout.headerRows(item).length;
     if (r < 0) return this.edge(index, false);
     const rows = layout.rowsOf(item, body);
     for (const key of keys) {

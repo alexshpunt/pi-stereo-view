@@ -386,7 +386,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
           return current ? { state: () => current.guiState(), action: action => current.guiAction(action),
             setting: setting => current.guiSetting(setting), renderer: () => current.guiRenderer(),
             surface: target => current.guiSurface(target), overlays: () => current.guiOverlays(),
-            search: () => current.guiSearchModel() } : undefined;
+            search: () => current.guiSearchModel(), clock: entry => current.guiClock(entry) } : undefined;
         });
         // Herdr shows the terminal while Pi's screen is one the GUI cannot draw.
         guiHold = new GuiHold(() => host as (TUI & { getFocusedComponent(): import("@earendil-works/pi-tui").Component | null }) | undefined,

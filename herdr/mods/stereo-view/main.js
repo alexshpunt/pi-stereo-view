@@ -57,7 +57,6 @@ function saveRemembered() {
   } catch { /* Not kept; the next copy waits for the bridge as before. */ }
 }
 const ICON_SIZE = 14; // Toolbar icon edge in logical pixels.
-const NARROW_CONTROLS_WIDTH = 400; // Switch to icons when text controls no longer fit.
 const MIN_ACTIVITY_WIDTH = 200; // Leave room for the heading and controls in a narrow split.
 const LATEST_BOTTOM = 12; // Gap between the "Jump to latest" control and the panel's bottom edge.
 const LATEST_GAP = 6; // Gap between its arrow and its label.
@@ -1477,11 +1476,6 @@ export default class StereoView extends View {
     return !this.firstPagePending(this.chat) && !this.firstPagePending(this.activity) || !this.available;
   }
 
-  /** LPT-1943: the Copy button of the item under the pointer in a tree panel. @param {string} name @param {ReturnType<typeof paneState>} state @param {any} t @param {any} treeRows */
-  treeCopy(name, state, t, treeRows) {
-    return treeRows ? this.trees.copyButton(name, state, { theme: t, lineHeight: LINE_HEIGHT, svg, scrollbarLane: SCROLLBAR_LANE + BLOCK_BUTTONS_GAP, notify: () => this.viewCx?.notify() }) : null;
-  }
-
   /**
    * The block under the pointer in one panel, with the row that carries its buttons: its first row on screen.
    * @param {ReturnType<typeof paneState>} state
@@ -1559,9 +1553,9 @@ export default class StereoView extends View {
   }
 
   /** @param {string} action @param {string} label @param {any} t @param {number} [width] */
-  control(action, label, t, width = this.controlWidth) {
+  control(action, label, t, _width = this.controlWidth) {
     const state = this.viewState;
-    const icons = state?.preferences?.buttonStyle === "icons" || width < NARROW_CONTROLS_WIDTH;
+    const icons = true; // GUI controls always use icons; buttonStyle applies to the terminal.
     const icon = action === "mode" ? (state?.mode === "combined" ? "split" : "combine")
       : action === "layout" ? (state?.layout === "rows" ? "columns" : "rows")
       : action.startsWith("find-") ? "find"
@@ -1640,6 +1634,7 @@ export default class StereoView extends View {
     // LPT-1943: with the element tree on, the list is drawn from the local tree (no per-scroll request to Pi).
     const treeRows = this.trees ? this.trees.list(name, state, {
       theme: t, lineHeight: LINE_HEIGHT, font: historyFont(), fontSize: historyFontSize(), gutter: ROW_GUTTER,
+      preferences: this.viewState?.preferences ?? {},
       notify: () => this.viewCx?.notify(), svg, scrollbarLane: SCROLLBAR_LANE + 2, cellWidth: this.cellWidth,
       // Pi's own rows (items without a native component, such as notices) keep their colours.
       ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
@@ -1776,7 +1771,7 @@ export default class StereoView extends View {
           this.sendMouse(name, state, row, "release", event, cx);
         })
         .child(rows).child(Scrollbar.vertical(treeRows ? `stereo-tree-${name}` : id).mode("always").absolute().inset_0())
-        .children([...(hovered ? [this.blockButtons(name, state, hovered, t)] : []), this.treeCopy(name, state, t, treeRows), this.latestControl(name, state, t)].filter(Boolean)));
+        .children([...(hovered ? [this.blockButtons(name, state, hovered, t)] : []), this.latestControl(name, state, t)].filter(Boolean)));
     if (showSurface) panel.child(this.renderSurface(t));
     return panel;
   }

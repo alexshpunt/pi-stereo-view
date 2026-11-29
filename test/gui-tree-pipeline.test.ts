@@ -43,6 +43,50 @@ function connect(tree: GuiTree, pane: "chat" | "activity" | "combined" = "chat")
   return { client, stream, out, push: () => { const delta = stream.delta(); if (delta) out(delta); return delta; } };
 }
 
+it("streams the clock and recorded usage with a message", () => {
+  const source = new UserMessageComponent("hello");
+  const index = fakeIndex([source]) as any;
+  index.entries = () => [{ source, owner: source, component: source, spacing: [], compact: false,
+    kind: "dialogue", search: () => ({}), modelUsage: () => ({ input: 42, output: 9 }) }];
+  const tree = new GuiTree(() => index, () => 80, () => "12:34:56");
+  const { client } = connect(tree);
+  expect(client.model.items[0].m).toMatchObject({ clock: "12:34:56", usage: "↑42 ↓9" });
+});
+
+it("streams the same compact tool description as the terminal", () => {
+  const source = { render: () => [] };
+  const entry = { source, owner: source, component: source, spacing: [], compact: true, kind: "tool", search: () => ({}),
+    tool: () => ({ name: "bash", args: { command: "echo hello\nworld" }, status: "success" }) };
+  const index = { beginFrame() {}, entries: () => [entry] } as never;
+  const { client } = connect(new GuiTree(() => index), "activity");
+  expect(client.model.items[0].m?.description).toBe("echo hello world");
+});
+
+it("updates an older message when its clock becomes available", () => {
+  const sources = Array.from({ length: 20 }, (_, i) => new UserMessageComponent(`message ${i}`));
+  const index = fakeIndex(sources);
+  let available = false;
+  const tree = new GuiTree(() => index, () => 80, entry => (entry.source as unknown) === sources[0] && available ? "10:00:00" : "");
+  const { client, push } = connect(tree);
+  expect(client.model.items[0].m?.clock).toBeUndefined();
+  available = true;
+  push();
+  expect(client.model.items[0].m?.clock).toBe("10:00:00");
+});
+
+it("reserves message chrome in the tree and updates selection geometry with preferences", () => {
+  const { client } = connect(new GuiTree(() => fakeIndex([new UserMessageComponent("hello")]), () => 80, () => "12:34:56"));
+  const layout = new TreeLayout(client.model);
+  layout.rebuild(80);
+  const before = layout.totalRows;
+  (layout as any).setPresentation({ showTimestamps: true, showCopyButtons: true, goTo: "both", turns: true }, "chat");
+  expect((layout as any).headerRows(client.model.items[0])).toEqual(["12:34:56"]);
+  expect(layout.totalRows).toBeGreaterThan(before);
+  (layout as any).setPresentation({ showTimestamps: false, showCopyButtons: false, goTo: "off", turns: false }, "chat");
+  expect((layout as any).headerRows(client.model.items[0])).toEqual([]);
+  expect(layout.totalRows).toBe(before);
+});
+
 it("resizes an empty tree without trying to measure a missing item", () => {
   const client = new TreeClient((() => ({})) as never, { socket: "unused", pane: "chat" });
   const view = new TreeView(client, { viewport: 10, cols: 80 });

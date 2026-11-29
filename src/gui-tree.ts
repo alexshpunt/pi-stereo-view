@@ -1,6 +1,8 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
 import { GuiImages } from "./gui-images.ts";
+import { durationLabel, usageLabel } from "./recorded-metrics.ts";
+import { toolDescription } from "./compact-tools.ts";
 import { componentText, contentText, type ContentEntry, type NativeContentIndex, type Pane as NativePane } from "./content.ts";
 /** The tree panes: Chat and Activity, and Pi's single history for Combined. */
 export type Pane = NativePane | "combined";
@@ -19,7 +21,7 @@ export interface TreeItem {
   /** Characters of the unwrapped text. */
   c: number;
   /** Small facts: tool name, status. */
-  m?: { name?: string; status?: string };
+  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean };
   /** Body, only when it is small or the item is at the tail. */
   b?: ItemBody;
   /** Images of a tool result: id (fetched with `op: "image"`), pixel size, type. The GUI draws them under the text. */
@@ -106,7 +108,7 @@ function describe(entry: ContentEntry): Described {
     let args = "";
     try { args = JSON.stringify(summary.args, null, 2) ?? ""; } catch { /* unserializable arguments */ }
     const described = pair("tool", args.length > ARGS_LIMIT ? args.slice(0, ARGS_LIMIT) : args, contentText(result?.content),
-      { name: summary.name, status: summary.status });
+      { name: summary.name, status: summary.status, description: toolDescription(summary.args).slice(0, 4096) });
     const images = imageRefs(result?.content);
     if (images.length) described.images = images;
     return described;
@@ -154,7 +156,7 @@ class PaneModel {
   private readonly ids = new WeakMap<Component, Map<string, string>>();
   private readonly described = new WeakMap<ContentEntry, { d: Described; id: string; f: string }>();
   private next = 0;
-  constructor(readonly pane: Pane) {}
+  constructor(readonly pane: Pane, private readonly clock: (entry: ContentEntry) => string) {}
 
   private idOf(entry: ContentEntry, ordinal: number): string {
     let byKey = this.ids.get(entry.source);
@@ -166,19 +168,29 @@ class PaneModel {
   }
 
   /** Entries with their ids and fingerprints; unchanged non-tail entries reuse their cached description. */
-  scan(entries: readonly ContentEntry[]): { id: string; f: string; d: Described; entry: ContentEntry }[] {
+  scan(entries: readonly ContentEntry[], turns: ReadonlyMap<Component, number> = new Map()): { id: string; f: string; d: Described; entry: ContentEntry }[] {
     const occurrence = new Map<Component, number>();
     const out: { id: string; f: string; d: Described; entry: ContentEntry }[] = [];
     const hot = entries.length - TAIL;
+    let previousTurn = 0;
     entries.forEach((entry, position) => {
       const ordinal = occurrence.get(entry.source) ?? 0;
       occurrence.set(entry.source, ordinal + 1);
       let cached = this.described.get(entry);
+      const turn = turns.get(entry.source) ?? 0;
+      const turnStart = position > 0 && turn > 0 && turn !== previousTurn;
+      previousTurn = turn;
       const running = cached?.d.meta?.status === "running";
-      if (!cached || position >= hot || running) {
+      const clock = this.clock(entry);
+      if (!cached || position >= hot || running || cached.d.meta?.clock !== (clock || undefined) || cached.d.meta?.turn !== (turn || undefined) || !!cached.d.meta?.turnStart !== turnStart) {
         const d = describe(entry);
+        const call = entry.kind === "tool" ? entry.tool?.() : undefined;
+        const usage = usageLabel(entry.modelUsage?.(), "response");
+        const duration = call?.status !== "running" ? durationLabel(call?.durationMs) : "";
+        const toolUsage = call?.status !== "running" ? usageLabel(call?.usage, call?.inclusive ? "inclusive" : "tool") : "";
+        if (clock || usage || duration || toolUsage || turn) d.meta = { ...d.meta, clock: clock || undefined, usage, duration, toolUsage, turn: turn || undefined, turnStart };
         const id = cached?.id ?? this.idOf(entry, ordinal);
-        const f = `${id}|${d.k}|${d.lines}|${d.chars}|${d.images?.length ?? 0}|${d.meta?.status ?? ""}|${d.body ? tailHash(d.body.t ?? d.body.o ?? d.body.a ?? "") : 0}`;
+        const f = `${id}|${d.k}|${d.lines}|${d.chars}|${d.images?.length ?? 0}|${JSON.stringify(d.meta ?? {})}|${d.body ? tailHash(d.body.t ?? d.body.o ?? d.body.a ?? "") : 0}`;
         if (!cached || cached.f !== f) { cached = { d, id, f }; this.described.set(entry, cached); }
       }
       out.push({ id: cached.id, f: cached.f, d: cached.d, entry });
@@ -206,17 +218,20 @@ function header(row: { id: string; d: Described }, full: boolean): { item: TreeI
 
 /** The tree of every pane, shared by all open streams. */
 export class GuiTree {
-  private readonly models: Record<Pane, PaneModel> = { activity: new PaneModel("activity"), chat: new PaneModel("chat"), combined: new PaneModel("combined") };
+  private readonly models: Record<Pane, PaneModel>;
   private epoch = 0;
   private lastIndex: NativeContentIndex | undefined;
-  constructor(private readonly index: () => NativeContentIndex | undefined, private readonly width = () => 100) {}
+  constructor(private readonly index: () => NativeContentIndex | undefined, private readonly width = () => 100,
+    clock: (entry: ContentEntry) => string = () => "") {
+    this.models = { activity: new PaneModel("activity", clock), chat: new PaneModel("chat", clock), combined: new PaneModel("combined", clock) };
+  }
 
   private rows(pane: Pane) {
     const index = this.index();
     if (!index) throw new Error("History is unavailable");
     if (index !== this.lastIndex) { this.lastIndex = index; this.epoch++; }
     index.beginFrame();
-    return this.models[pane].scan(index.entries(pane === "combined" ? undefined : pane));
+    return this.models[pane].scan(index.entries(pane === "combined" ? undefined : pane), index.turnMap?.());
   }
 
   /** A stream: its own idea of what the client already has. */

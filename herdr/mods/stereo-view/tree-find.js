@@ -160,7 +160,7 @@ export class TreeFind {
     const rows = layout.rowsOf(item, body);
     const spans = this.spans.get(item, body, place.key, layout.cols);
     const row = rowOfOffset(spans, place.off);
-    let before = HEAD_ROWS[item.k] ?? 0;
+    let before = (HEAD_ROWS[item.k] ?? 0) + layout.headerRows(item).length;
     for (const key of presentParts(item, body)) { if (key === place.key) break; before += rows.parts[key].length; }
     return { index, id: item.id, key: place.key, row, rowInItem: before + row, col: cellsBetween(body[place.key], spans[2 * row], Math.min(place.off, spans[2 * row + 1])) };
   }

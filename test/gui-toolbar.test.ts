@@ -640,7 +640,7 @@ test("preserves Enter modifiers when forwarding an overlay key", async () => {
   expect(h.calls).toContainEqual({ v: 1, op: "overlay-key", revision: 1, id: 7, frame: 4, data: "\x1b[13;2u" });
 });
 
-test("uses icon controls when the saved preference requests icons", async () => {
+test("uses icon controls even when the terminal preference requests text", async () => {
   const h = harness();
   (h.state as any).preferences.buttonStyle = "icons";
   h.view.init({}, h.cx);
@@ -649,7 +649,7 @@ test("uses icon controls when the saved preference requests icons", async () => 
   (h.state as any).preferences.buttonStyle = "text";
   h.view.refresh(h.cx);
   await h.flush();
-  expect(h.find(h.view.render(), "stereo-icon-mode")).toBeUndefined();
+  expect(h.find(h.view.render(), "stereo-icon-mode")).toBeDefined();
 });
 
 test("keeps the toolbar usable in a narrow pane", async () => {

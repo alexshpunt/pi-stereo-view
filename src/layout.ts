@@ -276,8 +276,10 @@ export class TranscriptLayout {
   private readonly rejectedRoots = new WeakSet<Component>();
   private rebuild = (): void => {};
   private index?: NativeContentIndex;
+  private prepareGuiClocks: () => void = () => {};
   /** Live classified content for the experimental native view, while the layout is mounted. */
-  guiIndex(): NativeContentIndex | undefined { return this.index; }
+  guiIndex(): NativeContentIndex | undefined { this.prepareGuiClocks(); return this.index; }
+  guiClock(entry: import("./content.ts").ContentEntry): string { return this.timestamps.label(entry.owner); }
   /** GUI controls share the same preferences and actions as the terminal layout. */
   guiState() {
     return {
@@ -483,6 +485,7 @@ export class TranscriptLayout {
     this.failed = false;
     // Auto scrollbars overlay one native content column; keep clocks outside it.
     const timestampGutter = (): number => scroll.scrollbar === "auto" ? 1 : 0;
+    this.prepareGuiClocks = () => { this.timestamps.beginFrame(); this.timestamps.prepare((document.children[2] as Container).children); };
     const showTimestamps = (): boolean => this.preferences.showTimestamps;
     const showCopyButtons = (): boolean => this.preferences.showCopyButtons;
     const metrics = {
