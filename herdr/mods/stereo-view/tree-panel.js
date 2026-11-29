@@ -14,8 +14,6 @@ import { TreeInteraction } from "./tree-interact.js";
 export function createTreePanels(gpui, deps) {
   const { div, h_flex, v_flex, v_virtual_list } = gpui;
   const COPIED_MS = 1500;
-  /** The host's virtual list takes at most 10000 sizes: past this many items, runs of `group` items share one list entry. */
-  const MAX_ENTRIES = 8000;
   /** @type {Map<string, any>} */
   const panes = new Map();
 
@@ -279,7 +277,7 @@ export function createTreePanels(gpui, deps) {
       const lineHeight = ctx.lineHeight;
       // GPUI owns the scroll offset; the view follows it (rows from the handle), then plans around it.
       const P = [performance.now()]; // TEMPORARY profile marks
-      const group = Math.max(1, Math.ceil(view.layout.count / MAX_ENTRIES));
+      const group = 1; // herdr-app fork-94 takes up to 1,000,000 item sizes: one list entry per item, no grouping
       entry.ui.group = group;
       view.setViewport(Math.max(1, Math.floor(state.height / lineHeight)));
       if (state.width > 0) {
@@ -326,7 +324,7 @@ export function createTreePanels(gpui, deps) {
         entry.version = layout.version;
       } else if (entry.version !== layout.version || entry.sizes.length !== groups || entry.group !== group) {
         layout.touched = new Set();
-        const sizes = new Array(groups).fill(0);
+        const sizes = new Float64Array(groups); // one array kept per pane and updated in place: no copy across the bridge
         for (let i = 0; i < layout.count; i++) sizes[Math.floor(i / group)] += layout.heights[i] * lineHeight;
         entry.sizes = sizes;
         entry.version = layout.version;
