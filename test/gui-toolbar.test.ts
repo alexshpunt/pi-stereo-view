@@ -93,7 +93,7 @@ function harness(stored?: string) {
     focus() { inputFocused = true; }, blur() { inputFocused = false; }, release() {},
   };
   const ui = { View: class {}, div: el("div"), image: el("image"), svg: el("svg"), h_flex: el("horizontal"), v_flex: el("vertical"),
-    v_virtual_list: (id: string, _count: number, _sizes: unknown, _key: unknown, render: unknown) => { const list: any = new Element("list"); list.renderRange = render; return list.id(id); }, VirtualListScrollHandle: { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 300 }), content_size: () => ({ height: 0 }), scroll_to_bottom() {}, scroll_to_item() {} }) },
+    v_virtual_list: (id: string, _count: number, sizes: Float64Array | number, _key: unknown, render: unknown) => { const list: any = new Element("list"); list.renderRange = render; list.itemSizes = typeof sizes === "number" ? sizes : sizes.slice(); return list.id(id); }, VirtualListScrollHandle: { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 300 }), content_size: () => ({ height: 0 }), scroll_to_bottom() {}, scroll_to_item() {} }) },
     ScrollHandle: { new: () => ({ y: 0, offset() { return { y: this.y }; }, viewport_size: () => ({ height: 34 }), scroll_to_item(index: number) { this.y = index * 17; }, release() {} }) },
     Scrollbar: { vertical: (id: string) => (new Element("scrollbar") as any).id(id) }, Input: { new: () => new Element("input") }, InputState: { new: () => input } };
   const opened: string[] = [];
@@ -188,6 +188,26 @@ test("a tree item awaiting its body fills visible rows with skeletons", async ()
   const list: any = panels.list("chat", state, { theme: { muted: "muted-color" }, lineHeight: 17, font: "mono", fontSize: 12, gutter: 0, notify() {} });
   const item = list.renderRange({ start: 0, end: 1 })[0];
   expect(item.nodes.filter((node: any) => node.name?.startsWith("stereo-loading-row-")).length).toBeGreaterThan(1);
+  panels.close();
+});
+test.each([false, true])("a tall item (loaded: %s) follows the live scroll offset", async loaded => {
+  const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
+  let receive!: (line: string) => void;
+  const panels = createTreePanels(h.ui, { target: () => ({ socket: "unused" }), spawnStream: () => ({ onLine: (cb: any) => { receive = cb; }, onExit() {}, write() {}, kill() {} }) });
+  panels.claim("chat");
+  const text = Array.from({ length: 1000 }, (_, i) => `row ${i}`).join("\n");
+  receive(JSON.stringify({ t: "snap", pane: "chat", epoch: 1, rev: 1, total: 2, at: 0, items: [{ id: "first", k: "md", n: 1, c: 5 }, { id: "tall", k: "md", n: 1000, c: text.length, ...(loaded ? { b: { t: text } } : {}) }], last: true }));
+  const state = h.view.chat; state.width = 80; state.height = 170;
+  const handle = { y: 0, offset() { return { y: this.y }; }, viewport_size: () => ({ height: 170 }), content_size: () => ({ height: 20000 }), scroll_to_bottom() {}, scroll_to_item() {} };
+  state.handle = handle;
+  const list: any = panels.list("chat", state, { theme: { muted: "muted-color", foreground: "text-color" }, lineHeight: 17, font: "mono", fontSize: 12, gutter: 0, notify() {} });
+  // The scroll offset changes after the list is described and before the host asks for visible items.
+  handle.y = list.itemSizes[0] + 500 * 17;
+  const item = list.renderRange({ start: 1, end: 2 })[0];
+  let y = 0;
+  const visible = item.nodes.filter((node: any) => { const start = y; y += node.styles.h?.[0] ?? 0; return y > 500 * 17 && start < 510 * 17; });
+  expect(visible.length).toBeGreaterThan(0);
+  expect(visible.every((node: any) => node.styles.h?.[0] === 17 && (loaded ? node.styles.text_color?.[0] === "text-color" : node.name?.startsWith("stereo-loading-row-")))).toBe(true);
   panels.close();
 });
 test("dragging a fallback scrollbar fetches the uncached viewport without a wheel event", async () => {
