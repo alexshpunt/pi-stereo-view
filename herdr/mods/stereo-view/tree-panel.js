@@ -186,7 +186,10 @@ export function createTreePanels(gpui, deps) {
     // Only the rows near the viewport are built; the item keeps its height, the others are spacers. `from`/`to` are rows of
     // this item (the window is the list's visible rows plus a margin, taken from this frame's top).
     const itemTop = layout.prefix(index);
-    const winTop = entry.frame?.top ?? view.top;
+    // The app's live scroll offset when the host asks for these items (it scrolls on its own between our frames);
+    // this frame's top otherwise.
+    const liveY = entry.handle?.offset?.().y;
+    const winTop = Number.isFinite(liveY) ? liveY / ctx.lineHeight : entry.frame?.top ?? view.top;
     // An item whose height is not measured at the current width (a width change moved the window onto it before it was
     // measured) has a stale offset: its window cannot be trusted, so all its rows are built (once; it is measured next frame).
     const stale = !layout.measured[index];
@@ -308,6 +311,7 @@ export function createTreePanels(gpui, deps) {
       const entry = revive(name) ?? ensure(name, ctx.notify);
       if (!entry || entry.dead || !entry.view.model.ready || !state.handle) return null;
       entry.notify = ctx.notify;
+      entry.handle = state.handle;
       entry.lineHeight = ctx.lineHeight;
       entry.dirty = false;
       const { view } = entry;
