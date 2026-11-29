@@ -72,7 +72,7 @@ export class TreeView {
       const height = this.layout.heights[index] || 1;
       const fraction = height ? offset / height : 0;
       this.layout.relayout(cols);
-      this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
+      if (this.layout.count) this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
       this.requestedRows.clear();
       this.anchor = { index, offset: Math.min(Math.floor(fraction * (this.layout.heights[index] || 1)), Math.max(0, (this.layout.heights[index] || 1) - 1)) };
     }

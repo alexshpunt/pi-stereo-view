@@ -43,6 +43,13 @@ function connect(tree: GuiTree, pane: "chat" | "activity" | "combined" = "chat")
   return { client, stream, out, push: () => { const delta = stream.delta(); if (delta) out(delta); return delta; } };
 }
 
+it("resizes an empty tree without trying to measure a missing item", () => {
+  const client = new TreeClient((() => ({})) as never, { socket: "unused", pane: "chat" });
+  const view = new TreeView(client, { viewport: 10, cols: 80 });
+  client.line(JSON.stringify({ t: "snap", pane: "chat", epoch: 2, rev: 1, total: 0, at: 0, items: [], last: true }));
+  view.changed({ kind: "snapshot", last: true, at: 0, removed: 0, inserted: 0 });
+  expect(() => view.setCols(60)).not.toThrow();
+});
 describe("wrap", () => {
   it("wraps at words, breaks long words, counts wide characters as two cells", () => {
     expect(wrapRows("aaa bbb ccc", 7)).toEqual(["aaa bbb", "ccc"]);

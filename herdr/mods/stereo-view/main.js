@@ -1739,7 +1739,7 @@ export default class StereoView extends View {
           const row = Math.floor((state.handle.offset().y + event.local_position.y / zoom) / panelRowHeight(state));
           this.sendMouse(name, state, row, "release", event, cx);
         })
-        .child(rows).child(Scrollbar.vertical(id).absolute().inset_0())
+        .child(rows).child(Scrollbar.vertical(treeRows ? `stereo-tree-${name}` : id).mode("always").absolute().inset_0())
         .children([...(hovered ? [this.blockButtons(name, state, hovered, t)] : []), this.treeCopy(name, state, t, treeRows), this.latestControl(name, state, t)].filter(Boolean)));
     if (showSurface) panel.child(this.renderSurface(t));
     return panel;

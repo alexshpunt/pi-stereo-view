@@ -15,6 +15,7 @@ import { blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_
 // @ts-expect-error The mod has no TypeScript declarations.
 import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT } from "../herdr/mods/stereo-view/refresh-plan.js";
 
+import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 // GPUI and Herdr are native modules available inside the app, not in Node.
 function harness(stored?: string) {
   let saved: string | null = stored ?? null;
@@ -89,9 +90,9 @@ function harness(stored?: string) {
     focus() { inputFocused = true; }, blur() { inputFocused = false; }, release() {},
   };
   const ui = { View: class {}, div: el("div"), image: el("image"), svg: el("svg"), h_flex: el("horizontal"), v_flex: el("vertical"),
-    v_virtual_list: el("list"), VirtualListScrollHandle: { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 300 }), content_size: () => ({ height: 0 }), scroll_to_bottom() {}, scroll_to_item() {} }) },
+    v_virtual_list: (id: string) => (new Element("list") as any).id(id), VirtualListScrollHandle: { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 300 }), content_size: () => ({ height: 0 }), scroll_to_bottom() {}, scroll_to_item() {} }) },
     ScrollHandle: { new: () => ({ y: 0, offset() { return { y: this.y }; }, viewport_size: () => ({ height: 34 }), scroll_to_item(index: number) { this.y = index * 17; }, release() {} }) },
-    Scrollbar: { vertical: el("scrollbar") }, Input: { new: () => new Element("input") }, InputState: { new: () => input } };
+    Scrollbar: { vertical: (id: string) => (new Element("scrollbar") as any).id(id) }, Input: { new: () => new Element("input") }, InputState: { new: () => input } };
   const opened: string[] = [];
   const copied: string[] = [];
   const cx = { notify() {}, stop_propagation() { stopped++; }, focus_handle: () => ({ focus() { focusCount++; }, is_focused: () => true, release() {} }),
@@ -143,7 +144,7 @@ function harness(stored?: string) {
   const view = new StereoView();
   const flush = async () => { while (pending.length) await Promise.all(pending.splice(0)); };
   const find = (node: Element, id: string): Element | undefined => node.name === id ? node : node.nodes.flatMap(child => find(child, id) ?? [])[0];
-  return { view, cx, calls, decoded, state, flush, find, opened, copied, saved: () => saved, setTotal(value: number) { total = value; },
+  return { view, ui, cx, calls, decoded, state, flush, find, opened, copied, saved: () => saved, setTotal(value: number) { total = value; },
     setJump(value: { serial: number; top: number }) { jump = value; },
     setRows(value: string[]) { rows = value; total = value.length; }, setZoom(value: number) { zoom = value; }, setFont(value: string | undefined) { terminalFont = value; }, setFontSize(value: number | undefined) { terminalSize = value; },
     setSurface(value: typeof surface) { surface = value; }, setOverlays(value: any[]) { overlays = value; },
@@ -154,6 +155,32 @@ function harness(stored?: string) {
     setPaneView(value: boolean) { paneView = value; }, setShownView(value: string) { shownView = value; }, setPaneFocused(value: boolean) { paneFocused = value; }, focused: () => focusCount };
 }
 
+test("tree and fallback panels attach a visible scrollbar to their own list", async () => {
+  const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
+  const listeners = new Map<string, (line: string) => void>();
+  h.view.trees = createTreePanels(h.ui, {
+    target: () => ({ socket: "unused" }),
+    spawnStream: (_command: string, args: string[]) => {
+      const name = args[3];
+      return { onLine: (cb: (line: string) => void) => listeners.set(name, cb), onExit() {}, write() {}, kill() {} };
+    },
+  });
+  const all = (node: any): any[] => [node, ...node.nodes.flatMap(all)];
+  for (const name of ["chat", "activity", "combined"]) {
+    const state = h.view[name];
+    h.view.trees.claim(name);
+    listeners.get(name)!(JSON.stringify({ t: "snap", pane: name, epoch: 1, rev: 1, total: 1, at: 0, items: [{ id: "one", k: "user", n: 1, c: 4, b: { t: "text" } }], last: true }));
+    const nodes = all(h.view.panel(name, name, state, {}));
+    const list = nodes.find(node => node.kind === "list");
+    const bar = nodes.find(node => node.kind === "scrollbar");
+    expect(list).toBeDefined(); expect(bar).toBeDefined();
+    expect(bar.name).toBe(list.name);
+    expect(bar.styles.mode).toEqual(["always"]);
+  }
+  h.view.trees.close(); h.view.trees = null;
+  const fallback = all(h.view.panel("chat", "chat", h.view.chat, {}));
+  expect(fallback.find(node => node.kind === "scrollbar").name).toBe(fallback.find(node => node.kind === "list").name);
+});
 test("pane view drops app chrome, starts with a live bridge and pauses in TUI", async () => {
   const h = harness(); h.setPaneView(true); h.view.init({}, h.cx);
   expect(h.view.available).toBe(true);
