@@ -10,6 +10,15 @@ import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
 
+/** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
+export function treeRenderSignature(entry, ctx, hoveredTurn) {
+  const { view, ui } = entry, selection = ui.selection, find = ui.find;
+  return JSON.stringify([entry.contentVersion, view.model.epoch, view.model.rev, view.layout.version, view.layout.cols, view.viewport,
+    ctx.theme, ctx.preferences, ctx.font, ctx.fontSize, ctx.lineHeight, ctx.gutter, ctx.cellWidth,
+    hoveredTurn, entry.hover, selection.anchor, selection.focus, selection.mode,
+    find.open, find.query, find.indexed, find.current, find.search.hits.length, find.busy,
+    entry.copied?.id, !!entry.copied && Date.now() - entry.copied.at < 1500]);
+}
 /** The box the layout reserved for an image: [width in cells, height in rows], the same numbers its item height came from. */
 const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout.cellRatio); return [box.cols, box.rows]; };
 
@@ -56,21 +65,21 @@ export function createTreePanels(gpui, deps) {
     if (entry) return entry;
     const target = deps.target(name);
     if (!target) return null;
-    entry = { name, view: null, client: null, sizes: [], version: -1, lastTotal: 0, notify };
+    entry = { name, view: null, client: null, sizes: [], version: -1, contentVersion: 0, lastTotal: 0, notify };
     // The text width this pane had last time: Pi sends exact heights right behind the snapshot at that width.
     let savedCols = 0;
     try { savedCols = Number(globalThis.localStorage?.getItem(`stereo-tree-cols-${name}`)) || 0; } catch { /* no storage */ }
     entry.savedCols = savedCols;
     const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name, cols: savedCols }, {
-      change: change => { entry.retries = 0; entry.view.changed(change); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
-      bodies: ids => { for (const id of ids ?? []) entry.view.layout.remeasure(id); if (ids?.length) entry.view.bodiesLoaded(); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
-      heights: message => { if (entry.view.applyHeights(message)) { entry.dirty = true; entry.notify?.(); } },
+      change: change => { entry.retries = 0; entry.view.changed(change); entry.ui.changed(); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
+      bodies: ids => { for (const id of ids ?? []) entry.view.layout.remeasure(id); if (ids?.length) entry.view.bodiesLoaded(); entry.ui.changed(); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
+      heights: message => { if (entry.view.applyHeights(message)) { entry.contentVersion++; entry.dirty = true; entry.notify?.(); } },
       // A stream that ends stays as a dead entry: the old list draws and nothing retries in a loop.
       exit: (code, why) => { entry.dead = true; entry.deadAt = Date.now(); entry.error = `exit ${code ?? "?"}${why ? `: ${why}` : ""}`; entry.notify?.(); },
       error: text => { entry.error = text; },
     });
     entry.client = client;
-    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.ui?.changed(); entry.dirty = true; entry.notify?.(); } });
+    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.ui?.changed(); entry.contentVersion++; entry.dirty = true; entry.notify?.(); } });
     if (deps.imageReady) entry.view.layout.imageReady = deps.imageReady;
     entry.ui = new TreeInteraction(entry.view);
     client.start();
@@ -177,7 +186,7 @@ export function createTreePanels(gpui, deps) {
     if (item.x) {
       const folded = model.isFolded(item);
       bar.child(iconButton(ctx, item, "expand", folded ? `Show ${item.x} more lines` : "Fold", folded ? "full" : "compact", false,
-        () => { if (folded) entry.view.expand(item.id).then(() => ctx.notify()); else { entry.view.fold(item.id); ctx.notify(); } }));
+        () => { entry.contentVersion++; if (folded) entry.view.expand(item.id).then(() => ctx.notify()); else { entry.view.fold(item.id); ctx.notify(); } }));
     }
     const projected = entry.view.layout.messageChrome(item);
     if (projected ? projected.goTo : ctx.preferences?.turns && ["button", "both"].includes(ctx.preferences.goTo) && entry.name !== "combined") bar.child(iconButton(ctx, item, "goto", "Go to the same point in the other panel", "go-to", false, () => goTo(entry, item, ctx)));
@@ -455,7 +464,7 @@ export function createTreePanels(gpui, deps) {
     /** What the first frame waits for: the tree is ready, Pi's exact heights are still on their way, the stream died. */
     status(name) { const entry = panes.get(name); return entry ? { ready: entry.view.model.ready, awaitingPi: !!entry.view.awaitingPi, dead: !!entry.dead } : null; },
     /** An image's bitmap arrived: the panes that show it re-height the item (a line before, the image's rows now). */
-    imageChanged(imageId) { for (const entry of panes.values()) if (!entry.dead && entry.view.layout.imageChanged(imageId)) entry.notify?.(); },
+    imageChanged(imageId) { for (const entry of panes.values()) if (!entry.dead) { entry.contentVersion++; entry.view.layout.imageChanged(imageId); entry.notify?.(); } },
     close() { for (const entry of panes.values()) entry.client.close(); panes.clear(); },
 
     /**
@@ -530,6 +539,8 @@ export function createTreePanels(gpui, deps) {
       entry.lastTotal = frame.total;
       entry.frame = frame;
       const items = view.model.items;
+      const signature = treeRenderSignature(entry, ctx, hoveredTurn);
+      if (entry.contentSignature !== signature) { entry.contentSignature = signature; entry.contentKey = (entry.contentKey ?? 0) + 1; }
       return v_virtual_list(`stereo-tree-${name}`, layout.count, entry.sizes, index => items[index]?.id ?? String(index),
         range => {
           const out = [];
@@ -540,7 +551,7 @@ export function createTreePanels(gpui, deps) {
           }
           for (let i = range.start; i < range.end; i++) out.push(renderItem(entry, i, ctx, geometry?.[i - range.start]));
           return out;
-        })
+        }, { content_key: String(entry.contentKey) })
         .h(state.height).track_scroll(state.handle);
     },
   };

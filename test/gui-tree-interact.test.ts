@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TreeClient } from "../herdr/mods/stereo-view/tree-client.js";
 import { TreeView } from "../herdr/mods/stereo-view/tree-view.js";
+import { treeRenderSignature } from "../herdr/mods/stereo-view/tree-panel.js";
 import { fallbackRowRuns } from "../herdr/mods/stereo-view/tree-layout.js";
 import { TreeSelection } from "../herdr/mods/stereo-view/tree-select.js";
 import { TreeFind } from "../herdr/mods/stereo-view/tree-find.js";
@@ -83,6 +84,25 @@ it("reuses parsed native fallback rows until Pi replaces them", () => {
   const updated = fallbackRowRuns(view.layout.fallbackRows.get("item")!, 0);
   expect(updated).not.toBe(runs);
   expect(updated.map(run => run.text).join("")).toBe("green");
+});
+it("invalidates a cached pane when content, selection, find or theme changes", () => {
+  const { view } = build([{ id: "item", k: "md", body: { t: "hello" } }]);
+  const ui = new TreeInteraction(view);
+  const entry = { view, ui, contentVersion: 1 };
+  const ctx = { theme: { foreground: "black" }, preferences: {}, font: "mono", fontSize: 12, lineHeight: 18, gutter: 4, cellWidth: 8 };
+  const original = treeRenderSignature(entry, ctx, 0);
+  expect(treeRenderSignature(entry, ctx, 0)).toBe(original);
+  entry.contentVersion++;
+  expect(treeRenderSignature(entry, ctx, 0)).not.toBe(original);
+  entry.contentVersion--;
+  ui.selection.start(ui.selection.pointAt(0, 0)!, "char");
+  expect(treeRenderSignature(entry, ctx, 0)).not.toBe(original);
+  ui.selection.clear();
+  ui.find.begin(); ui.find.setQuery("hello");
+  expect(treeRenderSignature(entry, ctx, 0)).not.toBe(original);
+  ui.find.close();
+  expect(treeRenderSignature(entry, { ...ctx, theme: { foreground: "white" } }, 0)).not.toBe(original);
+  expect(treeRenderSignature(entry, ctx, 1)).not.toBe(original);
 });
 describe("row spans", () => {
   const samples = ["", "hello", "aaa bbb ccc ddd", "a  b   c    d", "averyveryverylongwordwithoutspaces here", "世世世 mixed 世 width", "line one\nline two is a bit longer than the width\n\nlast", "crlf line\r\nsecond\r\n", "  leading and trailing  ", "x\ny"];
