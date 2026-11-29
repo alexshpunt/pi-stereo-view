@@ -63,7 +63,7 @@ export function createTreePanels(gpui, deps) {
     return kind === "sel" ? t.selection ?? t.accent ?? "#526b83" : kind === "cur" ? t.findCurrent ?? t.warning ?? "#b8891a" : t.findMatch ?? "#6b5a1f";
   }
 
-  /** Rows built above and below the viewport inside a tall item (a row builds a styled element, shapes text and costs layout). */
+  /** Least rows built above and below the viewport inside a tall item (a row builds a styled element, shapes text and costs layout). */
   const ROW_MARGIN = 12;
 
   /** An empty stand-in for `count` rows that are not on screen. */
@@ -190,7 +190,10 @@ export function createTreePanels(gpui, deps) {
     // An item whose height is not measured at the current width (a width change moved the window onto it before it was
     // measured) has a stale offset: its window cannot be trusted, so all its rows are built (once; it is measured next frame).
     const stale = !layout.measured[index];
-    const from = stale ? -1e9 : winTop - itemTop - ROW_MARGIN, to = stale ? 1e9 : winTop + view.viewport - itemTop + ROW_MARGIN;
+    // The margin is a viewport on each side: the app scrolls the list on its own between two of our frames (a fling moves
+    // many rows), and a row outside the built window would show as a blank gap until the next frame.
+    const margin = Math.max(ROW_MARGIN, view.viewport);
+    const from = stale ? -1e9 : winTop - itemTop - margin, to = stale ? 1e9 : winTop + view.viewport - itemTop + margin;
     const win = at => ({ from, to, at });
     if (item.k === "user") {
       box.bg(t.raised ?? t.background);
