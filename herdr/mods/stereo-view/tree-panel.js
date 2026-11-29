@@ -2,6 +2,7 @@
 // whose items are drawn from the local tree: wrapping, heights and scroll position are computed here, so a scroll or
 // a resize never waits for Pi. Item kinds: user, md, think, tool, bash (native), rows (Pi's own rendered rows).
 import { TreeClient } from "./tree-client.js";
+import { skeletonWidth } from "./skeleton.js";
 import { TreeView } from "./tree-view.js";
 import { imageBox } from "./tree-layout.js";
 import { styleMarkdown } from "./md-style.js";
@@ -69,7 +70,7 @@ export function createTreePanels(gpui, deps) {
 
   /** Least rows built above and below the viewport inside a tall item (a row builds a styled element, shapes text and costs layout). */
   const ROW_MARGIN = 12;
-  const SKELETON_WIDTH = 120, SKELETON_HEIGHT = 4, SKELETON_RADIUS = 2, SKELETON_OPACITY = 0.35; // Muted loading bar within a history row.
+  const SKELETON_HEIGHT_RATIO = 0.55, SKELETON_RADIUS = 3, SKELETON_OPACITY = 0.35; // Muted loading bar within a history row.
 
   /** An empty stand-in for `count` rows that are not on screen. */
   function spacer(count, ctx) { return div().h(count * ctx.lineHeight).flex_none(); }
@@ -181,11 +182,12 @@ export function createTreePanels(gpui, deps) {
       const top = (entry.handle?.offset?.().y ?? 0) / ctx.lineHeight - layout.prefix(index);
       const margin = Math.max(ROW_MARGIN, view.viewport);
       const count = layout.heights[index];
+      if (item.k === "user") box.bg(t.raised ?? t.background);
       const from = Math.max(0, Math.min(count, Math.floor(top - margin)));
       const to = Math.max(from, Math.min(count, Math.ceil(top + view.viewport + margin)));
       if (from) box.child(spacer(from, ctx));
       for (let row = from; row < to; row++) box.child(h_flex().id(`stereo-loading-row-${row}`).h(ctx.lineHeight).flex_none().items_center()
-        .child(div().w(SKELETON_WIDTH).h(SKELETON_HEIGHT).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY)));
+        .child(div().w(skeletonWidth(row, index)).h(Math.round(ctx.lineHeight * SKELETON_HEIGHT_RATIO)).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY)));
       if (to < count) box.child(spacer(count - to, ctx));
       return box;
     }
