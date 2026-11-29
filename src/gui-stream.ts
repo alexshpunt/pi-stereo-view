@@ -115,7 +115,8 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   try {
     send(stream.snapshot());
     // The width the GUI had last time: exact heights go out right behind the snapshot (no debounce), bodies after them.
-    if (cols >= 8) sendHeights(Math.min(500, Math.floor(cols)), 0);
+    // Counting rows of every item takes ~20 ms in node: done in one go, so nothing queues in front of it.
+    if (cols >= 8) for (const message of stream.heightChunks(Math.min(500, Math.floor(cols)), 2000)) send(message);
     sendBodies();
   } catch (error) {
     socket.end(JSON.stringify({ error: error instanceof Error ? error.message : "History is unavailable" }) + "\n");
