@@ -252,7 +252,7 @@ export function createTreePanels(gpui, deps) {
     view(name) { return panes.get(name)?.view; },
     /** Time spent building the items of each visible range (ms), for the live frame check. */
     ranges(name) { return panes.get(name)?.rangeMs?.slice(-300) ?? []; },
-    status(name) { const entry = panes.get(name); return entry ? { prof: entry.prof ? entry.prof.s.map(v => +(v / entry.prof.n).toFixed(3)) : null, ready: entry.view.model.ready, items: entry.view.layout.count, totalRows: entry.view.layout.totalRows, top: entry.frame?.top, pending: entry.frame?.pending, marks: entry.client.marks, exact: entry.view.exact, awaitingPi: !!entry.view.awaitingPi, dead: !!entry.dead, error: entry.error } : null; },
+    status(name) { const entry = panes.get(name); return entry ? { prof: entry.prof ? entry.prof.s.map(v => +(v / entry.prof.n).toFixed(3)) : null, ready: entry.view.model.ready, items: entry.view.layout.count, totalRows: entry.view.layout.totalRows, top: entry.frame?.top, following: entry.view.following, pending: entry.frame?.pending, marks: entry.client.marks, exact: entry.view.exact, awaitingPi: !!entry.view.awaitingPi, dead: !!entry.dead, error: entry.error } : null; },
     close() { for (const entry of panes.values()) entry.client.close(); panes.clear(); },
 
     /**
@@ -293,7 +293,13 @@ export function createTreePanels(gpui, deps) {
       P.push(performance.now());
       const placed = state.handle.content_size().height > 0;
       if (entry.bottomRequests > 0) entry.bottomRequests--;
-      else if (placed && entry.settled) view.scrollTo(Math.round(state.handle.offset().y / lineHeight));
+      else if (placed && entry.settled) {
+        // While following, only a move UP of the offset is the user's scroll: after the content grew, GPUI's offset lags
+        // behind the new bottom for a frame or two, and reading that lag as "scrolled away" would stop the follow.
+        const offsetRow = Math.round(state.handle.offset().y / lineHeight);
+        if (!(view.following && offsetRow >= (entry.lastOffsetRow ?? 0))) view.scrollTo(offsetRow);
+        entry.lastOffsetRow = offsetRow;
+      }
       if (placed) entry.settled = true;
       P.push(performance.now());
       const frame = view.frame();
