@@ -11,11 +11,22 @@ const IMAGE_MAX_ROWS = 30;
 
 /** Columns an image of the item takes at `cols` text cells (never wider than the text). */
 export function imageCols(image, cols) { return Math.max(1, Math.min(cols, IMAGE_MAX_COLS, Math.ceil(image.w / 8))); }
-/** Rows an image takes: its shape at that width (a cell is twice as tall as wide), plus one row of space. */
-export function imageRows(image, cols) {
-  const width = imageCols(image, cols);
-  return Math.max(2, Math.min(IMAGE_MAX_ROWS, Math.ceil(width * (image.h / Math.max(1, image.w)) / 2))) + 1;
+/**
+ * The drawn box of an image: whole rows high, as wide as its shape needs (a cell is `ratio` times as wide as a row is
+ * tall; 0.5 when the cell size is not known yet). The width is at most `imageCols` cells and the height at most
+ * IMAGE_MAX_ROWS rows; the shape is kept to within half a row, so the item has no empty band around the bitmap.
+ * `cols` of the result may be fractional.
+ */
+export function imageBox(image, cols, ratio = 0.5) {
+  const available = imageCols(image, cols);
+  const shape = image.h / Math.max(1, image.w); // height / width in pixels
+  let rows = Math.max(1, Math.min(IMAGE_MAX_ROWS, Math.round(available * ratio * shape)));
+  // Rounding up widens the bitmap past the space it may take: use the row below then.
+  if (rows / (ratio * shape) > available && rows > 1) rows--;
+  return { cols: Math.min(available, rows / (ratio * shape)), rows };
 }
+/** Rows an item reserves for a loaded image: the drawn box plus one row of space. */
+export function imageRows(image, cols, ratio = 0.5) { return imageBox(image, cols, ratio).rows + 1; }
 
 export class TreeLayout {
   constructor(model) {
@@ -39,6 +50,15 @@ export class TreeLayout {
     this.imageReady = () => false;
     /** Image id -> id of the item that shows it. */
     this.imageOwners = new Map();
+    /** Width of a text cell over the height of a row (set by the owner once the cell is measured). */
+    this.cellRatio = 0.5;
+  }
+
+  /** The cell's shape is known or changed: the items with a loaded image take the rows its drawn box needs. */
+  setCellRatio(ratio) {
+    if (!(ratio > 0) || Math.abs(ratio - this.cellRatio) < 0.002) return;
+    this.cellRatio = ratio;
+    for (const imageId of this.imageOwners.keys()) if (this.imageReady(imageId)) this.imageChanged(imageId);
   }
 
   /**
@@ -67,7 +87,7 @@ export class TreeLayout {
       for (const image of item.im) {
         this.imageOwners.set(image.id, item.id);
         // A bitmap that is not here (loading, failed) is one line of text, never an empty box of its final height.
-        rows += this.imageReady(image.id) ? imageRows(image, this.cols) : 1;
+        rows += this.imageReady(image.id) ? imageRows(image, this.cols, this.cellRatio) : 1;
       }
     }
     return rows;

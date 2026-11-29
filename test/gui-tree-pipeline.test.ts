@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { GuiTree } from "../src/gui-tree.ts";
 import { TreeClient } from "../herdr/mods/stereo-view/tree-client.js";
 import { TreeModel } from "../herdr/mods/stereo-view/tree-model.js";
-import { TreeLayout, imageRows } from "../herdr/mods/stereo-view/tree-layout.js";
+import { TreeLayout, imageBox, imageCols, imageRows } from "../herdr/mods/stereo-view/tree-layout.js";
 import { GuiImages, imageSize } from "../src/gui-images.ts";
 import { TreeView } from "../herdr/mods/stereo-view/tree-view.js";
 import { TreeSearch } from "../herdr/mods/stereo-view/tree-search.js";
@@ -93,6 +93,38 @@ describe("images", () => {
     expect(imageRows({ w: 800, h: 400 }, 100)).toBe(Math.ceil(80 * 0.5 / 2) + 1);
     layout.measure(0);
     expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100));
+  });
+  it("gives an image a box of whole rows that keeps its shape at the real cell size, whatever the aspect ratio", () => {
+    const ratio = 0.41; // a cell 9 px wide in a 22 px row
+    for (const image of [{ w: 2400, h: 646 }, { w: 800, h: 400 }, { w: 600, h: 2400 }, { w: 120, h: 80 }, { w: 800, h: 800 }, { w: 64, h: 64 }]) {
+      const box = imageBox(image, 100, ratio);
+      expect(Number.isInteger(box.rows)).toBe(true);
+      expect(box.rows).toBeGreaterThanOrEqual(1);
+      expect(box.rows).toBeLessThanOrEqual(30);
+      expect(box.cols).toBeLessThanOrEqual(imageCols(image, 100) + 1e-9);
+      // The drawn height (rows) and width (cols x ratio, in rows) have the bitmap's shape.
+      const drawn = box.cols * ratio / box.rows;
+      expect(Math.abs(drawn / (image.w / image.h) - 1)).toBeLessThan(0.005);
+      // The item reserves the box and one row of space, nothing more.
+      expect(imageRows(image, 100, ratio)).toBe(box.rows + 1);
+    }
+    // A wide sheet at 80 cells would be 8.8 rows high; 9 rows would need more than the 80 cells, so it takes 8 (before: 11 rows
+    // reserved for a bitmap 8.8 rows high, an empty band of two rows).
+    expect(imageBox({ w: 2400, h: 646 }, 100, ratio).rows).toBe(8);
+    // A tall image is capped at 30 rows and takes the width of that height.
+    const tall = imageBox({ w: 600, h: 2400 }, 100, ratio);
+    expect(tall.rows).toBe(30);
+    expect(tall.cols * ratio).toBeCloseTo(30 * 600 / 2400, 5);
+  });
+  it("re-heights loaded images when the cell's shape becomes known", () => {
+    const { layout, ready } = imageLayout();
+    ready.add("i");
+    layout.rebuild(100);
+    layout.measure(0);
+    expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100, 0.5));
+    layout.setCellRatio(0.41);
+    expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100, 0.41));
+    expect(layout.totalRows).toBe(layout.heights[0]);
   });
   it("reserves one line, not the image's height, for a bitmap that is not there yet or cannot be loaded", () => {
     const { layout, ready } = imageLayout();

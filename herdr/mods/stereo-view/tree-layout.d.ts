@@ -1,6 +1,7 @@
 import type { TreeModel, TreeBody } from "./tree-model.js";
 export function imageCols(image: { w: number; h: number }, cols: number): number;
-export function imageRows(image: { w: number; h: number }, cols: number): number;
+export function imageBox(image: { w: number; h: number }, cols: number, ratio?: number): { cols: number; rows: number };
+export function imageRows(image: { w: number; h: number }, cols: number, ratio?: number): number;
 export class TreeLayout {
   constructor(model: TreeModel);
   cols: number; version: number; touched: Set<number> | null; heights: Int32Array; measured: Uint8Array;
@@ -20,6 +21,8 @@ export class TreeLayout {
   imageReady: (imageId: string) => boolean;
   /** The bitmap of an image arrived or went away: re-height the item that shows it. Returns the change in rows. */
   imageChanged(imageId: string): number;
+  cellRatio: number;
+  setCellRatio(ratio: number): void;
   applyPi(cols: number, ids: string[], rows: number[]): boolean;
   rowsOf(item: { id: string }, body: TreeBody): { parts: { t?: string[]; a?: string[]; o?: string[] }; total: number };
   setFallback(id: string, lines: readonly string[], cols: number): boolean;

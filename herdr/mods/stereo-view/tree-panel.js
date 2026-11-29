@@ -3,9 +3,12 @@
 // a resize never waits for Pi. Item kinds: user, md, think, tool, bash (native), rows (Pi's own rendered rows).
 import { TreeClient } from "./tree-client.js";
 import { TreeView } from "./tree-view.js";
-import { imageCols, imageRows } from "./tree-layout.js";
+import { imageBox } from "./tree-layout.js";
 import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
+
+/** The box the layout reserved for an image: [width in cells, height in rows], the same numbers its item height came from. */
+const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout.cellRatio); return [box.cols, box.rows]; };
 
 /**
  * @param {{ div: any, h_flex: any, v_flex: any, v_virtual_list: any }} gpui
@@ -231,7 +234,7 @@ export function createTreePanels(gpui, deps) {
       for (const el of lines(rows.o ?? [], ctx, t.foreground, { marks: marks?.o, win: win(1 + (rows.a?.length ?? 0)) })) box.child(el);
     }
     // Images of a tool result under its text (their rows are part of the item's height: layout.chrome).
-    if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, imageCols(im, layout.cols), imageRows(im, layout.cols) - 1) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
+    if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, ...imageArgs(im, layout)) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
     if (model.isFolded(item)) for (const el of lines([`… ${item.x} more line${item.x === 1 ? "" : "s"}`], ctx, t.muted, { italic: true })) box.child(el);
     return box;
   }
@@ -333,6 +336,8 @@ export function createTreePanels(gpui, deps) {
         if (index >= 0) { view.toItemId(view.model.items[index].id); state.handle.scroll_to_item?.(index); entry.bottomRequests = 2; }
       }
       entry.ui.metrics = { lineHeight, cellWidth: ctx.cellWidth ?? 8, textLeft: ctx.gutter };
+      // The cell's real shape decides how many rows an image's drawn box takes (not an assumed 1:2).
+      if (ctx.cellWidth > 0) view.layout.setCellRatio(ctx.cellWidth / lineHeight);
       // Find: one 4 ms slice per render while a pass runs; a hit to show brings its item on screen (a tall item shows its top).
       const found = entry.ui.frame();
       if (found) {

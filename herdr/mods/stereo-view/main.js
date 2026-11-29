@@ -1619,10 +1619,10 @@ export default class StereoView extends View {
         const path = this.imagePaths.get(im.id);
         const connection = bridge();
         if (!path && connection && this.viewCx) this.loadImage({ id: im.id, mime: im.mime }, connection, this.viewCx);
-        const width = cols * this.cellWidth;
-        const height = Math.min(rows * LINE_HEIGHT, width * im.h / Math.max(1, im.w));
-        // The image's height is reserved only once its bitmap is here (the layout does the same: TreeLayout.imageReady);
-        // until then, and when it cannot be loaded, it is one line of text.
+        // `cols` x `rows` is the box the layout reserved (TreeLayout: whole rows, the bitmap's shape at this cell size), so
+        // the bitmap fills it with no empty band; one more row is the space below. The height is reserved only once the
+        // bitmap is here (TreeLayout.imageReady); until then, and when it cannot be loaded, it is one line of text.
+        const width = cols * this.cellWidth, height = rows * LINE_HEIGHT;
         return path ? div().h((rows + 1) * LINE_HEIGHT).flex_none().child(image(path).w(width).h(height))
           : div().h(LINE_HEIGHT).flex_none().whitespace_nowrap().text_color(t.muted).child(this.imageFailures.has(im.id) ? "[Image unavailable]" : "[Loading image…]");
       },
