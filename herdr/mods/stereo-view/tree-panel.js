@@ -37,7 +37,11 @@ export function createTreePanels(gpui, deps) {
     const target = deps.target(name);
     if (!target) return null;
     entry = { name, view: null, client: null, sizes: [], version: -1, lastTotal: 0, notify };
-    const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name }, {
+    // The text width this pane had last time: Pi sends exact heights right behind the snapshot at that width.
+    let savedCols = 0;
+    try { savedCols = Number(globalThis.localStorage?.getItem(`stereo-tree-cols-${name}`)) || 0; } catch { /* no storage */ }
+    entry.savedCols = savedCols;
+    const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name, cols: savedCols }, {
       change: change => { entry.view.changed(change); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
       bodies: () => { entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
       heights: message => { if (entry.view.applyHeights(message)) { entry.dirty = true; entry.notify?.(); } },
@@ -46,9 +50,10 @@ export function createTreePanels(gpui, deps) {
       error: text => { entry.error = text; },
     });
     entry.client = client;
-    entry.view = new TreeView(client, { viewport: 40, cols: 100 });
+    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100 });
     entry.ui = new TreeInteraction(entry.view);
     client.start();
+    if (savedCols) entry.view.awaitingPi = performance.now(); // Pi's heights at the saved width are on their way
     panes.set(name, entry);
     return entry;
   }
@@ -277,7 +282,11 @@ export function createTreePanels(gpui, deps) {
       const group = Math.max(1, Math.ceil(view.layout.count / MAX_ENTRIES));
       entry.ui.group = group;
       view.setViewport(Math.max(1, Math.floor(state.height / lineHeight)));
-      if (state.width > 0) view.setCols(Math.max(10, state.width - 2));
+      if (state.width > 0) {
+        const cols = Math.max(10, state.width - 2);
+        view.setCols(cols);
+        if (cols !== entry.savedCols) { entry.savedCols = cols; try { globalThis.localStorage?.setItem(`stereo-tree-cols-${name}`, String(cols)); } catch { /* no storage */ } }
+      }
       if (entry.jump) {
         // Go to: the item's top row, then GPUI follows (the view stops reading the handle for two frames).
         const index = view.model.indexOf(entry.jump);

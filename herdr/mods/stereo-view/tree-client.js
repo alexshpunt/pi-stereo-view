@@ -9,7 +9,7 @@ export const RELAY = `
 const net = require("net");
 const socket = net.createConnection(process.argv[1]);
 let input = "";
-socket.on("connect", () => socket.write(JSON.stringify({ op: "open", pane: process.argv[2] }) + "\\n"));
+socket.on("connect", () => socket.write(JSON.stringify({ op: "open", pane: process.argv[2], cols: Number(process.argv[3]) || 0 }) + "\\n"));
 socket.on("data", chunk => process.stdout.write(chunk));
 socket.on("close", () => process.exit(0));
 socket.on("error", () => process.exit(1));
@@ -35,9 +35,11 @@ export class TreeClient {
   }
 
   start() {
-    const { socket, pane, on, cwd } = this.target;
+    const { socket, pane, on, cwd, cols } = this.target;
     this.startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-    this.process = this.spawnStream("node", ["-e", RELAY, socket, pane], { on, cwd });
+    // The width of the last session: Pi sends exact heights right behind the snapshot, before the first frame asks.
+    if (cols) this.sentCols = cols;
+    this.process = this.spawnStream("node", ["-e", RELAY, socket, pane, String(cols || 0)], { on, cwd });
     this.process.onLine(line => this.line(line));
     // herdr-app passes `{ code, signal, stderr, killed, error }`; the replay and test fakes pass a plain code.
     this.process.onExit((info, text) => {

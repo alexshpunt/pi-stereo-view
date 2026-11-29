@@ -103,7 +103,7 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
           if (raw && typeof raw === "object" && "op" in raw && raw.op === "open" && "pane" in raw && (raw.pane === "chat" || raw.pane === "activity" || raw.pane === "combined")) {
             socket.removeAllListeners("data");
             socket.resume();
-            attachTreeStream(socket, tree, raw.pane, request.slice(end + 1));
+            attachTreeStream(socket, tree, raw.pane, request.slice(end + 1), "cols" in raw && typeof raw.cols === "number" ? raw.cols : 0);
             return;
           }
           if (raw && typeof raw === "object" && "transaction" in raw && typeof raw.transaction === "string") pasteTransaction = raw.transaction;

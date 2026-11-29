@@ -15,7 +15,7 @@ const HEIGHTS_DEBOUNCE_MS = 40;
  * LPT-1943: a long-lived JSON-lines connection for one pane.
  * Server sends snapshot chunks, then deltas as the transcript changes; the client sends `get` and `rows`.
  */
-export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pending: string): () => void {
+export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pending: string, cols = 0): () => void {
   const stream: TreeStream = tree.open(pane);
   const decoder = new StringDecoder("utf8");
   let buffer = pending;
@@ -36,7 +36,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   // Exact heights at the GUI's text width, computed in small slices once the width has stopped changing.
   let heightsTimer: NodeJS.Timeout | undefined;
   let heightsJob = 0;
-  const sendHeights = (cols: number): void => {
+  const sendHeights = (cols: number, debounce = HEIGHTS_DEBOUNCE_MS): void => {
     heightsJob++;
     const job = heightsJob;
     if (heightsTimer) clearTimeout(heightsTimer);
@@ -54,7 +54,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
         if (!(next.value.t === "heights" && next.value.last)) setImmediate(step);
       };
       step();
-    }, HEIGHTS_DEBOUNCE_MS);
+    }, debounce);
   };
   // The bodies the snapshot left out stream in the background, nearest to what the GUI looks at first.
   let bodiesJob = 0;
@@ -112,7 +112,12 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   socket.once("close", stop);
   socket.on("error", () => socket.destroy());
   listeners.add(wake);
-  try { send(stream.snapshot()); sendBodies(); } catch (error) {
+  try {
+    send(stream.snapshot());
+    // The width the GUI had last time: exact heights go out right behind the snapshot (no debounce), bodies after them.
+    if (cols >= 8) sendHeights(Math.min(500, Math.floor(cols)), 0);
+    sendBodies();
+  } catch (error) {
     socket.end(JSON.stringify({ error: error instanceof Error ? error.message : "History is unavailable" }) + "\n");
   }
   consume();
