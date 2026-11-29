@@ -316,6 +316,8 @@ export default class StereoView extends View {
     try { mode = localStorage.getItem("stereo-view.tree"); } catch { /* no storage */ }
     if (mode !== "off") startTrees(mode?.startsWith("replay:") ? mode : "live");
     try { this.debugFrames = localStorage.getItem("stereo-view.debug") === "1"; } catch { this.debugFrames = false; }
+    // The same switch as a file (an empty `stereo-debug.txt` in the app home), for a home whose localStorage is not at hand.
+    if (!this.debugFrames) readFile(`${appHome()}/stereo-debug.txt`, "utf8").then(() => { this.debugFrames = true; }, () => {});
     this.chat = paneState();
     this.activity = paneState();
     this.combined = paneState();

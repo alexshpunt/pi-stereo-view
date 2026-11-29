@@ -65,13 +65,14 @@ export class TreeView {
 
   setViewport(rows) { this.viewport = Math.max(1, rows | 0); if (this.following) this.toBottom(); }
 
-  /** A new text width: estimates are recomputed, the item at the top stays at the top. */
+  /** A new text width: the item at the top stays at the top; the other heights follow as they are measured or Pi's arrive. */
   setCols(cols) {
     if (cols !== this.layout.cols) {
       const { index, offset } = this.anchor;
       const height = this.layout.heights[index] || 1;
       const fraction = height ? offset / height : 0;
-      this.layout.rebuild(cols);
+      this.layout.relayout(cols);
+      this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
       this.requestedRows.clear();
       this.anchor = { index, offset: Math.min(Math.floor(fraction * (this.layout.heights[index] || 1)), Math.max(0, (this.layout.heights[index] || 1) - 1)) };
     }

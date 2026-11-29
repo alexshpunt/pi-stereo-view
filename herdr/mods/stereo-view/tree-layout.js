@@ -94,8 +94,23 @@ export class TreeLayout {
   countUnmeasured() {
     const items = this.model.items;
     let count = 0;
-    for (let i = 0; i < items.length; i++) { if (items[i].k === "rows") this.measured[i] = 1; else if (!this.measured[i]) count++; }
+    this.rowItems = [];
+    for (let i = 0; i < items.length; i++) { if (items[i].k === "rows") { this.measured[i] = 1; this.rowItems.push(i); } else if (!this.measured[i]) count++; }
     this.unmeasured = count;
+  }
+
+  /**
+   * A new text width, without touching every item: during a window or divider drag this runs once per frame, and a
+   * pass over 10,000+ items costs several ms in the app's JS engine. Heights stay what they were (exact at the old
+   * width) until the item is measured here (the items on screen, next frame) or Pi's heights for this width arrive.
+   */
+  relayout(cols) {
+    this.cols = cols;
+    this.wrapped = new Map(); this.fallbackRows = new Map(); this.piRows = new Map();
+    this.measured.fill(0);
+    for (const i of this.rowItems ?? []) this.measured[i] = 1;
+    this.unmeasured = this.heights.length - (this.rowItems?.length ?? 0);
+    this.cursor = 0;
   }
 
   buildTree() {
