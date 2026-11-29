@@ -187,7 +187,10 @@ export function createTreePanels(gpui, deps) {
     // this item (the window is the list's visible rows plus a margin, taken from this frame's top).
     const itemTop = layout.prefix(index);
     const winTop = entry.frame?.top ?? view.top;
-    const from = winTop - itemTop - ROW_MARGIN, to = winTop + view.viewport - itemTop + ROW_MARGIN;
+    // An item whose height is not measured at the current width (a width change moved the window onto it before it was
+    // measured) has a stale offset: its window cannot be trusted, so all its rows are built (once; it is measured next frame).
+    const stale = !layout.measured[index];
+    const from = stale ? -1e9 : winTop - itemTop - ROW_MARGIN, to = stale ? 1e9 : winTop + view.viewport - itemTop + ROW_MARGIN;
     const win = at => ({ from, to, at });
     if (item.k === "user") {
       box.bg(t.raised ?? t.background);
