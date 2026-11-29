@@ -596,6 +596,14 @@ test("reflects pane order, zoom and header visibility from the live state", asyn
   const zoomed = h.view.render();
   expect(h.find(zoomed, "stereo-activity-box")).toBeDefined();
   expect(h.find(zoomed, "stereo-chat-box")).toBeUndefined();
+  // LPT-1943: a maximized panel fills the height of the area; alone in the row, with no height of its own it took the height
+  // of its list (measured while it was one of two) and sat low with an empty band above it.
+  expect(h.find(zoomed, "stereo-panels")!.nodes[0].styles.h_full, "maximized Activity fills the area").toBeDefined();
+
+  h.state.zoom = "chat" as any;
+  h.view.refresh(h.cx);
+  await h.flush();
+  expect(h.find(h.view.render(), "stereo-panels")!.nodes[0].styles.h_full, "maximized Conversation fills the area").toBeDefined();
 });
 
 test("sends pane actions in click order", async () => {

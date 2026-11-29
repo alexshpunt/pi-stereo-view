@@ -1648,6 +1648,9 @@ export default class StereoView extends View {
     const panel = v_flex().flex_1().min_w(0).min_h(0).border_1().border_color(t.border);
     if (split) panel.h_full();
     else panel.w_full();
+    // A maximized panel is alone in the row (columns layout): without a height of its own it takes the height of its list,
+    // which is the height measured while it was one of two (LPT-1943), and sits low with an empty band above it.
+    if (this.viewState?.zoom) panel.h_full();
     if (name === "chat" && this.viewState?.mode === "split" && !this.viewState?.zoom) {
       if (this.layout() === "rows") panel.flex_none().h(this.chatExtent());
       else panel.flex_none().w(this.chatExtent());
