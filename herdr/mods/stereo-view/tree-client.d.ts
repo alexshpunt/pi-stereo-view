@@ -12,6 +12,10 @@ export class TreeClient {
   get(ids: string[]): Promise<string[] | undefined>;
   counterpart(id: string): Promise<{ pane: string; id: string } | undefined>;
   sentCols?: number;
+  allLoaded?: boolean;
+  marks?: Record<string, number>;
+  fetchFolded(ids: string[]): Promise<string[] | undefined>;
+  focus(id: string): void;
   setCols(cols: number): void;
   rows(id: string, width: number): Promise<readonly string[] | undefined>;
   close(): void;
