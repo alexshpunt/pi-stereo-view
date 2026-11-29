@@ -1,7 +1,9 @@
 // LPT-1943: item heights for the virtual list. GPUI's list needs every item's height up front, so the mod
 // computes them: exact (wrapped) for items whose body is loaded and has been measured, estimated for the rest.
 // Heights are whole rows; a Fenwick tree keeps prefix sums and "which item is at this row" in O(log n).
-import { estimateRows, wrapRows } from "./wrap.js";
+import { estimateRows, wrapRows, stringWidth } from "./wrap.js";
+import { messageChrome } from "./message-chrome.js";
+import { projectedToolHeader } from "./tool-header.js";
 
 /** Rows of padding/headers an item kind adds around its text. */
 const CHROME = { user: 2, md: 1, think: 2, tool: 2, bash: 2, rows: 1 };
@@ -95,9 +97,25 @@ export class TreeLayout {
     this.rebuild();
   }
 
+  /** Chrome comes from the measured native message; only width changes in the GUI. */
+  messageChrome(item) {
+    const input = item.m?.chrome;
+    if (!input) return undefined;
+    const depth = Math.max(0, Math.floor(Number(item.m?.depth) || 0));
+    const inset = depth ? depth * 2 + 1 : 0;
+    return messageChrome({ ...input, width: Math.max(1, this.cols - inset) }, stringWidth, wrapRows);
+  }
+
   headerRows(item) {
     if (item.k === "rows") return [];
     const p = this.presentation, m = item.m ?? {};
+    const projected = this.messageChrome(item);
+    if (projected) {
+      const rows = Array(item.m?.leadingRows ?? 0).fill("");
+      if (projected.time) rows.push(projected.time + (projected.besideClock ? `  ${m.chrome.annotation}` : ""));
+      rows.push(...projected.notes.map(line => " " + line));
+      return rows;
+    }
     const clock = p.showTimestamps ? m.clock : "";
     const usage = p.showModelUsage ? m.usage : "";
     const metrics = [p.showToolDurations ? m.duration : "", p.showModelUsage ? m.toolUsage : ""].filter(Boolean).join(" · ");
@@ -111,6 +129,8 @@ export class TreeLayout {
   }
 
   footer(item) {
+    const projected = this.messageChrome(item);
+    if (projected) return !!(projected.copy || projected.goTo);
     if (item.k === "rows" || !item.m?.clock) return false;
     return this.presentation.showCopyButtons || (this.presentation.turns && this.pane !== "combined" && ["button", "both"].includes(this.presentation.goTo));
   }
@@ -151,6 +171,7 @@ export class TreeLayout {
   }
 
   estimate(item) {
+    if (item.k === "tool-header") return projectedToolHeader(item, this.cols).lines.length;
     if (isStructuralRow(item)) return 1;
     if (item.k === "rows") return this.fallbackRows.get(item.id)?.rows ?? FALLBACK_ROWS;
     // A folded item draws only its first lines: estimate from what is shown, not from the full text.
@@ -170,7 +191,7 @@ export class TreeLayout {
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const exact = this.piRows.get(item.id);
-      if (isStructuralRow(item)) { this.heights[i] = 1; this.measured[i] = 1; }
+      if (isStructuralRow(item)) { this.heights[i] = this.estimate(item); this.measured[i] = 1; }
       else if (exact !== undefined && item.k === "rows") this.heights[i] = exact;
       else if (exact !== undefined && !(item.x && this.model.full.has(item.id))) { this.heights[i] = this.chrome(item) + exact; this.measured[i] = 1; }
       else this.heights[i] = this.estimate(item);
@@ -184,7 +205,7 @@ export class TreeLayout {
     const items = this.model.items;
     let count = 0;
     this.rowItems = [];
-    for (let i = 0; i < items.length; i++) { if (items[i].k === "rows" || isStructuralRow(items[i])) { this.measured[i] = 1; this.rowItems.push(i); } else if (!this.measured[i]) count++; }
+    for (let i = 0; i < items.length; i++) { if (items[i].k === "rows" || (isStructuralRow(items[i]) && items[i].k !== "tool-header")) { this.measured[i] = 1; this.rowItems.push(i); } else if (!this.measured[i]) count++; }
     this.unmeasured = count;
   }
 
@@ -271,9 +292,10 @@ export class TreeLayout {
    */
   measure(i, keep = true) {
     const item = this.model.items[i];
+    if (this.measured[i]) return 0;
+    if (item.k === "tool-header") return this.setHeight(i, this.estimate(item));
     const body = this.model.bodies.get(item.id);
     if (!body) return undefined;
-    if (this.measured[i]) return 0;
     if (keep) return this.setHeight(i, this.chrome(item) + this.rowsOf(item, body).total);
     // Background measuring far from the screen: count the rows, keep nothing.
     let total = 0;

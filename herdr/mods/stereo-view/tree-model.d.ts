@@ -1,5 +1,6 @@
+import type { MessageChromeInput } from "./message-chrome.js";
 export interface TreeBody { t?: string; a?: string; o?: string }
-export interface TreeHeader { id: string; k: string; n: number; c: number; m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean }; b?: TreeBody; x?: number }
+export interface TreeHeader { id: string; k: string; n: number; c: number; m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput }; b?: TreeBody; x?: number }
 export interface TreeChange { kind: string; at: number; removed: number; inserted: number; last?: boolean; resync?: boolean }
 export class TreeModel {
   epoch: number; rev: number; items: TreeHeader[]; bodies: Map<string, TreeBody>; ready: boolean; full: Set<string>; folded: Map<string, TreeBody>;

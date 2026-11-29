@@ -3,6 +3,7 @@ import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
 import { GuiImages } from "./gui-images.ts";
 import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
 import type { NativeProjectionNode } from "./native.ts";
+import type { MessageChromeInput } from "../herdr/mods/stereo-view/message-chrome.js";
 import { durationLabel, usageLabel } from "./recorded-metrics.ts";
 import { toolDescription } from "./compact-tools.ts";
 import { componentText, contentText, type ContentEntry, type NativeContentIndex, type Pane as NativePane } from "./content.ts";
@@ -23,7 +24,7 @@ export interface TreeItem {
   /** Characters of the unwrapped text. */
   c: number;
   /** Small facts: tool name, status. */
-  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean };
+  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput };
   /** Body, only when it is small or the item is at the tail. */
   b?: ItemBody;
   /** Images of a tool result: id (fetched with `op: "image"`), pixel size, type. The GUI draws them under the text. */
@@ -254,9 +255,9 @@ export class GuiTree {
       const message = projected.message;
       const meta: TreeItem["m"] = { ...base.meta, turnStart: undefined, depth: projected.depth, turn: projected.turn || undefined, projected: true,
         ...(h ? { name: h.name, status: h.status, description: h.description, count: h.count, expanded: h.expanded,
-          clock: h.clock || undefined, duration: h.duration || undefined, toolUsage: h.usage || undefined } : {}),
+          images: h.images, alignControl: h.alignControl, glyphs: h.glyphs, clock: h.clock || undefined, duration: h.duration || undefined, toolUsage: h.usage || undefined } : {}),
         ...(message ? { clock: message.clock || undefined, leadingRows: message.leadingRows, headerRows: message.headerRows,
-          bodyRows: message.bodyRows, copy: message.copy, goTo: message.goTo, clockAction: message.clockAction } : {}) };
+          bodyRows: message.bodyRows, copy: message.copy, goTo: message.goTo, clockAction: message.clockAction, chrome: message.chrome } : {}) };
       const d: Described = { ...base, meta };
       const f = `${projected.id}|${original?.f ?? ""}|${d.k}|${JSON.stringify(meta)}`;
       return { id: projected.id, f, d, entry: projected.entry, projected };

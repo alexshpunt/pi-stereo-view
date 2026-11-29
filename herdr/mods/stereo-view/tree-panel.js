@@ -7,6 +7,7 @@ import { TreeView } from "./tree-view.js";
 import { imageBox } from "./tree-layout.js";
 import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
+import { projectedToolHeader } from "./tool-header.js";
 
 /** The box the layout reserved for an image: [width in cells, height in rows], the same numbers its item height came from. */
 const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout.cellRatio); return [box.cols, box.rows]; };
@@ -164,8 +165,9 @@ export function createTreePanels(gpui, deps) {
       bar.child(iconButton(ctx, item, "expand", folded ? `Show ${item.x} more lines` : "Fold", folded ? "full" : "compact", false,
         () => { if (folded) entry.view.expand(item.id).then(() => ctx.notify()); else { entry.view.fold(item.id); ctx.notify(); } }));
     }
-    if (ctx.preferences?.turns && ["button", "both"].includes(ctx.preferences.goTo) && entry.name !== "combined") bar.child(iconButton(ctx, item, "goto", "Go to the same point in the other panel", "go-to", false, () => goTo(entry, item, ctx)));
-    if (ctx.preferences?.showCopyButtons) bar.child(iconButton(ctx, item, "copy", copied ? "Copied" : "Copy this item", copied ? "check" : "copy", copied, cx => copyItem(entry, item, cx, ctx)));
+    const projected = entry.view.layout.messageChrome(item);
+    if (projected ? projected.goTo : ctx.preferences?.turns && ["button", "both"].includes(ctx.preferences.goTo) && entry.name !== "combined") bar.child(iconButton(ctx, item, "goto", "Go to the same point in the other panel", "go-to", false, () => goTo(entry, item, ctx)));
+    if (projected ? projected.copy : ctx.preferences?.showCopyButtons) bar.child(iconButton(ctx, item, "copy", copied ? "Copied" : "Copy this item", copied ? "check" : "copy", copied, cx => copyItem(entry, item, cx, ctx)));
     return bar;
   }
 
@@ -183,16 +185,23 @@ export function createTreePanels(gpui, deps) {
       return box;
     }
     if (item.k === "tool-header") {
-      const m = item.m ?? {}, p = ctx.preferences ?? {};
-      const indent = " ".repeat(Math.max(0, Math.floor(Number(m.depth) || 0)) * 2);
-      const disclosure = typeof m.expanded === "boolean" ? (m.expanded ? "▾ " : "▸ ") : "";
-      const label = [m.status, m.name, m.count != null ? String(m.count) : "", m.description,
-        p.showToolDurations ? m.duration : "", p.showModelUsage ? m.toolUsage : "", p.showTimestamps ? m.clock : ""].filter(Boolean).join("  ");
-      const row = lines([indent + disclosure + label], ctx, t.foreground)[0]
-        .id(`stereo-tree-activate-${item.id}`).cursor_pointer()
+      const m = item.m ?? {}, plan = projectedToolHeader(item, layout.cols);
+      const first = plan.lines[0];
+      let row = h_flex().id(`stereo-tree-activate-${item.id}`).h(ctx.lineHeight).flex_none().whitespace_nowrap()
+        .font_family(ctx.font).text_size(ctx.fontSize).line_height(`${ctx.lineHeight}px`).text_color(t.foreground);
+      if (typeof m.expanded === "boolean") row = row.cursor_pointer()
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => { cx.stop_propagation(); entry.client.activate(item.id); });
+      const jump = plan.clock && ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo);
+      if (jump) {
+        const start = plan.prefix.length + 1;
+        const button = div().id(`stereo-tree-clock-${item.id}`).cursor_pointer().tooltip("Go to the other pane")
+          .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+          .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); }).child(plan.clock);
+        row.child(first.slice(0, start)).child(button).child(first.slice(start + plan.clock.length));
+      } else row.child(first || " ");
       box.child(row);
+      for (const line of plan.lines.slice(1)) box.child(lines([line], ctx, t.muted)[0]);
       return box;
     }
     const fallback = item.k === "rows" ? layout.fallbackRows.get(item.id) : null;
@@ -241,13 +250,14 @@ export function createTreePanels(gpui, deps) {
     const header = layout.headerRows(item);
     for (const row of header) {
       const clock = item.m?.clock;
-      const jump = clock && row.startsWith(clock) && ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo);
+      const offset = clock ? row.indexOf(clock) : -1;
+      const jump = offset >= 0 && (item.m?.chrome ? item.m.clockAction : ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo));
       if (!jump) { box.child(lines([row], ctx, t.muted)[0]); continue; }
       const button = div().id(`stereo-tree-clock-${item.id}`).cursor_pointer().tooltip("Go to the other pane")
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); }).child(clock);
       box.child(h_flex().h(ctx.lineHeight).flex_none().font_family(ctx.font).text_size(ctx.fontSize)
-        .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(button).child(row.slice(clock.length)));
+        .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(row.slice(0, offset)).child(button).child(row.slice(offset + clock.length)));
     }
     const headerSize = header.length;
     if (item.k === "user") {

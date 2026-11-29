@@ -1,12 +1,12 @@
 import { parseSkillBlock, sessionEntryToContextMessages, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import {
-  Container, stripTerminalSequences, visibleWidth,
+  Container, stripTerminalSequences, visibleWidth, wrapTextWithAnsi,
   type Color, type Component, type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 
 import { NativeRenderCache, sameValues } from "./render-cache.ts";
 import type { SearchClock } from "./search-highlight.ts";
-import { metricRows } from "./recorded-metrics.ts";
+import { messageChrome } from "../herdr/mods/stereo-view/message-chrome.js";
 type Message = ReturnType<typeof sessionEntryToContextMessages>[number];
 type TimedSource = { message: Message; time: unknown };
 type UserSlot = { kind: string; text?: string; time: unknown };
@@ -278,11 +278,6 @@ export class TranscriptTimestamps {
   }
 }
 
-const TEXT_COPY_CONTROL = "[Copy]";
-// CGJ avoids xterm's single-codepoint rescaling; the space reserves glyph overhang.
-const ICON_COPY_CONTROL = "[ ⧉\u034f ]";
-const TEXT_GO_TO_CONTROL = "[Go to]";
-const ICON_GO_TO_CONTROL = "[ ⇄ ]";
 
 /** Opening the same point of history in the other panel from a block's clock or its button. */
 export interface BlockGoTo {
@@ -314,6 +309,7 @@ export class CompactMessage extends Container {
   private clockWidth = 0;
   private pressed?: "copy" | "goTo" | "clock";
   private leadingRows = 0;
+  private projectedChrome?: Parameters<typeof messageChrome>[0];
   private prepared?: { width: number; content: string[]; lines: string[] };
   private readonly nativeCache: NativeRenderCache;
   private formatted?: {
@@ -357,6 +353,7 @@ export class CompactMessage extends Container {
     return { leadingRows: this.leadingRows, headerRows: this.headerRows, bodyRows: this.bodyRows,
       clock: this.hasClock ? this.formatted?.time.trimStart() ?? "" : "",
       annotation: this.formatted?.annotation ?? "", inline: this.formatted?.inline ?? false,
+      chrome: this.projectedChrome,
       copy: this.copyColumn !== undefined, goTo: this.goToColumn !== undefined,
       clockAction: this.hasClock && !!this.goTo?.clock() };
   }
@@ -378,19 +375,17 @@ export class CompactMessage extends Container {
     const theme = this.theme();
     // Only the scrollbar needs a side gutter; controls have their own rows.
     this.contentWidth = Math.max(1, width - gutter);
-    const shownTime = label && this.show() && visibleWidth(label) + 1 <= this.contentWidth;
-    const background = shownTime ? this.clockBackground() : undefined;
-    const time = shownTime ? " " + label : "";
     const note = this.annotation?.();
     const annotation = note?.text ?? "";
     const inline = !!note?.inline;
     const icons = this.buttonStyle() === "icons";
-    const control = icons ? ICON_COPY_CONTROL : TEXT_COPY_CONTROL;
-    const controlWidth = visibleWidth(control);
-    const copy = label && this.copy && this.showCopy() && this.contentWidth >= controlWidth ? control : "";
-    const goToControl = icons ? ICON_GO_TO_CONTROL : TEXT_GO_TO_CONTROL;
-    const goToWidth = visibleWidth(goToControl);
-    const goTo = label && this.goTo?.button() && this.contentWidth >= goToWidth + (copy ? controlWidth + 1 : 0) ? goToControl : "";
+    const input = { width: this.contentWidth, label, showTime: !!(label && this.show()), annotation, inline,
+      copy: !!(label && this.copy && this.showCopy()), goTo: !!(label && this.goTo?.button()), icons,
+      hasBody: true, standalone: !!note?.standalone };
+    const initial = messageChrome(input, visibleWidth, wrapTextWithAnsi, false);
+    this.projectedChrome = input;
+    const { time, copy, goTo, copyWidth: controlWidth, goToWidth } = initial;
+    const background = time ? this.clockBackground() : undefined;
     const content = this.nativeCache.render(this.contentWidth, theme);
     this.contentHeight = content.length;
     const cached = this.formatted;
@@ -417,8 +412,9 @@ export class CompactMessage extends Container {
     }
     const body = content.slice(this.top, end);
     if (!body.length) {
+      this.projectedChrome = { ...input, hasBody: false };
       if (!note?.standalone) return body;
-      const notes = metricRows(annotation, this.contentWidth, theme);
+      const notes = messageChrome(this.projectedChrome, visibleWidth, wrapTextWithAnsi).notes.map(line => " " + theme.fg("dim", line));
       this.headerRows = notes.length;
       return notes;
     }
@@ -428,13 +424,13 @@ export class CompactMessage extends Container {
       body[0] = zones(content.slice(0, this.top)) + body[0];
       body[body.length - 1] += zones(content.slice(end));
     }
+    const chrome = messageChrome(input, visibleWidth, wrapTextWithAnsi);
     this.hasClock = Boolean(time);
-    this.clockWidth = time ? visibleWidth(time) : 0;
+    this.clockWidth = chrome.clockWidth;
     const gap = "  ";
-    const besideClock = this.hasClock && inline && annotation &&
-      this.clockWidth + gap.length + visibleWidth(annotation) <= this.contentWidth;
-    const notes = besideClock ? [] : metricRows(annotation, this.contentWidth, theme);
-    this.headerRows = (time ? 1 : 0) + notes.length;
+    const besideClock = chrome.besideClock;
+    const notes = chrome.notes.map(line => " " + theme.fg("dim", line));
+    this.headerRows = chrome.headerRows;
     this.bodyRows = body.length;
     const clock = !time ? "" : background ? " " + theme.style(label, { fg: "text", bg: background }) : theme.fg("dim", time);
     const lines = time ? [besideClock ? clock + gap + theme.fg("dim", annotation) : clock, ...notes, ...body] :
@@ -445,13 +441,13 @@ export class CompactMessage extends Container {
       let row = "";
       if (goTo) {
         this.goToWidth = goToWidth;
-        this.goToColumn = this.contentWidth - goToWidth - (copy ? controlWidth + 1 : 0);
-        row = " ".repeat(this.goToColumn) + theme.style(goTo, style) + (copy ? " " : "");
+        this.goToColumn = chrome.goToColumn;
+        row = " ".repeat(this.goToColumn!) + theme.style(goTo, style) + (copy ? " " : "");
       }
       if (copy) {
         this.copyWidth = controlWidth;
-        this.copyColumn = this.contentWidth - controlWidth;
-        row = (row || " ".repeat(this.copyColumn)) + theme.style(copy, style);
+        this.copyColumn = chrome.copyColumn;
+        row = (row || " ".repeat(this.copyColumn!)) + theme.style(copy, style);
       }
       lines.push(row);
     }

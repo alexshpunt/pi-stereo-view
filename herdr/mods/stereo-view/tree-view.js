@@ -125,6 +125,7 @@ export class TreeView {
     for (const i of order) {
       if (now() - started > this.budgetMs && i > visibleLast) break;
       const item = this.model.items[i];
+      if (item.k === "tool-header") { if (!layout.measured[i]) { layout.measure(i); measuredCount++; } continue; }
       if (isStructuralRow(item)) continue;
       if (item.k === "rows") { this.wantRows(i); continue; }
       if (!this.model.bodies.has(item.id)) { if (!this.askedBodies.has(item.id)) lacking.push(item.id); continue; }
