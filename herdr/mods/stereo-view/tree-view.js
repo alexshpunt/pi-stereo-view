@@ -185,6 +185,7 @@ export class TreeView {
 
   prewarmRows() {
     if (typeof this.client.rows !== "function") { this.warmCursor = this.layout.count * 2; return; }
+    if (now() - this.rowResizeAt < ROW_RESIZE_DELAY_MS) { this.rowResizeWaiting = true; return; }
     if (this.warmCursor === 0) this.warmCenter = this.anchor.index;
     const limit = this.layout.count * 2, until = now() + 1;
     let visited = 0;

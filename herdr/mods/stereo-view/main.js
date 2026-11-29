@@ -3,6 +3,7 @@ import { writeFile, unlink, readFile } from "fs/promises";
 import { h_flex, v_flex, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar, Input, InputState } from "gpui-base";
 import { appHome, checking, exec, nextCommand, panes, props, run, settings, spaces, terminals, theme, window } from "herdr";
 import { parseAnsi } from "./ansi.js";
+import { overlaysSignature, surfaceSignature } from "./surface-signature.js";
 import { skeletonWidth } from "./skeleton.js";
 import { createSettingsPanel } from "./settings.js";
 import { createSearchBar } from "./search-bar.js";
@@ -629,6 +630,7 @@ export default class StereoView extends View {
     this.statePending = true;
     const generation = this.stateGeneration;
     cx.spawn(async (/** @type {any} */ cx) => {
+      const before = JSON.stringify([this.viewState, this.controlError]);
       try {
         const result = await exec("node", ["-e", CLIENT, connection.socket, JSON.stringify({ v: 1, op: "state" })], { on: connection.machine, timeout: 5000 });
         if (result.code !== 0) throw new Error("Bridge unavailable");
@@ -643,7 +645,7 @@ export default class StereoView extends View {
         if (bridge()?.socket === connection.socket && generation === this.stateGeneration) this.controlError = "Could not read Stereo View controls.";
       } finally {
         this.statePending = false;
-        cx.notify();
+        if (before !== JSON.stringify([this.viewState, this.controlError])) cx.notify();
       }
     });
   }
@@ -655,6 +657,7 @@ export default class StereoView extends View {
     this.surfacePending = true;
     const width = Math.max(10, Math.min(300, Math.floor(((this.surfaceWidth || this.areaWidth) - 16) / this.cellWidth)));
     cx.spawn(async (/** @type {any} */ next) => {
+      const before = surfaceSignature(this.surface);
       try {
         const request = JSON.stringify({ v: 1, op: "surface", width });
         const result = await exec("node", ["-e", CLIENT, connection.socket, request], { on: connection.machine, timeout: 5000 });
@@ -670,7 +673,7 @@ export default class StereoView extends View {
         // An unsupported or unavailable surface leaves the terminal as the fallback.
         this.surface = null;
         this.syncSurfaceInput(next);
-      } finally { this.surfacePending = false; next.notify(); }
+      } finally { this.surfacePending = false; if (before !== surfaceSignature(this.surface)) next.notify(); }
     });
   }
 
@@ -680,6 +683,7 @@ export default class StereoView extends View {
     if (this.overlaysPending || this.overlayPress || this.actionPending || this.actions.length) return;
     this.overlaysPending = true;
     cx.spawn(async (/** @type {any} */ next) => {
+      const before = overlaysSignature(this.overlays);
       try {
         const result = await exec("node", ["-e", CLIENT, connection.socket, JSON.stringify({ v: 1, op: "overlays" })], { on: connection.machine, timeout: 5000 });
         if (result.code !== 0) throw new Error("Overlays unavailable");
@@ -700,7 +704,7 @@ export default class StereoView extends View {
         this.overlays = data;
         this.syncSurfaceInput(next);
       } catch { this.overlays = null; this.syncSurfaceInput(next); }
-      finally { this.overlaysPending = false; next.notify(); }
+      finally { this.overlaysPending = false; if (before !== overlaysSignature(this.overlays)) next.notify(); }
     });
   }
 
@@ -718,6 +722,7 @@ export default class StereoView extends View {
     this.dockPending = true;
     const width = Math.max(10, Math.min(300, Math.floor((this.areaWidth - 32) / this.cellWidth)));
     cx.spawn(async (/** @type {any} */ next) => {
+      const before = surfaceSignature(this.dock);
       try {
         const request = JSON.stringify({ v: 1, op: "surface", target: "dock", width });
         const result = await exec("node", ["-e", CLIENT, connection.socket, request], { on: connection.machine, timeout: 5000 });
@@ -730,7 +735,7 @@ export default class StereoView extends View {
         this.dock = { ...dock, width };
         this.syncSurfaceInput(next);
       } catch { this.dock = null; this.syncSurfaceInput(next); }
-      finally { this.dockPending = false; next.notify(); }
+      finally { this.dockPending = false; if (before !== surfaceSignature(this.dock)) next.notify(); }
     });
   }
 
@@ -1828,6 +1833,9 @@ export default class StereoView extends View {
   /** @param {OverlayLayer} layer @param {string} type @param {any} event @param {any} cx */
   sendOverlayMouse(layer, type, event, cx) {
     if (!event.local_position || !this.overlays) return;
+    // A visually unchanged overlay need not repaint, but its input frame may have advanced since the handler was built.
+    layer = this.overlays.overlays.find(current => current.id === layer.id);
+    if (!layer) return;
     const connection = bridge(); if (!connection) return;
     const z = settings().zoom, zoom = typeof z === "number" && z > 0 ? z : 1;
     const x = Math.floor(event.local_position.x / zoom / this.cellWidth);

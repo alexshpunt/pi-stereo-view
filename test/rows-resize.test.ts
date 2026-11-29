@@ -2,6 +2,22 @@ import { expect, test, vi } from "vitest";
 import { TreeModel } from "../herdr/mods/stereo-view/tree-model.js";
 import { TreeView } from "../herdr/mods/stereo-view/tree-view.js";
 
+test("a presentation change preserves old heights and remeasures without a synchronous rebuild", () => {
+  const model = new TreeModel();
+  model.apply({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "x", k: "md", n: 1, c: 4, b: { t: "text" } }] });
+  const view = new TreeView({ model } as any, { cols: 40 });
+  view.changed({ kind: "snapshot", at: 0, removed: 0, inserted: 1, last: true });
+  view.layout.measure(0);
+  const old = view.layout.heights[0];
+  const rebuild = vi.spyOn(view.layout, "rebuild");
+  view.layout.setPresentation({ showTimestamps: true }, "chat");
+  expect(rebuild).not.toHaveBeenCalled();
+  expect(view.layout.heights[0]).toBe(old);
+  expect(view.layout.unmeasured).toBe(1);
+  view.layout.measure(0);
+  expect(view.layout.unmeasured).toBe(0);
+});
+
 test("a width-dependent row keeps its last rendering until the coalesced resize result arrives", async () => {
   vi.useFakeTimers();
   try {

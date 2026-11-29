@@ -101,7 +101,9 @@ export class TreeLayout {
     const key = JSON.stringify([pane, next]);
     if (key === this.presentationKey) return;
     this.presentationKey = key; this.presentation = next; this.pane = pane;
-    this.rebuild();
+    // Presentation can change while GPUI is inside its time-limited render callback. Rebuilding every item here can be
+    // interrupted halfway, leaving arrays and the unmeasured count inconsistent. Keep old heights and remeasure in slices.
+    this.relayout(this.cols);
   }
 
   /** The native ToolIndent takes two cells per level and one before an indented body. */
