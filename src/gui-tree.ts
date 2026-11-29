@@ -14,7 +14,7 @@ export type Pane = NativePane | "combined";
  * LPT-1943 element tree: what the GUI needs to draw every native element itself.
  * Text travels unwrapped; wrapping, layout and selection are the GUI's work.
  */
-export type ItemKind = "user" | "md" | "think" | "tool" | "bash" | "rows" | "tool-header" | "gap" | "separator";
+export type ItemKind = "user" | "md" | "think" | "tool" | "bash" | "rows" | "tool-header" | "gap" | "separator" | "native-tool";
 export interface ItemBody { t?: string; a?: string; o?: string }
 export interface TreeItem {
   id: string;
@@ -24,7 +24,7 @@ export interface TreeItem {
   /** Characters of the unwrapped text. */
   c: number;
   /** Small facts: tool name, status. */
-  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput };
+  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput; turnStyle?: NativeProjectionNode["turnStyle"]; styles?: { dot: string; muted: string; dim: string; accent: string } };
   /** Body, only when it is small or the item is at the tail. */
   b?: ItemBody;
   /** Images of a tool result: id (fetched with `op: "image"`), pixel size, type. The GUI draws them under the text. */
@@ -253,13 +253,15 @@ export class GuiTree {
         : original?.d ?? describe(projected.entry);
       const h = projected.header;
       const message = projected.message;
-      const meta: TreeItem["m"] = { ...base.meta, turnStart: undefined, depth: projected.depth, turn: projected.turn || undefined, projected: true,
+      const meta: TreeItem["m"] = { ...base.meta, turnStart: undefined, depth: projected.depth, turn: projected.turn || undefined, turnStyle: projected.turnStyle, projected: true,
         ...(h ? { name: h.name, status: h.status, description: h.description, count: h.count, expanded: h.expanded,
-          images: h.images, alignControl: h.alignControl, glyphs: h.glyphs, clock: h.clock || undefined, duration: h.duration || undefined, toolUsage: h.usage || undefined } : {}),
+          images: h.images, alignControl: h.alignControl, glyphs: h.glyphs, styles: h.styles, clock: h.clock || undefined, duration: h.duration || undefined, toolUsage: h.usage || undefined } : {}),
         ...(message ? { clock: message.clock || undefined, leadingRows: message.leadingRows, headerRows: message.headerRows,
           bodyRows: message.bodyRows, copy: message.copy, goTo: message.goTo, clockAction: message.clockAction, chrome: message.chrome } : {}) };
-      const d: Described = { ...base, meta };
-      const f = `${projected.id}|${original?.f ?? ""}|${d.k}|${JSON.stringify(meta)}`;
+      const content = message?.nativeText !== undefined ? text("native-tool", message.nativeText) :
+        base.k === "think" && message?.bodyText !== undefined ? text("think", message.bodyText) : base;
+      const d: Described = { ...content, meta };
+      const f = `${projected.id}|${original?.f ?? ""}|${d.k}|${JSON.stringify(meta)}|${content === base ? "" : tailHash(content.body?.t ?? "")}`;
       return { id: projected.id, f, d, entry: projected.entry, projected };
     });
   }
@@ -293,6 +295,12 @@ export class GuiTree {
     return true;
   }
   defaultWidth(): number { return this.width(); }
+  /** On-demand native clipboard text for a projected rows fallback; never infer it from screen escape sequences. */
+  copyEntry(pane: Pane, entry: ContentEntry): string | undefined {
+    const index = this.index();
+    const original = index?.entries(pane === "combined" ? undefined : pane).find(candidate => candidate.source === entry.source);
+    return original ? index?.copy(original, this.width()) : undefined;
+  }
 }
 
 export class TreeStream {
@@ -420,7 +428,14 @@ export class TreeStream {
     const truncated: string[] = [];
     for (const row of rows) {
       if (!wanted.has(row.id)) continue;
-      if (!row.d.body) { bodies[row.id] = null; continue; }
+      if (!row.d.body) {
+        const value = full && row.d.k === "rows" && row.projected?.message?.copy ? this.tree.copyEntry(this.pane, row.entry) : undefined;
+        if (!value) { bodies[row.id] = null; continue; }
+        const cut = limited({ t: value });
+        bodies[row.id] = cut.body;
+        if (cut.truncated) truncated.push(row.id);
+        continue;
+      }
       if (!full) { bodies[row.id] = collapse(row.d).body; continue; }
       const cut = limited(row.d.body);
       bodies[row.id] = cut.body;

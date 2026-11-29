@@ -13,6 +13,7 @@ export interface GuiProjectionRow {
   component: Component;
   depth: number;
   turn: number;
+  turnStyle?: NativeProjectionNode["turnStyle"];
   header?: ReturnType<CompactTool["projection"]>;
   message?: ReturnType<CompactMessage["projection"]>;
   activateCopy?: () => void;
@@ -57,12 +58,12 @@ export class GuiProjection {
           const source = child.source ?? node.source;
           add(source, `nested:${child.kind}:${child.key ?? ""}`, {
             kind: child.kind, entry: child.entry ?? node.entry, component: child.component,
-            depth: node.depth + child.depth, turn: node.turn, ...controls(child.component),
+            depth: node.depth + child.depth, turn: node.turn, turnStyle: node.turnStyle, ...controls(child.component),
           });
         }
       } else {
         add(node.source, node.kind, { kind: node.kind, entry: node.entry, component: node.component,
-          depth: node.depth, turn: node.turn, ...controls(node.component) });
+          depth: node.depth, turn: node.turn, turnStyle: node.turnStyle, ...controls(node.component) });
       }
     }
     return rows;

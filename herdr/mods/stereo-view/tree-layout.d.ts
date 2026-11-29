@@ -10,6 +10,7 @@ export class TreeLayout {
   setPresentation(preferences: Record<string, unknown>, pane: string): void;
   headerRows(item: import("./tree-model.js").TreeHeader): string[];
   footer(item: import("./tree-model.js").TreeHeader): boolean;
+  chrome(item: import("./tree-model.js").TreeHeader): number;
   rebuild(cols?: number): void;
   splice(at: number, removed: number, inserted: number): void;
   prefix(i: number): number;

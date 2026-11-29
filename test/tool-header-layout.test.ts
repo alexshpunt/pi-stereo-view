@@ -28,3 +28,14 @@ test("local GUI header geometry agrees with terminal measurements for Unicode an
     }
   }
 });
+
+test("tool headers update when a stable theme object changes its colors", () => {
+  const current = { colors: { value: 1 }, fg: (_: string, value: string) => `${current.colors.value}:${value}` };
+  const args = {};
+  const tool = new CompactTool(() => ({ name: "run", args, status: "success" }), () => current as unknown as Theme);
+  const before = tool.render(40).join("");
+  current.colors = { value: 2 };
+  const after = tool.render(40).join("");
+  expect(after).not.toBe(before);
+  expect(after).toContain("2:");
+});

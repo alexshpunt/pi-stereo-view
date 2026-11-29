@@ -55,10 +55,10 @@ interface CompactToolOptions {
 
 interface HeaderInputs {
   width: number; name: string; args: unknown; status: ToolSummary["status"]; images: number; count?: number; expanded?: boolean;
-  label: string; duration: string; usage: string; background?: Color; theme: Theme;
+  label: string; duration: string; usage: string; background?: Color; theme: Theme; themeColors: unknown; appearance: unknown; colorMode: unknown;
 }
 const sameInputs = (a: HeaderInputs, b: HeaderInputs): boolean => a.width === b.width && a.name === b.name &&
-  a.args === b.args && a.status === b.status && a.images === b.images && a.count === b.count && a.expanded === b.expanded && a.label === b.label && a.duration === b.duration && a.usage === b.usage && a.background === b.background && a.theme === b.theme;
+  a.args === b.args && a.status === b.status && a.images === b.images && a.count === b.count && a.expanded === b.expanded && a.label === b.label && a.duration === b.duration && a.usage === b.usage && a.background === b.background && a.theme === b.theme && a.themeColors === b.themeColors && a.appearance === b.appearance && a.colorMode === b.colorMode;
 
 /** A display-only call or group header; the original renderer owns the body. */
 export class CompactTool implements Component {
@@ -77,7 +77,10 @@ export class CompactTool implements Component {
     const summary = this.summary();
     const count = this.options.count?.();
     const name = singleLine(summary.name), description = count ? "" : toolDescription(summary.args);
-    return { name, status: summary.status, images: summary.images ?? 0, count, description,
+    const theme = this.theme();
+    const styles = { dot: theme.fg(summary.status === "running" ? "warning" : summary.status === "unknown" ? "dim" : summary.status, "●"),
+      muted: theme.fg("muted", "x"), dim: theme.fg("dim", "x"), accent: theme.fg("accent", "x") };
+    return { name, status: summary.status, images: summary.images ?? 0, count, description, styles,
       glyphs: headerGlyphs(name + " " + description),
       expanded: this.options.toggle ? !!this.options.expanded?.() : undefined, alignControl: !!this.options.alignControl,
       clock: this.options.clock?.() ?? "",
@@ -91,11 +94,13 @@ export class CompactTool implements Component {
   render(width: number): string[] {
     width = Math.max(0, width - (this.options.gutter?.() ?? 0));
     const { name, args, status, images = 0, durationMs, usage, inclusive } = this.summary();
+    const theme = this.theme();
+    const colorMode = typeof theme.getColorMode === "function" ? theme.getColorMode() : undefined;
     const inputs: HeaderInputs = { width, name, args, status, images, count: this.options.count?.(),
       expanded: this.options.toggle ? this.options.expanded?.() : undefined, label: this.options.clock?.() ?? "",
       duration: status !== "running" && this.options.metrics?.durations() ? durationLabel(durationMs) : "",
       usage: status !== "running" && this.options.metrics?.usage() ? usageLabel(usage, inclusive ? "inclusive" : "tool") : "",
-      background: this.options.clockBackground?.(), theme: this.theme() };
+      background: this.options.clockBackground?.(), theme, themeColors: Reflect.get(theme, "colors"), appearance: Reflect.get(theme, "appearance"), colorMode };
     // Streamed arguments may be updated in place, so running calls always rebuild.
     if (this.cached && status !== "running" && sameInputs(this.cached.inputs, inputs)) return this.cached.lines;
     const lines = this.header(inputs);

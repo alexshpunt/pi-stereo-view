@@ -1638,6 +1638,7 @@ export default class StereoView extends View {
       notify: () => this.viewCx?.notify(), svg, scrollbarLane: SCROLLBAR_LANE + 2, cellWidth: this.cellWidth,
       // Pi's own rows (items without a native component, such as notices) keep their colours.
       ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
+      styledRow: (/** @type {any[]} */ runs) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(runs.map(run => this.ansiRun(t, run))),
       // Images of tool results: fetched through the bridge like the old pages' images, drawn at their shape.
       image: (/** @type {{ id: string, mime: string, w: number, h: number }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
         const path = this.imagePaths.get(im.id);

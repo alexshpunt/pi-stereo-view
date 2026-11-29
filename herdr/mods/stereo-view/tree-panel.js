@@ -8,6 +8,7 @@ import { imageBox } from "./tree-layout.js";
 import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
+import { parseAnsi } from "./ansi.js";
 
 /** The box the layout reserved for an image: [width in cells, height in rows], the same numbers its item height came from. */
 const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout.cellRatio); return [box.cols, box.rows]; };
@@ -23,6 +24,18 @@ export function createTreePanels(gpui, deps) {
   const ACTION_ICON = 14; // Edge of an action icon.
   /** @type {Map<string, any>} */
   const panes = new Map();
+  // One hovered turn spans both panes, just as in Pi's split terminal view.
+  let hoveredTurn = 0, hoveredPane = null;
+  /** Resolve terminal palette entries against this app's active theme. */
+  const turnColor = (color, theme) => typeof color === "string" ? color : color ? theme[`ansi${color.ansi}`] : undefined;
+  /** Compact header fragments use Pi's own ANSI theme colors, not guessed status colors. */
+  function headerFragment(text, style, bold, ctx) {
+    const run = style ? parseAnsi(style)[0] : undefined;
+    let element = div().flex_none().whitespace_nowrap().text_color(turnColor(run?.fg, ctx.theme) ?? ctx.theme.foreground);
+    if (bold || run?.bold) element = element.font_semibold();
+    if (run?.dim) element = element.opacity(0.65);
+    return element.child(text);
+  }
 
   const RETRIES = 5, RETRY_MS = 1500;
   /** A stream that has died this many times in a row stops supplying the pane: the old pages take over (a Pi without the tree ops never answers). */
@@ -57,7 +70,7 @@ export function createTreePanels(gpui, deps) {
       error: text => { entry.error = text; },
     });
     entry.client = client;
-    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100 });
+    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.dirty = true; entry.notify?.(); } });
     if (deps.imageReady) entry.view.layout.imageReady = deps.imageReady;
     entry.ui = new TreeInteraction(entry.view);
     client.start();
@@ -127,7 +140,8 @@ export function createTreePanels(gpui, deps) {
       return text;
     };
     cx.spawn(async next => {
-      const text = itemText(await entry.view.fullBody(item.id));
+      const body = item.k === "rows" ? (await entry.client.get([item.id]), entry.view.model.bodies.get(item.id)) : await entry.view.fullBody(item.id);
+      const text = itemText(body);
       if (text) next.write_to_clipboard(done(text));
     });
   }
@@ -176,12 +190,33 @@ export function createTreePanels(gpui, deps) {
     const model = view.model, layout = view.layout;
     const item = model.items[index];
     const height = layout.heights[index] * ctx.lineHeight;
+    const t = ctx.theme, style = item.m?.turnStyle;
+    const hovering = !!ctx.preferences?.turnHover && item.m?.turn > 0 && item.m.turn === hoveredTurn;
+    const layer = hovering ? style?.hover : style?.normal;
+    const stripe = style?.stripe ?? "off";
+    const hasStripe = stripe !== "off";
     const box = v_flex().id(`stereo-tree-${entry.name}-${item.id}`).relative().w_full().h(height).flex_none().overflow_hidden().px(ctx.gutter);
+    const fill = item.k === "separator" ? undefined : turnColor(layer?.fill, t);
+    if (fill) box.bg(fill);
+    if (hasStripe) {
+      const cell = ctx.cellWidth ?? 8;
+      box.pl(ctx.gutter + cell);
+      const mark = item.k === "separator" ? turnColor(style?.rule, t) : turnColor(stripe === "block" ? layer?.stripe : layer?.line, t);
+      if (mark) box.child(div().absolute().top(0).left(ctx.gutter + (stripe === "line" ? Math.floor(cell / 2) : 0))
+        .w(stripe === "line" ? 1 : cell).h(height).bg(mark));
+    }
+    // Native ToolIndent prefixes every row of an expanded body, including its clock and footer.
+    const depth = item.m?.projected && !["tool-header", "gap", "separator"].includes(item.k) ? Math.max(0, Math.floor(Number(item.m.depth) || 0)) : 0;
+    if (depth) {
+      const cell = ctx.cellWidth ?? 8, base = ctx.gutter + (hasStripe ? cell : 0);
+      box.pl(base + (depth * 2 + 1) * cell);
+      for (let level = 0; level < depth; level++) box.child(div().absolute().top(0)
+        .left(base + (level * 2 + 1.5) * cell).w(1).h(height).bg(t.muted));
+    }
     const body = model.bodies.get(item.id);
-    const t = ctx.theme;
     if (item.k === "gap") return box;
     if (item.k === "separator") {
-      box.child(lines(["─".repeat(layout.cols)], ctx, t.muted)[0]);
+      box.child(lines(["─".repeat(layout.cols)], ctx, turnColor(style?.rule, t) ?? t.muted)[0]);
       return box;
     }
     if (item.k === "tool-header") {
@@ -193,13 +228,33 @@ export function createTreePanels(gpui, deps) {
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => { cx.stop_propagation(); entry.client.activate(item.id); });
       const jump = plan.clock && ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo);
-      if (jump) {
-        const start = plan.prefix.length + 1;
-        const button = div().id(`stereo-tree-clock-${item.id}`).cursor_pointer().tooltip("Go to the other pane")
+      const clockStart = plan.prefix.length + (layout.cols > plan.prefix.length ? 1 : 0);
+      row.child(first.slice(0, clockStart));
+      let bodyStart = clockStart;
+      if (plan.clock) {
+        const clockBg = turnColor(layer?.clock, t);
+        let button = div().id(`stereo-tree-clock-${item.id}`).text_color(clockBg ? t.foreground : t.muted);
+        if (clockBg) button = button.bg(clockBg);
+        if (jump) button = button.cursor_pointer().tooltip("Go to the other pane")
           .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-          .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); }).child(plan.clock);
-        row.child(first.slice(0, start)).child(button).child(first.slice(start + plan.clock.length));
-      } else row.child(first || " ");
+          .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); });
+        row.child(button.child(plan.clock)).child(" ");
+        bodyStart += plan.clock.length + 1;
+      }
+      const body = first.slice(bodyStart);
+      const pieces = [
+        ["●", m.styles?.dot, false], [" ", null, false], [plan.control, m.styles?.muted, false],
+        [(m.name ?? "") + (m.count ? ` ×${m.count}` : ""), null, true],
+        [plan.inline ? ` ${m.duration}` : "", m.styles?.dim, false],
+        [plan.attachment, m.styles?.accent, false],
+        [plan.description ? ` ${plan.description}` : "", m.styles?.muted, false],
+      ];
+      let at = 0;
+      for (const [piece, color, bold] of pieces) {
+        const part = body.slice(at, at + piece.length);
+        at += piece.length;
+        if (part) row.child(headerFragment(part, color, bold, ctx));
+      }
       box.child(row);
       for (const line of plan.lines.slice(1)) box.child(lines([line], ctx, t.muted)[0]);
       return box;
@@ -226,7 +281,14 @@ export function createTreePanels(gpui, deps) {
     }
     if (item.k === "rows") {
       for (const el of lines(layout.headerRows(item), ctx, t.muted)) box.child(el);
-      for (const line of fallback.lines) box.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
+      const nativeFooter = fallback.lines.at(-1);
+      const controls = layout.messageChrome(item);
+      const plain = nativeFooter ? parseAnsi(nativeFooter).map(run => run.text).join("") : "";
+      // Only replace a footer when the source CompactMessage confirms its actions. Other native text stays intact.
+      const replaceFooter = !!ctx.svg && !!controls && !!(controls.copy || controls.goTo) &&
+        /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/.test(plain);
+      for (const line of replaceFooter ? fallback.lines.slice(0, -1) : fallback.lines) box.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
+      if (replaceFooter) box.child(h_flex().h(ctx.lineHeight).flex_none().items_center().justify_end().child(buildBar(entry, item, ctx)));
       return box;
     }
     const wrapped = layout.rowsOf(item, body);
@@ -252,19 +314,22 @@ export function createTreePanels(gpui, deps) {
       const clock = item.m?.clock;
       const offset = clock ? row.indexOf(clock) : -1;
       const jump = offset >= 0 && (item.m?.chrome ? item.m.clockAction : ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo));
-      if (!jump) { box.child(lines([row], ctx, t.muted)[0]); continue; }
-      const button = div().id(`stereo-tree-clock-${item.id}`).cursor_pointer().tooltip("Go to the other pane")
+      if (offset < 0) { box.child(lines([row], ctx, t.muted)[0]); continue; }
+      const clockBg = turnColor(layer?.clock, t);
+      let button = div().id(`stereo-tree-clock-${item.id}`).text_color(clockBg ? t.foreground : t.muted);
+      if (clockBg) button = button.bg(clockBg);
+      if (jump) button = button.cursor_pointer().tooltip("Go to the other pane")
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-        .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); }).child(clock);
+        .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); });
       box.child(h_flex().h(ctx.lineHeight).flex_none().font_family(ctx.font).text_size(ctx.fontSize)
-        .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(row.slice(0, offset)).child(button).child(row.slice(offset + clock.length)));
+        .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(row.slice(0, offset)).child(button.child(clock)).child(row.slice(offset + clock.length)));
     }
     const headerSize = header.length;
     if (item.k === "user") {
-      box.bg(t.raised ?? t.background);
-      box.child(div().h(ctx.lineHeight).flex_none());
-      for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(headerSize + 1) })) box.child(el);
-      box.child(div().h(ctx.lineHeight).flex_none());
+      const userBg = turnColor(layer?.backgrounds?.user, t) ?? t.raised ?? t.background;
+      if (!item.m?.projected) box.child(div().h(ctx.lineHeight).flex_none().bg(userBg));
+      for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(headerSize + (item.m?.projected ? 0 : 1)) })) box.child(el.w_full().bg(userBg));
+      if (!item.m?.projected) box.child(div().h(ctx.lineHeight).flex_none().bg(userBg));
     } else if (item.k === "md") {
       const styled = styleMarkdown(rows.t ?? []);
       let skipped = 0;
@@ -281,9 +346,13 @@ export function createTreePanels(gpui, deps) {
         box.child(style === "code" ? el.bg(t.raised ?? t.background) : el);
       }
       if (skipped) box.child(spacer(skipped, ctx));
+    } else if (item.k === "native-tool") {
+      const key = item.m?.status === "running" ? "toolPending" : item.m?.status === "error" ? "toolError" : "toolSuccess";
+      const toolBg = turnColor(layer?.backgrounds?.[key], t) ?? t.raised ?? t.background;
+      for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(headerSize) })) box.child(el.w_full().bg(toolBg));
     } else if (item.k === "think") {
-      for (const el of lines(["thinking"], ctx, t.muted, { bold: true })) box.child(el);
-      for (const el of lines(rows.t ?? [], ctx, t.muted, { italic: true, marks: marks?.t, win: win(headerSize + 1) })) box.child(el);
+      if (!item.m?.projected) for (const el of lines(["thinking"], ctx, t.muted, { bold: true })) box.child(el);
+      for (const el of lines(rows.t ?? [], ctx, t.muted, { italic: true, marks: marks?.t, win: win(headerSize + (item.m?.projected ? 0 : 1)) })) box.child(el);
     } else {
       // tool and bash: a header line with the name or "$", the call text, then the output.
       const title = item.k === "bash" ? "$ shell" : `${item.m?.name ?? "tool"}${item.m?.status && item.m.status !== "success" ? ` (${item.m.status})` : ""}`;
@@ -307,7 +376,7 @@ export function createTreePanels(gpui, deps) {
     wantsRender() {
       for (const entry of panes.values()) {
         if (entry.dead) continue;
-        if (entry.dirty || !entry.view.model.ready || !entry.view.exact || entry.view.busy || entry.jump || entry.ui.busy) return true;
+        if (entry.dirty || !entry.view.model.ready || !entry.view.exact || entry.view.busy || entry.view.rowResizeWaiting || entry.jump || entry.ui.busy) return true;
       }
       return false;
     },
@@ -318,15 +387,21 @@ export function createTreePanels(gpui, deps) {
     track(name, state, localY, notify) {
       const entry = panes.get(name);
       if (!entry || entry.dead || !entry.view.model.ready) return;
-      let id = null;
+      let id = null, turn = 0;
       if (localY !== null && state.handle) {
         const lineHeight = entry.lineHeight ?? 1;
         const row = Math.floor((state.handle.offset().y + localY) / lineHeight);
         const hit = entry.view.layout.locate(Math.max(0, row));
         const item = entry.view.model.items[hit.index];
         if (item && item.k !== "rows") id = item.id;
+        turn = item?.k === "separator" ? 0 : item?.m?.turn ?? 0;
       }
       if (entry.hover !== id) { entry.hover = id; notify?.(); }
+      if (localY === null && hoveredPane !== name) return;
+      if (hoveredTurn !== turn || hoveredPane !== (localY === null ? null : name)) {
+        hoveredTurn = turn; hoveredPane = localY === null ? null : name;
+        for (const pane of panes.values()) pane.notify?.();
+      }
     },
     // LPT-1943 selection and find (tree-interact.js). Positions are px of the list box, already divided by the zoom.
     /** Press in the list: starts a selection gesture. `pos`: `{ x, y, count, shift, maxX? }`. Returns whether it did. */
@@ -372,7 +447,9 @@ export function createTreePanels(gpui, deps) {
       // GPUI owns the scroll offset; the view follows it (rows from the handle), then plans around it.
       view.setViewport(Math.max(1, Math.floor(state.height / lineHeight)));
       if (state.width > 0) {
-        const cols = Math.max(10, state.width - 2);
+        // The TUI reserves one whole terminal cell for a turn stripe, even before the first turn.
+        const stripeCells = ctx.preferences?.turns && ctx.preferences?.turnStripe && ctx.preferences.turnStripe !== "off" ? 1 : 0;
+        const cols = Math.max(10, state.width - 2 - stripeCells);
         view.setCols(cols);
         if (cols !== entry.savedCols) { entry.savedCols = cols; try { globalThis.localStorage?.setItem(`stereo-tree-cols-${name}`, String(cols)); } catch { /* no storage */ } }
       }
@@ -382,7 +459,8 @@ export function createTreePanels(gpui, deps) {
         entry.jump = null;
         if (index >= 0) { view.toItemId(view.model.items[index].id); state.handle.scroll_to_item?.(index); entry.bottomRequests = 2; }
       }
-      entry.ui.metrics = { lineHeight, cellWidth: ctx.cellWidth ?? 8, textLeft: ctx.gutter };
+      const stripeWidth = ctx.preferences?.turns && ctx.preferences?.turnStripe && ctx.preferences.turnStripe !== "off" ? ctx.cellWidth ?? 8 : 0;
+      entry.ui.metrics = { lineHeight, cellWidth: ctx.cellWidth ?? 8, textLeft: ctx.gutter + stripeWidth };
       // The cell's real shape decides how many rows an image's drawn box takes (not an assumed 1:2).
       if (ctx.cellWidth > 0) view.layout.setCellRatio(ctx.cellWidth / lineHeight);
       // Find: one 4 ms slice per render while a pass runs; a hit to show brings its item on screen (a tall item shows its top).

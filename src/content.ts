@@ -171,6 +171,16 @@ export function componentTree(root: Component | undefined): NativeContent[] {
   return nodes;
 }
 
+/** Unwrapped display text from the same Text nodes as Pi's default tool renderer; unknown leaves stay on the native fallback. */
+export function nativeToolText(root: Component): string | undefined {
+  if (root.constructor.name !== "ToolExecutionComponent") return undefined;
+  const nodes = componentTree(root);
+  const wrappers = new Set(["ToolExecutionComponent", "Container", "Box", "MouseRegion", "Spacer", "Text"]);
+  if (nodes.some(node => !wrappers.has(node.constructor.name))) return undefined;
+  const parts = nodes.filter(node => node instanceof Text).map(node => componentText(node)).filter((text): text is string => text !== undefined && text.length > 0);
+  return parts.length ? parts.join("\n") : undefined;
+}
+
 /** Preserve searchable tool-result text even when a custom renderer abbreviates it. */
 function nestedResultText(component: Component | undefined): string[] {
   return componentTree(component).flatMap(node => nameOf(node) === "ToolExecutionComponent" ? [contentText(node.result?.content)] : []).filter(Boolean);

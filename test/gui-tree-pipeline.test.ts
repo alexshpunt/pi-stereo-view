@@ -48,7 +48,7 @@ it("streams native projected rows and invokes the native disclosure action", () 
   const source = new UserMessageComponent("body");
   const entry = { source, owner: source, component: source, spacing: [], compact: true, kind: "tool", search: () => ({}) } as any;
   let expanded = false;
-  const component = new CompactTool(() => ({ name: "read", status: "success", args: {} }), () => ({}) as any,
+  const component = new CompactTool(() => ({ name: "read", status: "success", args: {} }), () => ({ fg: (_: string, text: string) => text }) as any,
     { count: () => 2, expanded: () => expanded, toggle: () => { expanded = !expanded; } });
   const node = { kind: "group" as const, source: source as any, entry, component, depth: 0, turn: 1 };
   const index = fakeIndex([source]);

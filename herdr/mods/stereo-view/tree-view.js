@@ -7,11 +7,13 @@ const MOVING_SLICE_MS = 1;
 const IDLE_SLICE_MS = 10;
 /** Local measuring waits this long for Pi's heights before it starts (an old Pi never answers). */
 const AWAIT_PI_MS = 4000;
+/** Coalesce native row requests while a pane is being resized. */
+const ROW_RESIZE_DELAY_MS = 50;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 export class TreeView {
   /** @param client TreeClient; @param viewport rows visible; @param cols text width in cells */
-  constructor(client, { viewport = 40, cols = 100, budgetMs = 4, maxExpandedChars = 12_000_000 } = {}) {
+  constructor(client, { viewport = 40, cols = 100, budgetMs = 4, maxExpandedChars = 12_000_000, onRows = () => {} } = {}) {
     /** Expanded (full) bodies are a bounded cache; folded bodies of the whole pane stay in memory. */
     this.maxExpandedChars = maxExpandedChars;
     this.client = client;
@@ -26,6 +28,9 @@ export class TreeView {
     /** Expansions requested and not yet answered. */
     this.busy = 0;
     this.requestedRows = new Set();
+    this.onRows = onRows;
+    this.rowResizeAt = -Infinity;
+    this.rowResizeWaiting = false;
     this.dirtyAnchor = false;
     this.lastTop = -1;
     /** Ids whose folded body was asked for and has not come back; where the background stream was last pointed. */
@@ -72,6 +77,7 @@ export class TreeView {
       const height = this.layout.heights[index] || 1;
       const fraction = height ? offset / height : 0;
       this.layout.relayout(cols);
+      this.rowResizeAt = now();
       if (this.layout.count) this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
       this.requestedRows.clear();
       this.anchor = { index, offset: Math.min(Math.floor(fraction * (this.layout.heights[index] || 1)), Math.max(0, (this.layout.heights[index] || 1) - 1)) };
@@ -109,6 +115,7 @@ export class TreeView {
   frame() {
     const started = now();
     const layout = this.layout;
+    this.rowResizeWaiting = false;
     let top = this.top;
     const margin = this.viewport;
     const first = layout.locate(Math.max(0, top - margin));
@@ -165,11 +172,16 @@ export class TreeView {
 
   wantRows(i) {
     const item = this.model.items[i];
-    const key = `${item.id}@${this.layout.cols}`;
-    if (this.requestedRows.has(key) || this.layout.fallbackRows.has(item.id)) return;
+    const cols = this.layout.cols, bodyCols = this.layout.bodyCols(item);
+    const current = this.layout.fallbackRows.get(item.id);
+    if (current?.cols === bodyCols) return;
+    if (current && now() - this.rowResizeAt < ROW_RESIZE_DELAY_MS) { this.rowResizeWaiting = true; return; }
+    const key = `${item.id}@${cols}:${bodyCols}`;
+    if (this.requestedRows.has(key)) return;
     this.requestedRows.add(key);
-    const cols = this.layout.cols;
-    this.client.rows(item.id, cols).then(lines => { if (lines) this.layout.setFallback(item.id, lines, cols); });
+    this.client.rows(item.id, bodyCols).then(lines => {
+      if (lines && this.layout.setFallback(item.id, lines, cols, bodyCols)) this.onRows();
+    }, () => { this.requestedRows.delete(key); });
   }
 
   /** Expand a folded item: its full body comes from Pi, then the item is measured again. Resolves when it is drawn. */

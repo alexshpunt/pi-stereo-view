@@ -5,6 +5,7 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { NativeRenderCache, sameValues } from "./render-cache.ts";
+import { nativeToolText } from "./content.ts";
 import type { SearchClock } from "./search-highlight.ts";
 import { messageChrome } from "../herdr/mods/stereo-view/message-chrome.js";
 type Message = ReturnType<typeof sessionEntryToContextMessages>[number];
@@ -301,6 +302,8 @@ export class CompactMessage extends Container {
   private hasClock = false;
   private headerRows = 0;
   private bodyRows = 0;
+  private bodyText?: string;
+  private nativeText?: string;
   private copyRow?: number;
   private copyColumn?: number;
   private copyWidth = 0;
@@ -350,7 +353,7 @@ export class CompactMessage extends Container {
 
   /** Rows and controls from the last native measurement. */
   projection() {
-    return { leadingRows: this.leadingRows, headerRows: this.headerRows, bodyRows: this.bodyRows,
+    return { leadingRows: this.leadingRows, headerRows: this.headerRows, bodyRows: this.bodyRows, bodyText: this.bodyText, nativeText: this.nativeText,
       clock: this.hasClock ? this.formatted?.time.trimStart() ?? "" : "",
       annotation: this.formatted?.annotation ?? "", inline: this.formatted?.inline ?? false,
       chrome: this.projectedChrome,
@@ -411,6 +414,9 @@ export class CompactMessage extends Container {
       while (end > this.top && blank(content[end - 1])) end--;
     }
     const body = content.slice(this.top, end);
+    // A one-row native body has no ambiguous soft wraps: expose the renderer's actual text, not a second Markdown parse.
+    this.bodyText = body.length === 1 && !this.nativeCache.hasImagePlacement ? stripTerminalSequences(body[0]).trim() : undefined;
+    this.nativeText = body.length > 0 && !this.nativeCache.hasImagePlacement ? nativeToolText(this.component) : undefined;
     if (!body.length) {
       this.projectedChrome = { ...input, hasBody: false };
       if (!note?.standalone) return body;

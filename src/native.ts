@@ -11,7 +11,7 @@ import { toolGroups, groupSummary, type ToolGroup } from "./tool-groups.ts";
 import { ToolIndent } from "./tool-indent.ts";
 import { NestedTree, type NativeTreeBody } from "./nested-tree.ts";
 import { pushShellInputs, sameValues } from "./render-cache.ts";
-import { decorateLine, decorateLines, type TurnColor, type TurnLayers, type TurnMix } from "./turns.ts";
+import { decorateLine, decorateLines, guiTurnStyle, type GuiTurnStyle, type TurnColor, type TurnLayers, type TurnMix } from "./turns.ts";
 import type { TurnStripe, GoTo } from "./preferences.ts";
 import { dispatchMouseEvent } from "./mouse-dispatch.ts";
 import { durationLabel, usageLabel, type MetricDisplay } from "./recorded-metrics.ts";
@@ -109,6 +109,8 @@ export interface NativeProjectionNode {
   depth: number;
   turn: number;
   version?: number;
+  /** Native turn colors in both pointer states, so GUI hover never waits on Pi. */
+  turnStyle?: GuiTurnStyle;
 }
 
 /** One projected entry's rows, the components that produced them, and the inputs they depend on. */
@@ -251,7 +253,27 @@ export class NativeDocument extends Container {
   hasProjection(): boolean { return this.built !== undefined; }
   /** The nodes from measured segments in the last built document, in terminal order. */
   projection(): readonly NativeProjectionNode[] {
-    return this.built?.order.flatMap(segment => segment.projection.map(node => node.turn === segment.turn ? node : { ...node, turn: segment.turn })) ?? [];
+    if (!this.built) return [];
+    const turns = this.turns;
+    const theme = this.theme();
+    const backgrounds = typeof theme.getBgAnsi === "function" ? {
+      user: theme.getBgAnsi("userMessageBg"), toolPending: theme.getBgAnsi("toolPendingBg"),
+      toolSuccess: theme.getBgAnsi("toolSuccessBg"), toolError: theme.getBgAnsi("toolErrorBg"),
+    } : {};
+    const styles = new Map<number, GuiTurnStyle>();
+    const style = (turn: number): GuiTurnStyle | undefined => {
+      if (!turns) return undefined;
+      let result = styles.get(turn);
+      if (!result) {
+        const background = turns.background();
+        result = guiTurnStyle(turns.stripe(), turns.clock(),
+          turns.color(turn, { background, hover: false }), turns.color(turn, { background, hover: true }),
+          turns.color(turn), theme.getColorMode(), backgrounds);
+        styles.set(turn, result);
+      }
+      return result;
+    };
+    return this.built.order.flatMap(segment => segment.projection.map(node => ({ ...node, turn: segment.turn, turnStyle: style(segment.turn) })));
   }
   /** Calls still shown as separate full cards, although Compact or Group would hide them. */
   private live(source: Component): boolean { return this.streamActive && this.streamer?.isLive(source) === true; }
@@ -713,7 +735,7 @@ export class NativeDocument extends Container {
     const virtual = view !== undefined && view.height > 0 && this.built !== undefined;
     const mix = this.turns?.mix();
     const hoverColor = mix?.hoverColor && `${mix.hoverColor.r},${mix.hoverColor.g},${mix.hoverColor.b}`;
-    const presentation = [theme, stripe, tint, separator, this.turns?.clock(), mix?.clock, mix?.stripe, mix?.background, mix?.hover, hoverColor,
+    const presentation = [theme, theme.colors, theme.appearance, typeof theme.getColorMode === "function" ? theme.getColorMode() : undefined, stripe, tint, separator, this.turns?.clock(), mix?.clock, mix?.stripe, mix?.background, mix?.hover, hoverColor,
       display.compact, display.group, this.index.nestedTrees(), this.streamActive, this.showTimestamps(),
       this.showCopy(), this.buttonStyle(), this.turns?.goTo(), this.timestampGutter(), this.metrics?.durations(), this.metrics?.usage(), this.invalidations];
     if (!sameValues(presentation, this.presentation)) {
