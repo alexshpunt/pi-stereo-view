@@ -40,7 +40,7 @@ function connect(tree: GuiTree, pane: "chat" | "activity" | "combined" = "chat")
   const client = new TreeClient(spawnStream, { socket: "unused", pane });
   client.start();
   out(stream.snapshot());
-  return { client, push: () => { const delta = stream.delta(); if (delta) out(delta); return delta; } };
+  return { client, stream, out, push: () => { const delta = stream.delta(); if (delta) out(delta); return delta; } };
 }
 
 describe("wrap", () => {
@@ -90,6 +90,40 @@ describe("images", () => {
 
 describe("tree pipeline", () => {
   const sources = () => [new UserMessageComponent("hello\nworld"), new BashExecutionComponent("ls", ["a", "b", "c"]), new UserMessageComponent("x".repeat(250))];
+
+  it("opens with headers and the tail's bodies, then streams the rest nearest the focus first", () => {
+    const many = Array.from({ length: 300 }, (_, i) => new UserMessageComponent(`message ${i}\n${"lorem ipsum ".repeat(i % 20)}`));
+    const tree = new GuiTree(() => fakeIndex(many));
+    const { client, stream, out } = connect(tree);
+    const items = client.model.items;
+    expect(items).toHaveLength(300);
+    expect(client.model.bodies.size).toBe(120); // only the tail rode the snapshot
+    expect(client.model.bodies.has(items[299]!.id)).toBe(true);
+    expect(client.model.bodies.has(items[10]!.id)).toBe(false);
+    // The GUI looks at item 50: the stream continues from there, and expanded flags stay untouched.
+    for (const chunk of stream.bodyChunks(items[50]!.id, 1500)) out(chunk);
+    expect(client.model.bodies.size).toBe(300);
+    expect(client.model.full.size).toBe(0);
+    expect(client.allLoaded).toBe(true);
+    // Nearest first: the first chunk holds items around 50.
+    const second = connect(new GuiTree(() => fakeIndex(many)));
+    const first = [...second.stream.bodyChunks(second.client.model.items[50]!.id, 1500)][0]!;
+    expect(first.t === "bodies" && Object.keys(first.bodies).includes(second.client.model.items[50]!.id)).toBe(true);
+  });
+
+  it("answers a priority fetch of folded bodies without expanding them", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => new UserMessageComponent(`message ${i}`));
+    const tree = new GuiTree(() => fakeIndex(many));
+    const { client, stream, out } = connect(tree);
+    const ids = client.model.items.slice(0, 3).map(item => item.id);
+    expect(client.model.bodies.has(ids[0]!)).toBe(false);
+    out(stream.bodies(7, ids, false));
+    expect(ids.every(id => client.model.bodies.has(id))).toBe(true);
+    expect(client.model.full.size).toBe(0);
+    // The background stream skips what was asked for.
+    const sent = [...stream.bodyChunks()].flatMap(chunk => chunk.t === "bodies" ? Object.keys(chunk.bodies) : []);
+    expect(sent.some(id => ids.includes(id))).toBe(false);
+  });
 
   it("sends exact heights that equal what the GUI measures itself", async () => {
     const many = Array.from({ length: 40 }, (_, i) => i % 3 === 0
