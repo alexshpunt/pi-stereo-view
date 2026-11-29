@@ -34,7 +34,7 @@ export function createTreePanels(gpui, deps) {
   /** @type {Map<string, any>} */
   const panes = new Map();
   // One hovered turn spans both panes, just as in Pi's split terminal view.
-  let hoveredTurn = 0, hoveredPane = null;
+  let hoveredTurn = 0, hoveredPane = null, paneGeneration = 0;
   /** Resolve terminal palette entries against this app's active theme. */
   const turnColor = (color, theme) => typeof color === "string" ? color : color ? theme[`ansi${color.ansi}`] : undefined;
   /** Compact header fragments use Pi's own ANSI theme colors, not guessed status colors. */
@@ -65,7 +65,7 @@ export function createTreePanels(gpui, deps) {
     if (entry) return entry;
     const target = deps.target(name);
     if (!target) return null;
-    entry = { name, view: null, client: null, sizes: [], version: -1, contentVersion: 0, lastTotal: 0, notify };
+    entry = { name, generation: ++paneGeneration, view: null, client: null, sizes: [], version: -1, contentVersion: 0, lastTotal: 0, notify };
     // The text width this pane had last time: Pi sends exact heights right behind the snapshot at that width.
     let savedCols = 0;
     try { savedCols = Number(globalThis.localStorage?.getItem(`stereo-tree-cols-${name}`)) || 0; } catch { /* no storage */ }
@@ -551,7 +551,7 @@ export function createTreePanels(gpui, deps) {
           }
           for (let i = range.start; i < range.end; i++) out.push(renderItem(entry, i, ctx, geometry?.[i - range.start]));
           return out;
-        }, { content_key: String(entry.contentKey) })
+        }, { content_key: `${entry.generation}:${entry.contentKey}` })
         .h(state.height).track_scroll(state.handle);
     },
   };
