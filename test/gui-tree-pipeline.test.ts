@@ -76,15 +76,46 @@ describe("images", () => {
     expect(store.chunk(ref!.id, 0, 8)?.total).toBe(png.toString("base64").length);
     expect(imageSize(Buffer.concat([Buffer.from("GIF89a"), Buffer.from([5, 0, 7, 0])]), "image/gif")).toEqual({ w: 5, h: 7 });
   });
-  it("adds the rows of an item's images to its height, in the shape of the image", () => {
+  const imageLayout = () => {
     const model = new TreeModel();
     model.apply({ t: "snap", pane: "chat", epoch: 1, rev: 1, total: 1, at: 0, last: true,
       items: [{ id: "a1", k: "tool", n: 1, c: 2, b: { a: "x", o: "y" }, im: [{ id: "i", mime: "image/png", w: 800, h: 400 }] }] } as never);
     const layout = new TreeLayout(model);
+    const ready = new Set<string>();
+    layout.imageReady = id => ready.has(id);
+    layout.rebuild(100);
+    return { layout, ready };
+  };
+  it("adds the rows of a loaded image to its item's height, in the shape of the image", () => {
+    const { layout, ready } = imageLayout();
+    ready.add("i");
     layout.rebuild(100);
     expect(imageRows({ w: 800, h: 400 }, 100)).toBe(Math.ceil(80 * 0.5 / 2) + 1);
     layout.measure(0);
     expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100));
+  });
+  it("reserves one line, not the image's height, for a bitmap that is not there yet or cannot be loaded", () => {
+    const { layout, ready } = imageLayout();
+    expect(layout.heights[0]).toBeLessThan(imageRows({ w: 800, h: 400 }, 100));
+    layout.measure(0);
+    expect(layout.heights[0]).toBe(2 + 2 + 1);
+    ready.add("i");
+    // The bitmap arrived: the item takes the image's rows, and the sum of heights follows.
+    expect(layout.imageChanged("i")).toBe(imageRows({ w: 800, h: 400 }, 100) - 1);
+    expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100));
+    expect(layout.totalRows).toBe(layout.heights[0]);
+    ready.delete("i");
+    layout.imageChanged("i");
+    expect(layout.heights[0]).toBe(2 + 2 + 1);
+    expect(layout.imageChanged("other")).toBe(0);
+  });
+  it("re-heights an unmeasured (estimated) item when its image arrives", () => {
+    const { layout, ready } = imageLayout();
+    const before = layout.heights[0];
+    ready.add("i");
+    layout.imageChanged("i");
+    expect(layout.heights[0]).toBe(before + imageRows({ w: 800, h: 400 }, 100) - 1);
+    expect(layout.totalRows).toBe(layout.heights[0]);
   });
 });
 

@@ -16,6 +16,10 @@ export class TreeLayout {
   remeasure(id: string): number;
   unmeasured: number;
   piRows: Map<string, number>;
+  /** Whether an image's bitmap is on this machine; only then does its item reserve the image's height (else one line). */
+  imageReady: (imageId: string) => boolean;
+  /** The bitmap of an image arrived or went away: re-height the item that shows it. Returns the change in rows. */
+  imageChanged(imageId: string): number;
   applyPi(cols: number, ids: string[], rows: number[]): boolean;
   rowsOf(item: { id: string }, body: TreeBody): { parts: { t?: string[]; a?: string[]; o?: string[] }; total: number };
   setFallback(id: string, lines: readonly string[], cols: number): boolean;

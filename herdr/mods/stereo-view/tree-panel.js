@@ -51,6 +51,7 @@ export function createTreePanels(gpui, deps) {
     });
     entry.client = client;
     entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100 });
+    if (deps.imageReady) entry.view.layout.imageReady = deps.imageReady;
     entry.ui = new TreeInteraction(entry.view);
     client.start();
     if (savedCols) entry.view.awaitingPi = performance.now(); // Pi's heights at the saved width are on their way
@@ -300,6 +301,8 @@ export function createTreePanels(gpui, deps) {
     view(name) { return panes.get(name)?.view; },
     /** What the first frame waits for: the tree is ready, Pi's exact heights are still on their way, the stream died. */
     status(name) { const entry = panes.get(name); return entry ? { ready: entry.view.model.ready, awaitingPi: !!entry.view.awaitingPi, dead: !!entry.dead } : null; },
+    /** An image's bitmap arrived: the panes that show it re-height the item (a line before, the image's rows now). */
+    imageChanged(imageId) { for (const entry of panes.values()) if (!entry.dead && entry.view.layout.imageChanged(imageId)) entry.notify?.(); },
     close() { for (const entry of panes.values()) entry.client.close(); panes.clear(); },
 
     /**

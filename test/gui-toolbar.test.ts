@@ -18,7 +18,7 @@ import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SET
 // GPUI and Herdr are native modules available inside the app, not in Node.
 function harness(stored?: string) {
   let saved: string | null = stored ?? null;
-  const calls: any[] = [];
+  const calls: any[] = [], decoded: string[] = [];
   const runs: string[] = [];
   let total = 1;
   let jump: { serial: number; top: number } | undefined;
@@ -116,8 +116,11 @@ function harness(stored?: string) {
     focus() {}, dispose() {},
   });
   const env = { checking: () => false, exec: async (_cmd: string, args: string[]) => {
+    // Image cache set-up (3 arguments) and the decode of a fetched image (5 arguments) are not bridge requests.
+    if (args.length === 3) return { code: 0, stdout: `owner-1-${"a".repeat(32)}\n` };
+    if (args.length === 5) { decoded.push(args[3]); return { code: 0, stdout: "" }; }
     const request = JSON.parse(args[3]); calls.push(request);
-    const data: any = request.op === "overlays" ? { v: 1, revision: 1, columns: 80, rows: 24, overlays } : request.op === "overlay-key" || request.op === "overlay-mouse" || request.op === "overlay-paste" || request.op === "surface-paste" ? { v: 1, ok: true } : request.op === "surface" ? { v: 1, mouseFrame: 1, piWindow: false, ...surface } : request.op === "surface-key" || request.op === "surface-mouse" ? { v: 1, ok: true } : request.op === "state" ? state : request.op === "search" ? { v: 1, open: true, count: 1, current: 1, pending: false, top: 0 } : request.op === "action" || request.op === "setting" || request.op === "mouse" ? { v: 1, ok: true } :
+    const data: any = request.op === "image" ? { v: 1, total: 4, data: "AAAA" } : request.op === "overlays" ? { v: 1, revision: 1, columns: 80, rows: 24, overlays } : request.op === "overlay-key" || request.op === "overlay-mouse" || request.op === "overlay-paste" || request.op === "surface-paste" ? { v: 1, ok: true } : request.op === "surface" ? { v: 1, mouseFrame: 1, piWindow: false, ...surface } : request.op === "surface-key" || request.op === "surface-mouse" ? { v: 1, ok: true } : request.op === "state" ? state : request.op === "search" ? { v: 1, open: true, count: 1, current: 1, pending: false, top: 0 } : request.op === "action" || request.op === "setting" || request.op === "mouse" ? { v: 1, ok: true } :
       { v: 1, frame: 1, total, top: request.following ? Math.max(0, total - request.height) : request.top, width: request.width, height: request.height, scrollShift: 0,
         images: [], jump: request.pane === "activity" ? jump : undefined, lines: request.top === 0 ? ["native rendered row"] : [],
         selection: request.top === 0 ? [{ cells: Array.from("native rendered row", (text, start) => ({ text, start, end: start + 1 })), words: [{ start: 0, end: 6 }] }] : [] };
@@ -140,7 +143,7 @@ function harness(stored?: string) {
   const view = new StereoView();
   const flush = async () => { while (pending.length) await Promise.all(pending.splice(0)); };
   const find = (node: Element, id: string): Element | undefined => node.name === id ? node : node.nodes.flatMap(child => find(child, id) ?? [])[0];
-  return { view, cx, calls, state, flush, find, opened, copied, saved: () => saved, setTotal(value: number) { total = value; },
+  return { view, cx, calls, decoded, state, flush, find, opened, copied, saved: () => saved, setTotal(value: number) { total = value; },
     setJump(value: { serial: number; top: number }) { jump = value; },
     setRows(value: string[]) { rows = value; total = value.length; }, setZoom(value: number) { zoom = value; }, setFont(value: string | undefined) { terminalFont = value; }, setFontSize(value: number | undefined) { terminalSize = value; },
     setSurface(value: typeof surface) { surface = value; }, setOverlays(value: any[]) { overlays = value; },
@@ -412,6 +415,18 @@ test("keeps a visible image while evicting an older offscreen image", async () =
   await store.load("visible", async () => ({ path: "visible", size: 80 * 1024 * 1024 }));
   expect(store.get("old")).toBeUndefined();
   expect(store.get("visible")).toBe("visible");
+});
+
+test("fetches an image of a tool result by its id and mime and keeps its file extension (LPT-1943)", async () => {
+  const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
+  const connection = { socket: "/tmp/stereo-ABC123/s" };
+  h.view.loadImage({ id: "shot", mime: "image/png" }, connection, h.cx); await h.flush();
+  h.view.loadImage({ id: "photo", mime: "image/jpeg" }, connection, h.cx); await h.flush();
+  // A tree item names its image with an id and a mime only (no row or column).
+  expect(h.view.imagePaths.get("shot")).toMatch(/\/owner-1-a+\/shot\.png$/);
+  expect(h.view.imagePaths.get("photo")).toMatch(/\/photo\.jpg$/);
+  expect(h.view.imageFailures.has("shot")).toBe(false);
+  expect(h.decoded).toHaveLength(2);
 });
 
 test("pins images in both views at their measured fractional-scale scroll positions", async () => {

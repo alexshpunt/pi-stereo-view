@@ -35,6 +35,10 @@ export class TreeLayout {
     this.unmeasured = 0;
     /** Exact content rows from Pi (id -> rows) at `cols`; items with an entry are never measured here. */
     this.piRows = new Map();
+    /** Whether an image's bitmap is on this machine (set by the owner); only then does its item reserve the image's height. */
+    this.imageReady = () => false;
+    /** Image id -> id of the item that shows it. */
+    this.imageOwners = new Map();
   }
 
   /**
@@ -59,8 +63,36 @@ export class TreeLayout {
   /** Padding rows, the "N more lines" marker row of a folded item, and the rows of its images (shape kept, cell ratio 1:2). */
   chrome(item) {
     let rows = (CHROME[item.k] ?? 1) + (this.model.isFolded(item) ? 1 : 0);
-    if (item.im) for (const image of item.im) rows += imageRows(image, this.cols);
+    if (item.im) {
+      for (const image of item.im) {
+        this.imageOwners.set(image.id, item.id);
+        // A bitmap that is not here (loading, failed) is one line of text, never an empty box of its final height.
+        rows += this.imageReady(image.id) ? imageRows(image, this.cols) : 1;
+      }
+    }
     return rows;
+  }
+
+  /**
+   * An image's bitmap arrived (or went away): the item that shows it takes its image height (or a line) from now on.
+   * Returns the change in rows.
+   */
+  imageChanged(imageId) {
+    const id = this.imageOwners.get(imageId);
+    const i = id === undefined ? -1 : this.model.indexOf(id);
+    if (i < 0) return 0;
+    const item = this.model.items[i];
+    const exact = this.piRows.get(id);
+    if (exact !== undefined && item.k !== "rows" && !(item.x && this.model.full.has(id))) return this.setHeight(i, this.chrome(item) + exact);
+    if (this.measured[i] && this.model.bodies.get(id)) return this.remeasure(id);
+    const delta = this.estimate(item) - this.heights[i];
+    if (delta) {
+      this.heights[i] += delta;
+      this.version++;
+      this.touched?.add(i);
+      for (let k = i + 1; k <= this.heights.length; k += k & -k) this.tree[k] += delta;
+    }
+    return delta;
   }
 
   estimate(item) {

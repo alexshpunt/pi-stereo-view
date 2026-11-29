@@ -308,7 +308,7 @@ export default class StereoView extends View {
     const startTrees = (/** @type {string | null} */ mode) => {
       const spawnStream = treeSpawn(mode);
       if (!spawnStream || this.trees) return;
-      this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list }, { spawnStream, target: () => bridge() });
+      this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list }, { spawnStream, target: () => bridge(), imageReady: (/** @type {string} */ id) => !!this.imagePaths.get(id) });
       cx.notify();
     };
     // The tree is the default. `stereo-view.tree` = "off" forces the old pages (to compare); `replay:<url>` plays a recording.
@@ -1329,11 +1329,12 @@ export default class StereoView extends View {
     cx.spawn(async (/** @type {any} */ next) => {
       try {
         await this.imagePaths.load(id, async () => {
+          const mime = typeof placement.mime === "string" ? placement.mime : "image/png";
           let encoded = "", total = -1;
           while (total < 0 || encoded.length < total) {
             const request = { v: 1, op: "image", id, offset: encoded.length, length: 524288 };
             const result = await exec("node", ["-e", CLIENT, connection.socket, JSON.stringify(request)], { on: connection.machine, timeout: 5000 });
-            if (result.code !== 0 || bridge()?.socket !== connection.socket) throw new Error("Image unavailable");
+            if (result.code !== 0 || bridge()?.socket !== connection.socket) throw new Error(`Image unavailable (code ${result.code}, ${bridge()?.socket === connection.socket ? "same" : "other"} bridge, stderr ${String(result.stderr ?? "").slice(0, 200)}, stdout ${String(result.stdout ?? "").slice(0, 120)})`);
             const chunk = JSON.parse(result.stdout);
             if (chunk.v !== 1 || !Number.isSafeInteger(chunk.total) || chunk.total < 1 || chunk.total > 22369624 ||
                 (total !== -1 && total !== chunk.total) || typeof chunk.data !== "string" || !chunk.data.length ||
@@ -1341,7 +1342,7 @@ export default class StereoView extends View {
             total = chunk.total;
             encoded += chunk.data;
           }
-          const extension = placement.mime === "image/jpeg" ? "jpg" : placement.mime.slice(6);
+          const extension = mime === "image/jpeg" ? "jpg" : mime.slice(6).replace(/[^a-z0-9]/g, "") || "png";
           const owner = await imageCache();
           const relative = `data/stereo-view/images/${owner}/${id}.${extension}`;
           const directory = `${appHome()}/data/stereo-view/images/${owner}`;
@@ -1349,14 +1350,15 @@ export default class StereoView extends View {
           await writeFile(temporary, encoded);
           try {
             const decoded = await exec("node", ["-e", IMAGE_DECODE, temporary, `${directory}/${id}.${extension}`, id], { timeout: 15000 });
-            if (decoded.code !== 0) throw new Error("Image data could not be decoded");
+            if (decoded.code !== 0) throw new Error(`Image data could not be decoded (code ${decoded.code}, stderr ${String(decoded.stderr ?? "").slice(0, 200)})`);
           } finally { await unlink(temporary); }
           return { path: relative, size: Math.floor(encoded.length * 3 / 4) };
         });
+        this.trees?.imageChanged(id);
       } catch (error) {
         this.imageFailures.set(id, Date.now());
         while (this.imageFailures.size > 512) this.imageFailures.delete(this.imageFailures.keys().next().value);
-        console.warn("Stereo View image failed", error);
+        console.warn("Stereo View image failed:", error instanceof Error ? error.message : String(error));
       }
       finally { this.imagePending.delete(id); this.imageWorkers--; this.drainImages(next); next.notify(); }
     });
@@ -1613,14 +1615,16 @@ export default class StereoView extends View {
       // Pi's own rows (items without a native component, such as notices) keep their colours.
       ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
       // Images of tool results: fetched through the bridge like the old pages' images, drawn at their shape.
-      image: (/** @type {{ id: string, w: number, h: number }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
+      image: (/** @type {{ id: string, mime: string, w: number, h: number }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
         const path = this.imagePaths.get(im.id);
         const connection = bridge();
-        if (!path && connection && this.viewCx) this.loadImage({ id: im.id }, connection, this.viewCx);
+        if (!path && connection && this.viewCx) this.loadImage({ id: im.id, mime: im.mime }, connection, this.viewCx);
         const width = cols * this.cellWidth;
         const height = Math.min(rows * LINE_HEIGHT, width * im.h / Math.max(1, im.w));
+        // The image's height is reserved only once its bitmap is here (the layout does the same: TreeLayout.imageReady);
+        // until then, and when it cannot be loaded, it is one line of text.
         return path ? div().h((rows + 1) * LINE_HEIGHT).flex_none().child(image(path).w(width).h(height))
-          : div().h((rows + 1) * LINE_HEIGHT).flex_none().text_color(t.muted).child(this.imageFailures.has(im.id) ? "[Image unavailable]" : "[Loading image…]");
+          : div().h(LINE_HEIGHT).flex_none().whitespace_nowrap().text_color(t.muted).child(this.imageFailures.has(im.id) ? "[Image unavailable]" : "[Loading image…]");
       },
     }) : null;
     if (treeRows) this.drewTree = true;
