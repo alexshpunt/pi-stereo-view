@@ -566,13 +566,18 @@ export default class StereoView extends View {
     }
     // Warm the tree streams of both panes as soon as the Pi is known, before any pane is shown or switched to
     // (Combined opens on demand: it holds every body a second time).
+    this.mark("bridge");
     if (this.trees) { this.trees.claim("chat"); this.trees.claim("activity"); }
+    this.mark("claimed");
     this.fetchState(connection, cx);
     this.fetchSurface(connection, cx);
     this.fetchOverlays(connection, cx);
     this.fetchDock(connection, cx);
     this.fetchPanes(connection, cx);
   }
+
+  /** TEMPORARY (LPT-1943): when things first happened in this copy, ms after it was created. @param {string} key */
+  mark(key) { (this.tl ??= {})[key] ??= Date.now() - this.created; }
 
   /** Read again soon, once, after a resize: the panels' width changed, so the rows on screen have the old wrapping. @param {any} cx @param {number} [delay] */
   scheduleRead(cx, delay = 16) {
@@ -612,7 +617,9 @@ export default class StereoView extends View {
         lastViewState = state;
         saveRemembered();
         this.controlError = null;
+        this.mark("state");
       } catch {
+        this.mark("stateErr");
         if (bridge()?.socket === connection.socket && generation === this.stateGeneration) this.controlError = "Could not read Stereo View controls.";
       } finally {
         this.statePending = false;
@@ -1634,10 +1641,11 @@ export default class StereoView extends View {
         if (sample?.count) (this.frameStatsLog ??= []).push({ at: Date.now(), ...sample });
         if ((this.frameStatsLog?.length ?? 0) > 2400) this.frameStatsLog.splice(0, 1200);
       }
+      if (treeRows) this.mark("drawn");
       if (!(Date.now() - (this.treeStatusAt ?? 0) < 1000)) {
         this.treeStatusAt = Date.now();
         if (this.frameStatsLog) writeFile(`${appHome()}/stereo-frames.json`, JSON.stringify(this.frameStatsLog)).catch(() => {});
-        writeFile(`${appHome()}/stereo-tree-status.json`, JSON.stringify({ prepareMs: this.prepareLog?.slice(-10), name, drawn: !!treeRows, chat: this.trees.status("chat"), activity: this.trees.status("activity"), combined: this.trees.status("combined"), width: state.width, height: state.height, perf: typeof performance !== "undefined", frames: this.treeFrames.slice(-600), ranges: { chat: this.trees.ranges("chat"), activity: this.trees.ranges("activity") } })).catch(() => {});
+        writeFile(`${appHome()}/stereo-tree-status.json`, JSON.stringify({ prepareMs: this.prepareLog?.slice(-10), tl: this.tl, name, drawn: !!treeRows, chat: this.trees.status("chat"), activity: this.trees.status("activity"), combined: this.trees.status("combined"), width: state.width, height: state.height, perf: typeof performance !== "undefined", frames: this.treeFrames.slice(-600), ranges: { chat: this.trees.ranges("chat"), activity: this.trees.ranges("activity") } })).catch(() => {});
       }
     }
     const rows = treeRows ?? v_virtual_list(id, state.total ?? 0, LINE_HEIGHT,
@@ -1913,6 +1921,7 @@ export default class StereoView extends View {
     // Until the first state arrives the layout is a guess: draw the background only, so the first frame does not
     // show the default layout and then jump to the real one.
     const loading = this.loading();
+    this.mark("render");
     let content;
     if (loading) {
       content = div();
