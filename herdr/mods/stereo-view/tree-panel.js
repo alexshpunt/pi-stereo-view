@@ -70,7 +70,7 @@ export function createTreePanels(gpui, deps) {
       error: text => { entry.error = text; },
     });
     entry.client = client;
-    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.dirty = true; entry.notify?.(); } });
+    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.ui?.changed(); entry.dirty = true; entry.notify?.(); } });
     if (deps.imageReady) entry.view.layout.imageReady = deps.imageReady;
     entry.ui = new TreeInteraction(entry.view);
     client.start();
@@ -288,7 +288,26 @@ export function createTreePanels(gpui, deps) {
       // Only replace a footer when the source CompactMessage confirms its actions. Other native text stays intact.
       const replaceFooter = !!ctx.svg && !!controls && !!(controls.copy || controls.goTo) &&
         /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/.test(plain);
-      for (const line of replaceFooter ? fallback.lines.slice(0, -1) : fallback.lines) box.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
+      const visible = replaceFooter ? fallback.lines.slice(0, -1) : fallback.lines;
+      const visual = model.bodyFor(item.id);
+      const wrapped = visual?.native ? layout.rowsOf(item, visual) : null;
+      const marks = wrapped ? entry.ui.marks(index, item, visual, wrapped)?.t : null;
+      const firstBody = layout.headerRows(item).length;
+      const margin = Math.max(ROW_MARGIN, view.viewport);
+      const hasGeometry = Number.isFinite(geometry?.offset) && Number.isFinite(geometry?.size);
+      const from = hasGeometry ? -geometry.offset / ctx.lineHeight - margin : -Infinity;
+      const to = hasGeometry ? -geometry.offset / ctx.lineHeight + view.viewport + margin : Infinity;
+      let skipped = 0;
+      for (let n = 0; n < visible.length; n++) {
+        if (n < from || n >= to) { skipped++; continue; }
+        if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
+        const line = visible[n], own = marks?.[n - firstBody];
+        let row = div().relative().w_full().h(ctx.lineHeight).flex_none();
+        row = row.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
+        for (const mark of own ?? []) row = row.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)).opacity(0.45));
+        box.child(row);
+      }
+      if (skipped) box.child(spacer(skipped, ctx));
       if (replaceFooter) box.child(h_flex().h(ctx.lineHeight).flex_none().items_center().justify_end().child(buildBar(entry, item, ctx)));
       return box;
     }
@@ -331,8 +350,8 @@ export function createTreePanels(gpui, deps) {
         const bg = turnColor(shifted ?? nativeBg, t);
         let el = div().relative().w_full().h(ctx.lineHeight).flex_none();
         if (bg) el = el.bg(bg);
-        for (const mark of marks?.t?.[n] ?? []) el = el.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)));
         el = el.child(ctx.styledRow ? ctx.styledRow(row.runs) : div().h(ctx.lineHeight).child(row.text || " "));
+        for (const mark of marks?.t?.[n] ?? []) el = el.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)).opacity(0.45));
         box.child(el);
       }
       if (skipped) box.child(spacer(skipped, ctx));

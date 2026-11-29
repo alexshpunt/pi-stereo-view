@@ -58,7 +58,9 @@ export class TreeInteraction {
     if (visibleGeometry) {
       for (const [index, bounds] of visibleGeometry) {
         if (Number.isFinite(bounds?.offset) && Number.isFinite(bounds?.size) && y >= bounds.offset && y < bounds.offset + bounds.size) {
-          return { row: this.view.layout.prefix(index) + Math.floor((y - bounds.offset) / lineHeight), col: (x - textLeft) / cellWidth };
+          const item = this.view.model.items[index];
+          const depth = item?.m?.projected && !["tool-header", "gap", "separator"].includes(item.k) ? Math.max(0, Math.floor(Number(item.m.depth) || 0)) : 0;
+          return { row: this.view.layout.prefix(index) + Math.floor((y - bounds.offset) / lineHeight), col: (x - textLeft) / cellWidth - (depth ? depth * 2 + 1 : 0) };
         }
       }
     }

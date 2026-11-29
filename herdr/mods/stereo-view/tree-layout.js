@@ -5,6 +5,7 @@ import { estimateRows, wrapRows, stringWidth } from "./wrap.js";
 import { messageChrome } from "./message-chrome.js";
 import { projectedToolHeader } from "./tool-header.js";
 import { wrapSemanticLines } from "./semantic-wrap.js";
+import { parseAnsi } from "./ansi.js";
 
 /** Rows of padding/headers an item kind adds around its text. */
 const CHROME = { user: 2, md: 1, think: 2, tool: 2, bash: 2, rows: 1 };
@@ -35,6 +36,7 @@ export function imageRows(image, cols, ratio = 0.5) { return imageBox(image, col
 export class TreeLayout {
   constructor(model) {
     this.model = model;
+    model.visualVisible = id => { const i = model.indexOf(id); return i >= 0 && this.needsRows(model.items[i]); };
     this.cols = 100;
     this.heights = new Int32Array(0);
     this.measured = new Uint8Array(0);
@@ -266,7 +268,12 @@ export class TreeLayout {
     this.measured = Uint8Array.from(measured);
     this.version++;
     this.touched = null; // structure changed: the owner rebuilds whatever it derived
-    for (let i = 0; i < inserted; i++) { this.wrapped.delete(items[at + i].id); this.piRows.delete(items[at + i].id); }
+    for (let i = 0; i < inserted; i++) {
+      const id = items[at + i].id;
+      this.wrapped.delete(id); this.piRows.delete(id);
+      const old = this.fallbackRows.get(id);
+      if (old) old.stale = true;
+    }
     this.countUnmeasured();
     this.buildTree();
   }
@@ -355,7 +362,7 @@ export class TreeLayout {
     if (rows && rows.body === body) return rows;
     const parts = {};
     let total = 0;
-    const styled = body.s ? wrapSemanticLines(body.s, this.bodyCols(item)) : undefined;
+    const styled = body.s ? wrapSemanticLines(body.s, body.native ? 1_000_000 : this.bodyCols(item)) : undefined;
     if (styled) { parts.t = styled.map(row => row.text); total = styled.length; }
     for (const key of styled ? [] : ["t", "a", "o"]) {
       if (typeof body[key] !== "string") continue;
@@ -374,7 +381,18 @@ export class TreeLayout {
     if (cols !== this.cols) return false;
     this.fallbackRows.set(id, { rows: Math.max(1, lines.length), lines, cols: bodyCols });
     const i = this.model.indexOf(id);
-    if (i >= 0) this.setHeight(i, Math.max(1, lines.length));
+    if (i >= 0) {
+      const item = this.model.items[i];
+      const first = this.headerRows(item).length;
+      const footer = lines.length ? parseAnsi(lines[lines.length - 1]).map(run => run.text).join("") : "";
+      const controls = this.messageChrome(item);
+      const hasFooter = !!(controls?.copy || controls?.goTo) && /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/.test(footer);
+      const bodyLines = lines.slice(first, hasFooter ? -1 : undefined);
+      const text = bodyLines.map(line => parseAnsi(line).map(run => run.text).join("")).join("\n");
+      this.model.visualBodies.set(id, { t: text, s: bodyLines.map(ansi => ({ ansi, continuation: "" })), native: true });
+      this.wrapped.delete(id);
+      this.setHeight(i, Math.max(1, lines.length));
+    }
     return i >= 0;
   }
 

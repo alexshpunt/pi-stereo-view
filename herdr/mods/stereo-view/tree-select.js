@@ -41,7 +41,7 @@ export class TreeSelection {
   edge(index, atEnd) {
     const { model } = this.view;
     const item = model.items[index];
-    const body = model.bodies.get(item.id);
+    const body = model.bodyFor(item.id);
     const keys = presentParts(item, body);
     if (!keys.length) return { id: item.id, part: null, off: 0, ch: 0 };
     const key = atEnd ? keys[keys.length - 1] : keys[0];
@@ -53,10 +53,10 @@ export class TreeSelection {
   pointIn(index, offset, col) {
     const { model, layout } = this.view;
     const item = model.items[index];
-    const body = model.bodies.get(item.id);
+    const body = model.bodyFor(item.id);
     const keys = presentParts(item, body);
     if (!keys.length) return { id: item.id, part: null, off: 0, ch: 0 };
-    let r = offset - (item.m?.chrome ? 0 : HEAD_ROWS[item.k] ?? 0) - layout.headerRows(item).length;
+    let r = offset - (item.m?.chrome || body.native ? 0 : HEAD_ROWS[item.k] ?? 0) - layout.headerRows(item).length;
     if (r < 0) return this.edge(index, false);
     const rows = layout.rowsOf(item, body);
     for (const key of keys) {
@@ -83,14 +83,14 @@ export class TreeSelection {
   clamp(point) {
     const { model } = this.view;
     if (model.indexOf(point.id) < 0) return null;
-    const text = model.bodies.get(point.id)?.[point.part];
+    const text = model.bodyFor(point.id)?.[point.part];
     const off = typeof text === "string" ? Math.min(point.off, text.length) : 0;
     return { ...point, off };
   }
 
   /** The text of a point's part, or undefined. */
   textOf(point) {
-    const text = this.view.model.bodies.get(point.id)?.[point.part];
+    const text = this.view.model.bodyFor(point.id)?.[point.part];
     return typeof text === "string" ? text : undefined;
   }
 
@@ -164,7 +164,7 @@ export class TreeSelection {
     const out = [];
     for (let i = range.si; i <= range.ei; i++) {
       const item = model.items[i];
-      const body = model.bodies.get(item.id);
+      const body = model.bodyFor(item.id);
       const pieces = [];
       for (const key of presentParts(item, body)) {
         const [a, b] = this.interval(range, i, key, body[key].length);

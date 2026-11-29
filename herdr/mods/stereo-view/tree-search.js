@@ -23,7 +23,7 @@ export class TreeSearch {
     let scanned = 0;
     while (this.next < items.length && now() - started < budgetMs) {
       const item = items[this.next];
-      const body = this.model.bodies.get(item.id);
+      const body = this.model.bodyFor(item.id);
       if (!body) this.missing++;
       else {
         const text = bodyText(body).toLowerCase();

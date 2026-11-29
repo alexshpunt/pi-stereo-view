@@ -12,6 +12,8 @@ export class TreeModel {
     this.index = new Map();
     /** Bodies by id: { t?, a?, o? }. Every item has one: folded (as the TUI shows it) unless it is expanded. */
     this.bodies = new Map();
+    /** Width-dependent native rows, as displayed, for local selection and search. */
+    this.visualBodies = new Map();
     /** Ids whose body in `bodies` is the full one (expanded or never folded); `folded` keeps the folded body meanwhile. */
     this.full = new Set();
     this.folded = new Map();
@@ -27,6 +29,9 @@ export class TreeModel {
   }
   reindex() { this.index = new Map(this.items.map((item, at) => [item.id, at])); }
   reindexOf(id) { this.reindex(); return this.index.get(id) ?? -1; }
+
+  /** Text currently drawn by the host, or the ordinary logical body. */
+  bodyFor(id) { return (this.visualVisible?.(id) === false ? undefined : this.visualBodies.get(id)) ?? this.bodies.get(id); }
 
   /**
    * Apply one server message. Returns a change `{ kind, at, removed, inserted, resync }` for the layout,
@@ -63,7 +68,7 @@ export class TreeModel {
 
   /** A header arrived with its body: it replaces anything held for the id, including an expansion. */
   setBody(item) {
-    this.full.delete(item.id); this.folded.delete(item.id);
+    this.full.delete(item.id); this.folded.delete(item.id); this.visualBodies.delete(item.id);
     if (item.b) { this.bodies.set(item.id, item.b); delete item.b; } else this.bodies.delete(item.id);
   }
 
@@ -72,7 +77,7 @@ export class TreeModel {
     const removed = this.items.slice(message.at, message.at + message.remove);
     const inserted = message.items;
     const keep = new Set(inserted.map(item => item.id));
-    for (const item of removed) if (!keep.has(item.id)) { this.bodies.delete(item.id); this.full.delete(item.id); this.folded.delete(item.id); }
+    for (const item of removed) if (!keep.has(item.id)) { this.bodies.delete(item.id); this.visualBodies.delete(item.id); this.full.delete(item.id); this.folded.delete(item.id); }
     for (const item of inserted) this.setBody(item);
     this.items.splice(message.at, message.remove, ...inserted);
     this.rev = message.rev;

@@ -30,6 +30,7 @@ export class TreeView {
     this.requestedRows = new Set();
     this.warmCursor = 0;
     this.onRows = onRows;
+    this.rowGeneration = 0;
     this.rowResizeAt = -Infinity;
     this.rowResizeWaiting = false;
     this.dirtyAnchor = false;
@@ -47,6 +48,7 @@ export class TreeView {
   /** A snapshot or splice arrived (the client calls this from its `change` hook). */
   changed(change) {
     this.warmCursor = 0;
+    this.rowGeneration++;
     if (change.kind === "snapshot") {
       if (!change.last) return;
       this.layout.rebuild();
@@ -199,14 +201,15 @@ export class TreeView {
     const item = this.model.items[i];
     const cols = this.layout.cols, bodyCols = this.layout.bodyCols(item);
     const current = this.layout.fallbackRows.get(item.id);
-    if (current?.cols === bodyCols) return;
+    if (current?.cols === bodyCols && !current.stale) return;
     if (current && now() - this.rowResizeAt < ROW_RESIZE_DELAY_MS) { this.rowResizeWaiting = true; return; }
-    const key = `${item.id}@${cols}:${bodyCols}`;
+    const generation = this.rowGeneration;
+    const key = `${item.id}@${cols}:${bodyCols}:${generation}`;
     if (this.requestedRows.has(key)) return;
     this.requestedRows.add(key);
     this.client.rows(item.id, bodyCols).then(lines => {
       this.requestedRows.delete(key);
-      if (lines) this.layout.setFallback(item.id, lines, cols, bodyCols);
+      if (lines && generation === this.rowGeneration) this.layout.setFallback(item.id, lines, cols, bodyCols);
       this.onRows();
     }, () => { this.requestedRows.delete(key); this.onRows(); });
   }

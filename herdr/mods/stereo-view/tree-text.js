@@ -21,7 +21,7 @@ export const HEAD_ROWS = { user: 1, md: 0, think: 1, tool: 1, bash: 1 };
 
 /** The parts of an item that its body holds, in drawing order. Empty for items without selectable text. */
 export function presentParts(item, body) {
-  const keys = PARTS[item.k];
+  const keys = body?.native ? ["t"] : PARTS[item.k];
   if (!keys || !body) return [];
   return keys.filter(key => typeof body[key] === "string");
 }
@@ -151,7 +151,7 @@ export class SpanCache {
       entry = { body, cols, parts: {} };
       this.items.set(item.id, entry);
     }
-    return entry.parts[key] ??= body.s && key === "t" ? Int32Array.from(wrapSemanticLines(body.s, cols).flatMap(row => [row.start, row.end])) : rowSpans(body[key], cols);
+    return entry.parts[key] ??= body.s && key === "t" ? Int32Array.from(wrapSemanticLines(body.s, body.native ? 1_000_000 : cols).flatMap(row => [row.start, row.end])) : rowSpans(body[key], cols);
   }
 }
 

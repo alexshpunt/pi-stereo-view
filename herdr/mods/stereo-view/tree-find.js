@@ -154,13 +154,13 @@ export class TreeFind {
     const index = this.model.indexOf(hit.id);
     if (index < 0) return null;
     const item = this.model.items[index];
-    const body = this.model.bodies.get(item.id);
+    const body = this.model.bodyFor(item.id);
     const place = body && this.partOf(body, hit.at);
     if (!place || place.off < 0) return null;
     const rows = layout.rowsOf(item, body);
     const spans = this.spans.get(item, body, place.key, layout.bodyCols(item));
     const row = rowOfOffset(spans, place.off);
-    let before = (item.m?.chrome ? 0 : HEAD_ROWS[item.k] ?? 0) + layout.headerRows(item).length;
+    let before = (item.m?.chrome || body.native ? 0 : HEAD_ROWS[item.k] ?? 0) + layout.headerRows(item).length;
     for (const key of presentParts(item, body)) { if (key === place.key) break; before += rows.parts[key].length; }
     return { index, id: item.id, key: place.key, row, rowInItem: before + row, col: (place.key === "t" ? rows.styled?.[row]?.prefixCells ?? 0 : 0) + cellsBetween(body[place.key], spans[2 * row], Math.min(place.off, spans[2 * row + 1])) };
   }

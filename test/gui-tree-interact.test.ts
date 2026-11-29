@@ -55,6 +55,22 @@ it("selects the source text beneath a styled hanging prefix", () => {
   expect(marks?.t?.[1]).toEqual([{ c0: 2, c1: 6, kind: "sel" }]);
 });
 
+it("selects and searches the actual Pi rows of a width-dependent body", () => {
+  const { view } = build([{ id: "item", k: "md", body: { t: "unrendered source" } }], 20);
+  const item = view.model.items[0];
+  view.model.bodies.set(item.id, { t: "unrendered source", r: true });
+  view.layout.setFallback(item.id, ["\u001b[1mrendered\u001b[22m row", "second row"], 20);
+  const selection = new TreeSelection(view);
+  selection.start(selection.pointAt(0, 0)!, "char");
+  selection.extend(selection.pointAt(0, 8)!);
+  expect(selection.text()).toBe("rendered");
+  const body = view.model.bodyFor(item.id)!;
+  expect(selection.marks(0, item, body, view.layout.rowsOf(item, body))?.t?.[0]).toEqual([{ c0: 0, c1: 8, kind: "sel" }]);
+  const find = new TreeFind(view);
+  find.begin(); find.setQuery("rendered"); find.step(100);
+  expect(find.target(find.search.hits[0])?.rowInItem).toBe(0);
+});
+
 describe("row spans", () => {
   const samples = ["", "hello", "aaa bbb ccc ddd", "a  b   c    d", "averyveryverylongwordwithoutspaces here", "世世世 mixed 世 width", "line one\nline two is a bit longer than the width\n\nlast", "crlf line\r\nsecond\r\n", "  leading and trailing  ", "x\ny"];
   it("gives one span per wrapped row, in order, covering the row's text", () => {
