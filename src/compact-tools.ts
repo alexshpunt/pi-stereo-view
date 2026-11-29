@@ -56,6 +56,21 @@ export class CompactTool implements Component {
   constructor(private readonly summary: () => ToolSummary, private readonly theme: () => Theme,
     private readonly options: CompactToolOptions = {}) {}
 
+  /** Semantic header state for views that draw the same disclosure without terminal glyphs. */
+  projection() {
+    const summary = this.summary();
+    const count = this.options.count?.();
+    return { name: singleLine(summary.name), status: summary.status, images: summary.images ?? 0, count,
+      description: count ? "" : toolDescription(summary.args),
+      expanded: this.options.toggle ? this.options.expanded?.() : undefined,
+      clock: this.options.clock?.() ?? "",
+      duration: summary.status !== "running" && this.options.metrics?.durations() ? durationLabel(summary.durationMs) : "",
+      usage: summary.status !== "running" && this.options.metrics?.usage() ? usageLabel(summary.usage, summary.inclusive ? "inclusive" : "tool") : "" };
+  }
+  /** Invoke the same disclosure or clock action as a terminal click. */
+  activate(): void { this.options.toggle?.(); }
+  activateClock(): void { this.options.clockAction?.()?.(); }
+
   render(width: number): string[] {
     width = Math.max(0, width - (this.options.gutter?.() ?? 0));
     const { name, args, status, images = 0, durationMs, usage, inclusive } = this.summary();

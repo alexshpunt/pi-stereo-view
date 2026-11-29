@@ -100,12 +100,23 @@ class TurnRule implements Component {
 /** Offscreen entries checked for native changes per frame, in rotation. */
 const SWEEP_ENTRIES = 64;
 
+/** A node emitted by the same decisions that build a terminal segment. */
+export interface NativeProjectionNode {
+  kind: "group" | "tool" | "body" | "native" | "tree" | "separator" | "gap";
+  source: Component;
+  entry: ContentEntry;
+  component: Component;
+  depth: number;
+  turn: number;
+}
+
 /** One projected entry's rows, the components that produced them, and the inputs they depend on. */
 interface Segment {
   source: Component;
   /** The entry's turn when the segment was last placed, so pointer moves need not read the index. */
   turn: number;
   components: Component[];
+  projection: NativeProjectionNode[];
   heights: number[];
   lines: string[];
   width: number;
@@ -234,6 +245,8 @@ export class NativeDocument extends Container {
     if (streaming) this.streamer = new ToolStreaming(() => streaming.delay(), () => streaming.changed());
   }
   private readonly streamer?: ToolStreaming;
+  /** The nodes from measured segments in the last built document, in terminal order. */
+  projection(): readonly NativeProjectionNode[] { return this.built?.order.flatMap(segment => segment.projection) ?? []; }
   /** Calls still shown as separate full cards, although Compact or Group would hide them. */
   private live(source: Component): boolean { return this.streamActive && this.streamer?.isLive(source) === true; }
   private streamActive = false;
@@ -727,6 +740,10 @@ export class NativeDocument extends Container {
       const component = entry.source;
       const routed = entry.component;
       const result: Component[] = [];
+      const projection: NativeProjectionNode[] = [];
+      const project = (kind: NativeProjectionNode["kind"], component: Component, depth = 0): void => {
+        projection.push({ kind, component, source: entry.source, entry, depth, turn });
+      };
       const visibleIn = visibleBlock;
       const toolRunIn = toolRun;
       if (rule !== undefined) {
@@ -734,6 +751,7 @@ export class NativeDocument extends Container {
         // The rule stands between turns, outside the layers of either: hover and backgrounds leave it unchanged.
         if (!turnRule) this.rules.set(turn, turnRule = new TurnRule(() => this.turns?.color(turn)?.line));
         result.push(turnRule);
+        project("separator", turnRule);
         // The rule takes the place of the blank row that separates blocks, so the block below adds none.
         toolRun = false;
         visibleBlock = false;
@@ -751,9 +769,9 @@ export class NativeDocument extends Container {
         if (entry.tool) {
           const row = members && rowed;
           // Only header rows need this separator; a member's full card brings its own.
-          if (visibleBlock && !toolRun && (head || row)) result.push(new Spacer(1));
-          if (head) result.push(this.groupRow(group));
-          if (row) result.push(this.indent(this.compactRow(entry), grouped ? 1 : 0));
+          if (visibleBlock && !toolRun && (head || row)) { const gap = new Spacer(1); result.push(gap); project("gap", gap); }
+          if (head) { const component = this.groupRow(group); result.push(component); project("group", component); }
+          if (row) { const component = this.compactRow(entry); result.push(this.indent(component, grouped ? 1 : 0)); project("tool", component, grouped ? 1 : 0); }
           toolRun = true;
           visibleBlock = true;
         }
@@ -766,21 +784,26 @@ export class NativeDocument extends Container {
       let treeOffset = 0;
       if (nativeBody && tree) {
         // Native blocks bring their own separator; a tree needs one to stand apart from the block above.
-        if (separate) { result.push(new Spacer(1)); treeOffset = 1; }
+        if (separate) { const gap = new Spacer(1); result.push(gap); project("gap", gap); treeOffset = 1; }
         const panels = entries.filter(panel => panel.owner === component && panel.source !== component);
         tree.setBodies(this.treeBody(entry), panels.map(panel => this.treeBody(panel)), this.searchAnchor?.entry.source, !rowed ? entry.tool?.() : undefined);
         result.push(tree);
+        project("tree", tree, bodyDepth);
         if (!rowed) toolRun = false;
         visibleBlock = true;
       } else if (nativeBody && !entry.compact) {
         toolRun = false;
         // Pi's own spacing separates this block from the one above; a rule already does.
-        result.push(...(rule === undefined ? entry.spacing : []), routed);
+        const spacing = rule === undefined ? entry.spacing : [];
+        result.push(...spacing, routed);
+        for (const gap of spacing) project("gap", gap);
+        project("native", routed, bodyDepth);
       } else if (nativeBody) {
         if (!rowed) toolRun = false;
         const stamped = this.nativeBlock(entry, !rowed);
         visibleBlock = stamped.prepare(bodyWidth, separate) || visibleBlock;
         result.push(stamped);
+        project("body", stamped, bodyDepth);
         clock = stamped.searchClock();
       }
       if (!tree && this.searchAnchor?.entry.source === component && !this.excerpt && result.length > 0) {
@@ -833,7 +856,7 @@ export class NativeDocument extends Container {
       this.fingerprint(entry, rowed, tree, print);
       let segment = this.segments.get(component);
       if (!segment) {
-        segment = { source: component, turn, components: result, heights, lines, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn,
+        segment = { source: component, turn, components: result, projection, heights, lines, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn,
           ruleIn: rule, visibleOut: visibleBlock, toolRunOut: toolRun, print, start: row, build };
         this.segments.set(component, segment);
         return segment;
@@ -841,7 +864,7 @@ export class NativeDocument extends Container {
       // Keep unchanged arrays, so the document can reuse the rows before the first changed entry.
       if (segment.estimate || !sameValues(segment.lines, lines)) segment.lines = lines;
       if (!sameValues(segment.components, result)) segment.components = result;
-      Object.assign(segment, { heights, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn, ruleIn: rule,
+      Object.assign(segment, { projection, heights, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn, ruleIn: rule,
         visibleOut: visibleBlock, toolRunOut: toolRun, print });
       return segment;
     };
@@ -886,7 +909,7 @@ export class NativeDocument extends Container {
       }
       else {
         if (!segment) {
-          segment = { source: component, turn: 0, components: [], heights: [], lines: blankLines(1), width, epoch: -1, estimate: true, visibleIn: visibleBlock,
+          segment = { source: component, turn: 0, components: [], projection: [], heights: [], lines: blankLines(1), width, epoch: -1, estimate: true, visibleIn: visibleBlock,
             toolRunIn: toolRun, ruleIn: undefined, visibleOut: visibleBlock, toolRunOut: toolRun, print: [], start: row, build };
           this.segments.set(component, segment);
         } else if (segment.width !== width && !segment.estimate) {

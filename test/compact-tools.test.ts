@@ -74,6 +74,32 @@ test("groups only equal states and exposes every failed call separately", () => 
   expect(render().join("\n")).not.toContain("BODY-error-two");
 });
 
+test("the shared projection follows the same group disclosure as the terminal", () => {
+  const first = new ToolExecutionComponent("one", { path: "first" });
+  const second = new ToolExecutionComponent("two", { path: "second" });
+  complete(first); complete(second);
+  const { document, render, click } = setup(first, second);
+  render();
+  expect(document.projection().map(node => node.kind)).toEqual(["group"]);
+  click(0);
+  render();
+  expect(document.projection().map(node => node.kind)).toEqual(["group", "tool", "tool"]);
+});
+
+test("projected group exposes the same header and toggle as the terminal", () => {
+  const first = new ToolExecutionComponent("one", { path: "first" });
+  const second = new ToolExecutionComponent("two", { path: "second" });
+  complete(first); complete(second);
+  const { document, render } = setup(first, second);
+  render();
+  const header = document.projection()[0].component as import("../src/compact-tools.ts").CompactTool;
+  expect(header.projection()).toMatchObject({ name: "fixture_tool", status: "success", count: 2, expanded: false });
+  header.activate();
+  render();
+  expect(header.projection().expanded).toBe(true);
+  expect(document.projection().map(node => node.kind)).toEqual(["group", "tool", "tool"]);
+});
+
 test("an unchanged history regroups when a finished call's result changes without invalidation", () => {
   const calls = ["one", "two", "three"].map(id => new ToolExecutionComponent(id, { path: "ARG-" + id }));
   for (const call of calls) complete(call);

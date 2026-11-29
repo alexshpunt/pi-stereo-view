@@ -59,6 +59,17 @@ test("opening a nested group exposes both calls and the original shared native p
   expect(render(tree).join("\n")).not.toContain("NATIVE-LEAF-FIXTURE");
 });
 
+test("the nested projection follows the native disclosure tree", () => {
+  const { tree } = setup();
+  render(tree);
+  expect(tree.projection().map(node => [node.kind, node.depth])).toEqual([["group", 0], ["output", 0]]);
+  click(tree, 0);
+  render(tree);
+  expect(tree.projection().map(node => [node.kind, node.depth])).toEqual([
+    ["group", 0], ["tool", 1], ["tool", 1], ["body", 1], ["output", 0],
+  ]);
+});
+
 test("closed groups hide opaque and cross-group panels until the caller output is opened", () => {
   const { tree, calls, parent } = setup();
   calls.start({ toolCallId: "root/3", parentToolCallId: "root", toolName: "read", args: { path: "THIRD-FIXTURE" } });
