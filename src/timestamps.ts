@@ -353,6 +353,22 @@ export class CompactMessage extends Container {
     return this.renderContent(width);
   }
 
+  /** Render an independent GUI fallback without replacing the TUI wrapper's geometry or prepared rows. */
+  preview(width: number): string[] {
+    if (this.prepared?.width === width) return this.prepared.lines;
+    const originalWidth = this.contentWidth;
+    const preview = new CompactMessage(this.component, this.label, this.theme, this.gutter, this.show, this.copy,
+      this.showCopy, this.buttonStyle, undefined, this.clockBackground, this.goTo, this.annotation);
+    try {
+      const lines = preview.render(width);
+      return this.leadingRows && lines.length ? ["", ...lines] : lines;
+    } finally {
+      preview.dispose();
+      // The underlying native components also keep width-dependent render and mouse state.
+      if (originalWidth > 0) this.component.render(originalWidth);
+    }
+  }
+
   /** Rows and controls from the last native measurement. */
   projection() {
     return { leadingRows: this.leadingRows, headerRows: this.headerRows, bodyRows: this.bodyRows, bodyText: this.bodyText, nativeText: this.nativeText,

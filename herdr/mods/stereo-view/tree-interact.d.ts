@@ -10,7 +10,8 @@ export function autoScrollTarget(layout: TreeLayout, top: number, direction: num
 export class TreeInteraction {
   constructor(view: TreeView);
   selection: TreeSelection; find: TreeFind;
-  metrics: { lineHeight: number; cellWidth: number; textLeft: number };
+  metrics: { lineHeight: number; cellWidth: number; textLeft: number; visibleGeometry?: Map<number, { offset: number; size: number }> };
+  place(state: PointerState, x: number, y: number): { row: number; col: number };
   group: number;
   readonly busy: boolean; readonly dragging: boolean; readonly hasSelection: boolean;
   changed(): void;

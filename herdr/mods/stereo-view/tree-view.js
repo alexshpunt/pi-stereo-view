@@ -28,6 +28,7 @@ export class TreeView {
     /** Expansions requested and not yet answered. */
     this.busy = 0;
     this.requestedRows = new Set();
+    this.warmCursor = 0;
     this.onRows = onRows;
     this.rowResizeAt = -Infinity;
     this.rowResizeWaiting = false;
@@ -45,6 +46,7 @@ export class TreeView {
 
   /** A snapshot or splice arrived (the client calls this from its `change` hook). */
   changed(change) {
+    this.warmCursor = 0;
     if (change.kind === "snapshot") {
       if (!change.last) return;
       this.layout.rebuild();
@@ -77,6 +79,7 @@ export class TreeView {
       const height = this.layout.heights[index] || 1;
       const fraction = height ? offset / height : 0;
       this.layout.relayout(cols);
+      this.warmCursor = 0;
       this.rowResizeAt = now();
       if (this.layout.count) this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
       this.requestedRows.clear();
@@ -151,6 +154,9 @@ export class TreeView {
       if (id) this.client.focus(id);
     }
     // Heights above the anchor changed: restore the position from the anchor item.
+    // Prepare width-sensitive rows outside the viewport too. Visible requests were queued first; keep the background
+    // bounded so a long history cannot flood Pi, and walk outwards from the current position.
+    this.prewarmRows();
     top = this.top;
     const windowItems = layout.window(top, this.viewport);
     // `pending`: visible items with nothing to draw yet. Every body is in memory, so only Pi-rows fallbacks can be pending.
@@ -170,6 +176,25 @@ export class TreeView {
     return { top, total: layout.totalRows, window: windowItems, pending, blank: pending, spentMs: now() - started, measuredCount };
   }
 
+  /** Bodies have arrived since the last pass; reconsider them from the current viewport. */
+  bodiesLoaded() { this.warmCursor = 0; }
+
+  get warmPending() { return this.warmCursor < this.layout.count * 2 && this.requestedRows.size < 4; }
+
+  prewarmRows() {
+    if (typeof this.client.rows !== "function") { this.warmCursor = this.layout.count * 2; return; }
+    if (this.warmCursor === 0) this.warmCenter = this.anchor.index;
+    const limit = this.layout.count * 2, until = now() + 1;
+    let visited = 0;
+    while (this.warmCursor < limit && this.requestedRows.size < 4 && visited++ < 256 && now() < until) {
+      const n = this.warmCursor++, distance = Math.ceil(n / 2);
+      const index = this.warmCenter + (n % 2 ? distance : -distance);
+      if (index < 0 || index >= this.layout.count) continue;
+      const item = this.model.items[index];
+      if (this.layout.needsRows(item)) this.wantRows(index);
+    }
+  }
+
   wantRows(i) {
     const item = this.model.items[i];
     const cols = this.layout.cols, bodyCols = this.layout.bodyCols(item);
@@ -181,8 +206,9 @@ export class TreeView {
     this.requestedRows.add(key);
     this.client.rows(item.id, bodyCols).then(lines => {
       this.requestedRows.delete(key);
-      if (lines && this.layout.setFallback(item.id, lines, cols, bodyCols)) this.onRows();
-    }, () => { this.requestedRows.delete(key); });
+      if (lines) this.layout.setFallback(item.id, lines, cols, bodyCols);
+      this.onRows();
+    }, () => { this.requestedRows.delete(key); this.onRows(); });
   }
 
   /** Expand a folded item: its full body comes from Pi, then the item is measured again. Resolves when it is drawn. */

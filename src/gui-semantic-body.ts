@@ -57,7 +57,7 @@ function hasWidthDependentTokens(tokens: unknown): boolean {
  * Render supported native leaf components on independent clones, at a bounded wide width.
  * Unknown/custom renderers, images and width-sensitive Markdown return unsupported instead of guessed content.
  * Markdown transform callbacks are never called here: their last native transformed source is reused, with width
- * dependence marked unknown, because an extension may transform differently at another width.
+ * dependence marked unknown when the transformed source differs. An unchanged block wraps locally.
  */
 export function semanticBody(root: Component): SemanticBody {
   const seen = new Set<Component>();
@@ -114,7 +114,7 @@ export function semanticBody(root: Component): SemanticBody {
       // Fences and display math can invoke a highlighter or create a width-dependent block. Reject before cloning.
       if (/^ {0,3}(?:```|~~~|\$\$|\\\[)/m.test(original)) throw new Error("width-dependent Markdown");
       const transformed = options.transform && typeof cached?.source === "string" ? source(cached.source) : original;
-      if (options.transform) widthDependent = "unknown";
+      if (options.transform && transformed !== original) widthDependent = "unknown";
       const { transform: _transform, ...safeOptions } = options;
       const clone = new Markdown(transformed, px, py, theme, defaultStyle, safeOptions);
       const rows = clone.render(WIDE);

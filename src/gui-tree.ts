@@ -292,7 +292,9 @@ export class GuiTree {
   /** Pi's own rendered rows for one item: the fallback for elements without a native component. */
   renderRows(pane: Pane, id: string, width: number): readonly string[] {
     const found = this.rows(pane).find(row => row.id === id);
-    return found ? (found.projected?.component ?? found.entry.component).render(width) : [];
+    if (!found) return [];
+    const component = found.projected?.component ?? found.entry.component;
+    return component instanceof CompactMessage ? component.preview(width) : component.render(width);
   }
   /** The element of the other pane at the same point of history, by Pi's own rule (NativeContentIndex.counterpart). */
   counterpart(pane: Pane, id: string): { pane: Pane; id: string } | undefined {

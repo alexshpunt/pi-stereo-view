@@ -9,6 +9,8 @@ export class TreeLayout {
   readonly count: number; readonly totalRows: number;
   setPresentation(preferences: Record<string, unknown>, pane: string): void;
   headerRows(item: import("./tree-model.js").TreeHeader): string[];
+  bodyCols(item: import("./tree-model.js").TreeHeader): number;
+  needsRows(item: import("./tree-model.js").TreeHeader): boolean;
   footer(item: import("./tree-model.js").TreeHeader): boolean;
   chrome(item: import("./tree-model.js").TreeHeader): number;
   rebuild(cols?: number): void;

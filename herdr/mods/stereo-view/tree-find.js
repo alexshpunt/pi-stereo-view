@@ -158,11 +158,11 @@ export class TreeFind {
     const place = body && this.partOf(body, hit.at);
     if (!place || place.off < 0) return null;
     const rows = layout.rowsOf(item, body);
-    const spans = this.spans.get(item, body, place.key, layout.cols);
+    const spans = this.spans.get(item, body, place.key, layout.bodyCols(item));
     const row = rowOfOffset(spans, place.off);
-    let before = (HEAD_ROWS[item.k] ?? 0) + layout.headerRows(item).length;
+    let before = (item.m?.chrome ? 0 : HEAD_ROWS[item.k] ?? 0) + layout.headerRows(item).length;
     for (const key of presentParts(item, body)) { if (key === place.key) break; before += rows.parts[key].length; }
-    return { index, id: item.id, key: place.key, row, rowInItem: before + row, col: cellsBetween(body[place.key], spans[2 * row], Math.min(place.off, spans[2 * row + 1])) };
+    return { index, id: item.id, key: place.key, row, rowInItem: before + row, col: (place.key === "t" ? rows.styled?.[row]?.prefixCells ?? 0 : 0) + cellsBetween(body[place.key], spans[2 * row], Math.min(place.off, spans[2 * row + 1])) };
   }
 
   /** Highlight of item `index` as `{ [part]: (Mark[] | undefined)[] }`, or null when it has no hit. */
@@ -178,7 +178,7 @@ export class TreeFind {
       if (!place || place.off < 0) continue;
       const text = body[place.key];
       const lines = rows.parts[place.key];
-      const spans = this.spans.get(item, body, place.key, this.view.layout.cols);
+      const spans = this.spans.get(item, body, place.key, this.view.layout.bodyCols(item));
       const end = place.off + length;
       const kind = hit === current ? "cur" : "hit";
       for (let k = rowOfOffset(spans, place.off); k < lines.length && spans[2 * k] < end; k++) {
@@ -186,7 +186,8 @@ export class TreeFind {
         const lo = Math.max(place.off, s), hi = Math.min(end, e);
         if (lo >= hi) continue;
         const marked = ((out ??= {})[place.key] ??= new Array(lines.length));
-        (marked[k] ??= []).push({ c0: cellsBetween(text, s, lo), c1: cellsBetween(text, s, hi), kind });
+        const prefix = place.key === "t" ? rows.styled?.[k]?.prefixCells ?? 0 : 0;
+        (marked[k] ??= []).push({ c0: prefix + cellsBetween(text, s, lo), c1: prefix + cellsBetween(text, s, hi), kind });
       }
     }
     return out;

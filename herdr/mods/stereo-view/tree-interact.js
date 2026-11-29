@@ -54,7 +54,14 @@ export class TreeInteraction {
 
   /** Pane row and fractional cell column under a pointer at (x, y) px of the list box. */
   place(state, x, y) {
-    const { lineHeight, cellWidth, textLeft } = this.metrics;
+    const { lineHeight, cellWidth, textLeft, visibleGeometry } = this.metrics;
+    if (visibleGeometry) {
+      for (const [index, bounds] of visibleGeometry) {
+        if (Number.isFinite(bounds?.offset) && Number.isFinite(bounds?.size) && y >= bounds.offset && y < bounds.offset + bounds.size) {
+          return { row: this.view.layout.prefix(index) + Math.floor((y - bounds.offset) / lineHeight), col: (x - textLeft) / cellWidth };
+        }
+      }
+    }
     return { row: Math.floor((state.handle.offset().y + y) / lineHeight), col: (x - textLeft) / cellWidth };
   }
 

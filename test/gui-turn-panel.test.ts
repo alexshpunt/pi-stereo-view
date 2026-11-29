@@ -36,10 +36,10 @@ test("draws native semantic tool rows and reserves their height", () => {
   const panels = createTreePanels(gpui, { target: () => ({ socket: "unused" }), spawnStream: () => ({ onLine(cb: (line: string) => void) { receive = cb; }, onExit() {}, write() {}, kill() {} }) });
   panels.claim("activity");
   receive(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "tool", k: "native-tool", n: 2, c: 9, b: { t: "copy\nargs", s: [{ ansi: "copy", continuation: "" }, { ansi: "args", continuation: "" }] }, m: { projected: true, depth: 0, chrome: { width: 60, label: "12:00", showTime: true, annotation: "", inline: false, copy: true, goTo: true, icons: false, hasBody: true, standalone: false } } }] }));
-  const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
+  const handle = { offset: () => ({ y: 50000 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
   const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#000", muted: "#888" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
   const list: any = panels.list("activity", state, ctx);
-  const item = list.renderRange({ start: 0, end: 1 })[0];
+  const item = list.renderRange({ start: 0, end: 1, geometry: [{ offset: 0, size: 80 }] })[0];
   const nodes = all(item);
   expect(nodes.some(node => node.nodes?.includes("copy"))).toBe(true);
   expect(nodes.some(node => node.nodes?.includes("args"))).toBe(true);

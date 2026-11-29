@@ -12,9 +12,10 @@
 // of them; the panel draws each as an absolute rectangle under the row's text (monospace font, `c * cellWidth`).
 // Which rows of an item are text is fixed by PARTS and HEAD_ROWS and must match `renderItem` in tree-panel.js.
 import { cellWidth, wrapLine } from "./wrap.js";
+import { wrapSemanticLines } from "./semantic-wrap.js";
 
 /** Body parts an item kind draws, in drawing order. Kinds not listed ("rows") have no selectable text here. */
-export const PARTS = { user: ["t"], md: ["t"], think: ["t"], tool: ["a", "o"], bash: ["a", "o"] };
+export const PARTS = { user: ["t"], md: ["t"], think: ["t"], "native-tool": ["t"], tool: ["a", "o"], bash: ["a", "o"] };
 /** Rows drawn above the first text row of an item (padding, "thinking", the tool name); they hold no body text. */
 export const HEAD_ROWS = { user: 1, md: 0, think: 1, tool: 1, bash: 1 };
 
@@ -150,7 +151,7 @@ export class SpanCache {
       entry = { body, cols, parts: {} };
       this.items.set(item.id, entry);
     }
-    return entry.parts[key] ??= rowSpans(body[key], cols);
+    return entry.parts[key] ??= body.s && key === "t" ? Int32Array.from(wrapSemanticLines(body.s, cols).flatMap(row => [row.start, row.end])) : rowSpans(body[key], cols);
   }
 }
 

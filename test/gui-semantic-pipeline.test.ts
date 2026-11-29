@@ -29,6 +29,21 @@ test("streams the real Pi Markdown styles, not the Markdown source", () => {
   } finally { message.dispose(); }
 });
 
+test("width-specific GUI previews keep the TUI's prepared geometry and native width", () => {
+  const source = new Text("a long native line that wraps", 0, 0);
+  const message = new CompactMessage(source, () => "", () => theme, () => 0, () => false);
+  try {
+    message.prepare(40, true);
+    const before = message.render(40), projection = message.projection();
+    const rows = message.preview(12);
+    expect(rows.length).toBeGreaterThan(before.length);
+    expect(rows[0]).toBe("");
+    expect(message.render(40)).toBe(before);
+    expect(message.projection()).toEqual(projection);
+    expect(Reflect.get(source, "cachedWidth")).toBe(40);
+  } finally { message.dispose(); }
+});
+
 test("marks width-dependent native Markdown for Pi's resize fallback", () => {
   const { item, message } = snapshot(new Markdown("| A | B |\n|---|---|\n| 1 | 2 |", 0, 0, mdTheme));
   try { expect(item.b?.r).toBe(true); expect(item.b?.s).toBeUndefined(); }

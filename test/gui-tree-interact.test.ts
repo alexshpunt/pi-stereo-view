@@ -31,6 +31,30 @@ const pt = (select: TreeSelection, row: number, col: number) => select.pointAt(r
 /** Row of the pane where item `id` starts. */
 const itemRow = (view: TreeView, id: string) => view.layout.prefix(view.model.indexOf(id));
 
+it("uses host item bounds to hit-test despite stale logical scroll geometry", () => {
+  const { view } = build([{ id: "first", k: "md", body: { t: "one" } }, { id: "second", k: "md", body: { t: "two" } }]);
+  const ui = new TreeInteraction(view);
+  ui.metrics = { lineHeight: 20, cellWidth: 8, textLeft: 0, visibleGeometry: new Map([[1, { offset: 0, size: 80 }]]) };
+  const state = { height: 100, handle: { offset: () => ({ x: 0, y: 50000 }), viewport_size: () => ({ width: 100, height: 100 }), scroll_to_item() {} } };
+  expect(ui.place(state, 16, 20)).toEqual({ row: view.layout.prefix(1) + 1, col: 2 });
+});
+
+it("selects the source text beneath a styled hanging prefix", () => {
+  const { view } = build([{ id: "item", k: "md", body: { t: "- alpha beta gamma" } }], 10);
+  const item = view.model.items[0];
+  const body = { t: "- alpha beta gamma", s: [{ ansi: "- alpha beta gamma", continuation: "  " }] };
+  view.model.bodies.set(item.id, body);
+  view.layout.remeasure(item.id);
+  const selection = new TreeSelection(view);
+  const point = selection.pointAt(view.layout.prefix(0) + 1, 2)!;
+  expect(point.off).toBe(8);
+  const end = selection.pointAt(view.layout.prefix(0) + 1, 6)!;
+  selection.start(point, "char"); selection.extend(end);
+  expect(selection.text()).toBe("beta");
+  const marks = selection.marks(0, item, body, view.layout.rowsOf(item, body));
+  expect(marks?.t?.[1]).toEqual([{ c0: 2, c1: 6, kind: "sel" }]);
+});
+
 describe("row spans", () => {
   const samples = ["", "hello", "aaa bbb ccc ddd", "a  b   c    d", "averyveryverylongwordwithoutspaces here", "世世世 mixed 世 width", "line one\nline two is a bit longer than the width\n\nlast", "crlf line\r\nsecond\r\n", "  leading and trailing  ", "x\ny"];
   it("gives one span per wrapped row, in order, covering the row's text", () => {

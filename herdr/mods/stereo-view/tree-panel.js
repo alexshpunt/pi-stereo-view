@@ -63,7 +63,7 @@ export function createTreePanels(gpui, deps) {
     entry.savedCols = savedCols;
     const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name, cols: savedCols }, {
       change: change => { entry.retries = 0; entry.view.changed(change); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
-      bodies: ids => { for (const id of ids ?? []) entry.view.layout.remeasure(id); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
+      bodies: ids => { for (const id of ids ?? []) entry.view.layout.remeasure(id); if (ids?.length) entry.view.bodiesLoaded(); entry.ui.changed(); entry.dirty = true; entry.notify?.(); },
       heights: message => { if (entry.view.applyHeights(message)) { entry.dirty = true; entry.notify?.(); } },
       // A stream that ends stays as a dead entry: the old list draws and nothing retries in a loop.
       exit: (code, why) => { entry.dead = true; entry.deadAt = Date.now(); entry.error = `exit ${code ?? "?"}${why ? `: ${why}` : ""}`; entry.notify?.(); },
@@ -185,7 +185,7 @@ export function createTreePanels(gpui, deps) {
     return bar;
   }
 
-  function renderItem(entry, index, ctx) {
+  function renderItem(entry, index, ctx, geometry) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
     const item = model.items[index];
@@ -264,12 +264,12 @@ export function createTreePanels(gpui, deps) {
     // A previously rendered semantic body stays visible while a narrow native rendition arrives.
     if (nativeRows ? !fallback && !body?.s : !body) {
       // The body is still in flight. Build a bounded window of full-height skeleton rows; spacers retain the item's exact height.
-      const top = (entry.handle?.offset?.().y ?? 0) / ctx.lineHeight - layout.prefix(index);
+      const top = geometry ? -geometry.offset / ctx.lineHeight : 0;
       const margin = Math.max(ROW_MARGIN, view.viewport);
       const count = layout.heights[index];
       if (item.k === "user") box.bg(t.raised ?? t.background);
-      const from = Math.max(0, Math.min(count, Math.floor(top - margin)));
-      const to = Math.max(from, Math.min(count, Math.ceil(top + view.viewport + margin)));
+      const from = geometry ? Math.max(0, Math.min(count, Math.floor(top - margin))) : 0;
+      const to = geometry ? Math.max(from, Math.min(count, Math.ceil(top + view.viewport + margin))) : count;
       if (from) box.child(spacer(from, ctx));
       for (let row = from; row < to; row++) {
         // Preserve the item boundary and the user-message padding; tool output is indented below its header.
@@ -297,18 +297,12 @@ export function createTreePanels(gpui, deps) {
     const marks = entry.ui.marks(index, item, body, wrapped); // selection and find highlights: { [part]: rows of { c0, c1, kind }[] }
     // Only the rows near the viewport are built; the item keeps its height, the others are spacers. `from`/`to` are rows of
     // this item (the window is the list's visible rows plus a margin, taken from this frame's top).
-    const itemTop = layout.prefix(index);
-    // The app's live scroll offset when the host asks for these items (it scrolls on its own between our frames);
-    // this frame's top otherwise.
-    const liveY = entry.handle?.offset?.().y;
-    const winTop = Number.isFinite(liveY) ? liveY / ctx.lineHeight : entry.frame?.top ?? view.top;
-    // An item whose height is not measured at the current width (a width change moved the window onto it before it was
-    // measured) has a stale offset: its window cannot be trusted, so all its rows are built (once; it is measured next frame).
-    const stale = !layout.measured[index];
-    // The margin is a viewport on each side: the app scrolls the list on its own between two of our frames (a fling moves
-    // many rows), and a row outside the built window would show as a blank gap until the next frame.
+    // The host owns list geometry. Its per-item viewport offset remains correct even while a size update is in flight.
+    // Measurement callbacks and old hosts provide no geometry; draw the whole body rather than hide visible text.
     const margin = Math.max(ROW_MARGIN, view.viewport);
-    const from = stale ? -1e9 : winTop - itemTop - margin, to = stale ? 1e9 : winTop + view.viewport - itemTop + margin;
+    const hasGeometry = Number.isFinite(geometry?.offset) && Number.isFinite(geometry?.size);
+    const from = hasGeometry ? -geometry.offset / ctx.lineHeight - margin : -Infinity;
+    const to = hasGeometry ? -geometry.offset / ctx.lineHeight + view.viewport + margin : Infinity;
     const win = at => ({ from, to, at });
     const header = layout.headerRows(item);
     for (const row of header) {
@@ -393,7 +387,7 @@ export function createTreePanels(gpui, deps) {
     wantsRender() {
       for (const entry of panes.values()) {
         if (entry.dead) continue;
-        if (entry.dirty || !entry.view.model.ready || !entry.view.exact || entry.view.busy || entry.view.rowResizeWaiting || entry.jump || entry.ui.busy) return true;
+        if (entry.dirty || !entry.view.model.ready || !entry.view.exact || entry.view.busy || entry.view.rowResizeWaiting || entry.view.warmPending || entry.jump || entry.ui.busy) return true;
       }
       return false;
     },
@@ -406,8 +400,7 @@ export function createTreePanels(gpui, deps) {
       if (!entry || entry.dead || !entry.view.model.ready) return;
       let id = null, turn = 0;
       if (localY !== null && state.handle) {
-        const lineHeight = entry.lineHeight ?? 1;
-        const row = Math.floor((state.handle.offset().y + localY) / lineHeight);
+        const row = entry.ui.place(state, 0, localY).row;
         const hit = entry.view.layout.locate(Math.max(0, row));
         const item = entry.view.model.items[hit.index];
         if (item && item.k !== "rows") id = item.id;
@@ -477,7 +470,7 @@ export function createTreePanels(gpui, deps) {
         if (index >= 0) { view.toItemId(view.model.items[index].id); state.handle.scroll_to_item?.(index); entry.bottomRequests = 2; }
       }
       const stripeWidth = ctx.preferences?.turns && ctx.preferences?.turnStripe && ctx.preferences.turnStripe !== "off" ? ctx.cellWidth ?? 8 : 0;
-      entry.ui.metrics = { lineHeight, cellWidth: ctx.cellWidth ?? 8, textLeft: ctx.gutter + stripeWidth };
+      entry.ui.metrics = { lineHeight, cellWidth: ctx.cellWidth ?? 8, textLeft: ctx.gutter + stripeWidth, visibleGeometry: entry.visibleGeometry };
       // The cell's real shape decides how many rows an image's drawn box takes (not an assumed 1:2).
       if (ctx.cellWidth > 0) view.layout.setCellRatio(ctx.cellWidth / lineHeight);
       // Find: one 4 ms slice per render while a pass runs; a hit to show brings its item on screen (a tall item shows its top).
@@ -521,7 +514,12 @@ export function createTreePanels(gpui, deps) {
       return v_virtual_list(`stereo-tree-${name}`, layout.count, entry.sizes, index => items[index]?.id ?? String(index),
         range => {
           const out = [];
-          for (let i = range.start; i < range.end; i++) out.push(renderItem(entry, i, ctx));
+          const geometry = Array.isArray(range.geometry) ? range.geometry : null;
+          if (geometry) {
+            entry.visibleGeometry = new Map(geometry.map((bounds, n) => [range.start + n, bounds]));
+            entry.ui.metrics.visibleGeometry = entry.visibleGeometry;
+          }
+          for (let i = range.start; i < range.end; i++) out.push(renderItem(entry, i, ctx, geometry?.[i - range.start]));
           return out;
         })
         .h(state.height).track_scroll(state.handle);

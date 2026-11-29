@@ -35,6 +35,15 @@ test("uses the existing transform result without calling a transformer again", (
   expect(calls).toBe(before);
 });
 
+test("wraps an unchanged transformed block locally", () => {
+  const md = new Markdown("unchanged block", 0, 0, theme, undefined, { transform: value => value });
+  md.render(40);
+  const result = semanticBody(md);
+  expect(result.kind).toBe("logical");
+  if (result.kind !== "logical") throw new Error(result.reason);
+  expect(result.widthDependent).toBe("no");
+});
+
 test("preserves explicit gaps, nesting and hanging prefixes", () => {
   const root = new Container();
   root.addChild(new Text("first", 0, 0));

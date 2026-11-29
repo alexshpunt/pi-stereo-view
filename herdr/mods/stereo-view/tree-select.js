@@ -56,14 +56,15 @@ export class TreeSelection {
     const body = model.bodies.get(item.id);
     const keys = presentParts(item, body);
     if (!keys.length) return { id: item.id, part: null, off: 0, ch: 0 };
-    let r = offset - (HEAD_ROWS[item.k] ?? 0) - layout.headerRows(item).length;
+    let r = offset - (item.m?.chrome ? 0 : HEAD_ROWS[item.k] ?? 0) - layout.headerRows(item).length;
     if (r < 0) return this.edge(index, false);
     const rows = layout.rowsOf(item, body);
     for (const key of keys) {
       const count = rows.parts[key].length;
       if (r < count) {
-        const spans = this.spans.get(item, body, key, layout.cols);
-        const caret = caretAt(body[key], spans[2 * r], spans[2 * r + 1], col);
+        const spans = this.spans.get(item, body, key, layout.bodyCols(item));
+        const prefix = key === "t" ? rows.styled?.[r]?.prefixCells ?? 0 : 0;
+        const caret = caretAt(body[key], spans[2 * r], spans[2 * r + 1], Math.max(0, col - prefix));
         return { id: item.id, part: key, off: caret.off, ch: caret.ch };
       }
       r -= count;
@@ -187,7 +188,7 @@ export class TreeSelection {
       const [a, b] = this.interval(range, index, key, text.length);
       if (a >= b) continue;
       const lines = rows.parts[key];
-      const spans = this.spans.get(item, body, key, this.view.layout.cols);
+      const spans = this.spans.get(item, body, key, this.view.layout.bodyCols(item));
       let marked = null;
       for (let k = 0; k < lines.length; k++) {
         const s = spans[2 * k], e = spans[2 * k + 1];
@@ -201,7 +202,8 @@ export class TreeSelection {
           c0 = lo === s ? 0 : cellsBetween(text, s, lo);
           c1 = cellsBetween(text, s, hi);
         }
-        (marked ??= new Array(lines.length))[k] = [{ c0, c1, kind: "sel" }];
+        const prefix = key === "t" ? rows.styled?.[k]?.prefixCells ?? 0 : 0;
+        (marked ??= new Array(lines.length))[k] = [{ c0: c0 + prefix, c1: c1 + prefix, kind: "sel" }];
       }
       if (marked) (out ??= {})[key] = marked;
     }
