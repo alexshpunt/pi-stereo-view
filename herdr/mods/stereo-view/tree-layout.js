@@ -50,7 +50,7 @@ export class TreeLayout {
       const item = this.model.items[i];
       if (item.k === "rows") { if (!this.fallbackRows.has(item.id)) this.setHeight(i, rows[k]); continue; } // Pi's own rows: rendered count
       if (this.measured[i]) continue;
-      if (item.k === "rows" || !this.model.bodies.has(item.id) || (item.x && this.model.full.has(item.id))) continue; // expanded here: measured locally
+      if (item.k === "rows" || (item.x && this.model.full.has(item.id))) continue; // expanded here: measured locally
       this.setHeight(i, this.chrome(item) + rows[k]);
     }
     return true;

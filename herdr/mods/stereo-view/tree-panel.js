@@ -150,7 +150,11 @@ export function createTreePanels(gpui, deps) {
       for (const line of fallback?.lines ?? []) box.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
       return box;
     }
-    if (!body) return box; // only a Pi-rows item waiting for its rows can lack one
+    if (!body) {
+      // Its body is on the way (the background stream or a priority fetch, ~10 ms): a quiet label of the exact height, never empty rows.
+      box.child(div().h(ctx.lineHeight).flex_none().text_color(t.muted).italic().child(`${item.k === "tool" ? item.m?.name ?? "tool" : item.k} …`));
+      return box;
+    }
     const wrapped = layout.rowsOf(item, body);
     const rows = wrapped.parts;
     const marks = entry.ui.marks(index, item, body, wrapped); // selection and find highlights: { [part]: rows of { c0, c1, kind }[] }

@@ -564,6 +564,9 @@ export default class StereoView extends View {
         state.selectionOnly = false; state.autoScroll = 0; state.selectionFocus = null; state.unusable = 0; state.settling = false;
       }
     }
+    // Warm the tree streams of both panes as soon as the Pi is known, before any pane is shown or switched to
+    // (Combined opens on demand: it holds every body a second time).
+    if (this.trees) { this.trees.claim("chat"); this.trees.claim("activity"); }
     this.fetchState(connection, cx);
     this.fetchSurface(connection, cx);
     this.fetchOverlays(connection, cx);

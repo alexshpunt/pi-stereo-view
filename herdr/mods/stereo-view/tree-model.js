@@ -97,6 +97,18 @@ export class TreeModel {
     return loaded;
   }
 
+  /** Folded bodies from the background stream or a priority fetch: kept as they are, never replacing an expanded or known body. */
+  storeFolded(bodies) {
+    const loaded = [];
+    for (const id of Object.keys(bodies)) {
+      const body = bodies[id];
+      if (!body || this.indexOf(id) < 0 || this.bodies.has(id)) continue;
+      this.bodies.set(id, body);
+      loaded.push(id);
+    }
+    return loaded;
+  }
+
   /** Back to the folded body. Returns whether the item changed. */
   fold(id) {
     const folded = this.folded.get(id);

@@ -28,6 +28,9 @@ export class TreeView {
     this.requestedRows = new Set();
     this.dirtyAnchor = false;
     this.lastTop = -1;
+    /** Ids whose folded body was asked for and has not come back; where the background stream was last pointed. */
+    this.askedBodies = new Set();
+    this.focusAt = 1e9; this.focusTime = 0;
     /** When the width was last sent to Pi and its heights have not all arrived (0: nothing awaited). */
     this.awaitingPi = 0;
   }
@@ -117,11 +120,25 @@ export class TreeView {
     for (let i = visibleLast + 1; i <= last.index && i < layout.count; i++) order.push(i);
     for (let i = visibleFirst - 1; i >= first.index && i >= 0; i--) order.push(i);
     let measuredCount = 0;
+    const lacking = [];
     for (const i of order) {
       if (now() - started > this.budgetMs && i > visibleLast) break;
       const item = this.model.items[i];
       if (item.k === "rows") { this.wantRows(i); continue; }
+      if (!this.model.bodies.has(item.id)) { if (!this.askedBodies.has(item.id)) lacking.push(item.id); continue; }
       if (layout.measure(i) !== undefined && !layout.measured[i]) measuredCount++;
+    }
+    // Bodies the background stream has not delivered for what is on screen: ask Pi now (a ~10 ms round trip), and tell it
+    // where the GUI looks so the stream continues from here.
+    if (lacking.length && this.client.fetchFolded) {
+      const ids = lacking.slice(0, 64);
+      for (const id of ids) this.askedBodies.add(id);
+      this.client.fetchFolded(ids).then(() => { for (const id of ids) this.askedBodies.delete(id); }, () => { for (const id of ids) this.askedBodies.delete(id); });
+    }
+    if (!this.client.allLoaded && this.client.focus && Math.abs(this.anchor.index - this.focusAt) > 150 && now() - this.focusTime > 150) {
+      this.focusAt = this.anchor.index; this.focusTime = now();
+      const id = this.model.items[this.anchor.index]?.id;
+      if (id) this.client.focus(id);
     }
     // Heights above the anchor changed: restore the position from the anchor item.
     top = this.top;

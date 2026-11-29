@@ -32,13 +32,17 @@ export type ServerMessage =
   | { t: "delta"; pane: Pane; epoch: number; rev: number; at: number; remove: number; items: TreeItem[] }
   /** Exact wrapped rows (without the GUI's chrome rows) of items at `cols` text cells, so the GUI never estimates. */
   | { t: "heights"; pane: Pane; cols: number; ids: string[]; h: number[]; last: boolean }
-  | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[] }
+  | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[]; folded?: boolean }
+  /** Every body the GUI did not have has been sent. */
+  | { t: "bodiesDone"; pane: Pane }
   | { t: "rows"; rq: number; id: string; lines: readonly string[] }
   | { t: "cp"; rq: number; pane?: Pane; id: string | null };
 
 /** Items at the end of a pane that always carry their body: streaming happens there. */
 export const TAIL = 16;
 const SNAPSHOT_CHUNK = 1500;
+/** Items at the end of a pane whose bodies ride the snapshot: the GUI opens there. The rest streams in afterwards. */
+const FIRST_BODIES = 120;
 /** A body above this is cut: the GUI shows the head and the item's real line count. */
 export const BODY_LIMIT = 512 * 1024;
 const ARGS_LIMIT = 64 * 1024;
@@ -240,6 +244,8 @@ export class GuiTree {
 
 export class TreeStream {
   private sentFps: string[] = [];
+  /** Items whose body the GUI already has (snapshot tail, background chunks, or asked for). */
+  private readonly sentBodies = new Set<string>();
   private epoch = -1;
   private rev = 0;
   constructor(private readonly tree: GuiTree, readonly pane: Pane) {}
@@ -250,10 +256,18 @@ export class TreeStream {
     this.epoch = epoch;
     this.rev++;
     this.sentFps = rows.map(row => row.f);
+    this.sentBodies.clear();
     const messages: ServerMessage[] = [];
     const total = rows.length;
     for (let at = 0; at < total || at === 0; at += SNAPSHOT_CHUNK) {
-      const items = rows.slice(at, at + SNAPSHOT_CHUNK).map((row, i) => header(row, at + i >= total - TAIL).item);
+      // Headers and heights for every item, bodies only around the tail (where the GUI opens): the rest follows in `bodyChunks`.
+      const items = rows.slice(at, at + SNAPSHOT_CHUNK).map((row, i) => {
+        const index = at + i;
+        if (index >= total - FIRST_BODIES) { this.sentBodies.add(row.id); return header(row, index >= total - TAIL).item; }
+        const item = header(row, false).item;
+        delete item.b;
+        return item;
+      });
       messages.push({ t: "snap", pane: this.pane, epoch, rev: this.rev, total, at, items, last: at + SNAPSHOT_CHUNK >= total });
       if (total === 0) break;
     }
@@ -276,6 +290,36 @@ export class TreeStream {
     const total = rows.length;
     const items = rows.slice(start, newEnd).map((row, i) => header(row, start + i >= total - TAIL || newEnd - start <= TAIL).item);
     return [{ t: "delta", pane: this.pane, epoch, rev: this.rev, at: start, remove: oldEnd - start, items }];
+  }
+
+  /**
+   * The folded bodies the GUI does not have yet, nearest to `focus` (an item id; default the tail) first, in messages of
+   * about `budget` characters so neither Pi nor the GUI blocks on one. Ends with `bodiesDone`.
+   */
+  *bodyChunks(focus?: string, budget = 200_000): Generator<ServerMessage> {
+    const { rows } = this.tree.scanFor(this.pane);
+    const total = rows.length;
+    let centre = total - 1;
+    if (focus) { const found = rows.findIndex(row => row.id === focus); if (found >= 0) centre = found; }
+    const order: number[] = [];
+    for (let up = centre, down = centre + 1; up >= 0 || down < total;) {
+      if (down < total) order.push(down++);
+      if (up >= 0) order.push(up--);
+    }
+    let bodies: Record<string, ItemBody | null> = {};
+    let size = 0;
+    for (const i of order) {
+      const row = rows[i];
+      if (!row || this.sentBodies.has(row.id)) continue;
+      this.sentBodies.add(row.id);
+      if (!row.d.body) continue;
+      const folded = collapse(row.d).body;
+      bodies[row.id] = folded;
+      size += bodyChars(folded) + row.id.length + 16;
+      if (size >= budget) { yield { t: "bodies", rq: 0, bodies, folded: true }; bodies = {}; size = 0; }
+    }
+    if (size > 0) yield { t: "bodies", rq: 0, bodies, folded: true };
+    yield { t: "bodiesDone", pane: this.pane };
   }
 
   /**
@@ -315,6 +359,7 @@ export class TreeStream {
   bodies(rq: number, ids: readonly string[], full = true): ServerMessage {
     const { rows } = this.tree.scanFor(this.pane);
     const wanted = new Set(ids);
+    for (const id of ids) this.sentBodies.add(id); // asked for: the background stream need not send it again
     const bodies: Record<string, ItemBody | null> = {};
     const truncated: string[] = [];
     for (const row of rows) {
@@ -325,7 +370,7 @@ export class TreeStream {
       bodies[row.id] = cut.body;
       if (cut.truncated) truncated.push(row.id);
     }
-    return { t: "bodies", rq, bodies, ...(truncated.length ? { truncated } : {}) };
+    return { t: "bodies", rq, bodies, ...(truncated.length ? { truncated } : {}), ...(full ? {} : { folded: true }) };
   }
 
   counterpart(rq: number, id: string): ServerMessage {

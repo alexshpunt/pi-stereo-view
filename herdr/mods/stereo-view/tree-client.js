@@ -60,13 +60,14 @@ export class TreeClient {
     if (message.error) { this.hooks.error?.(message.error); return; }
     this.hooks.message?.(message, parseMs);
     if (message.t === "bodies") {
-      const loaded = this.model.storeBodies(message.bodies);
+      const loaded = message.folded ? this.model.storeFolded(message.bodies) : this.model.storeBodies(message.bodies);
       const waiter = this.pending.get(message.rq);
       this.pending.delete(message.rq);
       this.hooks.bodies?.(loaded, message.truncated ?? []);
       waiter?.resolve(loaded);
       return;
     }
+    if (message.t === "bodiesDone") { this.allLoaded = true; this.marks.bodies = Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - this.startedAt); this.hooks.bodies?.([], []); return; }
     if (message.t === "heights") { if (message.last) this.marks.heights = Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - this.startedAt); this.hooks.heights?.(message); return; }
     if (message.t === "cp") {
       const waiter = this.pending.get(message.rq);
@@ -100,6 +101,10 @@ export class TreeClient {
     this.sentCols = cols;
     this.send({ op: "cols", cols });
   }
+  /** Folded bodies of items the background stream has not delivered yet (visible items first: a round trip of ~10 ms). */
+  fetchFolded(ids) { return this.request({ op: "get", ids, full: false }); }
+  /** The GUI looks at this item now: the background stream continues from here. */
+  focus(id) { this.send({ op: "focus", id }); }
   /** Ask for bodies; resolves with the ids that arrived. */
   get(ids) { return this.request({ op: "get", ids, full: true }); }
   /** The element of the other pane at the same point of history (Pi decides): { pane, id } or undefined. */
