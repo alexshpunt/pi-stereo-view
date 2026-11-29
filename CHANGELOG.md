@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Herdr App GUI mod (experimental, `stereo-view.tree` = `live`): the Conversation, Activity and Combined panels draw a long history from a tree the mod holds, streamed from Pi over `spawnStream`. Pi sends item headers and the last bodies first, exact row heights next and the remaining bodies in the background, so a session of 100k+ rows opens, scrolls, resizes, searches and selects without per-scroll requests, empty rows or a moving scrollbar. Tool-result images are drawn, Combined has Find. See the mod's README.
+
 ### Fixed
 
 - Herdr App GUI mod: panels no longer go blank while the window or a divider is resized, even on a very long history. Pi now lays out the last rows at the new width first and reports when it is still measuring the rest, the mod keeps the rows on screen until a usable page arrives and reads again at once, so fresh rows appear in the frame the drag ends.
