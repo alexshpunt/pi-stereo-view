@@ -97,6 +97,8 @@ export class TreeClient {
   }
   /** Folded bodies of items the background stream has not delivered yet (visible items first: a round trip of ~10 ms). */
   fetchFolded(ids) { return this.request({ op: "get", ids, full: false }); }
+  /** Activate a native projected header in Pi. */
+  activate(id) { this.send({ op: "activate", id }); }
   /** The GUI looks at this item now: the background stream continues from here. */
   focus(id) { this.send({ op: "focus", id }); }
   /** Ask for bodies; resolves with the ids that arrived. */

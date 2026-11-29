@@ -120,6 +120,22 @@ test("GUI projection preserves native disclosure order, identity and actions", (
   expect(opened.slice(1).map(row => row.depth)).toEqual([1, 1]);
 });
 
+test("projection changes notify after the native document has rebuilt", () => {
+  const first = new ToolExecutionComponent("one", {}), second = new ToolExecutionComponent("two", {});
+  complete(first); complete(second);
+  const { document, render, click } = setup(first, second);
+  const notifications: string[][] = [];
+  document.onProjectionChanged(() => notifications.push(document.projection().map(node => node.kind)));
+  render();
+  expect(notifications.at(-1)).toEqual(["group"]);
+  const initial = notifications.length;
+  render();
+  expect(notifications).toHaveLength(initial);
+  click(0);
+  render();
+  expect(notifications.at(-1)).toEqual(["group", "tool", "tool"]);
+});
+
 test("an unchanged history regroups when a finished call's result changes without invalidation", () => {
   const calls = ["one", "two", "three"].map(id => new ToolExecutionComponent(id, { path: "ARG-" + id }));
   for (const call of calls) complete(call);

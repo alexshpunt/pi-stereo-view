@@ -177,6 +177,24 @@ export function createTreePanels(gpui, deps) {
     const box = v_flex().id(`stereo-tree-${entry.name}-${item.id}`).relative().w_full().h(height).flex_none().overflow_hidden().px(ctx.gutter);
     const body = model.bodies.get(item.id);
     const t = ctx.theme;
+    if (item.k === "gap") return box;
+    if (item.k === "separator") {
+      box.child(lines(["─".repeat(layout.cols)], ctx, t.muted)[0]);
+      return box;
+    }
+    if (item.k === "tool-header") {
+      const m = item.m ?? {}, p = ctx.preferences ?? {};
+      const indent = " ".repeat(Math.max(0, Math.floor(Number(m.depth) || 0)) * 2);
+      const disclosure = typeof m.expanded === "boolean" ? (m.expanded ? "▾ " : "▸ ") : "";
+      const label = [m.status, m.name, m.count != null ? String(m.count) : "", m.description,
+        p.showToolDurations ? m.duration : "", p.showModelUsage ? m.toolUsage : "", p.showTimestamps ? m.clock : ""].filter(Boolean).join("  ");
+      const row = lines([indent + disclosure + label], ctx, t.foreground)[0]
+        .id(`stereo-tree-activate-${item.id}`).cursor_pointer()
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click((_event, cx) => { cx.stop_propagation(); entry.client.activate(item.id); });
+      box.child(row);
+      return box;
+    }
     const fallback = item.k === "rows" ? layout.fallbackRows.get(item.id) : null;
     if (item.k === "rows" ? !fallback : !body) {
       // The body is still in flight. Build a bounded window of full-height skeleton rows; spacers retain the item's exact height.

@@ -23,6 +23,7 @@ export interface NestedProjectionNode {
 /** Structural disclosure only: every result body is the original native component. */
 export class NestedTree extends Container {
   private projected: NestedProjectionNode[] = [];
+  revision = 0;
   projection(): readonly NestedProjectionNode[] { return this.projected; }
   readonly positions = new Map<Component, { row: number; lines: readonly string[]; clock?: SearchClock; excerptRow?: number }>();
   private parent?: NativeTreeBody;
@@ -142,6 +143,7 @@ export class NestedTree extends Container {
     this.nodes.set(output.key, output);
     if (this.reveal === this.parent.entry.source) this.revealed.add(output.key);
     const result: Component[] = [];
+    const previousProjection = this.projected;
     this.projected = [];
     this.positions.clear();
     let row = 0;
@@ -185,6 +187,10 @@ export class NestedTree extends Container {
       for (const panel of attached.get("") ?? []) appendBody(panel, 1);
       appendBody(this.parent, 1);
     }
+    if (previousProjection.length !== this.projected.length || this.projected.some((node, index) => {
+      const old = previousProjection[index];
+      return !old || old.kind !== node.kind || (node.kind !== "notice" && old.component !== node.component) || old.depth !== node.depth || old.expanded !== node.expanded;
+    })) this.revision++;
     this.children = result;
     return super.render(width);
   }

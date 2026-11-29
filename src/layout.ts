@@ -280,6 +280,12 @@ export class TranscriptLayout {
   /** Live classified content for the experimental native view, while the layout is mounted. */
   guiIndex(): NativeContentIndex | undefined { this.prepareGuiClocks(); return this.index; }
   guiClock(entry: import("./content.ts").ContentEntry): string { return this.timestamps.label(entry.owner); }
+  guiProjection(pane: Pane | "combined"): readonly import("./native.ts").NativeProjectionNode[] | undefined {
+    if (pane === "combined") return undefined;
+    const document = this.documents?.[pane];
+    return document?.hasProjection() ? document.projection() : undefined;
+  }
+  guiProjectionAction(): void { this.host?.requestRender(); }
   /** GUI controls share the same preferences and actions as the terminal layout. */
   guiState() {
     return {
@@ -559,6 +565,8 @@ export class TranscriptLayout {
       return new GuiDocuments({ activity: guiActivity, chat: guiChat, combined }, () => this.timestamps.beginFrame(),
         () => host.requestRender(), target => host.setFocus(target));
     };
+    activityDocument.onProjectionChanged(notifyGuiChange);
+    chatDocument.onProjectionChanged(notifyGuiChange);
     this.documents = { activity: activityDocument, chat: chatDocument };
     this.disposeDocuments = () => {
       activityDocument.dispose();

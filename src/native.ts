@@ -108,6 +108,7 @@ export interface NativeProjectionNode {
   component: Component;
   depth: number;
   turn: number;
+  version?: number;
 }
 
 /** One projected entry's rows, the components that produced them, and the inputs they depend on. */
@@ -245,8 +246,13 @@ export class NativeDocument extends Container {
     if (streaming) this.streamer = new ToolStreaming(() => streaming.delay(), () => streaming.changed());
   }
   private readonly streamer?: ToolStreaming;
+  private projectionListener?: () => void;
+  onProjectionChanged(listener: () => void): void { this.projectionListener = listener; }
+  hasProjection(): boolean { return this.built !== undefined; }
   /** The nodes from measured segments in the last built document, in terminal order. */
-  projection(): readonly NativeProjectionNode[] { return this.built?.order.flatMap(segment => segment.projection) ?? []; }
+  projection(): readonly NativeProjectionNode[] {
+    return this.built?.order.flatMap(segment => segment.projection.map(node => node.turn === segment.turn ? node : { ...node, turn: segment.turn })) ?? [];
+  }
   /** Calls still shown as separate full cards, although Compact or Group would hide them. */
   private live(source: Component): boolean { return this.streamActive && this.streamer?.isLive(source) === true; }
   private streamActive = false;
@@ -735,6 +741,7 @@ export class NativeDocument extends Container {
     let pending = false;
     let lastAct = 0;
     const order: Segment[] = [];
+    let projectionChanged = false;
     // `rule` is the turn above the separator this entry starts with, when it starts one.
     const renderEntry = (entry: ContentEntry, rowed: boolean, tree: NestedTree | undefined, turn: number, rule: number | undefined): Segment => {
       const component = entry.source;
@@ -859,6 +866,12 @@ export class NativeDocument extends Container {
       }
       // Native components that render no rows have no corresponding GUI item.
       const visibleProjection = projection.filter((_node, index) => heights[projectedAt[index]] > 0);
+      for (const node of visibleProjection) if (node.component instanceof NestedTree) node.version = node.component.revision;
+      const oldProjection = this.segments.get(component)?.projection ?? [];
+      if (oldProjection.length !== visibleProjection.length || visibleProjection.some((node, index) => {
+        const old = oldProjection[index];
+        return !old || old.kind !== node.kind || (node.kind !== "gap" && old.component !== node.component) || old.depth !== node.depth || old.turn !== node.turn || old.version !== node.version;
+      })) projectionChanged = true;
       const print: unknown[] = [];
       this.fingerprint(entry, rowed, tree, print);
       let segment = this.segments.get(component);
@@ -938,6 +951,8 @@ export class NativeDocument extends Container {
       order.push(segment);
       row += segment.lines.length;
     }
+    const oldOrder = this.built?.order;
+    if (!oldOrder || oldOrder.length !== order.length || order.some((segment, index) => oldOrder[index] !== segment)) projectionChanged = true;
     const built = this.document(order);
     if (entries !== this.segmentsFor) {
       this.segmentsFor = entries;
@@ -960,6 +975,7 @@ export class NativeDocument extends Container {
     this.frameLines = lines;
     this.unsettled = pending;
     if (pending) this.scheduleFollowUp();
+    if (projectionChanged) this.projectionListener?.();
     return lines;
   }
 

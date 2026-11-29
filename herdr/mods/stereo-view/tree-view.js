@@ -1,6 +1,6 @@
 // LPT-1943: scroll position, measuring and expansion for one pane. `frame()` is what a GUI frame calls: it never
 // waits for Pi, never allocates per row beyond the visible window, and spends at most `budgetMs` measuring.
-import { TreeLayout } from "./tree-layout.js";
+import { TreeLayout, isStructuralRow } from "./tree-layout.js";
 
 /** Background measuring while the pane moves (scroll, drag): frames stay cheap. */
 const MOVING_SLICE_MS = 1;
@@ -125,6 +125,7 @@ export class TreeView {
     for (const i of order) {
       if (now() - started > this.budgetMs && i > visibleLast) break;
       const item = this.model.items[i];
+      if (isStructuralRow(item)) continue;
       if (item.k === "rows") { this.wantRows(i); continue; }
       if (!this.model.bodies.has(item.id)) { if (!this.askedBodies.has(item.id)) lacking.push(item.id); continue; }
       if (layout.measure(i) !== undefined && !layout.measured[i]) measuredCount++;
@@ -148,7 +149,7 @@ export class TreeView {
     const pending = [];
     for (const entry of windowItems) {
       const item = this.model.items[entry.index];
-      if (item.k === "rows" ? !layout.fallbackRows.has(item.id) : !this.model.bodies.has(item.id)) pending.push(entry.index);
+      if (!isStructuralRow(item) && (item.k === "rows" ? !layout.fallbackRows.has(item.id) : !this.model.bodies.has(item.id))) pending.push(entry.index);
     }
     // Spare budget makes the rest of the pane exact, so far jumps and the scrollbar stop drifting.
     // While the pane moves the frame stays cheap (1 ms of background work); a still pane measures on in bigger slices.

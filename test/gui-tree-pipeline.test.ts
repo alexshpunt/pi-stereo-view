@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GuiTree } from "../src/gui-tree.ts";
+import { CompactTool } from "../src/compact-tools.ts";
 import { TreeClient } from "../herdr/mods/stereo-view/tree-client.js";
 import { TreeModel } from "../herdr/mods/stereo-view/tree-model.js";
 import { TreeLayout, imageBox, imageCols, imageRows } from "../herdr/mods/stereo-view/tree-layout.js";
@@ -42,6 +43,27 @@ function connect(tree: GuiTree, pane: "chat" | "activity" | "combined" = "chat")
   out(stream.snapshot());
   return { client, stream, out, push: () => { const delta = stream.delta(); if (delta) out(delta); return delta; } };
 }
+
+it("streams native projected rows and invokes the native disclosure action", () => {
+  const source = new UserMessageComponent("body");
+  const entry = { source, owner: source, component: source, spacing: [], compact: true, kind: "tool", search: () => ({}) } as any;
+  let expanded = false;
+  const component = new CompactTool(() => ({ name: "read", status: "success", args: {} }), () => ({}) as any,
+    { count: () => 2, expanded: () => expanded, toggle: () => { expanded = !expanded; } });
+  const node = { kind: "group" as const, source: source as any, entry, component, depth: 0, turn: 1 };
+  const index = fakeIndex([source]);
+  const tree = new GuiTree(() => index, () => 80, () => "", () => [node]);
+  const stream = tree.open("activity");
+  const snapshot = stream.snapshot()[0];
+  expect(snapshot.t).toBe("snap");
+  if (snapshot.t !== "snap") throw new Error("expected snapshot");
+  expect(snapshot.items).toHaveLength(1);
+  expect(snapshot.items[0]).toMatchObject({ k: "tool-header", m: { name: "read", count: 2, expanded: false, depth: 0 } });
+  expect(stream.activate(snapshot.items[0].id)).toBe(true);
+  const delta = stream.delta();
+  expect(delta?.[0]).toMatchObject({ t: "delta", items: [{ m: { expanded: true } }] });
+  expect(stream.activate("missing")).toBe(false);
+});
 
 it("streams the clock and recorded usage with a message", () => {
   const source = new UserMessageComponent("hello");

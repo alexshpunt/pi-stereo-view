@@ -1,6 +1,8 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
 import { GuiImages } from "./gui-images.ts";
+import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
+import type { NativeProjectionNode } from "./native.ts";
 import { durationLabel, usageLabel } from "./recorded-metrics.ts";
 import { toolDescription } from "./compact-tools.ts";
 import { componentText, contentText, type ContentEntry, type NativeContentIndex, type Pane as NativePane } from "./content.ts";
@@ -11,7 +13,7 @@ export type Pane = NativePane | "combined";
  * LPT-1943 element tree: what the GUI needs to draw every native element itself.
  * Text travels unwrapped; wrapping, layout and selection are the GUI's work.
  */
-export type ItemKind = "user" | "md" | "think" | "tool" | "bash" | "rows";
+export type ItemKind = "user" | "md" | "think" | "tool" | "bash" | "rows" | "tool-header" | "gap" | "separator";
 export interface ItemBody { t?: string; a?: string; o?: string }
 export interface TreeItem {
   id: string;
@@ -21,7 +23,7 @@ export interface TreeItem {
   /** Characters of the unwrapped text. */
   c: number;
   /** Small facts: tool name, status. */
-  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean };
+  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean };
   /** Body, only when it is small or the item is at the tail. */
   b?: ItemBody;
   /** Images of a tool result: id (fetched with `op: "image"`), pixel size, type. The GUI draws them under the text. */
@@ -79,6 +81,7 @@ function imageRefs(content: unknown): NonNullable<TreeItem["im"]> {
   return out;
 }
 
+interface ScannedRow { id: string; f: string; d: Described; entry: ContentEntry; projected?: GuiProjectionRow }
 interface Described { k: ItemKind; body?: ItemBody; meta?: TreeItem["m"]; images?: NonNullable<TreeItem["im"]>; chars: number; lines: number; collapsed?: { body: ItemBody; hidden: number }; rows?: { cols: number; full: boolean; n: number } }
 
 function describe(entry: ContentEntry): Described {
@@ -219,19 +222,45 @@ function header(row: { id: string; d: Described }, full: boolean): { item: TreeI
 /** The tree of every pane, shared by all open streams. */
 export class GuiTree {
   private readonly models: Record<Pane, PaneModel>;
+  private readonly projections: Record<Pane, GuiProjection> = { activity: new GuiProjection("activity"), chat: new GuiProjection("chat"), combined: new GuiProjection("combined") };
   private epoch = 0;
   private lastIndex: NativeContentIndex | undefined;
   constructor(private readonly index: () => NativeContentIndex | undefined, private readonly width = () => 100,
-    clock: (entry: ContentEntry) => string = () => "") {
+    clock: (entry: ContentEntry) => string = () => "",
+    private readonly projected: (pane: Pane) => readonly NativeProjectionNode[] | undefined = () => undefined,
+    private readonly projectedAction: () => void = () => {}) {
     this.models = { activity: new PaneModel("activity", clock), chat: new PaneModel("chat", clock), combined: new PaneModel("combined", clock) };
   }
 
-  private rows(pane: Pane) {
+  private rows(pane: Pane): ScannedRow[] {
     const index = this.index();
     if (!index) throw new Error("History is unavailable");
     if (index !== this.lastIndex) { this.lastIndex = index; this.epoch++; }
     index.beginFrame();
-    return this.models[pane].scan(index.entries(pane === "combined" ? undefined : pane), index.turnMap?.());
+    const raw = this.models[pane].scan(index.entries(pane === "combined" ? undefined : pane), index.turnMap?.());
+    const nodes = this.projected(pane);
+    if (!nodes) return raw;
+    const byEntry = new Map(raw.map(row => [row.entry, row]));
+    const bySource = new Map(raw.map(row => [row.entry.source, row]));
+    return this.projections[pane].scan(nodes).map(projected => {
+      const original = byEntry.get(projected.entry) ?? bySource.get(projected.entry.source);
+      const structural = projected.kind === "group" || projected.kind === "tool" || projected.kind === "output";
+      const simple = projected.kind === "gap" || projected.kind === "separator";
+      const base: Described = structural ? { k: "tool-header", chars: 0, lines: 1 } : simple
+        ? { k: projected.kind as "gap" | "separator", chars: 0, lines: 1 }
+        : projected.kind === "excerpt" || projected.kind === "notice" ? { k: "rows", chars: 0, lines: 1 }
+        : original?.d ?? describe(projected.entry);
+      const h = projected.header;
+      const message = projected.message;
+      const meta: TreeItem["m"] = { ...base.meta, turnStart: undefined, depth: projected.depth, turn: projected.turn || undefined, projected: true,
+        ...(h ? { name: h.name, status: h.status, description: h.description, count: h.count, expanded: h.expanded,
+          clock: h.clock || undefined, duration: h.duration || undefined, toolUsage: h.usage || undefined } : {}),
+        ...(message ? { clock: message.clock || undefined, leadingRows: message.leadingRows, headerRows: message.headerRows,
+          bodyRows: message.bodyRows, copy: message.copy, goTo: message.goTo, clockAction: message.clockAction } : {}) };
+      const d: Described = { ...base, meta };
+      const f = `${projected.id}|${original?.f ?? ""}|${d.k}|${JSON.stringify(meta)}`;
+      return { id: projected.id, f, d, entry: projected.entry, projected };
+    });
   }
 
   /** A stream: its own idea of what the client already has. */
@@ -241,7 +270,7 @@ export class GuiTree {
   /** Pi's own rendered rows for one item: the fallback for elements without a native component. */
   renderRows(pane: Pane, id: string, width: number): readonly string[] {
     const found = this.rows(pane).find(row => row.id === id);
-    return found ? found.entry.component.render(width) : [];
+    return found ? (found.projected?.component ?? found.entry.component).render(width) : [];
   }
   /** The element of the other pane at the same point of history, by Pi's own rule (NativeContentIndex.counterpart). */
   counterpart(pane: Pane, id: string): { pane: Pane; id: string } | undefined {
@@ -253,6 +282,14 @@ export class GuiTree {
     const other: Pane = pane === "chat" ? "activity" : "chat";
     const row = this.rows(other).find(candidate => candidate.entry.source === target);
     return row ? { pane: other, id: row.id } : undefined;
+  }
+  /** Invoke only a currently visible native disclosure. */
+  activate(pane: Pane, id: string): boolean {
+    const row = this.rows(pane).find(candidate => candidate.id === id);
+    if (!row?.projected?.activate || row.projected.header?.expanded === undefined) return false;
+    row.projected.activate();
+    this.projectedAction();
+    return true;
   }
   defaultWidth(): number { return this.width(); }
 }
@@ -349,10 +386,13 @@ export class TreeStream {
       const h: number[] = [];
       for (let i = at; i < Math.min(total, at + chunk); i++) {
         const row = rows[i];
+        if (row.d.k === "tool-header" || row.d.k === "gap" || row.d.k === "separator") {
+          ids.push(row.id); h.push(1); continue;
+        }
         if (row.d.k === "rows") {
           // Pi's own rows (notices): their height is the rendered row count, so the GUI never guesses it either.
           let n = 1;
-          try { n = Math.max(1, row.entry.component.render(cols).length); } catch { /* keep one row */ }
+          try { n = Math.max(1, (row.projected?.component ?? row.entry.component).render(cols).length); } catch { /* keep one row */ }
           ids.push(row.id); h.push(n);
           continue;
         }
@@ -387,6 +427,8 @@ export class TreeStream {
     }
     return { t: "bodies", rq, bodies, ...(truncated.length ? { truncated } : {}), ...(full ? {} : { folded: true }) };
   }
+
+  activate(id: string): boolean { return this.tree.activate(this.pane, id); }
 
   counterpart(rq: number, id: string): ServerMessage {
     const found = this.tree.counterpart(this.pane, id);

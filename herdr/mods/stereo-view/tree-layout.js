@@ -5,6 +5,7 @@ import { estimateRows, wrapRows } from "./wrap.js";
 
 /** Rows of padding/headers an item kind adds around its text. */
 const CHROME = { user: 2, md: 1, think: 2, tool: 2, bash: 2, rows: 1 };
+export const isStructuralRow = item => item.k === "tool-header" || item.k === "gap" || item.k === "separator";
 const FALLBACK_ROWS = 3;
 const IMAGE_MAX_COLS = 80;
 const IMAGE_MAX_ROWS = 30;
@@ -74,6 +75,7 @@ export class TreeLayout {
       const i = this.model.indexOf(ids[k]);
       if (i < 0) continue;
       const item = this.model.items[i];
+      if (isStructuralRow(item)) continue;
       if (item.k === "rows") { if (!this.fallbackRows.has(item.id)) this.setHeight(i, rows[k]); continue; } // Pi's own rows: rendered count
       if (this.measured[i]) continue;
       if (item.k === "rows" || (item.x && this.model.full.has(item.id))) continue; // expanded here: measured locally
@@ -149,6 +151,7 @@ export class TreeLayout {
   }
 
   estimate(item) {
+    if (isStructuralRow(item)) return 1;
     if (item.k === "rows") return this.fallbackRows.get(item.id)?.rows ?? FALLBACK_ROWS;
     // A folded item draws only its first lines: estimate from what is shown, not from the full text.
     const shown = item.x ? Math.max(1, item.n - item.x) : item.n;
@@ -167,7 +170,8 @@ export class TreeLayout {
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const exact = this.piRows.get(item.id);
-      if (exact !== undefined && item.k === "rows") this.heights[i] = exact;
+      if (isStructuralRow(item)) { this.heights[i] = 1; this.measured[i] = 1; }
+      else if (exact !== undefined && item.k === "rows") this.heights[i] = exact;
       else if (exact !== undefined && !(item.x && this.model.full.has(item.id))) { this.heights[i] = this.chrome(item) + exact; this.measured[i] = 1; }
       else this.heights[i] = this.estimate(item);
     }
@@ -180,7 +184,7 @@ export class TreeLayout {
     const items = this.model.items;
     let count = 0;
     this.rowItems = [];
-    for (let i = 0; i < items.length; i++) { if (items[i].k === "rows") { this.measured[i] = 1; this.rowItems.push(i); } else if (!this.measured[i]) count++; }
+    for (let i = 0; i < items.length; i++) { if (items[i].k === "rows" || isStructuralRow(items[i])) { this.measured[i] = 1; this.rowItems.push(i); } else if (!this.measured[i]) count++; }
     this.unmeasured = count;
   }
 

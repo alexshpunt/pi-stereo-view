@@ -81,6 +81,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     try {
       if (request.op === "get" && Array.isArray(request.ids)) send(stream.bodies(rq, request.ids.filter((id): id is string => typeof id === "string").slice(0, 64), request.full !== false));
       else if (request.op === "focus" && typeof request.id === "string") sendBodies(request.id);
+      else if (request.op === "activate" && typeof request.id === "string") { if (stream.activate(request.id)) wake(); }
       else if (request.op === "cols" && typeof request.cols === "number") sendHeights(Math.max(8, Math.min(500, Math.floor(request.cols))));
       else if (request.op === "counterpart" && typeof request.id === "string") send(stream.counterpart(rq, request.id));
       else if (request.op === "rows" && typeof request.id === "string") {
