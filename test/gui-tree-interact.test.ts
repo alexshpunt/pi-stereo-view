@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TreeClient } from "../herdr/mods/stereo-view/tree-client.js";
 import { TreeView } from "../herdr/mods/stereo-view/tree-view.js";
+import { fallbackRowRuns } from "../herdr/mods/stereo-view/tree-layout.js";
 import { TreeSelection } from "../herdr/mods/stereo-view/tree-select.js";
 import { TreeFind } from "../herdr/mods/stereo-view/tree-find.js";
 import { TreeInteraction, autoScrollTarget } from "../herdr/mods/stereo-view/tree-interact.js";
@@ -71,6 +72,18 @@ it("selects and searches the actual Pi rows of a width-dependent body", () => {
   expect(find.target(find.search.hits[0])?.rowInItem).toBe(0);
 });
 
+it("reuses parsed native fallback rows until Pi replaces them", () => {
+  const { view } = build([{ id: "item", k: "md", body: { t: "source" } }], 20);
+  view.layout.setFallback("item", ["\u001b[31mred\u001b[0m"], 20);
+  const first = view.layout.fallbackRows.get("item")!;
+  const runs = fallbackRowRuns(first, 0);
+  expect(runs.map(run => run.text).join("")).toBe("red");
+  expect(fallbackRowRuns(first, 0)).toBe(runs);
+  view.layout.setFallback("item", ["\u001b[32mgreen\u001b[0m"], 20);
+  const updated = fallbackRowRuns(view.layout.fallbackRows.get("item")!, 0);
+  expect(updated).not.toBe(runs);
+  expect(updated.map(run => run.text).join("")).toBe("green");
+});
 describe("row spans", () => {
   const samples = ["", "hello", "aaa bbb ccc ddd", "a  b   c    d", "averyveryverylongwordwithoutspaces here", "世世世 mixed 世 width", "line one\nline two is a bit longer than the width\n\nlast", "crlf line\r\nsecond\r\n", "  leading and trailing  ", "x\ny"];
   it("gives one span per wrapped row, in order, covering the row's text", () => {

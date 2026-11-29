@@ -7,6 +7,11 @@ import { projectedToolHeader } from "./tool-header.js";
 import { wrapSemanticLines } from "./semantic-wrap.js";
 import { parseAnsi } from "./ansi.js";
 
+/** Parse only rows that are drawn; replacing the fallback discards its cache. */
+export function fallbackRowRuns(fallback, index) {
+  const cache = fallback.parsedRows ??= [];
+  return cache[index] ??= parseAnsi(fallback.lines[index]);
+}
 /** Rows of padding/headers an item kind adds around its text. */
 const CHROME = { user: 2, md: 1, think: 2, tool: 2, bash: 2, rows: 1 };
 export const isStructuralRow = item => item.k === "tool-header" || item.k === "gap" || item.k === "separator";

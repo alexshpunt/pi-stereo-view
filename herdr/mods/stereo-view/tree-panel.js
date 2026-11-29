@@ -4,7 +4,7 @@
 import { TreeClient } from "./tree-client.js";
 import { skeletonWidth } from "./skeleton.js";
 import { TreeView } from "./tree-view.js";
-import { imageBox } from "./tree-layout.js";
+import { fallbackRowRuns, imageBox } from "./tree-layout.js";
 import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
@@ -265,7 +265,7 @@ export function createTreePanels(gpui, deps) {
     if (nativeRows ? !fallback && !body?.s : !body) {
       // The body is still in flight. Build a bounded window of full-height skeleton rows; spacers retain the item's exact height.
       const top = geometry ? -geometry.offset / ctx.lineHeight : 0;
-      const margin = Math.max(ROW_MARGIN, view.viewport);
+      const margin = ROW_MARGIN;
       const count = layout.heights[index];
       if (item.k === "user") box.bg(t.raised ?? t.background);
       const from = geometry ? Math.max(0, Math.min(count, Math.floor(top - margin))) : 0;
@@ -293,7 +293,7 @@ export function createTreePanels(gpui, deps) {
       const wrapped = visual?.native ? layout.rowsOf(item, visual) : null;
       const marks = wrapped ? entry.ui.marks(index, item, visual, wrapped)?.t : null;
       const firstBody = layout.headerRows(item).length;
-      const margin = Math.max(ROW_MARGIN, view.viewport);
+      const margin = ROW_MARGIN;
       const hasGeometry = Number.isFinite(geometry?.offset) && Number.isFinite(geometry?.size);
       const from = hasGeometry ? -geometry.offset / ctx.lineHeight - margin : -Infinity;
       const to = hasGeometry ? -geometry.offset / ctx.lineHeight + view.viewport + margin : Infinity;
@@ -303,7 +303,7 @@ export function createTreePanels(gpui, deps) {
         if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
         const line = visible[n], own = marks?.[n - firstBody];
         let row = div().relative().w_full().h(ctx.lineHeight).flex_none();
-        row = row.child(ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
+        row = row.child(ctx.styledRow ? ctx.styledRow(fallbackRowRuns(fallback, n)) : ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
         for (const mark of own ?? []) row = row.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)).opacity(0.45));
         box.child(row);
       }
@@ -318,7 +318,7 @@ export function createTreePanels(gpui, deps) {
     // this item (the window is the list's visible rows plus a margin, taken from this frame's top).
     // The host owns list geometry. Its per-item viewport offset remains correct even while a size update is in flight.
     // Measurement callbacks and old hosts provide no geometry; draw the whole body rather than hide visible text.
-    const margin = Math.max(ROW_MARGIN, view.viewport);
+    const margin = ROW_MARGIN;
     const hasGeometry = Number.isFinite(geometry?.offset) && Number.isFinite(geometry?.size);
     const from = hasGeometry ? -geometry.offset / ctx.lineHeight - margin : -Infinity;
     const to = hasGeometry ? -geometry.offset / ctx.lineHeight + view.viewport + margin : Infinity;
