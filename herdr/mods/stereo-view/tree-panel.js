@@ -490,6 +490,7 @@ export function createTreePanels(gpui, deps) {
       if (!entry || entry.dead) return;
       const row = state.handle.offset().y / (entry.lineHeight || 1);
       entry.view.scrollTo(row);
+      entry.anchorPixel = state.handle.offset().y - entry.view.top * (entry.lineHeight || 1);
       const viewport = state.handle.viewport_size().height || state.height;
       entry.view.following = !up && state.handle.offset().y + viewport >= state.handle.content_size().height - 1;
       entry.view.pin();
@@ -574,13 +575,16 @@ export function createTreePanels(gpui, deps) {
         entry.bottomRequests = 2;
       }
       const placed = state.handle.content_size().height > 0;
+      const preserveAnchor = placed && entry.settled && !view.following && !entry.wheelPending && !entry.bottomRequests &&
+        entry.version !== view.layout.version && typeof state.handle.scroll_to_offset === "function";
       if (entry.bottomRequests > 0) entry.bottomRequests--;
-      else if (placed && entry.settled && !entry.wheelPending) {
+      else if (placed && entry.settled && !entry.wheelPending && !preserveAnchor) {
         // While following, only a move UP of the offset is the user's scroll: after the content grew, GPUI's offset lags
         // behind the new bottom for a frame or two, and reading that lag as "scrolled away" would stop the follow.
         const offsetRow = Math.round(state.handle.offset().y / lineHeight);
         if (offsetRow !== entry.lastOffsetRow && !(view.following && offsetRow >= (entry.lastOffsetRow ?? 0))) {
           view.scrollTo(offsetRow);
+          entry.anchorPixel = state.handle.offset().y - view.top * lineHeight;
           state.following = view.following;
         }
         entry.lastOffsetRow = offsetRow;
@@ -602,6 +606,13 @@ export function createTreePanels(gpui, deps) {
         entry.sizes = sizes;
         entry.version = layout.version;
       }
+      if (placed && entry.settled && !view.following && !entry.wheelPending && !entry.bottomRequests &&
+          typeof state.handle.scroll_to_offset === "function" && (preserveAnchor || layout.version !== entry.anchorVersion)) {
+        const offset = Math.max(0, view.top * lineHeight + (entry.anchorPixel ?? 0));
+        state.handle.scroll_to_offset(offset);
+        entry.lastOffsetRow = Math.round(offset / lineHeight);
+      }
+      entry.anchorVersion = layout.version;
       if (view.following && !entry.wheelPending && (frame.total !== entry.lastTotal || !entry.settled)) { state.handle.scroll_to_bottom?.(); entry.bottomRequests = 2; }
       entry.lastTotal = frame.total;
       entry.frame = frame;
