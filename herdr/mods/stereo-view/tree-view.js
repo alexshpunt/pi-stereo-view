@@ -4,6 +4,8 @@ import { TreeLayout, isStructuralRow } from "./tree-layout.js";
 
 /** Coalesce native row requests while a pane is being resized. */
 const ROW_RESIZE_DELAY_MS = 50;
+const VISIBLE_BATCH_SIZE = 4;
+const PREFETCH_BATCH_SIZE = 8;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 export class TreeView {
@@ -35,6 +37,8 @@ export class TreeView {
     this.askedBodies = new Set();
     this.preloadCursor = 0;
     this.preloadPending = false;
+    this.rowPreloadCursor = 0;
+    this.rowPreloadCenter = 0;
     this.askedExpanded = new Set();
     this.expanded = new Set();
     this.buffer = { first: 0, last: -1 };
@@ -64,9 +68,13 @@ export class TreeView {
       this.layout.rebuild();
       this.preloadCursor = 0;
       this.preloadCenter = this.model.items.length - 1;
+      this.rowPreloadCursor = 0;
+      this.rowPreloadCenter = this.preloadCenter;
       if (this.following) this.toBottom(); else this.clampAnchor();
       this.updateBuffer();
     } else if (change.kind === "delta") {
+      this.rowPreloadCursor = 0;
+      this.rowPreloadCenter = this.anchor.index;
       const oldIndex = this.anchor.index;
       const anchorId = this.anchorId;
       this.layout.splice(change.at, change.removed, change.inserted);
@@ -89,7 +97,7 @@ export class TreeView {
       last: layout.locate(top + 2 * this.viewport).index,
     };
     const keep = id => this.inBuffer(id);
-    if (this.activeBatch && (this.activeBatch.direction !== this.direction || this.activeBatch.items.some(item => !keep(item.id)))) {
+    if (this.activeBatch && !this.activeBatch.background && (this.activeBatch.direction !== this.direction || this.activeBatch.items.some(item => !keep(item.id)))) {
       this.client.cancelRowsBatch?.();
     }
     let evicted = false;
@@ -120,6 +128,8 @@ export class TreeView {
       const height = this.layout.heights[index] || 1;
       const fraction = height ? offset / height : 0;
       this.layout.relayout(cols);
+      this.rowPreloadCursor = 0;
+      this.rowPreloadCenter = this.anchor.index;
       this.rowResizeAt = now();
       if (this.layout.count) this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
       this.requestedRows.clear();
@@ -180,7 +190,10 @@ export class TreeView {
     let measuredCount = 0;
     let workDone = 0;
     this.bufferPending = false;
-    const lacking = [];
+    const visibleBodies = [];
+    const marginBodies = [];
+    let visibleRowsPending = false;
+    let visibleBodiesPending = false;
     this.rowQueue = [];
     for (const i of order) {
       const item = this.model.items[i];
@@ -196,21 +209,28 @@ export class TreeView {
       const fallback = rows && layout.fallbackRows.get(item.id);
       const rowWidth = rows ? layout.bodyCols(item) : 0;
       const rowKey = `${item.id}@${layout.cols}:${rowWidth}`;
-      const needsRows = rows && !this.requestedRows.has(rowKey) && (!fallback || fallback.stale || fallback.cols !== rowWidth);
-      const needsBody = !rows && item.k !== "tool-header" && !this.model.bodies.has(item.id) && !this.askedBodies.has(item.id);
+      const missingRows = rows && (!fallback || fallback.stale || fallback.cols !== rowWidth);
+      if (missingRows && i >= visibleFirst && i <= visibleLast) visibleRowsPending = true;
+      const needsRows = missingRows && !this.requestedRows.has(rowKey);
+      const missingBody = !rows && item.k !== "tool-header" && !this.model.bodies.has(item.id);
+      if (missingBody && i >= visibleFirst && i <= visibleLast) visibleBodiesPending = true;
+      const needsBody = missingBody && !this.askedBodies.has(item.id);
       const needsMeasure = !rows && !layout.measured[i] && (item.k === "tool-header" || this.model.bodies.has(item.id));
       if (!needsRows && !needsBody && !needsMeasure) continue;
       if (workDone > 0 && now() - started > this.budgetMs && (i < visibleFirst || i > visibleLast)) { this.bufferPending = true; break; }
       workDone++;
-      if (needsRows) this.wantRows(i);
-      else if (needsBody) lacking.push(item.id);
+      const visible = i >= visibleFirst && i <= visibleLast;
+      if (needsRows) this.wantRows(i, visible);
+      else if (needsBody) (visible ? visibleBodies : marginBodies).push(item.id);
       else if (needsMeasure && layout.measure(i) !== undefined) measuredCount++;
     }
-    this.pumpRows();
+    if (!this.rowQueue.length && !this.rowBatchPending && !visibleBodiesPending && !visibleRowsPending) this.preloadRows();
+    this.pumpRows(visibleFirst, visibleLast);
     // Bodies the background stream has not delivered for what is on screen: ask Pi now (a ~10 ms round trip), and tell it
     // where the GUI looks so the stream continues from here.
+    const lacking = visibleBodies.length ? visibleBodies : (visibleRowsPending || visibleBodiesPending) ? [] : marginBodies;
     if (lacking.length && this.client.fetchFolded) {
-      const ids = lacking.slice(0, 64);
+      const ids = lacking.slice(0, visibleBodies.length ? VISIBLE_BATCH_SIZE : PREFETCH_BATCH_SIZE);
       for (const id of ids) this.askedBodies.add(id);
       this.client.fetchFolded(ids).then(() => { for (const id of ids) this.askedBodies.delete(id); }, () => { for (const id of ids) this.askedBodies.delete(id); });
     }
@@ -219,7 +239,7 @@ export class TreeView {
       const id = this.model.items[this.anchor.index]?.id;
       if (id) this.client.focus(id);
     }
-    this.preloadBodies();
+    if (!visibleBodiesPending && !visibleRowsPending) this.preloadBodies();
     if (this.following) this.toBottom(); else this.clampAnchor();
     top = this.top;
     const nextFirst = layout.locate(Math.max(0, top - (this.following ? 2 : 1) * this.viewport)).index;
@@ -239,7 +259,7 @@ export class TreeView {
   preloadBodies() {
     if (this.preloadPending || this.client.allLoaded || !this.client.fetchFolded) return;
     const items = this.model.items, ids = [];
-    while (this.preloadCursor < items.length * 2 && ids.length < 64) {
+    while (this.preloadCursor < items.length * 2 && ids.length < PREFETCH_BATCH_SIZE) {
       const n = this.preloadCursor++, distance = Math.ceil(n / 2);
       const i = this.preloadCenter + (n % 2 ? -distance : distance);
       if (i < 0 || i >= items.length) continue;
@@ -261,7 +281,24 @@ export class TreeView {
     });
   }
 
-  wantRows(i) {
+  /** Warm width-dependent native rows nearest the viewport, yielding between small Pi batches. */
+  preloadRows() {
+    if (!this.client.allLoaded || !this.client.rowsBatch || !this.layout.count) return;
+    if (now() - this.rowResizeAt < ROW_RESIZE_DELAY_MS) { this.rowResizeWaiting = true; return; }
+    const center = this.anchor.index;
+    if (Math.abs(center - this.rowPreloadCenter) > 32) {
+      this.rowPreloadCenter = center;
+      this.rowPreloadCursor = 0;
+    }
+    const started = now(), total = this.layout.count;
+    while (this.rowPreloadCursor < total * 2 && this.rowQueue.length < VISIBLE_BATCH_SIZE) {
+      const n = this.rowPreloadCursor++, distance = Math.ceil(n / 2);
+      const i = this.rowPreloadCenter + (n % 2 ? -distance : distance);
+      if (i >= 0 && i < total && this.layout.needsRows(this.model.items[i])) this.wantRows(i, false);
+      if (now() - started >= this.budgetMs) { this.bufferPending = true; break; }
+    }
+  }
+  wantRows(i, visible) {
     const item = this.model.items[i];
     const cols = this.layout.cols, width = this.layout.bodyCols(item);
     const current = this.layout.fallbackRows.get(item.id);
@@ -269,17 +306,27 @@ export class TreeView {
     if (this.layout.restoreFallback(item.id, width)) return;
     if (current && now() - this.rowResizeAt < ROW_RESIZE_DELAY_MS) { this.rowResizeWaiting = true; return; }
     const key = `${item.id}@${cols}:${width}`;
-    if (!this.requestedRows.has(key)) this.rowQueue.push({ item, cols, width, key });
+    if (!this.requestedRows.has(key)) this.rowQueue.push({ item, cols, width, key, visible, background: !this.inBuffer(item.id) });
   }
 
   /** Rebuild the unsent queue every frame, so a direction change drops work outside the buffer. */
-  pumpRows() {
-    if (this.rowBatchPending || !this.rowQueue.length) return;
-    const limit = this.client.supportsRowsBatch ? 8 : 1;
-    const batch = this.rowQueue.filter(request => this.inBuffer(request.item.id)).slice(0, limit);
+  pumpRows(visibleFirst, visibleLast) {
+    if (!this.rowQueue.length) return;
+    const visible = this.rowQueue.filter(request => request.visible);
+    if (this.rowBatchPending) {
+      const activeVisible = this.activeBatch.requests.some(request => {
+        const index = this.model.indexOf(request.item.id);
+        return this.requestedRows.has(request.key) && index >= visibleFirst && index <= visibleLast;
+      });
+      if (visible.length && !activeVisible) { this.activeBatch.cancelled = true; this.client.cancelRowsBatch?.(); }
+      return;
+    }
+    const candidates = visible.length ? visible : this.rowQueue;
+    const limit = this.client.supportsRowsBatch ? (visible.length ? VISIBLE_BATCH_SIZE : PREFETCH_BATCH_SIZE) : 1;
+    const batch = candidates.slice(0, limit);
     if (!batch.length) return;
     this.rowBatchPending = true;
-    this.activeBatch = { direction: this.direction, items: batch.map(request => request.item) };
+    this.activeBatch = { direction: this.direction, items: batch.map(request => request.item), requests: batch, background: batch.every(request => request.background) };
     for (const request of batch) this.requestedRows.add(request.key);
     const apply = result => {
       const request = batch.find(entry => entry.item.id === result.id);
@@ -291,17 +338,14 @@ export class TreeView {
       }
       this.onRows();
     };
-    this.client.rowsBatch(batch.map(({ item, width }) => ({ id: item.id, width })), apply).then(() => {
+    const finish = () => {
       for (const request of batch) this.requestedRows.delete(request.key);
       this.rowBatchPending = false;
+      if (this.activeBatch?.background && this.activeBatch.cancelled) this.rowPreloadCursor = 0;
       this.activeBatch = null;
       this.onRows();
-    }, () => {
-      for (const request of batch) this.requestedRows.delete(request.key);
-      this.rowBatchPending = false;
-      this.activeBatch = null;
-      this.onRows();
-    });
+    };
+    this.client.rowsBatch(batch.map(({ item, width }) => ({ id: item.id, width })), apply).then(finish, finish);
   }
 
   /** Expand a folded item: its full body comes from Pi, then the item is measured again. Resolves when it is drawn. */

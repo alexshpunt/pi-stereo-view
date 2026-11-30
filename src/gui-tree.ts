@@ -293,9 +293,12 @@ export class GuiTree {
   /** @internal */ scanFor(pane: Pane) { return { rows: this.rows(pane), epoch: this.epoch }; }
   /** Pi's own rendered rows for one item: the fallback for elements without a native component. */
   renderRows(pane: Pane, id: string, width: number): readonly string[] {
-    const found = this.rows(pane).find(row => row.id === id);
-    if (!found) return [];
-    const component = found.projected?.component ?? found.entry.component;
+    return this.renderScannedRow(this.rows(pane).find(row => row.id === id), width);
+  }
+  /** Render a row from a stream's current scan without rebuilding the entire projection. */
+  renderScannedRow(row: ScannedRow | undefined, width: number): readonly string[] {
+    if (!row) return [];
+    const component = row.projected?.component ?? row.entry.component;
     return component instanceof CompactMessage ? component.preview(width) : component.render(width);
   }
   /** The element of the other pane at the same point of history, by Pi's own rule (NativeContentIndex.counterpart). */
@@ -332,7 +335,20 @@ export class TreeStream {
   private readonly sentBodies = new Set<string>();
   private epoch = -1;
   private rev = 0;
+  private rowsById = new Map<string, ScannedRow>();
+  private rowsDirty = true;
   constructor(private readonly tree: GuiTree, readonly pane: Pane) {}
+
+  /** A tree change invalidates the lookup before a pending delta is flushed. */
+  invalidateRows(): void { this.rowsDirty = true; }
+  private rememberRows(rows: readonly ScannedRow[]): void {
+    this.rowsById = new Map(rows.map(row => [row.id, row]));
+    this.rowsDirty = false;
+  }
+  private rowById(id: string): ScannedRow | undefined {
+    if (this.rowsDirty) this.rememberRows(this.tree.scanFor(this.pane).rows);
+    return this.rowsById.get(id);
+  }
 
   /** The full snapshot in chunks: headers only, bodies for the tail. */
   snapshot(): ServerMessage[] {
@@ -340,6 +356,7 @@ export class TreeStream {
     this.epoch = epoch;
     this.rev++;
     this.sentFps = rows.map(row => row.f);
+    this.rememberRows(rows);
     this.sentBodies.clear();
     const messages: ServerMessage[] = [];
     const total = rows.length;
@@ -364,6 +381,7 @@ export class TreeStream {
   delta(): ServerMessage[] | undefined {
     const { rows, epoch } = this.tree.scanFor(this.pane);
     if (epoch !== this.epoch) return this.snapshot();
+    this.rememberRows(rows);
     const fps = rows.map(row => row.f);
     const old = this.sentFps;
     let start = 0;
@@ -478,7 +496,7 @@ export class TreeStream {
   }
 
   rows(rq: number, id: string, width: number): Extract<ServerMessage, { t: "rows" }> {
-    const native = this.tree.renderRows(this.pane, id, width);
+    const native = this.tree.renderScannedRow(this.rowById(id), width);
     // Placement coordinates and extents are terminal cells relative to this item's first row.
     // Preserve the original row count: the GUI overlays each bitmap on its reserved rows.
     const page = treeImages.page(native, 0, native.length);

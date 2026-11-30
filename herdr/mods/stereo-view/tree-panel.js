@@ -88,7 +88,7 @@ export function createTreePanels(gpui, deps) {
     entry.savedCols = savedCols;
     const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name, cols: savedCols }, {
       change: change => { entry.retries = 0; entry.view.changed(change); entry.ui.changed(); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
-      bodies: ids => { if (!ids?.length) return; for (const id of ids) if (entry.view.inBuffer(id)) entry.view.layout.remeasure(id); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
+      bodies: ids => { if (!ids?.length) { entry.dirty = true; entry.notify?.(); return; } for (const id of ids) if (entry.view.inBuffer(id)) entry.view.layout.remeasure(id); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
       heights: message => { if (entry.view.applyHeights(message)) { entry.contentVersion++; entry.dirty = true; entry.notify?.(); } },
       // A stream that ends stays as a dead entry: the old list draws and nothing retries in a loop.
       exit: (code, why) => { entry.dead = true; entry.deadAt = Date.now(); entry.error = `exit ${code ?? "?"}${why ? `: ${why}` : ""}`; entry.notify?.(); },

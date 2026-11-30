@@ -33,7 +33,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     if (socket.writableNeedDrain) { socket.once("drain", wake); return; }
     try { const out = stream.delta(); if (out) { send(out); if (out[0]?.t === "snap") sendBodies(); } } catch { /* the index may be rebuilding; the next change retries */ }
   };
-  const wake = (): void => { if (!timer && !closed) timer = setTimeout(flush, COALESCE_MS); };
+  const wake = (): void => { stream.invalidateRows(); if (!timer && !closed) timer = setTimeout(flush, COALESCE_MS); };
   // Exact heights at the GUI's text width, computed in small slices once the width has stopped changing.
   let heightsTimer: NodeJS.Timeout | undefined;
   let heightsJob = 0;
