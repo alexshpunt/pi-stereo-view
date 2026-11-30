@@ -103,9 +103,11 @@ it("reserves message chrome in the tree and updates selection geometry with pref
   const before = layout.totalRows;
   (layout as any).setPresentation({ showTimestamps: true, showCopyButtons: true, goTo: "both", turns: true }, "chat");
   expect((layout as any).headerRows(client.model.items[0])).toEqual(["12:34:56"]);
+  expect(layout.measureSlice(100)).toBe(true);
   expect(layout.totalRows).toBe(before + 2); // one clock row and one action row
   (layout as any).setPresentation({ showTimestamps: false, showCopyButtons: false, goTo: "off", turns: false }, "chat");
   expect((layout as any).headerRows(client.model.items[0])).toEqual([]);
+  expect(layout.measureSlice(100)).toBe(true);
   expect(layout.totalRows).toBe(before);
 });
 
