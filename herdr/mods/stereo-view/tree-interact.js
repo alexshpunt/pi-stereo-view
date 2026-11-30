@@ -7,13 +7,14 @@
 //                       moving extends it, leaving the list at the top or bottom edge scrolls it by item on a timer
 //                       (`autoScrollTarget`) and keeps extending; a press and release without moving leaves nothing
 //                       selected. Handlers live at panel level, never in the virtual list's rows.
-//   copy                the selection as text, synchronously (the mod holds every body).
+//   copy                the selection as text, fetching evicted bodies asynchronously when needed.
 //   findActions         the callbacks of the find bar (query / next / previous / close) and the state it shows.
 //   frame               called once per render: steps the find slice (4 ms) and returns the hit to bring on screen.
 //   marks               selection and find highlights of the item being drawn, merged.
 // The pane's mod-wide geometry comes from `metrics`, set every render: row height, cell width, and the x where
 // the text starts inside the list box.
 import { TreeSelection } from "./tree-select.js";
+import { isStructuralRow } from "./tree-layout.js";
 import { TreeFind } from "./tree-find.js";
 import { SpanCache, mergeMarks } from "./tree-text.js";
 
@@ -37,6 +38,7 @@ export class TreeInteraction {
     this.spans = new SpanCache();
     this.selection = new TreeSelection(view, this.spans);
     this.find = new TreeFind(view, this.spans);
+    this.find.wake = () => this.wake?.();
     this.metrics = { lineHeight: 1, cellWidth: 1, textLeft: 0 };
     this.drag = null;
     this.sink = null;
@@ -128,9 +130,22 @@ export class TreeInteraction {
 
   /** Copy the selection. Returns whether there was one. */
   copy(cx) {
-    const text = this.selection.text();
-    if (!text) return false;
-    cx.write_to_clipboard(text);
+    const range = this.selection.range();
+    if (!range) return false;
+    const { model } = this.view;
+    const missing = model.items.slice(range.si, range.ei + 1).some(item => !isStructuralRow(item) && !model.bodyFor(item.id));
+    if (!missing) {
+      const text = this.selection.text();
+      if (!text) return false;
+      cx.write_to_clipboard(text);
+    } else {
+      cx.spawn(async next => {
+        try {
+          const text = await this.selection.textAsync(range);
+          if (text) next.write_to_clipboard(text);
+        } catch (error) { console.error("Selection copy failed:", error); }
+      });
+    }
     return true;
   }
 

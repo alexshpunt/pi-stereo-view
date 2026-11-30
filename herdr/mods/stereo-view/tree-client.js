@@ -55,9 +55,13 @@ export class TreeClient {
     try { message = JSON.parse(line); } catch { this.hooks.error?.("Bad line from the relay"); return; }
     if (message.error) { this.hooks.error?.(message.error); return; }
     if (message.t === "bodies") {
-      const loaded = message.folded ? this.model.storeFolded(message.bodies) : this.model.storeBodies(message.bodies);
       const waiter = this.pending.get(message.rq);
       this.pending.delete(message.rq);
+      if (waiter?.transient) { waiter.resolve(message.bodies); return; }
+      const bodies = message.rq === 0 && this.acceptBackgroundBody
+        ? Object.fromEntries(Object.entries(message.bodies).filter(([id]) => this.acceptBackgroundBody(id)))
+        : message.bodies;
+      const loaded = message.folded ? this.model.storeFolded(bodies) : this.model.storeBodies(bodies);
       this.hooks.bodies?.(loaded, message.truncated ?? []);
       waiter?.resolve(loaded);
       return;
@@ -84,9 +88,10 @@ export class TreeClient {
   /** The trailing newline is explicit: if the API appends one too, Pi ignores the empty line. */
   send(request) { if (!this.closed && this.process) this.process.write(JSON.stringify(request) + "\n"); }
 
-  request(request) {
+  request(request, transient = false) {
+    if (this.closed || !this.process) return Promise.resolve(undefined);
     const rq = this.nextRq++;
-    return new Promise(resolve => { this.pending.set(rq, { resolve }); this.send({ ...request, rq }); });
+    return new Promise(resolve => { this.pending.set(rq, { resolve, transient }); this.send({ ...request, rq }); });
   }
 
   /** The GUI's text width: Pi answers with the exact row count of every item at it (`heights` messages). */
@@ -97,6 +102,18 @@ export class TreeClient {
   }
   /** Folded bodies of items the background stream has not delivered yet (visible items first: a round trip of ~10 ms). */
   fetchFolded(ids) { return this.request({ op: "get", ids, full: false }); }
+  /** Read bodies for search or copy without adding them to the viewport cache. */
+  async fetchTransient(ids, full = false) {
+    const bodies = await this.request({ op: "get", ids, full }, true);
+    if (!bodies || full || !this.transientVisual) return bodies;
+    for (const id of ids) {
+      const spec = this.transientVisual(id, bodies[id]);
+      if (!spec) continue;
+      const result = await this.rows(id, spec.width);
+      bodies[id] = result ? spec.convert(result.lines) : null;
+    }
+    return bodies;
+  }
   /** Activate a native projected header in Pi. */
   activate(id) { this.send({ op: "activate", id }); }
   /** The GUI looks at this item now: the background stream continues from here. */
@@ -111,6 +128,8 @@ export class TreeClient {
   close() {
     if (this.closed) return;
     this.closed = true;
+    for (const [, pending] of this.pending) pending.resolve(undefined);
+    this.pending.clear();
     this.process?.kill();
   }
 }

@@ -30,6 +30,18 @@ export class TreeView {
     this.dirtyAnchor = false;
     /** Ids whose folded body was asked for and has not come back; where the background stream was last pointed. */
     this.askedBodies = new Set();
+    this.askedExpanded = new Set();
+    this.expanded = new Set();
+    this.buffer = { first: 0, last: -1 };
+    this.cacheEpoch = 0;
+    client.acceptBackgroundBody = id => this.inBuffer(id);
+    client.transientVisual = (id, body) => {
+      const item = this.model.items[this.model.indexOf(id)];
+      if (!item) return null;
+      const width = this.layout.bodyCols(item);
+      const needsRows = item.k === "rows" || !!body?.r || !!body?.s?.some(line => (line.minWidth ?? 0) > width);
+      return needsRows ? { width, convert: lines => this.layout.visualBody(item, lines) } : null;
+    };
     this.focusAt = 1e9; this.focusTime = 0;
     /** When the width was last sent to Pi and its heights have not all arrived (0: nothing awaited). */
     this.awaitingPi = 0;
@@ -45,6 +57,7 @@ export class TreeView {
       if (!change.last) return;
       this.layout.rebuild();
       if (this.following) this.toBottom(); else this.clampAnchor();
+      this.updateBuffer();
     } else if (change.kind === "delta") {
       const oldIndex = this.anchor.index;
       const anchorId = this.anchorId;
@@ -58,9 +71,33 @@ export class TreeView {
     this.pin();
   }
 
+  /** Keep only one viewport above and below the current viewport, preserving measured heights. */
+  updateBuffer() {
+    const layout = this.layout;
+    if (!layout.count) { this.buffer = { first: 0, last: -1 }; return; }
+    const top = this.top;
+    this.buffer = {
+      first: layout.locate(Math.max(0, top - (this.following ? 2 : 1) * this.viewport)).index,
+      last: layout.locate(top + 2 * this.viewport).index,
+    };
+    const keep = id => this.inBuffer(id);
+    let evicted = false;
+    for (const map of [this.model.bodies, this.model.folded, this.model.visualBodies, layout.wrapped, layout.fallbackRows]) {
+      for (const id of map.keys()) if (!keep(id)) { map.delete(id); evicted = true; }
+    }
+    for (const id of this.model.full) if (!keep(id)) this.model.full.delete(id);
+    if (evicted) this.cacheEpoch++;
+  }
+
+  inBuffer(id) {
+    const index = this.model.indexOf(id);
+    return index >= this.buffer.first && index <= this.buffer.last;
+  }
+
   pin() { this.anchorId = this.model.items[this.anchor.index]?.id; }
   clampAnchor() {
     this.anchor.index = Math.min(this.anchor.index, Math.max(0, this.layout.count - 1));
+    this.anchor.offset = Math.min(this.anchor.offset, Math.max(0, (this.layout.heights[this.anchor.index] ?? 1) - 1));
     this.pin();
   }
 
@@ -88,7 +125,7 @@ export class TreeView {
   applyHeights(message) {
     if (!this.layout.applyPi(message.cols, message.ids, message.h)) return false;
     if (message.last) this.awaitingPi = 0;
-    if (this.following) this.toBottom();
+    if (this.following) this.toBottom(); else this.clampAnchor();
     return true;
   }
 
@@ -112,10 +149,10 @@ export class TreeView {
     const started = now();
     const layout = this.layout;
     this.rowResizeWaiting = false;
+    this.updateBuffer();
     let top = this.top;
-    const margin = this.viewport;
-    const first = layout.locate(Math.max(0, top - margin));
-    const last = layout.locate(top + this.viewport + margin);
+    const first = { index: this.buffer.first };
+    const last = { index: this.buffer.last };
     // Visible items first, then the margin; measuring above the anchor must not move it.
     const order = [];
     const visibleFirst = layout.locate(top).index;
@@ -129,6 +166,13 @@ export class TreeView {
     const lacking = [];
     for (const i of order) {
       const item = this.model.items[i];
+      if (this.expanded.has(item.id) && this.model.bodies.has(item.id) && !this.model.full.has(item.id)) {
+        if (!this.askedExpanded.has(item.id)) {
+          this.askedExpanded.add(item.id);
+          this.client.get([item.id]).then(() => { this.askedExpanded.delete(item.id); this.onRows(); }, () => { this.askedExpanded.delete(item.id); this.onRows(); });
+        }
+        continue;
+      }
       if (isStructuralRow(item) && item.k !== "tool-header") continue;
       const rows = layout.needsRows(item);
       const fallback = rows && layout.fallbackRows.get(item.id);
@@ -154,14 +198,17 @@ export class TreeView {
       const id = this.model.items[this.anchor.index]?.id;
       if (id) this.client.focus(id);
     }
-    // The buffer is limited to the viewport and one viewport on each side.
+    if (this.following) this.toBottom(); else this.clampAnchor();
     top = this.top;
+    const nextFirst = layout.locate(Math.max(0, top - (this.following ? 2 : 1) * this.viewport)).index;
+    const nextLast = layout.locate(top + 2 * this.viewport).index;
+    if (nextFirst !== this.buffer.first || nextLast !== this.buffer.last) this.bufferPending = true;
     const windowItems = layout.window(top, this.viewport);
     // `pending`: visible items with nothing to draw yet. Every body is in memory, so only Pi-rows fallbacks can be pending.
     const pending = [];
     for (const entry of windowItems) {
       const item = this.model.items[entry.index];
-      if (!isStructuralRow(item) && (layout.needsRows(item) ? !layout.fallbackRows.has(item.id) && !this.model.bodies.get(item.id)?.s : !this.model.bodies.has(item.id))) pending.push(entry.index);
+      if ((this.expanded.has(item.id) && !this.model.full.has(item.id)) || (!isStructuralRow(item) && (layout.needsRows(item) ? !layout.fallbackRows.has(item.id) && !this.model.bodies.get(item.id)?.s : !this.model.bodies.has(item.id)))) pending.push(entry.index);
     }
     return { top, total: layout.totalRows, window: windowItems, pending, blank: pending, spentMs: now() - started, measuredCount };
   }
@@ -178,7 +225,7 @@ export class TreeView {
     this.requestedRows.add(key);
     this.client.rows(item.id, bodyCols).then(result => {
       this.requestedRows.delete(key);
-      if (result && generation === this.rowGeneration) this.layout.setFallback(item.id, Array.isArray(result) ? result : result.lines, cols, bodyCols, result.images);
+      if (result && generation === this.rowGeneration && this.inBuffer(item.id)) this.layout.setFallback(item.id, Array.isArray(result) ? result : result.lines, cols, bodyCols, result.images);
       this.onRows();
     }, () => { this.requestedRows.delete(key); this.onRows(); });
   }
@@ -191,8 +238,8 @@ export class TreeView {
     return this.client.get([id]).then(loaded => {
       this.busy--;
       if (!loaded?.includes(id)) return false;
+      this.expanded.add(id);
       this.layout.remeasure(id);
-      this.model.evictExpanded(this.anchor.index, this.maxExpandedChars).forEach(folded => this.layout.remeasure(folded));
       return true;
     }, () => { this.busy--; return false; });
   }
@@ -200,6 +247,7 @@ export class TreeView {
   /** Fold an expanded item again. */
   fold(id) {
     if (!this.model.fold(id)) return false;
+    this.expanded.delete(id);
     this.layout.remeasure(id);
     return true;
   }
@@ -209,12 +257,9 @@ export class TreeView {
     const i = this.model.indexOf(id);
     if (i < 0) return Promise.resolve(undefined);
     const item = this.model.items[i];
-    if (!this.model.isFolded(item)) return Promise.resolve(this.model.bodies.get(id));
-    return this.client.get([id]).then(() => this.model.bodies.get(id), () => undefined).then(body => {
-      // The copy fetched a full body into the model: put it back the way it was unless the user expanded it.
-      this.model.fold(id);
-      return body;
-    });
+    const body = this.model.bodies.get(id);
+    if (body && !this.model.isFolded(item)) return Promise.resolve(body);
+    return this.client.fetchTransient([id], true).then(bodies => bodies?.[id]);
   }
 
   /** Jump to an item by id; false when it is not in the tree. */

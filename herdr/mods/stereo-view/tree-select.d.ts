@@ -12,5 +12,6 @@ export class TreeSelection {
   atFocus(point: TreePoint): boolean;
   range(): { start: TreePoint; end: TreePoint; si: number; ei: number } | undefined;
   text(): string | undefined;
+  textAsync(range?: { start: TreePoint; end: TreePoint; si: number; ei: number }): Promise<string | undefined>;
   marks(index: number, item: TreeHeader, body: TreeBody, rows: { parts: Record<string, string[] | undefined> }): Marks | null;
 }

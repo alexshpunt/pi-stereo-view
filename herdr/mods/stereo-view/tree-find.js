@@ -10,7 +10,7 @@
 //   - bodies change while streaming or after an expansion: `changed()` marks the results stale and, once the pane
 //     was quiet for STALE_MS, a second search runs beside the shown one and replaces it when done, keeping the
 //     current hit if it still exists, so hits never flicker and the view never jumps by itself.
-// Only held (folded) text is searched; an item's hidden lines are not.
+// Search folded text, including off-buffer bodies; an item's hidden lines are not searched.
 import { TreeSearch } from "./tree-search.js";
 import { HEAD_ROWS, SpanCache, cellsBetween, presentParts, rowOfOffset } from "./tree-text.js";
 
@@ -23,13 +23,15 @@ export class TreeFind {
     this.spans = spans;
     this.open = false;
     this.query = "";
-    this.reset(new TreeSearch(this.model));
+    this.reset(this.newSearch());
     this.fresh = null;
     this.stale = false;
     this.changedAt = 0;
     /** The hit to bring on screen at the next frame: `{ index, id, key, row, rowInItem, col }`. */
     this.jump = null;
   }
+
+  newSearch() { return new TreeSearch(this.model, this.view.client, () => this.wake?.()); }
 
   reset(search) {
     this.search = search;
@@ -41,15 +43,19 @@ export class TreeFind {
   /** The find bar opened. */
   begin() { this.open = true; }
   /** The find bar closed: marks disappear, results are dropped. */
-  close() { this.open = false; this.query = ""; this.fresh = null; this.stale = false; this.jump = null; this.reset(new TreeSearch(this.model)); }
+  close() { this.search.start(""); this.fresh?.start(""); this.jumpToken = {}; this.jumpPending = false; this.open = false; this.query = ""; this.fresh = null; this.stale = false; this.jump = null; this.reset(this.newSearch()); }
 
   /** A new query (the bar debounces typing): search from the first item. */
   setQuery(text) {
+    this.search.start("");
+    this.fresh?.start("");
+    this.jumpToken = {};
+    this.jumpPending = false;
     this.query = text;
     this.fresh = null;
     this.stale = false;
     this.jump = null;
-    const search = new TreeSearch(this.model);
+    const search = this.newSearch();
     search.start(text);
     this.reset(search);
   }
@@ -58,19 +64,23 @@ export class TreeFind {
   changed(now = Date.now()) { if (this.open && this.query) { this.stale = true; this.changedAt = now; } }
 
   /** Whether a frame should keep stepping: a pass is running or a rebuild is waiting. */
-  get busy() { return this.open && !!this.query && (!this.search.done || !!this.fresh || this.stale); }
+  get busy() {
+    const target = this.fresh ?? this.search;
+    return this.open && !!this.query && ((this.stale && !this.fresh) || !!this.jump || (!target.pending && (!target.done || !target.finished)));
+  }
 
   /** Scan for at most `budgetMs`; returns true when the shown results changed. */
   step(budgetMs = 4, now = Date.now()) {
     if (!this.open || !this.query) return false;
     if (this.stale && !this.fresh && now - this.changedAt >= STALE_MS) {
-      this.fresh = new TreeSearch(this.model);
+      this.fresh = this.newSearch();
       this.fresh.start(this.query);
       this.stale = false;
     }
     const target = this.fresh ?? this.search;
-    if (target.done) return false;
-    target.step(budgetMs);
+    if (target.done && target.finished) return false;
+    if (!target.done) target.step(budgetMs);
+    if (target.done) target.finished = true;
     if (target === this.fresh) {
       if (!target.done) return false;
       this.swap(target);
@@ -114,7 +124,7 @@ export class TreeFind {
     let at = hits.findIndex(hit => this.model.indexOf(hit.id) >= from);
     if (at < 0) at = 0;
     this.current = at;
-    this.jump = this.target(hits[at]);
+    this.queueJump(hits[at]);
   }
 
   /** Enter (1) or Shift+Enter (-1): the next or previous hit, wrapping around. Returns whether there is one. */
@@ -122,8 +132,32 @@ export class TreeFind {
     const count = this.search.hits.length;
     if (!count) return false;
     this.current = this.current < 0 ? (direction > 0 ? 0 : count - 1) : (this.current + direction + count) % count;
-    this.jump = this.target(this.search.hits[this.current]);
+    this.queueJump(this.search.hits[this.current]);
     return true;
+  }
+
+  /** Resolve an off-buffer hit without retaining its body. Later navigation or closing invalidates the request. */
+  queueJump(hit) {
+    const token = this.jumpToken = {};
+    this.jump = null;
+    this.jumpPending = false;
+    const body = this.model.bodyFor(hit.id);
+    if (body) { this.jump = this.target(hit, body); return; }
+    if (!this.view.client?.fetchTransient) return;
+    this.jumpPending = true;
+    this.view.client.fetchTransient([hit.id]).then(bodies => {
+      if (this.jumpToken !== token || !this.open) return;
+      const body = bodies?.[hit.id];
+      if (body) this.jump = this.target(hit, body);
+      else this.search.error = "Find navigation failed: body unavailable";
+      this.jumpPending = false;
+      this.wake?.();
+    }, error => {
+      if (this.jumpToken !== token || !this.open) return;
+      this.search.error = `Find navigation failed: ${error?.message ?? error}`;
+      this.jumpPending = false;
+      this.wake?.();
+    });
   }
 
   /** Take the pending jump (the panel scrolls to it once). */
@@ -135,7 +169,7 @@ export class TreeFind {
     return {
       open: this.open, query: this.query, count, current: this.current >= 0 ? this.current + 1 : 0,
       pending: !!this.query && !this.search.done,
-      error: this.query && this.search.done && !count ? "No results" : undefined,
+      error: this.search.error ?? (this.query && this.search.done && this.search.missing && this.view.client?.fetchTransient ? "Search incomplete" : this.query && this.search.done && !count ? "No results" : undefined),
     };
   }
 
@@ -149,12 +183,13 @@ export class TreeFind {
   }
 
   /** Where a hit is drawn: item index, part, row of the part, row inside the item and column. Null when it is gone. */
-  target(hit) {
+  target(hit, fetchedBody) {
     const { layout } = this.view;
     const index = this.model.indexOf(hit.id);
     if (index < 0) return null;
     const item = this.model.items[index];
-    const body = this.model.bodyFor(item.id);
+    const heldBody = this.model.bodyFor(item.id);
+    const body = heldBody ?? fetchedBody;
     const place = body && this.partOf(body, hit.at);
     if (!place || place.off < 0) return null;
     const rows = layout.rowsOf(item, body);
@@ -162,11 +197,13 @@ export class TreeFind {
     const row = rowOfOffset(spans, place.off);
     let before = (item.m?.chrome || body.native ? 0 : HEAD_ROWS[item.k] ?? 0) + layout.headerRows(item).length;
     for (const key of presentParts(item, body)) { if (key === place.key) break; before += rows.parts[key].length; }
-    return { index, id: item.id, key: place.key, row, rowInItem: before + row, col: (place.key === "t" ? rows.styled?.[row]?.prefixCells ?? 0 : 0) + cellsBetween(body[place.key], spans[2 * row], Math.min(place.off, spans[2 * row + 1])) };
+    const target = { index, id: item.id, key: place.key, row, rowInItem: before + row, col: (place.key === "t" ? rows.styled?.[row]?.prefixCells ?? 0 : 0) + cellsBetween(body[place.key], spans[2 * row], Math.min(place.off, spans[2 * row + 1])) };
+    if (!heldBody) { layout.wrapped.delete(item.id); this.spans.items.delete(item.id); }
+    return target;
   }
 
   /** Highlight of item `index` as `{ [part]: (Mark[] | undefined)[] }`, or null when it has no hit. */
-  marks(index, item, body, rows) {
+  marks(_index, item, body, rows) {
     if (!this.open || !this.query) return null;
     const hits = this.byItem.get(item.id);
     if (!hits) return null;

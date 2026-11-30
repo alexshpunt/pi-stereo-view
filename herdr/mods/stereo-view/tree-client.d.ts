@@ -14,6 +14,7 @@ export class TreeClient {
   sentCols?: number;
   allLoaded?: boolean;
   fetchFolded(ids: string[]): Promise<string[] | undefined>;
+  fetchTransient(ids: string[], full?: boolean): Promise<Record<string, import("./tree-model.js").TreeBody | null> | undefined>;
   focus(id: string): void;
   setCols(cols: number): void;
   rows(id: string, width: number): Promise<{ lines: readonly string[]; images: { id: string; row: number; column: number; rows: number; columns: number; mime: string }[] } | undefined>;

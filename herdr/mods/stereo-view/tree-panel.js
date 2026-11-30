@@ -13,7 +13,7 @@ import { parseAnsi } from "./ansi.js";
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
 export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
   const { view, ui } = entry, selection = ui.selection, find = ui.find;
-  return JSON.stringify([entry.contentVersion, view.model.epoch, view.model.rev, view.layout.version, view.layout.cols, view.viewport,
+  return JSON.stringify([entry.contentVersion, view.cacheEpoch, view.model.epoch, view.model.rev, view.layout.version, view.layout.cols, view.viewport,
     ctx.theme, ctx.preferences, ctx.font, ctx.fontSize, ctx.lineHeight, ctx.gutter, ctx.cellWidth,
     itemCache ? null : hoveredTurn, itemCache ? null : entry.hover, selection.anchor, selection.focus, selection.mode,
     find.open, find.query, find.indexed, find.current, find.search.hits.length, find.busy,
@@ -88,16 +88,17 @@ export function createTreePanels(gpui, deps) {
     entry.savedCols = savedCols;
     const client = new TreeClient(deps.spawnStream, { ...target, on: target.on ?? target.machine, pane: name, cols: savedCols }, {
       change: change => { entry.retries = 0; entry.view.changed(change); entry.ui.changed(); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
-      bodies: ids => { for (const id of ids ?? []) entry.view.layout.remeasure(id); entry.ui.changed(); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
+      bodies: ids => { if (!ids?.length) return; for (const id of ids) if (entry.view.inBuffer(id)) entry.view.layout.remeasure(id); entry.contentVersion++; entry.dirty = true; entry.notify?.(); },
       heights: message => { if (entry.view.applyHeights(message)) { entry.contentVersion++; entry.dirty = true; entry.notify?.(); } },
       // A stream that ends stays as a dead entry: the old list draws and nothing retries in a loop.
       exit: (code, why) => { entry.dead = true; entry.deadAt = Date.now(); entry.error = `exit ${code ?? "?"}${why ? `: ${why}` : ""}`; entry.notify?.(); },
       error: text => { entry.error = text; },
     });
     entry.client = client;
-    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.ui?.changed(); entry.contentVersion++; entry.dirty = true; entry.notify?.(); } });
+    entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.contentVersion++; entry.dirty = true; entry.notify?.(); } });
     if (deps.imageReady) entry.view.layout.imageReady = deps.imageReady;
     entry.ui = new TreeInteraction(entry.view);
+    entry.ui.wake = () => entry.notify?.();
     client.start();
     if (savedCols) entry.view.awaitingPi = performance.now(); // Pi's heights at the saved width are on their way
     panes.set(name, entry);
@@ -308,7 +309,7 @@ export function createTreePanels(gpui, deps) {
     const nativeRows = layout.needsRows(item);
     const fallback = nativeRows ? layout.fallbackRows.get(item.id) : null;
     // A previously rendered semantic body stays visible while a narrow native rendition arrives.
-    if (nativeRows ? !fallback && !body?.s : !body) {
+    if ((view.expanded.has(item.id) && !model.full.has(item.id)) || (nativeRows ? !fallback && !body?.s : !body)) {
       // The body is still in flight. Build a bounded window of full-height skeleton rows; spacers retain the item's exact height.
       const count = layout.heights[index];
       if (item.k === "user") box.bg(t.raised ?? t.background);
@@ -508,6 +509,7 @@ export function createTreePanels(gpui, deps) {
       if (!entry || entry.dead) return;
       entry.wheelPending = false;
       entry.view.toBottom();
+      entry.anchorPixel = 0;
       entry.bottomRequests = 2;
     },
     // LPT-1943 selection and find (tree-interact.js). Positions are px of the list box, already divided by the zoom.
@@ -564,7 +566,7 @@ export function createTreePanels(gpui, deps) {
         // Go to: the item's top row, then GPUI follows (the view stops reading the handle for two frames).
         const index = view.model.indexOf(entry.jump);
         entry.jump = null;
-        if (index >= 0) { view.toItemId(view.model.items[index].id); state.handle.scroll_to_item?.(index); entry.bottomRequests = 2; }
+        if (index >= 0) { view.toItemId(view.model.items[index].id); entry.anchorPixel = 0; state.handle.scroll_to_item?.(index); entry.bottomRequests = 2; }
       }
       const stripeWidth = ctx.preferences?.turns && ctx.preferences?.turnStripe && ctx.preferences.turnStripe !== "off" ? ctx.cellWidth ?? 8 : 0;
       entry.ui.metrics = { lineHeight, cellWidth: ctx.cellWidth ?? 8, textLeft: ctx.gutter + stripeWidth, visibleGeometry: entry.visibleGeometry };
@@ -575,6 +577,7 @@ export function createTreePanels(gpui, deps) {
       if (found) {
         const fits = view.layout.heights[found.index] <= view.viewport;
         view.toItem(found.index);
+        entry.anchorPixel = 0;
         state.handle.scroll_to_item?.(found.index, fits ? "center" : "top");
         entry.bottomRequests = 2;
       }
@@ -595,6 +598,7 @@ export function createTreePanels(gpui, deps) {
       }
       if (placed) entry.settled = true;
       const frame = view.frame();
+      for (const id of entry.ui.spans.items.keys()) if (!view.inBuffer(id)) entry.ui.spans.items.delete(id);
       // Heights settle and bodies arrive over several frames: the mod's tick asks for the next render (wantsRender).
       // The host's list takes one size per item (up to 1,000,000) as a Float64Array; the same array is handed over again
       // with the changed heights written in place, so nothing is copied across the bridge.

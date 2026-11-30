@@ -386,6 +386,17 @@ export class TreeLayout {
     return rows;
   }
 
+  /** Text and spans of native rows, without the surrounding message chrome or actions. */
+  visualBody(item, lines) {
+    const first = this.headerRows(item).length;
+    const footer = lines.length ? parseAnsi(lines[lines.length - 1]).map(run => run.text).join("") : "";
+    const controls = this.messageChrome(item);
+    const hasFooter = !!(controls?.copy || controls?.goTo) && /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/.test(footer);
+    const bodyLines = lines.slice(first, hasFooter ? -1 : undefined);
+    const text = bodyLines.map(line => parseAnsi(line).map(run => run.text).join("")).join("\n");
+    return { t: text, s: bodyLines.map(ansi => ({ ansi, continuation: "" })), native: true };
+  }
+
   /** A fallback item's rows from Pi (`rows` reply): their count is its exact height. */
   setFallback(id, lines, cols, bodyCols = cols, images = []) {
     if (cols !== this.cols) return false;
@@ -393,13 +404,7 @@ export class TreeLayout {
     const i = this.model.indexOf(id);
     if (i >= 0) {
       const item = this.model.items[i];
-      const first = this.headerRows(item).length;
-      const footer = lines.length ? parseAnsi(lines[lines.length - 1]).map(run => run.text).join("") : "";
-      const controls = this.messageChrome(item);
-      const hasFooter = !!(controls?.copy || controls?.goTo) && /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/.test(footer);
-      const bodyLines = lines.slice(first, hasFooter ? -1 : undefined);
-      const text = bodyLines.map(line => parseAnsi(line).map(run => run.text).join("")).join("\n");
-      this.model.visualBodies.set(id, { t: text, s: bodyLines.map(ansi => ({ ansi, continuation: "" })), native: true });
+      this.model.visualBodies.set(id, this.visualBody(item, lines));
       this.wrapped.delete(id);
       this.setHeight(i, Math.max(1, lines.length));
     }

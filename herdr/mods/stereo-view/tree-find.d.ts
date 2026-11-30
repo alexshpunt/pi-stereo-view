@@ -6,7 +6,7 @@ export interface FindState { open: boolean; query: string; count: number; curren
 export interface FindTarget { index: number; id: string; key: string; row: number; rowInItem: number; col: number }
 export class TreeFind {
   constructor(view: TreeView, spans?: SpanCache);
-  open: boolean; query: string; search: TreeSearch; current: number;
+  open: boolean; query: string; search: TreeSearch; current: number; wake?: () => void;
   readonly busy: boolean;
   begin(): void; close(): void;
   setQuery(text: string): void;
