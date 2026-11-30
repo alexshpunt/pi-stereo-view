@@ -231,7 +231,7 @@ function bridge() {
   return { socket: label.socket, machine: split < 0 ? undefined : address.slice(0, split), address };
 }
 
-/** @returns {{total: number | null, revision: number, items: Map<number, {id: string, lines: string[], footer: ReturnType<typeof footerControls>}>, blockHover: number | null, heights: number[], width: number, height: number, handle: any, fetching: boolean, error: string | null, initial: boolean, lastSize: {width: number, height: number} | null, frameTop: number, frameHeight: number, pressed: boolean, following: boolean, searchState: any, searchBar: any, selectionRows: Map<number, any>, selection: any, selecting: boolean, pressPoint: {row: number, col: number, moved: boolean} | null, images: any[], jumpSerial: number, copying: boolean, selectionOnly: boolean, autoScroll: number, autoScrollTimer: boolean, selectionFocus: {row: number, col: number} | null, stale: boolean, unusable: number, settling: boolean, scrollTimer: boolean, scrollOffset: number | null, scrollPending: boolean}} */
+/** @returns {{total: number | null, revision: number, items: Map<number, {id: string, lines: string[], footer: ReturnType<typeof footerControls>}>, blockHover: number | null, heights: number[], width: number, height: number, handle: any, fetching: boolean, error: string | null, initial: boolean, lastSize: {width: number, height: number} | null, frameTop: number, frameHeight: number, pressed: boolean, following: boolean, searchState: any, searchBar: any, selectionRows: Map<number, any>, selection: any, selecting: boolean, pressPoint: {row: number, col: number, moved: boolean} | null, images: any[], jumpSerial: number, copying: boolean, selectionOnly: boolean, autoScroll: number, autoScrollTimer: boolean, selectionFocus: {row: number, col: number} | null, stale: boolean, unusable: number, settling: boolean, scrollTimer: boolean, scrollOffset: number | null, scrollPending: boolean, wheelSerial: number}} */
 function paneState() {
   const selectionRows = new Map();
   return { total: null, revision: -1, items: new Map(), blockHover: null, heights: [], width: 80, height: 300,
@@ -239,7 +239,7 @@ function paneState() {
     frameTop: 0, frameHeight: 0, pressed: false, following: true, searchState: null, searchBar: null,
     selectionRows, selection: createSelection(index => selectionRows.get(index)), selecting: false, pressPoint: null, images: [], jumpSerial: 0,
     copying: false, selectionOnly: false, autoScroll: 0, autoScrollTimer: false, selectionFocus: null, stale: false,
-    unusable: 0, settling: false, scrollTimer: false, scrollOffset: null, scrollPending: false };
+    unusable: 0, settling: false, scrollTimer: false, scrollOffset: null, scrollPending: false, wheelSerial: 0 };
 }
 
 /** Render the visible terminal rows, including one extra row for a partial scroll. */
@@ -500,6 +500,8 @@ export default class StereoView extends View {
   /** Jump straight to the newest line and follow new ones again. @param {string} name @param {ReturnType<typeof paneState>} pane @param {any} cx */
   jumpToLatest(name, pane, cx) {
     pane.following = true;
+    pane.wheelSerial++;
+    this.trees?.latest(name);
     pane.handle.scroll_to_bottom();
     const connection = bridge(); if (connection) this.fetchPane(name, pane, connection, cx);
     cx.notify();
@@ -514,7 +516,9 @@ export default class StereoView extends View {
   /** The "Jump to latest" control, shown while a panel is not following. It floats over the panel's bottom, outside the scrolled rows.
    * @param {string} name @param {ReturnType<typeof paneState>} pane @param {any} t */
   latestControl(name, pane, t) {
-    if ((pane.total ?? 0) === 0 || pane.following || this.atBottom(pane)) return null;
+    const tree = this.trees?.view(name);
+    const activeTree = this.trees?.active(name) && tree?.model.ready;
+    if ((activeTree ? tree.layout.count : pane.total ?? 0) === 0 || (activeTree ? tree.following : pane.following) || this.atBottom(pane)) return null;
     return div().id(`stereo-latest-wrap-${name}`).absolute().left_0().right_0().bottom(LATEST_BOTTOM).flex().justify_center()
       // The outer box keeps an opaque face so panel text never shows through; the hover tint is a translucent overlay on top of it.
       .child(h_flex().id(`stereo-latest-${name}`).accessibility_label("Jump to latest").tooltip("Jump to latest (End)")
@@ -1646,6 +1650,13 @@ export default class StereoView extends View {
       // Pi's own rows (items without a native component, such as notices) keep their colours.
       ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
       styledRow: (/** @type {any[]} */ runs) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(runs.map(run => this.ansiRun(t, run))),
+      // Inline images occupy exactly the cell rectangle reported by Pi.
+      inlineImage: (/** @type {{ id: string, mime: string }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
+        const path = this.imagePaths.get(im.id);
+        const connection = bridge(); if (!path && connection && this.viewCx) this.loadImage({ id: im.id, mime: im.mime }, connection, this.viewCx);
+        const width = cols * this.cellWidth, height = rows * LINE_HEIGHT;
+        return path ? image(path).w(width).h(height) : div().w(width).h(height).bg(t.raised ?? t.background);
+      },
       // Images of tool results: fetched through the bridge like the old pages' images, drawn at their shape.
       image: (/** @type {{ id: string, mime: string, w: number, h: number }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
         const path = this.imagePaths.get(im.id);
@@ -1700,18 +1711,27 @@ export default class StereoView extends View {
       // The terminal's own background: Pi picks its colors for it, and the terminal view shows the same turn on it.
       .child(v_flex().id(`${id}-box`).relative().flex_1().min_h(0).bg(t.background)
         .on_size_change((size, cx) => this.sizePane(state, size, cx))
-        .on_scroll_wheel((_event, cx) => {
+        .on_scroll_wheel((event, cx) => {
           if (name === "chat" || name === "activity") this.activePane = name;
+          const up = event.delta?.y > 0;
+          const serial = state.wheelSerial = (state.wheelSerial ?? 0) + 1;
           state.following = false;
+          if (treeRows) this.trees?.wheel(name, state, up);
           // The buttons sit on a row's position; hide them until the pointer moves on the scrolled rows.
-          if (state.blockHover !== null) { state.blockHover = null; cx.notify(); }
+          if (state.blockHover !== null) state.blockHover = null;
           this.trees?.track(name, state, null, () => cx.notify());
+          cx.notify();
           cx.timer.after(100, next => {
+            if (state.wheelSerial !== serial) return;
             const offset = state.handle.offset().y;
-            const viewport = state.handle.viewport_size().height || state.height;
-            state.following = offset + viewport >= state.handle.content_size().height - 2;
+            if (treeRows) this.trees?.wheelSettled(name, state, up);
+            else {
+              const viewport = state.handle.viewport_size().height || state.height;
+              state.following = offset + viewport >= state.handle.content_size().height - 2;
+            }
             state.scrollOffset = offset;
             const connection = bridge(); if (connection) this.fetchPane(name, state, connection, next);
+            next.notify();
           });
         })
         .on_mouse_down("left", (event, cx) => {

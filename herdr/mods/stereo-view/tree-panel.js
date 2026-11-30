@@ -347,6 +347,14 @@ export function createTreePanels(gpui, deps) {
         box.child(row);
       }
       if (skipped) box.child(spacer(skipped, ctx));
+      // Native image protocol rows carry placements in terminal cells; paint the bitmap over those reserved rows.
+      for (const im of fallback.images ?? []) {
+        if (!ctx.inlineImage || im.row + im.rows <= from || im.row >= to) continue;
+        const cell = ctx.cellWidth ?? 8;
+        const left = ctx.gutter + (hasStripe ? cell : 0) + (depth ? (depth * 2 + 1) * cell : 0) + im.column * cell;
+        box.child(div().absolute().top(im.row * ctx.lineHeight).left(left)
+          .w(im.columns * cell).h(im.rows * ctx.lineHeight).child(ctx.inlineImage(im, im.columns, im.rows)));
+      }
       if (replaceFooter) box.child(footerRow(entry, item, ctx, surface));
       return box;
     }
@@ -468,6 +476,35 @@ export function createTreePanels(gpui, deps) {
         for (const pane of panes.values()) pane.notify?.();
       }
     },
+    /** Pause the tree immediately on a wheel-up, before the next streaming update can pin the bottom. */
+    wheel(name, state, up) {
+      const entry = panes.get(name);
+      if (!entry || entry.dead) return;
+      entry.wheelPending = true;
+      entry.bottomRequests = 0;
+      if (up) { entry.view.following = false; state.following = false; }
+    },
+    /** The native list has applied the wheel delta; capture its actual position. */
+    wheelSettled(name, state, up) {
+      const entry = panes.get(name);
+      if (!entry || entry.dead) return;
+      const row = state.handle.offset().y / (entry.lineHeight || 1);
+      entry.view.scrollTo(row);
+      const viewport = state.handle.viewport_size().height || state.height;
+      entry.view.following = !up && state.handle.offset().y + viewport >= state.handle.content_size().height - 1;
+      entry.view.pin();
+      entry.lastOffsetRow = Math.round(row);
+      entry.wheelPending = false;
+      state.following = entry.view.following;
+    },
+    /** Explicit End / Jump to latest resumes following for the tree too. */
+    latest(name) {
+      const entry = panes.get(name);
+      if (!entry || entry.dead) return;
+      entry.wheelPending = false;
+      entry.view.toBottom();
+      entry.bottomRequests = 2;
+    },
     // LPT-1943 selection and find (tree-interact.js). Positions are px of the list box, already divided by the zoom.
     /** Press in the list: starts a selection gesture. `pos`: `{ x, y, count, shift, maxX? }`. Returns whether it did. */
     pointerDown(name, state, pos, cx) { const entry = panes.get(name); return !!entry && !entry.dead && entry.ui.down(state, pos, cx); },
@@ -538,11 +575,14 @@ export function createTreePanels(gpui, deps) {
       }
       const placed = state.handle.content_size().height > 0;
       if (entry.bottomRequests > 0) entry.bottomRequests--;
-      else if (placed && entry.settled) {
+      else if (placed && entry.settled && !entry.wheelPending) {
         // While following, only a move UP of the offset is the user's scroll: after the content grew, GPUI's offset lags
         // behind the new bottom for a frame or two, and reading that lag as "scrolled away" would stop the follow.
         const offsetRow = Math.round(state.handle.offset().y / lineHeight);
-        if (!(view.following && offsetRow >= (entry.lastOffsetRow ?? 0))) view.scrollTo(offsetRow);
+        if (offsetRow !== entry.lastOffsetRow && !(view.following && offsetRow >= (entry.lastOffsetRow ?? 0))) {
+          view.scrollTo(offsetRow);
+          state.following = view.following;
+        }
         entry.lastOffsetRow = offsetRow;
       }
       if (placed) entry.settled = true;
@@ -562,7 +602,7 @@ export function createTreePanels(gpui, deps) {
         entry.sizes = sizes;
         entry.version = layout.version;
       }
-      if (view.following && (frame.total !== entry.lastTotal || !entry.settled)) { state.handle.scroll_to_bottom?.(); entry.bottomRequests = 2; }
+      if (view.following && !entry.wheelPending && (frame.total !== entry.lastTotal || !entry.settled)) { state.handle.scroll_to_bottom?.(); entry.bottomRequests = 2; }
       entry.lastTotal = frame.total;
       entry.frame = frame;
       const items = view.model.items;

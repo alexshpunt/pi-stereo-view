@@ -13,7 +13,7 @@ export function fallbackRowRuns(fallback, index) {
   return cache[index] ??= parseAnsi(fallback.lines[index]);
 }
 /** Rows of padding/headers an item kind adds around its text. */
-const CHROME = { user: 2, md: 1, think: 2, tool: 2, bash: 2, rows: 1 };
+const CHROME = { user: 2, md: 0, think: 1, tool: 1, bash: 1, "native-tool": 0, rows: 0 };
 export const isStructuralRow = item => item.k === "tool-header" || item.k === "gap" || item.k === "separator";
 const FALLBACK_ROWS = 3;
 const IMAGE_MAX_COLS = 80;
@@ -86,7 +86,8 @@ export class TreeLayout {
       const item = this.model.items[i];
       if (isStructuralRow(item)) continue;
       const body = this.model.bodies.get(item.id);
-      if (body?.s || body?.r) continue;
+      // Once a body is available, only the GUI's own wrapping and chrome describe what it draws.
+      if (body && item.k !== "rows") continue;
       // Pi's generic body height is at the full pane width; projected nested bodies wrap after ToolIndent.
       if (item.m?.chrome && item.m.depth > 0 && item.k !== "rows") continue;
       this.piRows.set(ids[k], rows[k]);
@@ -163,7 +164,10 @@ export class TreeLayout {
   /** Padding rows, the "N more lines" marker row of a folded item, and the rows of its images (shape kept, cell ratio 1:2). */
   chrome(item) {
     // CompactMessage has already removed native outer blank rows. Only legacy raw tool/shell bodies add a title row.
-    const bodyChrome = item.m?.chrome ? (item.k === "tool" || item.k === "bash" ? 1 : 0) : (CHROME[item.k] ?? 1);
+    const body = this.model.bodies.get(item.id);
+    const bodyChrome = body?.s ? 0 : item.m?.projected
+      ? (item.k === "tool" || item.k === "bash" ? 1 : 0)
+      : (CHROME[item.k] ?? 0);
     let rows = bodyChrome + this.headerRows(item).length + (this.footer(item) ? 1 : 0) + (this.model.isFolded(item) ? 1 : 0);
     if (item.im) {
       for (const image of item.im) {
@@ -185,7 +189,7 @@ export class TreeLayout {
     if (i < 0) return 0;
     const item = this.model.items[i];
     const exact = this.piRows.get(id);
-    if (exact !== undefined && item.k !== "rows" && !(item.x && this.model.full.has(id))) return this.setHeight(i, this.chrome(item) + exact);
+    if (exact !== undefined && !this.model.bodies.has(id) && item.k !== "rows" && !(item.x && this.model.full.has(id))) return this.setHeight(i, this.chrome(item) + exact);
     if (this.measured[i] && this.model.bodies.get(id)) return this.remeasure(id);
     const delta = this.estimate(item) - this.heights[i];
     if (delta) {
@@ -218,7 +222,7 @@ export class TreeLayout {
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const body = this.model.bodies.get(item.id);
-      const exact = body?.s || body?.r || (item.m?.chrome && item.m.depth > 0 && item.k !== "rows") ? undefined : this.piRows.get(item.id);
+      const exact = body || (item.m?.chrome && item.m.depth > 0 && item.k !== "rows") ? undefined : this.piRows.get(item.id);
       if (isStructuralRow(item)) { this.heights[i] = this.estimate(item); this.measured[i] = 1; }
       else if (exact !== undefined && item.k === "rows") this.heights[i] = exact;
       else if (exact !== undefined && !(item.x && this.model.full.has(item.id))) { this.heights[i] = this.chrome(item) + exact; this.measured[i] = 1; }
@@ -331,11 +335,7 @@ export class TreeLayout {
     if (this.needsRows(item)) return this.setHeight(i, this.fallbackRows.get(item.id)?.rows ?? this.heights[i]);
     const body = this.model.bodies.get(item.id);
     if (!body) return undefined;
-    if (keep || body.s) return this.setHeight(i, this.chrome(item) + this.rowsOf(item, body).total);
-    // Background measuring far from the screen: count the rows, keep nothing.
-    let total = 0;
-    for (const key of ["t", "a", "o"]) if (typeof body[key] === "string") total += wrapRows(body[key], this.bodyCols(item)).length;
-    return this.setHeight(i, this.chrome(item) + total);
+    return this.setHeight(i, this.chrome(item) + this.rowsOf(item, body).total);
   }
 
   /** An item's body changed (expanded or folded): measure it again now. Returns the change in rows. */
@@ -374,6 +374,9 @@ export class TreeLayout {
     for (const key of styled ? [] : ["t", "a", "o"]) {
       if (typeof body[key] !== "string") continue;
       parts[key] = wrapRows(body[key], this.bodyCols(item));
+      if (key === "t" && (item.k === "md" || item.k === "think")) {
+        while (parts[key].length > 1 && !parts[key].at(-1).trim()) parts[key].pop();
+      }
       total += parts[key].length;
     }
     rows = { body, parts, total, styled };
@@ -384,9 +387,9 @@ export class TreeLayout {
   }
 
   /** A fallback item's rows from Pi (`rows` reply): their count is its exact height. */
-  setFallback(id, lines, cols, bodyCols = cols) {
+  setFallback(id, lines, cols, bodyCols = cols, images = []) {
     if (cols !== this.cols) return false;
-    this.fallbackRows.set(id, { rows: Math.max(1, lines.length), lines, cols: bodyCols });
+    this.fallbackRows.set(id, { rows: Math.max(1, lines.length), lines, cols: bodyCols, images });
     const i = this.model.indexOf(id);
     if (i >= 0) {
       const item = this.model.items[i];

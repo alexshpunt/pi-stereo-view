@@ -2,7 +2,7 @@ import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { CompactMessage } from "./timestamps.ts";
 import type { SemanticLine } from "./gui-semantic-body.ts";
 import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
-import { GuiImages } from "./gui-images.ts";
+import { GuiImages, type GuiImagePlacement } from "./gui-images.ts";
 import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
 import type { NativeProjectionNode } from "./native.ts";
 import type { MessageChromeInput } from "../herdr/mods/stereo-view/message-chrome.js";
@@ -42,7 +42,7 @@ export type ServerMessage =
   | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[]; folded?: boolean }
   /** Every body the GUI did not have has been sent. */
   | { t: "bodiesDone"; pane: Pane }
-  | { t: "rows"; rq: number; id: string; lines: readonly string[] }
+  | { t: "rows"; rq: number; id: string; lines: readonly string[]; images?: GuiImagePlacement[] }
   | { t: "cp"; rq: number; pane?: Pane; id: string | null };
 
 /** Items at the end of a pane that always carry their body: streaming happens there. */
@@ -476,6 +476,10 @@ export class TreeStream {
   }
 
   rows(rq: number, id: string, width: number): ServerMessage {
-    return { t: "rows", rq, id, lines: this.tree.renderRows(this.pane, id, width) };
+    const native = this.tree.renderRows(this.pane, id, width);
+    // Placement coordinates and extents are terminal cells relative to this item's first row.
+    // Preserve the original row count: the GUI overlays each bitmap on its reserved rows.
+    const page = treeImages.page(native, 0, native.length);
+    return { t: "rows", rq, id, lines: page.lines, ...(page.images.length ? { images: page.images } : {}) };
   }
 }

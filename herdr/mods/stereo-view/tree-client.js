@@ -73,7 +73,7 @@ export class TreeClient {
     if (message.t === "rows") {
       const waiter = this.pending.get(message.rq);
       this.pending.delete(message.rq);
-      waiter?.resolve(message.lines);
+      waiter?.resolve({ lines: message.lines, images: message.images ?? [] });
       return;
     }
     const change = this.model.apply(message);

@@ -208,9 +208,9 @@ export class TreeView {
     const key = `${item.id}@${cols}:${bodyCols}:${generation}`;
     if (this.requestedRows.has(key)) return;
     this.requestedRows.add(key);
-    this.client.rows(item.id, bodyCols).then(lines => {
+    this.client.rows(item.id, bodyCols).then(result => {
       this.requestedRows.delete(key);
-      if (lines && generation === this.rowGeneration) this.layout.setFallback(item.id, lines, cols, bodyCols);
+      if (result && generation === this.rowGeneration) this.layout.setFallback(item.id, Array.isArray(result) ? result : result.lines, cols, bodyCols, result.images);
       this.onRows();
     }, () => { this.requestedRows.delete(key); this.onRows(); });
   }

@@ -16,6 +16,6 @@ export class TreeClient {
   fetchFolded(ids: string[]): Promise<string[] | undefined>;
   focus(id: string): void;
   setCols(cols: number): void;
-  rows(id: string, width: number): Promise<readonly string[] | undefined>;
+  rows(id: string, width: number): Promise<{ lines: readonly string[]; images: { id: string; row: number; column: number; rows: number; columns: number; mime: string }[] } | undefined>;
   close(): void;
 }
