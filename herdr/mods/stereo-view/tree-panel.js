@@ -213,14 +213,13 @@ export function createTreePanels(gpui, deps) {
   function messageSurface(item, body, layer, theme, fallback) {
     const key = item.k === "user" ? "user" : item.k === "native-tool"
       ? item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess" : null;
-    if (!key) return undefined;
     const native = fallback === undefined ? body?.s?.at(-1)?.background : undefined;
     const runs = fallback ? parseAnsi(fallback) : [];
     // Only extend a native row's background when it covers the entire row, not a highlighted fragment.
     const candidate = runs[0]?.bg;
     const fallbackBg = candidate && runs.every(run => JSON.stringify(run.bg) === JSON.stringify(candidate)) ? candidate : undefined;
     const color = layer?.backgrounds?.[key] ?? (native ? parseAnsi(native)[0]?.bg : undefined) ?? fallbackBg;
-    return turnColor(color, theme) ?? (!body?.s && !fallback ? theme.raised ?? theme.background : undefined);
+    return turnColor(color, theme) ?? (key && !body?.s && !fallback ? theme.raised ?? theme.background : undefined);
   }
 
   function footerRow(entry, item, ctx, background) {

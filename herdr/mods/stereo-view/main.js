@@ -1671,7 +1671,10 @@ export default class StereoView extends View {
     if (this.activePane === name) paneTitle.child(div().w(PANE_HEADER_DOT).h(PANE_HEADER_DOT).rounded(PANE_HEADER_DOT / 2).bg(t.accent ?? t.foreground));
     else paneTitle.child(div().w(PANE_HEADER_DOT).h(PANE_HEADER_DOT));
     paneTitle.child(div().text_color(this.activePane === name ? t.foreground : t.muted).child(title));
-    const heading = h_flex().items_center().justify_between().px(8).py(3).bg(t.raised).child(paneTitle);
+    const headerStyle = this.viewState?.paneHeaders?.[name];
+    const headerRun = typeof headerStyle === "string" ? parseAnsi(headerStyle)[0] : undefined;
+    const headerBackground = headerRun ? this.runColors(t, headerRun).bg : undefined;
+    const heading = h_flex().items_center().justify_between().px(8).py(3).bg(headerBackground ?? t.raised).child(paneTitle);
     const actions = h_flex().items_center();
     const placement = this.dialogPlacement();
     const split = this.viewState?.mode === "split" && this.layout() === "columns" && !this.viewState.zoom && placement !== "combined" && placement !== "maximize";

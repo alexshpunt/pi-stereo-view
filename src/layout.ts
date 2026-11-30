@@ -35,6 +35,16 @@ const TOOLBAR_TEXT_WIDTH = 41;
 const TOOLBAR_ICON_WIDTH = 29;
 const TOOLBAR_BUTTON_WIDTH = 6;
 
+/** The same theme-derived tint is used by the terminal header and the GUI pane header. */
+function panePalette(theme: Theme, target: Pane): { fill: Color; text: Color; border: Color } {
+  const hue = target === "chat" ? rgbColor(104, 158, 115) : rgbColor(107, 152, 190);
+  return {
+    fill: mixColors(theme.colors.customMessageBg, hue, 0.15, "srgb"),
+    text: mixColors(theme.colors.text, hue, 0.25),
+    border: mixColors(theme.colors.border, hue, 0.3),
+  };
+}
+
 /**
  * A control that renders again only when one of its inputs changes. Every spinner frame lays out
  * all toolbar and panel controls; restyling unchanged labels would cost more than the panels themselves.
@@ -288,11 +298,17 @@ export class TranscriptLayout {
   guiProjectionAction(): void { this.host?.requestRender(); }
   /** GUI controls share the same preferences and actions as the terminal layout. */
   guiState() {
+    const theme = this.theme();
+    const paneHeaders = theme.colors && typeof theme.style === "function" ? {
+      chat: theme.style(" ", { bg: panePalette(theme, "chat").fill }),
+      activity: theme.style(" ", { bg: panePalette(theme, "activity").fill }),
+    } : undefined;
     return {
       v: 1 as const, layout: this.preferences.layout, side: this.preferences.side,
       mode: this.preferences.mode, zoom: this.preferences.zoom,
       showToolbar: this.preferences.showToolbar, showHeaders: this.paneHeadersVisible,
       compactTools: this.preferences.compactTools,
+      ...(paneHeaders ? { paneHeaders } : {}),
       preferences: { ...this.preferences },
     };
   }
@@ -724,17 +740,12 @@ export class TranscriptLayout {
       { index: 4, icon: 5, compactIcon: 3 },
     ]);
     const pane = (title: string, target: Pane, view: ScrollView) => {
-      const hue = target === "chat" ? rgbColor(104, 158, 115) : rgbColor(107, 152, 190);
       let colors: { inputs: unknown[]; palette: { fill: Color; text: Color; border: Color } } | undefined;
       // Mixed colors keep their identity while the theme is unchanged, so memoized controls can compare them.
       const palette = () => {
         const theme = this.theme();
         const inputs = [theme, theme.colors.customMessageBg, theme.colors.text, theme.colors.border];
-        if (!colors || !sameValues(colors.inputs, inputs)) colors = { inputs, palette: {
-          fill: mixColors(theme.colors.customMessageBg, hue, 0.15, "srgb"),
-          text: mixColors(theme.colors.text, hue, 0.25),
-          border: mixColors(theme.colors.border, hue, 0.3),
-        } };
+        if (!colors || !sameValues(colors.inputs, inputs)) colors = { inputs, palette: panePalette(theme, target) };
         return colors.palette;
       };
       const line = memoized(width => [width, this.theme(), palette()],

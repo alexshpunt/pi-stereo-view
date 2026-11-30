@@ -257,6 +257,15 @@ test("tree and fallback panels attach a visible scrollbar to their own list", as
   const fallback = all(h.view.panel("chat", "chat", h.view.chat, {}));
   expect(fallback.find(node => node.kind === "scrollbar").name).toBe(fallback.find(node => node.kind === "list").name);
 });
+test("pane headers use the Pi theme tint and fall back for an older bridge", async () => {
+  const h = harness(); h.view.init({}, h.cx); await h.flush();
+  const t = { foreground: "#111111", muted: "#777777", raised: "#eeeeee", accent: "#aa00aa", border: "#000000", background: "#ffffff" };
+  h.view.viewState = { ...h.state, paneHeaders: { chat: "\u001b[48;2;18;52;86m \u001b[0m", activity: "\u001b[48;2;101;67;33m \u001b[0m" } };
+  expect(h.view.panel("chat", "Conversation", h.view.chat, t).nodes[0].styles.bg).toEqual(["#123456"]);
+  expect(h.view.panel("activity", "Activity", h.view.activity, t).nodes[0].styles.bg).toEqual(["#654321"]);
+  h.view.viewState = { ...h.state };
+  expect(h.view.panel("chat", "Conversation", h.view.chat, t).nodes[0].styles.bg).toEqual(["#eeeeee"]);
+});
 test("pane view drops app chrome, starts with a live bridge and pauses in TUI", async () => {
   const h = harness(); h.setPaneView(true); h.view.init({}, h.cx);
   expect(h.view.available).toBe(true);

@@ -66,3 +66,29 @@ test.each([
   expect(all(bar).filter(node => node.styles?.on_click).length).toBe(2);
   panels.close();
 });
+
+test.each(["rows", "user", "native-tool"])('extends native $0 rows and actions without spreading partial highlights', kind => {
+  let receive!: (line: string) => void;
+  const gpui: any = { div: el, h_flex: el, v_flex: el, v_virtual_list: (_id: string, _n: number, _sizes: Float64Array, _key: unknown, render: Function) => { const e = el(); e.renderRange = render; return e; } };
+  const panels = createTreePanels(gpui, { target: () => ({ socket: "unused" }), spawnStream: () => ({ onLine(cb: (line: string) => void) { receive = cb; }, onExit() {}, write() {}, kill() {} }) });
+  panels.claim("chat");
+  receive(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "message", k: kind, n: 3, c: 5, b: { t: "hello", r: true }, m: { projected: true, depth: 2, status: "error", chrome: { width: 60, label: "12:00", showTime: false, annotation: "", inline: false, copy: true, goTo: true, icons: false, hasBody: true, standalone: false } } }] }));
+  const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
+  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#000", muted: "#888", raised: "#eee" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: () => el(), styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
+  panels.list("chat", state, ctx);
+  const view = panels.view("chat")!;
+  const draw = (line: string) => {
+    view.layout.setFallback("message", [line, "[Go to] [Copy]"], view.layout.cols, view.layout.bodyCols(view.model.items[0]));
+    const list: any = panels.list("chat", state, ctx);
+    const nodes = all(list.renderRange({ start: 0, end: 1 })[0]);
+    const bar = nodes.find(node => node.styles?.id?.[0] === "stereo-tree-bar-message");
+    return { nodes, footer: nodes.find(node => node.nodes?.includes(bar)) };
+  };
+  const uniform = draw("\u001b[48;2;18;52;86mhello     \u001b[0m");
+  expect(uniform.footer.styles.bg?.[0]).toBe("#123456");
+  expect(uniform.footer.styles.w_full).toEqual([]);
+  expect(uniform.nodes.some(node => node.styles?.w_full && node.styles?.bg?.[0] === "#123456")).toBe(true);
+  const partial = draw("\u001b[48;2;18;52;86mhello\u001b[0m rest");
+  expect(partial.footer.styles.bg).toBeUndefined();
+  panels.close();
+});
