@@ -20,9 +20,9 @@ export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) 
     entry.copied?.id, !!entry.copied && Date.now() - entry.copied.at < 1500]);
 }
 /** The item's hover state belongs in its own key, not in every visible item's key. */
-export function treeItemCacheKey(generation, contentKey, index, item, win, preferences, hoveredTurn) {
+export function treeItemCacheKey(generation, contentKey, index, item, win, preferences, hoveredTurn, showFooter) {
   const hover = !!preferences?.turnHover && item?.m?.turn > 0 && item.m.turn === hoveredTurn;
-  return JSON.stringify([generation, contentKey, index, item?.id, win.from, win.to, hover]);
+  return JSON.stringify([generation, contentKey, index, item?.id, win.from, win.to, hover, showFooter]);
 }
 const ROW_MARGIN = 12;
 
@@ -224,16 +224,18 @@ export function createTreePanels(gpui, deps) {
     return turnColor(color, theme) ?? (key && !body?.s && !fallback ? theme.raised ?? theme.background : undefined);
   }
 
-  function footerRow(entry, item, ctx, background) {
+  function footerRow(entry, item, ctx, background, show) {
     const row = h_flex().w_full().h(ctx.lineHeight).flex_none().items_center().justify_end();
     if (background) row.bg(background);
-    return row.child(buildBar(entry, item, ctx));
+    if (show) row.child(buildBar(entry, item, ctx));
+    return row;
   }
   function renderItem(entry, index, ctx, geometry) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
     const item = model.items[index];
     const height = layout.heights[index] * ctx.lineHeight;
+    const showFooter = !Number.isFinite(geometry?.offset) || geometry.offset + height > ctx.lineHeight;
     const t = ctx.theme, style = item.m?.turnStyle;
     const hovering = !!ctx.preferences?.turnHover && item.m?.turn > 0 && item.m.turn === hoveredTurn;
     const layer = hovering ? style?.hover : style?.normal;
@@ -357,7 +359,7 @@ export function createTreePanels(gpui, deps) {
         box.child(div().absolute().top(im.row * ctx.lineHeight).left(left)
           .w(im.columns * cell).h(im.rows * ctx.lineHeight).child(ctx.inlineImage(im, im.columns, im.rows)));
       }
-      if (replaceFooter) box.child(footerRow(entry, item, ctx, surface));
+      if (replaceFooter) box.child(footerRow(entry, item, ctx, surface, showFooter));
       return box;
     }
     const wrapped = layout.rowsOf(item, body);
@@ -439,7 +441,7 @@ export function createTreePanels(gpui, deps) {
     // Images of a tool result under its text (their rows are part of the item's height: layout.chrome).
     if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, ...imageArgs(im, layout)) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
     if (model.isFolded(item)) for (const el of lines([`… ${item.x} more line${item.x === 1 ? "" : "s"}`], ctx, t.muted, { italic: true })) box.child(el);
-    if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t)));
+    if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t), showFooter));
     return box;
   }
 
@@ -646,7 +648,8 @@ export function createTreePanels(gpui, deps) {
             for (let index = range.start; index < range.end; index++) {
               const bounds = geometry?.[index - range.start];
               const win = treeItemWindow(layout.heights[index], view.viewport, bounds, lineHeight);
-              keys.push(treeItemCacheKey(entry.generation, entry.itemContentKey, index, items[index], win, ctx.preferences, hoveredTurn));
+              const showFooter = !Number.isFinite(bounds?.offset) || bounds.offset + layout.heights[index] * lineHeight > lineHeight;
+              keys.push(treeItemCacheKey(entry.generation, entry.itemContentKey, index, items[index], win, ctx.preferences, hoveredTurn, showFooter));
             }
             return keys;
           },
