@@ -6,7 +6,6 @@ export class TreeView {
   model: import("./tree-model.js").TreeModel; viewport: number; layout: TreeLayout; anchor: { index: number; offset: number }; following: boolean;
   readonly top: number; readonly maxTop: number; readonly exact: boolean; readonly settled: boolean; maxExpandedChars: number; busy: number;
   changed(change: TreeChange): void;
-  readonly warmPending: boolean;
   bodiesLoaded(): void;
   setViewport(rows: number): void;
   setCols(cols: number): void;

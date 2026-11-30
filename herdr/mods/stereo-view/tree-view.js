@@ -2,11 +2,6 @@
 // waits for Pi, never allocates per row beyond the visible window, and spends at most `budgetMs` measuring.
 import { TreeLayout, isStructuralRow } from "./tree-layout.js";
 
-/** Background measuring while the pane moves (scroll, drag): frames stay cheap. */
-const MOVING_SLICE_MS = 1;
-const IDLE_SLICE_MS = 10;
-/** Local measuring waits this long for Pi's heights before it starts (an old Pi never answers). */
-const AWAIT_PI_MS = 4000;
 /** Coalesce native row requests while a pane is being resized. */
 const ROW_RESIZE_DELAY_MS = 50;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -28,13 +23,11 @@ export class TreeView {
     /** Expansions requested and not yet answered. */
     this.busy = 0;
     this.requestedRows = new Set();
-    this.warmCursor = 0;
     this.onRows = onRows;
     this.rowGeneration = 0;
     this.rowResizeAt = -Infinity;
     this.rowResizeWaiting = false;
     this.dirtyAnchor = false;
-    this.lastTop = -1;
     /** Ids whose folded body was asked for and has not come back; where the background stream was last pointed. */
     this.askedBodies = new Set();
     this.focusAt = 1e9; this.focusTime = 0;
@@ -47,7 +40,6 @@ export class TreeView {
 
   /** A snapshot or splice arrived (the client calls this from its `change` hook). */
   changed(change) {
-    this.warmCursor = 0;
     this.rowGeneration++;
     if (change.kind === "snapshot") {
       if (!change.last) return;
@@ -81,7 +73,6 @@ export class TreeView {
       const height = this.layout.heights[index] || 1;
       const fraction = height ? offset / height : 0;
       this.layout.relayout(cols);
-      this.warmCursor = 0;
       this.rowResizeAt = now();
       if (this.layout.count) this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
       this.requestedRows.clear();
@@ -133,15 +124,23 @@ export class TreeView {
     for (let i = visibleLast + 1; i <= last.index && i < layout.count; i++) order.push(i);
     for (let i = visibleFirst - 1; i >= first.index && i >= 0; i--) order.push(i);
     let measuredCount = 0;
+    let workDone = 0;
+    this.bufferPending = false;
     const lacking = [];
     for (const i of order) {
-      if (now() - started > this.budgetMs && i > visibleLast) break;
       const item = this.model.items[i];
-      if (item.k === "tool-header") { if (!layout.measured[i]) { layout.measure(i); measuredCount++; } continue; }
-      if (isStructuralRow(item)) continue;
-      if (layout.needsRows(item)) { this.wantRows(i); continue; }
-      if (!this.model.bodies.has(item.id)) { if (!this.askedBodies.has(item.id)) lacking.push(item.id); continue; }
-      if (layout.measure(i) !== undefined && !layout.measured[i]) measuredCount++;
+      if (isStructuralRow(item) && item.k !== "tool-header") continue;
+      const rows = layout.needsRows(item);
+      const fallback = rows && layout.fallbackRows.get(item.id);
+      const needsRows = rows && (!fallback || fallback.stale || fallback.cols !== layout.bodyCols(item));
+      const needsBody = !rows && item.k !== "tool-header" && !this.model.bodies.has(item.id) && !this.askedBodies.has(item.id);
+      const needsMeasure = !rows && !layout.measured[i] && (item.k === "tool-header" || this.model.bodies.has(item.id));
+      if (!needsRows && !needsBody && !needsMeasure) continue;
+      if (workDone > 0 && now() - started > this.budgetMs && i > visibleLast) { this.bufferPending = true; break; }
+      workDone++;
+      if (needsRows) this.wantRows(i);
+      else if (needsBody) lacking.push(item.id);
+      else if (needsMeasure && layout.measure(i) !== undefined) measuredCount++;
     }
     // Bodies the background stream has not delivered for what is on screen: ask Pi now (a ~10 ms round trip), and tell it
     // where the GUI looks so the stream continues from here.
@@ -155,10 +154,7 @@ export class TreeView {
       const id = this.model.items[this.anchor.index]?.id;
       if (id) this.client.focus(id);
     }
-    // Heights above the anchor changed: restore the position from the anchor item.
-    // Prepare width-sensitive rows outside the viewport too. Visible requests were queued first; keep the background
-    // bounded so a long history cannot flood Pi, and walk outwards from the current position.
-    this.prewarmRows();
+    // The buffer is limited to the viewport and one viewport on each side.
     top = this.top;
     const windowItems = layout.window(top, this.viewport);
     // `pending`: visible items with nothing to draw yet. Every body is in memory, so only Pi-rows fallbacks can be pending.
@@ -167,35 +163,7 @@ export class TreeView {
       const item = this.model.items[entry.index];
       if (!isStructuralRow(item) && (layout.needsRows(item) ? !layout.fallbackRows.has(item.id) && !this.model.bodies.get(item.id)?.s : !this.model.bodies.has(item.id))) pending.push(entry.index);
     }
-    // Spare budget makes the rest of the pane exact, so far jumps and the scrollbar stop drifting.
-    // While the pane moves the frame stays cheap (1 ms of background work); a still pane measures on in bigger slices.
-    const moving = top !== this.lastTop;
-    this.lastTop = top;
-    const left = (moving ? MOVING_SLICE_MS : Math.max(this.budgetMs, IDLE_SLICE_MS)) - (now() - started);
-    // While Pi computes the exact heights (a fraction of a second) measuring here would only repeat its work.
-    const waitingForPi = this.awaitingPi && now() - this.awaitingPi < AWAIT_PI_MS;
-    if (left > 0.5 && layout.unmeasured > 0 && !waitingForPi) layout.measureSlice(left);
     return { top, total: layout.totalRows, window: windowItems, pending, blank: pending, spentMs: now() - started, measuredCount };
-  }
-
-  /** Bodies have arrived since the last pass; reconsider them from the current viewport. */
-  bodiesLoaded() { this.warmCursor = 0; }
-
-  get warmPending() { return this.warmCursor < this.layout.count * 2 && this.requestedRows.size < 4; }
-
-  prewarmRows() {
-    if (typeof this.client.rows !== "function") { this.warmCursor = this.layout.count * 2; return; }
-    if (now() - this.rowResizeAt < ROW_RESIZE_DELAY_MS) { this.rowResizeWaiting = true; return; }
-    if (this.warmCursor === 0) this.warmCenter = this.anchor.index;
-    const limit = this.layout.count * 2, until = now() + 1;
-    let visited = 0;
-    while (this.warmCursor < limit && this.requestedRows.size < 4 && visited++ < 256 && now() < until) {
-      const n = this.warmCursor++, distance = Math.ceil(n / 2);
-      const index = this.warmCenter + (n % 2 ? distance : -distance);
-      if (index < 0 || index >= this.layout.count) continue;
-      const item = this.model.items[index];
-      if (this.layout.needsRows(item)) this.wantRows(index);
-    }
   }
 
   wantRows(i) {

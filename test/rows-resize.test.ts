@@ -43,24 +43,24 @@ test("a width-dependent row keeps its last rendering until the coalesced resize 
   } finally { vi.useRealTimers(); }
 });
 
-test("prewarms width-dependent rows outside the viewport with bounded concurrency", async () => {
+test("requests width-dependent rows only near the viewport", async () => {
   const model = new TreeModel();
-  const items = Array.from({ length: 12 }, (_, i) => ({ id: String(i), k: "md", n: 1, c: 4, b: { t: "text", r: true } }));
+  const items = Array.from({ length: 100 }, (_, i) => ({ id: String(i), k: "md", n: 1, c: 4, b: { t: "text", r: true } }));
   model.apply({ t: "snap", epoch: 1, rev: 1, at: 0, total: items.length, last: true, items });
-  const requests: string[] = [], pending: ((lines: string[]) => void)[] = [];
-  const client = { model, allLoaded: true, rows: (id: string) => { requests.push(id); return new Promise<string[]>(resolve => pending.push(resolve)); } };
-  const view = new TreeView(client as any, { cols: 40, viewport: 1 });
+  const requests: string[] = [];
+  const client = { model, allLoaded: true, rows: (id: string) => { requests.push(id); return Promise.resolve(["row"]); } };
+  const view = new TreeView(client as any, { cols: 40, viewport: 2, budgetMs: 100 });
   view.changed({ kind: "snapshot", at: 0, removed: 0, inserted: items.length, last: true });
+  view.toBottom();
+  view.frame();
+  await Promise.resolve();
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.every(id => Number(id) >= 95)).toBe(true);
   view.toTop();
   view.frame();
-  expect(requests[0]).toBe("0");
-  expect(requests.length).toBeLessThanOrEqual(4);
-  for (let n = 0; n < 20 && requests.length < items.length; n++) {
-    while (pending.length) pending.shift()!(["row"]);
-    await Promise.resolve();
-    view.frame();
-  }
-  expect(new Set(requests).size).toBe(items.length);
+  await Promise.resolve();
+  expect(requests).toContain("0");
+  expect(requests).not.toContain("50");
 });
 
 test("a streaming change keeps the old Pi rows until the current revision arrives", async () => {
