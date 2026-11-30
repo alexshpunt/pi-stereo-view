@@ -11,13 +11,18 @@ import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
 
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
-export function treeRenderSignature(entry, ctx, hoveredTurn) {
+export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
   const { view, ui } = entry, selection = ui.selection, find = ui.find;
   return JSON.stringify([entry.contentVersion, view.model.epoch, view.model.rev, view.layout.version, view.layout.cols, view.viewport,
     ctx.theme, ctx.preferences, ctx.font, ctx.fontSize, ctx.lineHeight, ctx.gutter, ctx.cellWidth,
-    hoveredTurn, entry.hover, selection.anchor, selection.focus, selection.mode,
+    itemCache ? null : hoveredTurn, itemCache ? null : entry.hover, selection.anchor, selection.focus, selection.mode,
     find.open, find.query, find.indexed, find.current, find.search.hits.length, find.busy,
     entry.copied?.id, !!entry.copied && Date.now() - entry.copied.at < 1500]);
+}
+/** The item's hover state belongs in its own key, not in every visible item's key. */
+export function treeItemCacheKey(generation, contentKey, index, item, win, preferences, hoveredTurn) {
+  const hover = !!preferences?.turnHover && item?.m?.turn > 0 && item.m.turn === hoveredTurn;
+  return JSON.stringify([generation, contentKey, index, item?.id, win.from, win.to, hover]);
 }
 const ROW_MARGIN = 12;
 
@@ -542,6 +547,8 @@ export function createTreePanels(gpui, deps) {
       const items = view.model.items;
       const signature = treeRenderSignature(entry, ctx, hoveredTurn);
       if (entry.contentSignature !== signature) { entry.contentSignature = signature; entry.contentKey = (entry.contentKey ?? 0) + 1; }
+      const itemSignature = treeRenderSignature(entry, ctx, hoveredTurn, true);
+      if (entry.itemSignature !== itemSignature) { entry.itemSignature = itemSignature; entry.itemContentKey = (entry.itemContentKey ?? 0) + 1; }
       return v_virtual_list(`stereo-tree-${name}`, layout.count, entry.sizes, index => items[index]?.id ?? String(index),
         range => {
           const out = [];
@@ -565,7 +572,7 @@ export function createTreePanels(gpui, deps) {
             for (let index = range.start; index < range.end; index++) {
               const bounds = geometry?.[index - range.start];
               const win = treeItemWindow(layout.heights[index], view.viewport, bounds, lineHeight);
-              keys.push(JSON.stringify([entry.generation, entry.contentKey, index, items[index]?.id, win.from, win.to]));
+              keys.push(treeItemCacheKey(entry.generation, entry.itemContentKey, index, items[index], win, ctx.preferences, hoveredTurn));
             }
             return keys;
           },

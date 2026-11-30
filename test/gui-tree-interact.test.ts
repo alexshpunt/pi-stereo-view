@@ -103,6 +103,19 @@ it("invalidates a cached pane when content, selection, find or theme changes", (
   ui.find.close();
   expect(treeRenderSignature(entry, { ...ctx, theme: { foreground: "white" } }, 0)).not.toBe(original);
   expect(treeRenderSignature(entry, ctx, 1)).not.toBe(original);
+  expect(treeRenderSignature(entry, ctx, 1, true)).toBe(treeRenderSignature(entry, ctx, 0, true));
+  const hovered = { ...entry, hover: "item" };
+  expect(treeRenderSignature(hovered, ctx, 0, true)).toBe(treeRenderSignature(entry, ctx, 0, true));
+});
+it("limits turn hover cache changes to the turns entering or leaving hover", async () => {
+  const { treeItemCacheKey } = await import("../herdr/mods/stereo-view/tree-panel.js");
+  const items = [{ id: "a", m: { turn: 1 } }, { id: "b", m: { turn: 2 } }, { id: "c", m: { turn: 3 } }, { id: "d", m: {} }];
+  const keys = (turn: number, enabled = true) => items.map((item, i) => treeItemCacheKey(1, 1, i, item, { from: 0, to: 3 }, { turnHover: enabled }, turn));
+  const before = keys(1), after = keys(2);
+  expect(before[0]).not.toBe(after[0]);
+  expect(before[1]).not.toBe(after[1]);
+  expect(before.slice(2)).toEqual(after.slice(2));
+  expect(keys(1, false)).toEqual(keys(2, false));
 });
 it("keeps complete short items and a stable, covered window for tall items", () => {
   expect(treeItemWindow(60, 40, { offset: -200, size: 1200 }, 20)).toEqual({ from: 0, to: 60 });
