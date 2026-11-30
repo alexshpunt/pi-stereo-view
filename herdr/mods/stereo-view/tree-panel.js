@@ -19,6 +19,17 @@ export function treeRenderSignature(entry, ctx, hoveredTurn) {
     find.open, find.query, find.indexed, find.current, find.search.hits.length, find.busy,
     entry.copied?.id, !!entry.copied && Date.now() - entry.copied.at < 1500]);
 }
+const ROW_MARGIN = 12;
+
+/** A stable row window for one item. Short items are kept whole; tall ones move in small steps. */
+export function treeItemWindow(height, viewport, geometry, lineHeight) {
+  const count = Math.max(0, height);
+  if (!Number.isFinite(geometry?.offset) || !Number.isFinite(geometry?.size) || count <= viewport + 2 * ROW_MARGIN) return { from: 0, to: count };
+  const top = -geometry.offset / lineHeight;
+  const from = Math.max(0, Math.min(count, Math.floor(top / ROW_MARGIN) * ROW_MARGIN - ROW_MARGIN));
+  const to = Math.max(from, Math.min(count, Math.ceil((top + viewport) / ROW_MARGIN) * ROW_MARGIN + ROW_MARGIN));
+  return { from, to };
+}
 /** The box the layout reserved for an image: [width in cells, height in rows], the same numbers its item height came from. */
 const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout.cellRatio); return [box.cols, box.rows]; };
 
@@ -94,7 +105,6 @@ export function createTreePanels(gpui, deps) {
   }
 
   /** Least rows built above and below the viewport inside a tall item (a row builds a styled element, shapes text and costs layout). */
-  const ROW_MARGIN = 12;
   const SKELETON_HEIGHT_RATIO = 0.55, SKELETON_RADIUS = 3, SKELETON_OPACITY = 0.35; // Muted loading bar within a history row.
 
   /** An empty stand-in for `count` rows that are not on screen. */
@@ -273,12 +283,9 @@ export function createTreePanels(gpui, deps) {
     // A previously rendered semantic body stays visible while a narrow native rendition arrives.
     if (nativeRows ? !fallback && !body?.s : !body) {
       // The body is still in flight. Build a bounded window of full-height skeleton rows; spacers retain the item's exact height.
-      const top = geometry ? -geometry.offset / ctx.lineHeight : 0;
-      const margin = ROW_MARGIN;
       const count = layout.heights[index];
       if (item.k === "user") box.bg(t.raised ?? t.background);
-      const from = geometry ? Math.max(0, Math.min(count, Math.floor(top - margin))) : 0;
-      const to = geometry ? Math.max(from, Math.min(count, Math.ceil(top + view.viewport + margin))) : count;
+      const { from, to } = treeItemWindow(count, view.viewport, geometry, ctx.lineHeight);
       if (from) box.child(spacer(from, ctx));
       for (let row = from; row < to; row++) {
         // Preserve the item boundary and the user-message padding; tool output is indented below its header.
@@ -302,10 +309,7 @@ export function createTreePanels(gpui, deps) {
       const wrapped = visual?.native ? layout.rowsOf(item, visual) : null;
       const marks = wrapped ? entry.ui.marks(index, item, visual, wrapped)?.t : null;
       const firstBody = layout.headerRows(item).length;
-      const margin = ROW_MARGIN;
-      const hasGeometry = Number.isFinite(geometry?.offset) && Number.isFinite(geometry?.size);
-      const from = hasGeometry ? -geometry.offset / ctx.lineHeight - margin : -Infinity;
-      const to = hasGeometry ? -geometry.offset / ctx.lineHeight + view.viewport + margin : Infinity;
+      const { from, to } = treeItemWindow(layout.heights[index], view.viewport, geometry, ctx.lineHeight);
       let skipped = 0;
       for (let n = 0; n < visible.length; n++) {
         if (n < from || n >= to) { skipped++; continue; }
@@ -327,10 +331,7 @@ export function createTreePanels(gpui, deps) {
     // this item (the window is the list's visible rows plus a margin, taken from this frame's top).
     // The host owns list geometry. Its per-item viewport offset remains correct even while a size update is in flight.
     // Measurement callbacks and old hosts provide no geometry; draw the whole body rather than hide visible text.
-    const margin = ROW_MARGIN;
-    const hasGeometry = Number.isFinite(geometry?.offset) && Number.isFinite(geometry?.size);
-    const from = hasGeometry ? -geometry.offset / ctx.lineHeight - margin : -Infinity;
-    const to = hasGeometry ? -geometry.offset / ctx.lineHeight + view.viewport + margin : Infinity;
+    const { from, to } = treeItemWindow(layout.heights[index], view.viewport, geometry, ctx.lineHeight);
     const win = at => ({ from, to, at });
     const header = layout.headerRows(item);
     for (const row of header) {
@@ -545,13 +546,30 @@ export function createTreePanels(gpui, deps) {
         range => {
           const out = [];
           const geometry = Array.isArray(range.geometry) ? range.geometry : null;
-          if (geometry) {
+          if (geometry && !entry.itemCacheActive) {
             entry.visibleGeometry = new Map(geometry.map((bounds, n) => [range.start + n, bounds]));
             entry.ui.metrics.visibleGeometry = entry.visibleGeometry;
           }
           for (let i = range.start; i < range.end; i++) out.push(renderItem(entry, i, ctx, geometry?.[i - range.start]));
           return out;
-        }, { content_key: `${entry.generation}:${entry.contentKey}` })
+        }, {
+          content_key: `${entry.generation}:${entry.contentKey}`,
+          item_cache: range => {
+            entry.itemCacheActive = true;
+            const geometry = Array.isArray(range.geometry) ? range.geometry : null;
+            if (geometry) {
+              entry.visibleGeometry = new Map(geometry.map((bounds, n) => [range.start + n, bounds]));
+              entry.ui.metrics.visibleGeometry = entry.visibleGeometry;
+            }
+            const keys = [];
+            for (let index = range.start; index < range.end; index++) {
+              const bounds = geometry?.[index - range.start];
+              const win = treeItemWindow(layout.heights[index], view.viewport, bounds, lineHeight);
+              keys.push(JSON.stringify([entry.generation, entry.contentKey, index, items[index]?.id, win.from, win.to]));
+            }
+            return keys;
+          },
+        })
         .h(state.height).track_scroll(state.handle);
     },
   };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TreeClient } from "../herdr/mods/stereo-view/tree-client.js";
 import { TreeView } from "../herdr/mods/stereo-view/tree-view.js";
-import { treeRenderSignature } from "../herdr/mods/stereo-view/tree-panel.js";
+import { treeItemWindow, treeRenderSignature } from "../herdr/mods/stereo-view/tree-panel.js";
 import { fallbackRowRuns } from "../herdr/mods/stereo-view/tree-layout.js";
 import { TreeSelection } from "../herdr/mods/stereo-view/tree-select.js";
 import { TreeFind } from "../herdr/mods/stereo-view/tree-find.js";
@@ -103,6 +103,18 @@ it("invalidates a cached pane when content, selection, find or theme changes", (
   ui.find.close();
   expect(treeRenderSignature(entry, { ...ctx, theme: { foreground: "white" } }, 0)).not.toBe(original);
   expect(treeRenderSignature(entry, ctx, 1)).not.toBe(original);
+});
+it("keeps complete short items and a stable, covered window for tall items", () => {
+  expect(treeItemWindow(60, 40, { offset: -200, size: 1200 }, 20)).toEqual({ from: 0, to: 60 });
+  expect(treeItemWindow(1000, 40, null, 20)).toEqual({ from: 0, to: 1000 });
+  for (let row = 0; row < 950; row += 0.5) {
+    const win = treeItemWindow(1000, 40, { offset: -row * 20, size: 20000 }, 20);
+    expect(win.from).toBeLessThanOrEqual(row);
+    expect(win.to).toBeGreaterThanOrEqual(Math.min(1000, row + 40));
+    expect(win.to - win.from).toBeLessThanOrEqual(88);
+  }
+  expect(treeItemWindow(1000, 40, { offset: -500, size: 20000 }, 20))
+    .toEqual(treeItemWindow(1000, 40, { offset: -510, size: 20000 }, 20));
 });
 describe("row spans", () => {
   const samples = ["", "hello", "aaa bbb ccc ddd", "a  b   c    d", "averyveryverylongwordwithoutspaces here", "世世世 mixed 世 width", "line one\nline two is a bit longer than the width\n\nlast", "crlf line\r\nsecond\r\n", "  leading and trailing  ", "x\ny"];
