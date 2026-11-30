@@ -213,6 +213,8 @@ export function createTreePanels(gpui, deps) {
   function messageSurface(item, body, layer, theme, fallback) {
     const key = item.k === "user" ? "user" : item.k === "native-tool" || (item.m?.projected && (item.k === "tool" || item.k === "bash"))
       ? item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess" : null;
+    const projected = key && layer?.backgrounds?.[key];
+    if (projected) return turnColor(projected, theme);
     const native = fallback === undefined ? body?.s?.at(-1)?.background : undefined;
     const runs = fallback ? parseAnsi(fallback) : [];
     // Only extend a native row's background when it covers the entire row, not a highlighted fragment.
