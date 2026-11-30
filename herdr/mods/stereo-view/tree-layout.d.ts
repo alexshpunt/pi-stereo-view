@@ -34,5 +34,6 @@ export class TreeLayout {
   applyPi(cols: number, ids: string[], rows: number[]): boolean;
   rowsOf(item: { id: string }, body: TreeBody): { parts: { t?: string[]; a?: string[]; o?: string[] }; total: number };
   setFallback(id: string, lines: readonly string[], cols: number, bodyCols?: number, images?: { id: string; row: number; column: number; rows: number; columns: number; mime: string }[]): boolean;
+  restoreFallback(id: string, bodyCols: number): boolean;
   window(top: number, rows: number): { index: number; row: number }[];
 }

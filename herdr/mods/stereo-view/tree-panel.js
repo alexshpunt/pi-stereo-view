@@ -486,6 +486,7 @@ export function createTreePanels(gpui, deps) {
       const entry = panes.get(name);
       if (!entry || entry.dead) return;
       entry.wheelPending = true;
+      entry.view.direction = up ? -1 : 1;
       entry.bottomRequests = 0;
       if (up) { entry.view.following = false; state.following = false; }
     },

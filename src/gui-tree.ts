@@ -42,7 +42,9 @@ export type ServerMessage =
   | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[]; folded?: boolean }
   /** Every body the GUI did not have has been sent. */
   | { t: "bodiesDone"; pane: Pane }
+  | { t: "cap"; rowsBatch: true }
   | { t: "rows"; rq: number; id: string; lines: readonly string[]; images?: GuiImagePlacement[] }
+  | { t: "rowsBatch"; rq: number; items: { id: string; lines: readonly string[]; images?: GuiImagePlacement[] }[]; last: boolean; error?: string }
   | { t: "cp"; rq: number; pane?: Pane; id: string | null };
 
 /** Items at the end of a pane that always carry their body: streaming happens there. */
@@ -475,7 +477,7 @@ export class TreeStream {
     return { t: "cp", rq, ...(found ? { pane: found.pane, id: found.id } : { id: null }) };
   }
 
-  rows(rq: number, id: string, width: number): ServerMessage {
+  rows(rq: number, id: string, width: number): Extract<ServerMessage, { t: "rows" }> {
     const native = this.tree.renderRows(this.pane, id, width);
     // Placement coordinates and extents are terminal cells relative to this item's first row.
     // Preserve the original row count: the GUI overlays each bitmap on its reserved rows.

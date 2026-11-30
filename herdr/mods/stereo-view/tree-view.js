@@ -23,6 +23,9 @@ export class TreeView {
     /** Expansions requested and not yet answered. */
     this.busy = 0;
     this.requestedRows = new Set();
+    this.rowQueue = [];
+    this.rowBatchPending = false;
+    this.direction = -1;
     this.onRows = onRows;
     this.rowGeneration = 0;
     this.rowResizeAt = -Infinity;
@@ -30,11 +33,12 @@ export class TreeView {
     this.dirtyAnchor = false;
     /** Ids whose folded body was asked for and has not come back; where the background stream was last pointed. */
     this.askedBodies = new Set();
+    this.preloadCursor = 0;
+    this.preloadPending = false;
     this.askedExpanded = new Set();
     this.expanded = new Set();
     this.buffer = { first: 0, last: -1 };
     this.cacheEpoch = 0;
-    client.acceptBackgroundBody = id => this.inBuffer(id);
     client.transientVisual = (id, body) => {
       const item = this.model.items[this.model.indexOf(id)];
       if (!item) return null;
@@ -55,7 +59,11 @@ export class TreeView {
     this.rowGeneration++;
     if (change.kind === "snapshot") {
       if (!change.last) return;
+      this.layout.nativeCache.clear();
+      this.layout.fallbackRows.clear();
       this.layout.rebuild();
+      this.preloadCursor = 0;
+      this.preloadCenter = this.model.items.length - 1;
       if (this.following) this.toBottom(); else this.clampAnchor();
       this.updateBuffer();
     } else if (change.kind === "delta") {
@@ -81,11 +89,13 @@ export class TreeView {
       last: layout.locate(top + 2 * this.viewport).index,
     };
     const keep = id => this.inBuffer(id);
+    if (this.activeBatch && (this.activeBatch.direction !== this.direction || this.activeBatch.items.some(item => !keep(item.id)))) {
+      this.client.cancelRowsBatch?.();
+    }
     let evicted = false;
-    for (const map of [this.model.bodies, this.model.folded, this.model.visualBodies, layout.wrapped, layout.fallbackRows]) {
+    for (const map of [layout.wrapped]) {
       for (const id of map.keys()) if (!keep(id)) { map.delete(id); evicted = true; }
     }
-    for (const id of this.model.full) if (!keep(id)) this.model.full.delete(id);
     if (evicted) this.cacheEpoch++;
   }
 
@@ -131,6 +141,7 @@ export class TreeView {
 
   scrollTo(row) {
     const top = Math.max(0, Math.min(this.maxTop, Math.round(row)));
+    if (top !== this.top) this.direction = top < this.top ? -1 : 1;
     this.anchor = this.layout.locate(top);
     this.following = top >= this.maxTop;
     this.pin();
@@ -157,13 +168,20 @@ export class TreeView {
     const order = [];
     const visibleFirst = layout.locate(top).index;
     const visibleLast = layout.locate(top + this.viewport).index;
-    for (let i = visibleFirst; i <= visibleLast && i < layout.count; i++) order.push(i);
-    for (let i = visibleLast + 1; i <= last.index && i < layout.count; i++) order.push(i);
-    for (let i = visibleFirst - 1; i >= first.index && i >= 0; i--) order.push(i);
+    if (this.direction < 0) {
+      for (let i = Math.min(visibleLast, layout.count - 1); i >= visibleFirst; i--) order.push(i);
+      for (let i = visibleFirst - 1; i >= first.index && i >= 0; i--) order.push(i);
+      for (let i = visibleLast + 1; i <= last.index && i < layout.count; i++) order.push(i);
+    } else {
+      for (let i = visibleFirst; i <= visibleLast && i < layout.count; i++) order.push(i);
+      for (let i = visibleLast + 1; i <= last.index && i < layout.count; i++) order.push(i);
+      for (let i = visibleFirst - 1; i >= first.index && i >= 0; i--) order.push(i);
+    }
     let measuredCount = 0;
     let workDone = 0;
     this.bufferPending = false;
     const lacking = [];
+    this.rowQueue = [];
     for (const i of order) {
       const item = this.model.items[i];
       if (this.expanded.has(item.id) && this.model.bodies.has(item.id) && !this.model.full.has(item.id)) {
@@ -176,16 +194,19 @@ export class TreeView {
       if (isStructuralRow(item) && item.k !== "tool-header") continue;
       const rows = layout.needsRows(item);
       const fallback = rows && layout.fallbackRows.get(item.id);
-      const needsRows = rows && (!fallback || fallback.stale || fallback.cols !== layout.bodyCols(item));
+      const rowWidth = rows ? layout.bodyCols(item) : 0;
+      const rowKey = `${item.id}@${layout.cols}:${rowWidth}`;
+      const needsRows = rows && !this.requestedRows.has(rowKey) && (!fallback || fallback.stale || fallback.cols !== rowWidth);
       const needsBody = !rows && item.k !== "tool-header" && !this.model.bodies.has(item.id) && !this.askedBodies.has(item.id);
       const needsMeasure = !rows && !layout.measured[i] && (item.k === "tool-header" || this.model.bodies.has(item.id));
       if (!needsRows && !needsBody && !needsMeasure) continue;
-      if (workDone > 0 && now() - started > this.budgetMs && i > visibleLast) { this.bufferPending = true; break; }
+      if (workDone > 0 && now() - started > this.budgetMs && (i < visibleFirst || i > visibleLast)) { this.bufferPending = true; break; }
       workDone++;
       if (needsRows) this.wantRows(i);
       else if (needsBody) lacking.push(item.id);
       else if (needsMeasure && layout.measure(i) !== undefined) measuredCount++;
     }
+    this.pumpRows();
     // Bodies the background stream has not delivered for what is on screen: ask Pi now (a ~10 ms round trip), and tell it
     // where the GUI looks so the stream continues from here.
     if (lacking.length && this.client.fetchFolded) {
@@ -198,6 +219,7 @@ export class TreeView {
       const id = this.model.items[this.anchor.index]?.id;
       if (id) this.client.focus(id);
     }
+    this.preloadBodies();
     if (this.following) this.toBottom(); else this.clampAnchor();
     top = this.top;
     const nextFirst = layout.locate(Math.max(0, top - (this.following ? 2 : 1) * this.viewport)).index;
@@ -213,21 +235,73 @@ export class TreeView {
     return { top, total: layout.totalRows, window: windowItems, pending, blank: pending, spentMs: now() - started, measuredCount };
   }
 
+  /** Fetch folded text in batches, nearest the opening viewport first; Pi's stream may supply it sooner. */
+  preloadBodies() {
+    if (this.preloadPending || this.client.allLoaded || !this.client.fetchFolded) return;
+    const items = this.model.items, ids = [];
+    while (this.preloadCursor < items.length * 2 && ids.length < 64) {
+      const n = this.preloadCursor++, distance = Math.ceil(n / 2);
+      const i = this.preloadCenter + (n % 2 ? -distance : distance);
+      if (i < 0 || i >= items.length) continue;
+      const item = items[i];
+      if (item.k === "rows" || isStructuralRow(item) || this.model.bodies.has(item.id) || this.askedBodies.has(item.id)) continue;
+      ids.push(item.id);
+    }
+    if (!ids.length) return;
+    this.preloadPending = true;
+    for (const id of ids) this.askedBodies.add(id);
+    this.client.fetchFolded(ids).then(() => {
+      this.preloadPending = false;
+      for (const id of ids) this.askedBodies.delete(id);
+      this.onRows();
+    }, () => {
+      this.preloadPending = false;
+      for (const id of ids) this.askedBodies.delete(id);
+      this.onRows();
+    });
+  }
+
   wantRows(i) {
     const item = this.model.items[i];
-    const cols = this.layout.cols, bodyCols = this.layout.bodyCols(item);
+    const cols = this.layout.cols, width = this.layout.bodyCols(item);
     const current = this.layout.fallbackRows.get(item.id);
-    if (current?.cols === bodyCols && !current.stale) return;
+    if (current?.cols === width && !current.stale) return;
+    if (this.layout.restoreFallback(item.id, width)) return;
     if (current && now() - this.rowResizeAt < ROW_RESIZE_DELAY_MS) { this.rowResizeWaiting = true; return; }
-    const generation = this.rowGeneration;
-    const key = `${item.id}@${cols}:${bodyCols}:${generation}`;
-    if (this.requestedRows.has(key)) return;
-    this.requestedRows.add(key);
-    this.client.rows(item.id, bodyCols).then(result => {
-      this.requestedRows.delete(key);
-      if (result && generation === this.rowGeneration && this.inBuffer(item.id)) this.layout.setFallback(item.id, Array.isArray(result) ? result : result.lines, cols, bodyCols, result.images);
+    const key = `${item.id}@${cols}:${width}`;
+    if (!this.requestedRows.has(key)) this.rowQueue.push({ item, cols, width, key });
+  }
+
+  /** Rebuild the unsent queue every frame, so a direction change drops work outside the buffer. */
+  pumpRows() {
+    if (this.rowBatchPending || !this.rowQueue.length) return;
+    const limit = this.client.supportsRowsBatch ? 8 : 1;
+    const batch = this.rowQueue.filter(request => this.inBuffer(request.item.id)).slice(0, limit);
+    if (!batch.length) return;
+    this.rowBatchPending = true;
+    this.activeBatch = { direction: this.direction, items: batch.map(request => request.item) };
+    for (const request of batch) this.requestedRows.add(request.key);
+    const apply = result => {
+      const request = batch.find(entry => entry.item.id === result.id);
+      if (!request) return;
+      this.requestedRows.delete(request.key);
+      const index = this.model.indexOf(result.id);
+      if (index >= 0 && this.model.items[index] === request.item && this.layout.cols === request.cols) {
+        this.layout.setFallback(result.id, result.lines, request.cols, request.width, result.images);
+      }
       this.onRows();
-    }, () => { this.requestedRows.delete(key); this.onRows(); });
+    };
+    this.client.rowsBatch(batch.map(({ item, width }) => ({ id: item.id, width })), apply).then(() => {
+      for (const request of batch) this.requestedRows.delete(request.key);
+      this.rowBatchPending = false;
+      this.activeBatch = null;
+      this.onRows();
+    }, () => {
+      for (const request of batch) this.requestedRows.delete(request.key);
+      this.rowBatchPending = false;
+      this.activeBatch = null;
+      this.onRows();
+    });
   }
 
   /** Expand a folded item: its full body comes from Pi, then the item is measured again. Resolves when it is drawn. */

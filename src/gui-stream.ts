@@ -10,6 +10,7 @@ export function notifyGuiChange(): void { for (const listener of listeners) list
 const COALESCE_MS = 16;
 const LINE_LIMIT = 64 * 1024;
 const HEIGHTS_DEBOUNCE_MS = 40;
+const ROWS_BATCH_LIMIT = 8;
 
 /**
  * LPT-1943: a long-lived JSON-lines connection for one pane.
@@ -74,8 +75,37 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     };
     setImmediate(step);
   };
+  const rowJobs = new Map<number, { cancelled: boolean }>();
+  const rowWidth = (width: unknown): number =>
+    typeof width === "number" ? Math.max(8, Math.min(500, Math.floor(width))) : tree.defaultWidth();
+  const sendRowsBatch = (rq: number, value: unknown): void => {
+    if (!Array.isArray(value) || value.length > ROWS_BATCH_LIMIT ||
+        !value.every(item => item && typeof item === "object" && typeof item.id === "string")) {
+      send({ t: "rowsBatch", rq, items: [], last: true, error: "Invalid rows batch" });
+      return;
+    }
+    const requests: { id: string; width: unknown }[] = value;
+    const job = { cancelled: false };
+    rowJobs.set(rq, job);
+    let index = 0;
+    const step = (): void => {
+      if (closed || socket.destroyed || !socket.writable) return;
+      if (index === requests.length || job.cancelled) { rowJobs.delete(rq); send({ t: "rowsBatch", rq, items: [], last: true }); return; }
+      try {
+        const request = requests[index++];
+        const { id, lines, images } = stream.rows(rq, request.id, rowWidth(request.width));
+        send({ t: "rowsBatch", rq, items: [{ id, lines, ...(images ? { images } : {}) }], last: false });
+      } catch (error) {
+        rowJobs.delete(rq);
+        send({ t: "rowsBatch", rq, items: [], last: true, error: error instanceof Error ? error.message : "Rows unavailable" });
+        return;
+      }
+      setImmediate(step);
+    };
+    setImmediate(step);
+  };
   const handle = (line: string): void => {
-    let request: { op?: string; rq?: number; ids?: unknown; id?: unknown; width?: unknown; full?: unknown; cols?: unknown };
+    let request: { op?: string; rq?: number; ids?: unknown; id?: unknown; width?: unknown; items?: unknown; full?: unknown; cols?: unknown };
     try { request = JSON.parse(line); } catch { return; }
     const rq = typeof request.rq === "number" ? request.rq : 0;
     try {
@@ -85,8 +115,10 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
       else if (request.op === "cols" && typeof request.cols === "number") sendHeights(Math.max(8, Math.min(500, Math.floor(request.cols))));
       else if (request.op === "counterpart" && typeof request.id === "string") send(stream.counterpart(rq, request.id));
       else if (request.op === "rows" && typeof request.id === "string") {
-        send(stream.rows(rq, request.id, typeof request.width === "number" ? Math.max(8, Math.min(500, Math.floor(request.width))) : tree.defaultWidth()));
-      } else if (request.op === "resync") { send(stream.snapshot()); sendBodies(); }
+        send(stream.rows(rq, request.id, rowWidth(request.width)));
+      } else if (request.op === "rowsBatch") sendRowsBatch(rq, request.items);
+      else if (request.op === "cancelRows") { const job = rowJobs.get(rq); if (job) job.cancelled = true; }
+      else if (request.op === "resync") { send(stream.snapshot()); sendBodies(); }
       else if (request.op === "close") socket.end();
     } catch { /* an unavailable index answers nothing; the client retries on its next change */ }
   };
@@ -114,6 +146,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   socket.on("error", () => socket.destroy());
   listeners.add(wake);
   try {
+    send({ t: "cap", rowsBatch: true });
     send(stream.snapshot());
     // The width the GUI had last time: exact heights go out right behind the snapshot (no debounce), bodies after them.
     // Counting rows of every item takes ~20 ms in node: done in one go, so nothing queues in front of it.

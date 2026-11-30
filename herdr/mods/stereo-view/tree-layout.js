@@ -49,6 +49,8 @@ export class TreeLayout {
     /** Wrapped rows per id at `cols`; dropped on a width change. */
     this.wrapped = new Map();
     this.fallbackRows = new Map();
+    /** Rendered native rows survive buffer eviction and width changes until the item changes. */
+    this.nativeCache = new Map();
     this.cursor = 0;
     /** Bumps whenever any height changes: a renderer re-sends item sizes only then. */
     this.version = 0;
@@ -281,10 +283,11 @@ export class TreeLayout {
     this.touched = null; // structure changed: the owner rebuilds whatever it derived
     for (let i = 0; i < inserted; i++) {
       const id = items[at + i].id;
-      this.wrapped.delete(id); this.piRows.delete(id);
+      this.wrapped.delete(id); this.piRows.delete(id); this.nativeCache.delete(id);
       const old = this.fallbackRows.get(id);
       if (old) old.stale = true;
     }
+    for (const id of this.nativeCache.keys()) if (this.model.indexOf(id) < 0) { this.nativeCache.delete(id); this.fallbackRows.delete(id); }
     this.countUnmeasured();
     this.buildTree();
   }
@@ -404,11 +407,27 @@ export class TreeLayout {
     const i = this.model.indexOf(id);
     if (i >= 0) {
       const item = this.model.items[i];
-      this.model.visualBodies.set(id, this.visualBody(item, lines));
+      const visual = this.visualBody(item, lines);
+      this.model.visualBodies.set(id, visual);
+      let widths = this.nativeCache.get(id);
+      if (!widths) { widths = new Map(); this.nativeCache.set(id, widths); }
+      widths.set(bodyCols, { lines, images, visual });
       this.wrapped.delete(id);
       this.setHeight(i, Math.max(1, lines.length));
     }
     return i >= 0;
+  }
+
+  /** Reuse Pi's rendering at a previous width without requesting or parsing it again. */
+  restoreFallback(id, bodyCols) {
+    const cached = this.nativeCache.get(id)?.get(bodyCols);
+    const i = this.model.indexOf(id);
+    if (!cached || i < 0) return false;
+    this.fallbackRows.set(id, { rows: Math.max(1, cached.lines.length), lines: cached.lines, cols: bodyCols, images: cached.images });
+    this.model.visualBodies.set(id, cached.visual);
+    this.wrapped.delete(id);
+    this.setHeight(i, Math.max(1, cached.lines.length));
+    return true;
   }
 
   /** Items intersecting rows [top, top + rows), with their first row. */

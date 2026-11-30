@@ -53,15 +53,24 @@ export class TreeClient {
     if (!line) return;
     let message;
     try { message = JSON.parse(line); } catch { this.hooks.error?.("Bad line from the relay"); return; }
-    if (message.error) { this.hooks.error?.(message.error); return; }
+    if (message.error && message.t !== "rowsBatch") { this.hooks.error?.(message.error); return; }
+    if (message.t === "cap") { this.supportsRowsBatch = message.rowsBatch === true; return; }
+    if (message.t === "rowsBatch") {
+      const waiter = this.pending.get(message.rq);
+      if (!waiter) return;
+      for (const item of message.items ?? []) waiter.onItem?.(item);
+      if (message.last || message.error) {
+        this.pending.delete(message.rq);
+        if (message.error) this.hooks.error?.(message.error);
+        waiter.resolve(!message.error);
+      }
+      return;
+    }
     if (message.t === "bodies") {
       const waiter = this.pending.get(message.rq);
       this.pending.delete(message.rq);
       if (waiter?.transient) { waiter.resolve(message.bodies); return; }
-      const bodies = message.rq === 0 && this.acceptBackgroundBody
-        ? Object.fromEntries(Object.entries(message.bodies).filter(([id]) => this.acceptBackgroundBody(id)))
-        : message.bodies;
-      const loaded = message.folded ? this.model.storeFolded(bodies) : this.model.storeBodies(bodies);
+      const loaded = message.folded ? this.model.storeFolded(message.bodies) : this.model.storeBodies(message.bodies);
       this.hooks.bodies?.(loaded, message.truncated ?? []);
       waiter?.resolve(loaded);
       return;
@@ -122,6 +131,25 @@ export class TreeClient {
   get(ids) { return this.request({ op: "get", ids, full: true }); }
   /** The element of the other pane at the same point of history (Pi decides): { pane, id } or undefined. */
   counterpart(id) { return this.request({ op: "counterpart", id }); }
+  /** Send one batch, applying each rendered item as soon as Pi sends it. */
+  rowsBatch(items, onItem) {
+    if (!this.supportsRowsBatch) {
+      const item = items[0];
+      return this.rows(item.id, item.width).then(result => { if (result) onItem({ id: item.id, ...result }); return !!result; });
+    }
+    if (this.closed || !this.process) return Promise.resolve(false);
+    const rq = this.nextRq++;
+    return new Promise(resolve => {
+      this.pending.set(rq, { resolve, onItem, rowBatch: true });
+      this.send({ op: "rowsBatch", rq, items });
+    });
+  }
+  /** Drop queued work in the current batch; Pi finishes the item already being rendered. */
+  cancelRowsBatch() {
+    for (const [rq, waiter] of this.pending) {
+      if (waiter.rowBatch && !waiter.cancelled) { waiter.cancelled = true; this.send({ op: "cancelRows", rq }); }
+    }
+  }
   /** Pi's own rendered rows of one item at a width: the fallback for items without a native component. */
   rows(id, width) { return this.request({ op: "rows", id, width }); }
 
