@@ -211,7 +211,7 @@ export function createTreePanels(gpui, deps) {
 
   /** Background used by a message's body, extended behind its action row. */
   function messageSurface(item, body, layer, theme, fallback) {
-    const key = item.k === "user" ? "user" : item.k === "native-tool"
+    const key = item.k === "user" ? "user" : item.k === "native-tool" || (item.m?.projected && (item.k === "tool" || item.k === "bash"))
       ? item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess" : null;
     const native = fallback === undefined ? body?.s?.at(-1)?.background : undefined;
     const runs = fallback ? parseAnsi(fallback) : [];
