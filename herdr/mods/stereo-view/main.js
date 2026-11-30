@@ -21,6 +21,8 @@ const LABEL = "herdr.stereo.bridge";
 
 const DEFAULT_LINE_HEIGHT = 17; // Used until the terminal's text size is known.
 const LINE_HEIGHT_RATIO = 1.32; // Row height per point of terminal text, matching the terminal's own rows.
+const PANE_HEADER_DOT = 6; // Diameter of the active pane marker.
+const PANE_HEADER_GAP = 6; // Space between the marker and the pane title.
 let LINE_HEIGHT = DEFAULT_LINE_HEIGHT; // Set by syncTypography from the terminal's text size and line height.
 const PAGE = 256;
 /** How many times a GUI that has just appeared hands the keyboard to the composer, and for how long it tries (LPT-1930). */
@@ -1665,8 +1667,11 @@ export default class StereoView extends View {
       .h(state.height).track_scroll(state.handle);
     // The heading and the box stay; the rows come in place once their first page is here.
     if (!treeRows && this.firstPagePending(state)) rows.opacity(0);
-    const heading = h_flex().items_center().justify_between().px(8).py(3)
-      .child(div().text_color(t.muted).child(title));
+    const paneTitle = h_flex().items_center().gap(PANE_HEADER_GAP);
+    if (this.activePane === name) paneTitle.child(div().w(PANE_HEADER_DOT).h(PANE_HEADER_DOT).rounded(PANE_HEADER_DOT / 2).bg(t.accent ?? t.foreground));
+    else paneTitle.child(div().w(PANE_HEADER_DOT).h(PANE_HEADER_DOT));
+    paneTitle.child(div().text_color(this.activePane === name ? t.foreground : t.muted).child(title));
+    const heading = h_flex().items_center().justify_between().px(8).py(3).bg(t.raised).child(paneTitle);
     const actions = h_flex().items_center();
     const placement = this.dialogPlacement();
     const split = this.viewState?.mode === "split" && this.layout() === "columns" && !this.viewState.zoom && placement !== "combined" && placement !== "maximize";

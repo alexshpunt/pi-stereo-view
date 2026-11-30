@@ -209,6 +209,25 @@ export function createTreePanels(gpui, deps) {
     return bar;
   }
 
+  /** Background used by a message's body, extended behind its action row. */
+  function messageSurface(item, body, layer, theme, fallback) {
+    const key = item.k === "user" ? "user" : item.k === "native-tool"
+      ? item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess" : null;
+    if (!key) return undefined;
+    const native = fallback === undefined ? body?.s?.at(-1)?.background : undefined;
+    const runs = fallback ? parseAnsi(fallback) : [];
+    // Only extend a native row's background when it covers the entire row, not a highlighted fragment.
+    const candidate = runs[0]?.bg;
+    const fallbackBg = candidate && runs.every(run => JSON.stringify(run.bg) === JSON.stringify(candidate)) ? candidate : undefined;
+    const color = layer?.backgrounds?.[key] ?? (native ? parseAnsi(native)[0]?.bg : undefined) ?? fallbackBg;
+    return turnColor(color, theme) ?? (!body?.s && !fallback ? theme.raised ?? theme.background : undefined);
+  }
+
+  function footerRow(entry, item, ctx, background) {
+    const row = h_flex().w_full().h(ctx.lineHeight).flex_none().items_center().justify_end();
+    if (background) row.bg(background);
+    return row.child(buildBar(entry, item, ctx));
+  }
   function renderItem(entry, index, ctx, geometry) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
@@ -314,6 +333,7 @@ export function createTreePanels(gpui, deps) {
       const wrapped = visual?.native ? layout.rowsOf(item, visual) : null;
       const marks = wrapped ? entry.ui.marks(index, item, visual, wrapped)?.t : null;
       const firstBody = layout.headerRows(item).length;
+      const surface = messageSurface(item, body, layer, t, visible.at(-1));
       const { from, to } = treeItemWindow(layout.heights[index], view.viewport, geometry, ctx.lineHeight);
       let skipped = 0;
       for (let n = 0; n < visible.length; n++) {
@@ -321,12 +341,14 @@ export function createTreePanels(gpui, deps) {
         if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
         const line = visible[n], own = marks?.[n - firstBody];
         let row = div().relative().w_full().h(ctx.lineHeight).flex_none();
+        const rowSurface = n >= firstBody ? messageSurface(item, body, layer, t, line) : undefined;
+        if (rowSurface) row.bg(rowSurface);
         row = row.child(ctx.styledRow ? ctx.styledRow(fallbackRowRuns(fallback, n)) : ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
         for (const mark of own ?? []) row = row.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)).opacity(0.45));
         box.child(row);
       }
       if (skipped) box.child(spacer(skipped, ctx));
-      if (replaceFooter) box.child(h_flex().h(ctx.lineHeight).flex_none().items_center().justify_end().child(buildBar(entry, item, ctx)));
+      if (replaceFooter) box.child(footerRow(entry, item, ctx, surface));
       return box;
     }
     const wrapped = layout.rowsOf(item, body);
@@ -408,7 +430,7 @@ export function createTreePanels(gpui, deps) {
     // Images of a tool result under its text (their rows are part of the item's height: layout.chrome).
     if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, ...imageArgs(im, layout)) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
     if (model.isFolded(item)) for (const el of lines([`… ${item.x} more line${item.x === 1 ? "" : "s"}`], ctx, t.muted, { italic: true })) box.child(el);
-    if (layout.footer(item) && ctx.svg) box.child(h_flex().h(ctx.lineHeight).flex_none().items_center().justify_end().child(buildBar(entry, item, ctx)));
+    if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t)));
     return box;
   }
 

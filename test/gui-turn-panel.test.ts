@@ -46,3 +46,23 @@ test("draws native semantic tool rows and reserves their height", () => {
   expect(item.styles.h[0]).toBeGreaterThanOrEqual(4 * ctx.lineHeight);
   panels.close();
 });
+
+test.each([
+  { pane: "chat", kind: "user", backgrounds: { user: "#123456" } },
+  { pane: "activity", kind: "native-tool", backgrounds: { toolSuccess: "#123456" } },
+])("keeps projected $pane actions in the message body surface", ({ pane, kind, backgrounds }) => {
+  let receive!: (line: string) => void;
+  const gpui: any = { div: el, h_flex: el, v_flex: el, v_virtual_list: (_id: string, _n: number, _sizes: Float64Array, _key: unknown, render: Function) => { const e = el(); e.renderRange = render; return e; } };
+  const panels = createTreePanels(gpui, { target: () => ({ socket: "unused" }), spawnStream: () => ({ onLine(cb: (line: string) => void) { receive = cb; }, onExit() {}, write() {}, kill() {} }) });
+  panels.claim(pane);
+  receive(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "message", k: kind, n: 1, c: 5, b: { t: "hello", s: [{ ansi: "hello", continuation: "" }] }, m: { projected: true, turnStyle: { normal: { backgrounds } }, chrome: { width: 60, label: "12:00", showTime: true, annotation: "", inline: false, copy: true, goTo: true, icons: false, hasBody: true, standalone: false } } }] }));
+  const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
+  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#000", muted: "#888" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: () => el(), styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
+  const list: any = panels.list(pane, state, ctx), item = list.renderRange({ start: 0, end: 1 })[0];
+  const bar = all(item).find(node => node.styles?.id?.[0] === "stereo-tree-bar-message");
+  const footer = all(item).find(node => node.nodes?.includes(bar));
+  expect(footer.styles.bg?.[0]).toBe("#123456");
+  expect(footer.styles.w_full).toEqual([]);
+  expect(all(bar).filter(node => node.styles?.on_click).length).toBe(2);
+  panels.close();
+});
