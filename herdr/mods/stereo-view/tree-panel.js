@@ -11,6 +11,7 @@ import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
 import { RichReplies, replyMarkdown, replyParts } from "./rich-replies.js";
 import { ReplyDiagrams, diagramBox, diagramColors } from "./reply-diagrams.js";
+import { ReplyLivePages, REPLY_PART_GAP, liveSourceMarkdown } from "./reply-live-pages.js";
 
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
 export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
@@ -49,11 +50,13 @@ const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout
 
 /**
  * @param {{ div: any, h_flex: any, v_flex: any, v_virtual_list: any, AnsiRows?: import("./tree-panel.js").NativeAnsiRows, TextView?: any }} gpui
- * @param {{ spawnStream: any, target: (name: string) => ({ socket: string, on?: string, machine?: string } | null), imageReady?: (id: string) => boolean }} deps
+ * @param {{ spawnStream: any, target: (name: string) => ({ socket: string, on?: string, machine?: string } | null), imageReady?: (id: string) => boolean, liveBrowser?: () => any }} deps
  */
 export function createTreePanels(gpui, deps) {
   const { div, h_flex, v_flex, v_virtual_list, AnsiRows, TextView } = gpui;
   let supportsRichMarkdown;
+  let visibleLivePanes = new Set();
+  const retiredLivePages = new Set();
   const COPIED_MS = 1500;
   const ACTION_WIDTH = 24; // Width of an action on its transcript row.
   const ACTION_ICON = 14; // Edge of an action icon.
@@ -80,6 +83,7 @@ export function createTreePanels(gpui, deps) {
   function revive(name) {
     const entry = panes.get(name);
     if (!entry?.dead || (entry.retries ?? 0) >= RETRIES || Date.now() - entry.deadAt < RETRY_MS * ((entry.retries ?? 0) + 1)) return entry;
+    if (entry.livePages) retiredLivePages.add(entry.livePages);
     panes.delete(name);
     const next = ensure(name, entry.notify);
     if (next) next.retries = (entry.retries ?? 0) + 1;
@@ -318,6 +322,28 @@ export function createTreePanels(gpui, deps) {
       .child(diagram.closed ? `Rendering ${label}…` : `${label} · reply still streaming…`);
   }
 
+  function renderLivePage(item, part, slot, width, ctx, row) {
+    const { livePage: page, source } = part;
+    const label = `Live page: ${page.id}`;
+    const reason = slot?.error ? "Could not load live page"
+      : !slot ? "Live pages are not supported here"
+      : !item.m?.replyStreaming && !page.closed ? "The live page fence was not closed"
+      : !item.m?.replyStreaming && !row.identity ? "Live page needs a saved reply" : null;
+    if (reason) return renderLiveSource(item, page.id, source, reason, ctx);
+    const t = ctx.theme;
+    const box = div().w(Math.min(width, page.width ?? width)).h(slot.height).flex_none()
+      .overflow_hidden().rounded(DIAGRAM_RADIUS);
+    if (slot.state) return box.child(deps.liveBrowser().LivePage(slot.state));
+    const status = !page.closed ? "reply still streaming" : !row.identity ? "waiting for the reply to finish" : "loading";
+    return box.bg(t.raised ?? t.surface).child(h_flex().size_full().items_center()
+      .px(DIAGRAM_LABEL_INSET).text_color(t.muted).child(`${label} · ${status}…`));
+  }
+  function renderLiveSource(item, key, source, reason, ctx) {
+    return v_flex().w_full().gap(REPLY_PART_GAP)
+      .child(div().text_color(ctx.theme.muted).child(`${reason}. Showing source.`))
+      .child(replyMarkdown(TextView, `stereo-live-source-${item.id}-${key}`, liveSourceMarkdown(source), ctx.fontSize));
+  }
+
   function renderItem(entry, index, ctx, geometry, ansiStyle) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
@@ -406,26 +432,45 @@ export function createTreePanels(gpui, deps) {
     }
     const reply = entry.rich?.get(item.id);
     if (reply) {
-      renderMessageHeader(box, layout.headerRows(item), entry, item, ctx, layer);
+      const header = layout.headerRows(item);
+      renderMessageHeader(box, header, entry, item, ctx, layer);
       const width = replyWidth(layout, ctx);
-      const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(ctx.cellWidth ?? 8).gap(6)
+      const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(ctx.cellWidth ?? 8).gap(REPLY_PART_GAP)
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => {
           if (entry.rich?.get(item.id) !== reply) return;
           const rows = Math.max(1, Math.ceil(size.height / (ctx.scale || 1) / ctx.lineHeight));
           if (layout.setRichRows(item.id, rows)) cx.notify();
         });
-      for (const [i, part] of replyParts(reply).entries()) {
+      const pages = entry.liveEnabled ? entry.livePages : undefined;
+      const parts = replyParts(reply);
+      const liveRow = pages?.prepare(item.id, reply, parts, header.length * ctx.lineHeight);
+      for (const [i, part] of parts.entries()) {
+        const slot = liveRow?.slots.get(i);
+        let element;
         if (typeof part === "string") {
-          rich.child(replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}`, part, ctx.fontSize));
+          element = replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}`, part, ctx.fontSize);
         } else if (part.diagram) {
-          rich.child(renderDiagram(entry, item, part, width, ctx));
+          element = renderDiagram(entry, item, part, width, ctx);
+        } else if (part.livePage) {
+          element = renderLivePage(item, part, slot, width, ctx, liveRow);
+        } else if (part.liveSource) {
+          element = renderLiveSource(item, `unsupported-${i}`, part.liveSource, "Unsupported live page fence", ctx);
         } else if (part.bitmap && ctx.replyImage) {
           const imageWidth = Math.min(width, part.bitmap.w);
-          rich.child(ctx.replyImage(part.bitmap, imageWidth, imageWidth * part.bitmap.h / part.bitmap.w, part.alt));
+          element = ctx.replyImage(part.bitmap, imageWidth, imageWidth * part.bitmap.h / part.bitmap.w, part.alt);
         } else {
-          rich.child(div().text_color(t.muted).child(part.alt ? `[Image unavailable: ${part.alt}]` : "[Image unavailable]"));
+          element = div().text_color(t.muted).child(part.alt ? `[Image unavailable: ${part.alt}]` : "[Image unavailable]");
         }
+        // Measure the actual preceding parts (including fallbacks), not their
+        // ANSI equivalents. One reply can contain pages several screens apart.
+        const needsMeasurement = liveRow && i <= liveRow.lastPage && (!slot || slot.error ||
+          (!item.m?.replyStreaming && (!slot.spec.closed || !liveRow.identity)));
+        if (needsMeasurement) {
+          element = div().id(`stereo-live-measure-${item.id}-${liveRow.serial}-${i}`).w_full().flex_none()
+            .on_size_change(size => pages.measure(liveRow, i, size.height / (ctx.scale || 1))).child(element);
+        }
+        rich.child(element);
       }
       box.child(rich);
       if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t), showFooter));
@@ -640,7 +685,43 @@ export function createTreePanels(gpui, deps) {
     status(name) { const entry = panes.get(name); return entry ? { ready: entry.view.model.ready, awaitingPi: !!entry.view.awaitingPi, dead: !!entry.dead } : null; },
     /** An image's bitmap arrived: the panes that show it re-height the item (a line before, the image's rows now). */
     imageChanged(imageId) { for (const entry of panes.values()) if (!entry.dead) { entry.contentVersion++; entry.view.layout.imageChanged(imageId); entry.notify?.(); } },
-    close() { for (const entry of panes.values()) entry.client.close(); panes.clear(); },
+    close() {
+      for (const entry of panes.values()) {
+        entry.livePages?.hide(true);
+        entry.client.close();
+      }
+      panes.clear();
+      for (const pages of retiredLivePages) pages.hide(true);
+      retiredLivePages.clear();
+    },
+    setVisibleLivePanes(names) { visibleLivePanes = names; },
+    tickLivePages(shown) {
+      let redraw = false;
+      for (const pages of retiredLivePages) redraw = pages.hide(true) || redraw;
+      retiredLivePages.clear();
+      for (const [name, entry] of panes) {
+        const pages = entry.livePages;
+        if (!pages) continue;
+        const eligible = entry.liveEnabled && !entry.dead && !entry.client.closed;
+        const update = shown && visibleLivePanes.has(name) && eligible;
+        const { view, handle, lineHeight } = entry;
+        const changed = update ? pages.update(handle.offset().y, handle.viewport_size().height, (id, reply) => {
+          if (!view.inBuffer(id) || entry.rich?.get(id) !== reply) return null;
+          const index = view.model.indexOf(id);
+          if (index < 0) return null;
+          return { top: view.layout.prefix(index) * lineHeight, streaming: !!view.model.items[index]?.m?.replyStreaming };
+        }, (id, adjustment) => {
+          if (!view.following && !entry.wheelPending && id === view.anchorId) {
+            entry.anchorPixel = (entry.anchorPixel ?? 0) + adjustment;
+            entry.liveAnchorPending = true;
+          }
+        }) : pages.hide(!eligible);
+        if (!changed) continue;
+        entry.contentVersion++;
+        redraw = true;
+      }
+      return redraw;
+    },
 
     /**
      * The panel's list for pane `name`, or null when its tree is not available (the caller draws its old list).
@@ -661,9 +742,14 @@ export function createTreePanels(gpui, deps) {
         const probe = TextView?.markdown?.("stereo-markdown-capability", "");
         supportsRichMarkdown = typeof probe?.static_code === "function" && typeof probe?.raw_html === "function";
       }
+      const browser = deps.liveBrowser?.();
+      const liveEnabled = !!(wantsMarkdown && supportsRichMarkdown && entry.client.supportsReplyLivePages && browser);
+      if (liveEnabled !== !!entry.liveEnabled) entry.contentVersion++;
+      entry.liveEnabled = liveEnabled;
       if (wantsMarkdown && supportsRichMarkdown) {
         const richChange = () => { entry.contentVersion++; entry.dirty = true; entry.notify?.(); };
-        entry.rich ??= new RichReplies(view, richChange);
+        entry.rich ??= new RichReplies(view, richChange, entry.client.supportsReplyLivePages);
+        if (entry.liveEnabled) entry.livePages ??= new ReplyLivePages(entry.client, browser, richChange);
         if (entry.client.supportsReplyDiagrams && ctx.stageDiagram) entry.diagrams ??= new ReplyDiagrams(entry.client, richChange);
       } else if (entry.rich) {
         entry.rich.reset();
@@ -703,7 +789,7 @@ export function createTreePanels(gpui, deps) {
       }
       const placed = state.handle.content_size().height > 0;
       const preserveAnchor = placed && entry.settled && !view.following && !entry.wheelPending && !entry.bottomRequests &&
-        entry.version !== view.layout.version && typeof state.handle.scroll_to_offset === "function";
+        (entry.version !== view.layout.version || entry.liveAnchorPending) && typeof state.handle.scroll_to_offset === "function";
       if (entry.bottomRequests > 0) entry.bottomRequests--;
       else if (placed && entry.settled && !entry.wheelPending && !preserveAnchor) {
         // While following, only a move UP of the offset is the user's scroll: after the content grew, GPUI's offset lags
@@ -761,6 +847,7 @@ export function createTreePanels(gpui, deps) {
         entry.lastOffsetRow = Math.round(offset / lineHeight);
       }
       entry.anchorVersion = layout.version;
+      entry.liveAnchorPending = false;
       if (view.following && !entry.wheelPending && (entry.latestPending || frame.total !== entry.lastTotal || !entry.settled)) {
         // Native scroll_to_bottom aligns the last item, not the end of one taller than the viewport.
         // The list clamps this requested content-end offset to its actual maximum at prepaint.

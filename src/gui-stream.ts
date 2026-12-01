@@ -5,6 +5,8 @@ import type { GuiTree, ServerMessage, TreeStream } from "./gui-tree.ts";
 import type { ReplyImageBlock } from "./gui-reply-images.ts";
 import { diagramViewport, type GuiDiagramService } from "./gui-diagram-service.ts";
 import { replyDiagrams } from "./gui-reply-diagrams.ts";
+import type { LivePageSession } from "./gui-live-page-session.ts";
+import { readReplyLivePage } from "./gui-live-pages.ts";
 
 /** Streams wake on any change of the transcript; Pi calls `notifyGuiChange` where it invalidates the GUI. */
 const listeners = new Set<() => void>();
@@ -15,13 +17,15 @@ const LINE_LIMIT = 64 * 1024;
 const HEIGHTS_DEBOUNCE_MS = 40;
 const ROWS_BATCH_LIMIT = 8;
 const REPLY_JOBS_LIMIT = 4;
+const LIVE_PAGE_JOBS_LIMIT = 8;
 
 /**
  * LPT-1943: a long-lived JSON-lines connection for one pane.
  * Server sends snapshot chunks, then deltas as the transcript changes; the client sends `get` and `rows`.
  */
 export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pending: string, cols = 0,
-  replyImages?: (markdown: string) => Promise<ReplyImageBlock[] | undefined>, diagrams?: GuiDiagramService): () => void {
+  replyImages?: (markdown: string) => Promise<ReplyImageBlock[] | undefined>, diagrams?: GuiDiagramService,
+  liveSession?: () => LivePageSession | undefined): () => void {
   const stream: TreeStream = tree.open(pane);
   const decoder = new StringDecoder("utf8");
   let buffer = pending;
@@ -110,8 +114,8 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     setImmediate(step);
   };
   let replyJobs = 0;
-  const sendReply = (rq: number, id: string): void => {
-    const message = stream.replyMarkdown(rq, id);
+  const sendReply = (rq: number, id: string, livePages: boolean): void => {
+    const message = stream.replyMarkdown(rq, id, livePages ? liveSession?.() : undefined);
     const blocks = diagrams && message.markdown ? replyDiagrams(message.markdown) : [];
     const result = blocks.length ? { ...message, diagramBlocks: blocks.map(({ block }) => block) } : message;
     if (!result.markdown || !replyImages || !result.markdown.includes("![") || replyJobs >= REPLY_JOBS_LIMIT) { send(result); return; }
@@ -119,14 +123,34 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     void replyImages(result.markdown).then(imageBlocks => send(imageBlocks ? { ...result, imageBlocks } : result), () => send(result))
       .finally(() => { replyJobs--; });
   };
+  let livePageJobs = 0;
+  const sendLivePage = (rq: number, id: unknown, from: unknown, hash: unknown): void => {
+    const unavailable = () => send({ t: "replyLivePage", rq, result: { error: "This live page is no longer available" } });
+    const session = liveSession?.();
+    if (!session || typeof id !== "string" || typeof from !== "number" || !Number.isSafeInteger(from) || from < 0 ||
+        typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) { unavailable(); return; }
+    if (livePageJobs >= LIVE_PAGE_JOBS_LIMIT || socket.writableNeedDrain) {
+      send({ t: "replyLivePage", rq, result: { error: "The live page renderer is busy" } });
+      return;
+    }
+    const page = stream.livePage(id, from, hash, session);
+    if (!page) { unavailable(); return; }
+    livePageJobs++;
+    void readReplyLivePage(page, session.cwd).then(result => {
+      if (closed) return;
+      if (liveSession?.() !== session || (page.block.src && !stream.livePage(id, from, hash, session))) { unavailable(); return; }
+      send({ t: "replyLivePage", rq, result });
+    }).catch(unavailable).finally(() => { livePageJobs--; });
+  };
   const handle = (line: string): void => {
     let request: { op?: string; rq?: number; ids?: unknown; id?: unknown; width?: unknown; items?: unknown; full?: unknown; cols?: unknown;
-      from?: unknown; hash?: unknown; theme?: unknown };
+      from?: unknown; hash?: unknown; theme?: unknown; livePages?: unknown };
     try { request = JSON.parse(line); } catch { return; }
     const rq = typeof request.rq === "number" ? request.rq : 0;
     try {
       if (request.op === "get" && Array.isArray(request.ids)) send(stream.bodies(rq, request.ids.filter((id): id is string => typeof id === "string").slice(0, 64), request.full !== false));
-      else if (request.op === "replyMarkdown" && typeof request.id === "string") sendReply(rq, request.id);
+      else if (request.op === "replyMarkdown" && typeof request.id === "string") sendReply(rq, request.id, request.livePages === true);
+      else if (request.op === "replyLivePage") sendLivePage(rq, request.id, request.from, request.hash);
       else if (request.op === "replyDiagram") {
         const { id, from, hash } = request;
         const viewport = diagramViewport(request.width, request.theme);
@@ -172,7 +196,8 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   socket.on("error", () => socket.destroy());
   listeners.add(wake);
   try {
-    send({ t: "cap", rowsBatch: true, replyMarkdown: true, ...(diagrams ? { replyDiagrams: true } : {}) });
+    send({ t: "cap", rowsBatch: true, replyMarkdown: true, ...(diagrams ? { replyDiagrams: true } : {}),
+      ...(liveSession?.() ? { replyLivePages: true } : {}) });
     send(stream.snapshot());
     // The width the GUI had last time: exact heights go out right behind the snapshot (no debounce), bodies after them.
     // Counting rows of every item takes ~20 ms in node: done in one go, so nothing queues in front of it.

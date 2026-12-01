@@ -1,8 +1,6 @@
-import { constants } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Marked } from "marked";
 import { type GuiImages, imageSize } from "./gui-images.ts";
+import { readWorkspaceFile } from "./gui-workspace-file.ts";
 
 const MAX_IMAGES = 8;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -46,7 +44,7 @@ export async function replyImageBlocks(markdown: string, cwd: string | undefined
     } else if (href.length <= MAX_TARGET_CHARS && /^https?:\/\//i.test(href)) {
       block.url = publicLink(href);
     } else if (cwd && href.length <= MAX_TARGET_CHARS) {
-      const bytes = await readWorkspaceImage(cwd, href);
+      const bytes = await readWorkspaceFile(cwd, href, MAX_BYTES);
       if (bytes) block.bitmap = register(bytes, images);
     }
     blocks.push(block);
@@ -71,33 +69,4 @@ function register(bytes: Buffer, images: GuiImages): Bitmap | undefined {
   const shape = imageSize(bytes, mime);
   if (!shape || shape.w < 1 || shape.h < 1 || shape.w > MAX_SIDE || shape.h > MAX_SIDE) return undefined;
   return images.register(bytes.toString("base64"));
-}
-
-function isInside(root: string, file: string): boolean {
-  const path = relative(root, file);
-  return !!path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
-}
-
-async function readWorkspaceImage(cwd: string, href: string): Promise<Buffer | undefined> {
-  try {
-    const path = decodeURIComponent(href);
-    if (!path || isAbsolute(path) || /[\0\\:#?]/.test(path) || path.split("/").includes("..")) return undefined;
-    const root = await realpath(cwd);
-    const file = await realpath(resolve(root, path));
-    if (!isInside(root, file)) return undefined;
-    const expected = await stat(file);
-    if (!expected.isFile() || !expected.size || expected.size > MAX_BYTES) return undefined;
-    // Never block on a special file if the last path component was replaced after stat.
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const opened = await handle.stat();
-      if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino || opened.size !== expected.size) return undefined;
-      if (process.platform === "linux" && !isInside(root, await realpath(`/proc/self/fd/${handle.fd}`))) return undefined;
-      if (process.platform !== "linux" && await realpath(file) !== file) return undefined;
-      // A file that grows during the read cannot make this request exceed its budget.
-      const buffer = Buffer.alloc(opened.size);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      return bytesRead === buffer.length ? buffer : undefined;
-    } finally { await handle.close(); }
-  } catch { return undefined; }
 }
