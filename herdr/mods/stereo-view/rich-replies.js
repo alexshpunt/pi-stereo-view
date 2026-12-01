@@ -4,7 +4,8 @@ const FETCH_LIMIT = 4;
 const REPLY_FONT = "Arial";
 
 export class RichReplies {
-  constructor(view, notify) {
+  constructor(view, notify, livePages = false) {
+    this.livePages = livePages;
     this.view = view;
     this.notify = notify;
     this.entries = new Map();
@@ -52,7 +53,7 @@ export class RichReplies {
     const entry = { item, reply, pending: true };
     this.entries.set(item.id, entry);
     this.pending++;
-    view.client.replyMarkdown(item.id).then(result => {
+    view.client.replyMarkdown(item.id, this.livePages).then(result => {
       this.pending--;
       if (this.entries.get(item.id) === entry) {
         entry.pending = false;
@@ -64,19 +65,36 @@ export class RichReplies {
   }
 }
 
-/** Interleave diagram slots and verified images with the original native Markdown. */
-export function replyParts({ markdown, imageBlocks, diagramBlocks }) {
-  const sources = [...(Array.isArray(imageBlocks) ? imageBlocks : []), ...(Array.isArray(diagramBlocks) ? diagramBlocks : [])];
+const fits = size => Number.isSafeInteger(size) && size >= 1 && size <= 1600;
+
+/** Interleave diagram slots, verified images and live fences with the original native Markdown. */
+export function replyParts({ markdown, imageBlocks, diagramBlocks, livePages, liveSources }) {
+  const liveIds = new Set();
+  const sources = [
+    ...(Array.isArray(imageBlocks) ? imageBlocks.map(block => ({ block })) : []),
+    ...(Array.isArray(diagramBlocks) ? diagramBlocks.map(block => ({ block })) : []),
+    ...(Array.isArray(livePages) ? livePages.map(block => ({ block, live: true })) : []),
+    ...(Array.isArray(liveSources) ? liveSources.map(block => ({ block, sourceOnly: true })) : []),
+  ];
   if (!sources.length) return [markdown];
   const source = markdown.replace(/\r\n?/g, "\n");
   const parts = [];
   let at = 0;
-  for (const block of sources.sort((a, b) => (a?.from ?? 0) - (b?.from ?? 0))) {
+  for (const { block, live, sourceOnly } of sources.sort((a, b) => (a.block?.from ?? 0) - (b.block?.from ?? 0))) {
     if (!block || !Number.isSafeInteger(block.from) || !Number.isSafeInteger(block.to) ||
         block.from < at || block.to <= block.from || block.to > source.length) return [markdown];
     const prose = source.slice(at, block.from);
     if (prose.trim()) parts.push(prose);
     at = block.to;
+    if (sourceOnly) { parts.push({ liveSource: source.slice(block.from, at) }); continue; }
+    if (live) {
+      if (typeof block.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(block.id) ||
+          liveIds.has(block.id) || !fits(block.height) || (block.width !== undefined && !fits(block.width)) ||
+          typeof block.closed !== "boolean" || (block.closed ? !/^[0-9a-f]{64}$/.test(block.hash) : block.hash !== "")) return [markdown];
+      liveIds.add(block.id);
+      parts.push({ livePage: block, source: source.slice(block.from, at) });
+      continue;
+    }
     if (block.kind === "mermaid" || block.kind === "vega-lite") {
       if (typeof block.closed !== "boolean" || (block.closed ? !/^[0-9a-f]{64}$/.test(block.hash) : block.hash !== "") ||
           [block.width, block.height].some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > 1600))) return [markdown];

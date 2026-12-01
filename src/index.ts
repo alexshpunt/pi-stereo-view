@@ -13,6 +13,7 @@ import { observeNativeEditor } from "./native-editor.ts";
 import { NestedCalls } from "./nested-calls.ts";
 import { ProblemReporter } from "./report.ts";
 import { startGuiBridge } from "./gui-bridge.ts";
+import { LivePageSession } from "./gui-live-page-session.ts";
 import { GuiHold, HOLD_LABEL, publishTerminalLabel } from "./gui-hold.ts";
 
 const DELAYS = [1, 2, 3, 5, 10, 30];
@@ -46,6 +47,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   const nativeEditor = observeNativeEditor();
   let unsubscribeInput: (() => void) | undefined;
   let stopGuiBridge: (() => Promise<void>) | undefined;
+  let livePageSession: LivePageSession | undefined;
   let guiHold: GuiHold | undefined;
   let writes = Promise.resolve();
   let preferences: Preferences = { ...defaults };
@@ -378,9 +380,10 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       overlayOptions: { visible: () => false, nonCapturing: true },
       onHandle: () => finish(),
     });
-    if (!stopGuiBridge && process.env.HC_TERMINAL_ID && process.platform !== "win32") {
+    const terminal = process.env.HC_TERMINAL_ID;
+    if (terminal && process.platform !== "win32") livePageSession = new LivePageSession(ctx.sessionManager);
+    if (!stopGuiBridge && terminal && livePageSession) {
       try {
-        const terminal = process.env.HC_TERMINAL_ID;
         stopGuiBridge = await startGuiBridge(terminal, () => layout?.guiIndex(), undefined, () => {
           const current = layout;
           return current ? { state: () => current.guiState(), action: action => current.guiAction(action),
@@ -388,7 +391,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
             surface: target => current.guiSurface(target), overlays: () => current.guiOverlays(),
             search: () => current.guiSearchModel(), clock: entry => current.guiClock(entry),
             projection: pane => current.guiProjection(pane), projectionAction: () => current.guiProjectionAction() } : undefined;
-        }, () => ctx.cwd);
+        }, () => ctx.cwd, () => livePageSession);
         // Herdr shows the terminal while Pi's screen is one the GUI cannot draw.
         guiHold = new GuiHold(() => host as (TUI & { getFocusedComponent(): import("@earendil-works/pi-tui").Component | null }) | undefined,
           focused => layout?.guiProjectable(focused) ?? true,
@@ -419,6 +422,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     ensureLayout();
   });
   pi.on("message_end", event => {
+    livePageSession?.capture();
     layout?.invalidateGui();
     if (nested.absorb(event.message)) host?.requestRender();
     timestamps?.observe(event.message, true);
@@ -446,13 +450,15 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     pi.appendEntry(TOOL_START_ENTRY, { toolCallId: event.toolCallId, time: Date.now() });
     host?.requestRender();
   });
-  pi.on("session_tree", (_event, ctx) => { layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
+  pi.on("turn_end", () => { livePageSession?.capture(); });
+  pi.on("session_tree", (_event, ctx) => { livePageSession?.resetBranch(); layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_compact", (_event, ctx) => { layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_shutdown", async () => {
     await guiHold?.dispose();
     guiHold = undefined;
     await stopGuiBridge?.();
     stopGuiBridge = undefined;
+    livePageSession = undefined;
     releaseStartup();
     nativeEditor.dispose();
     closeSearch();

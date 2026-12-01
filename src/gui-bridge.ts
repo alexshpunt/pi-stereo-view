@@ -7,6 +7,7 @@ import { GuiContent, type GuiPage } from "./gui-content.ts";
 import { attachTreeStream } from "./gui-stream.ts";
 import { GuiTree, treeImages } from "./gui-tree.ts";
 import { replyImageBlocks } from "./gui-reply-images.ts";
+import type { LivePageSession } from "./gui-live-page-session.ts";
 import { GuiDiagramService } from "./gui-diagram-service.ts";
 import type { NativeContentIndex } from "./content.ts";
 import { parseGuiRequest, type GuiAction, type GuiSetting } from "./gui-protocol.ts";
@@ -42,7 +43,8 @@ function publishLabel(terminal: string, label: string): Promise<void> {
 /** Expose bounded pages from the live Pi process through a private Unix socket. */
 export async function startGuiBridge(terminal: string, index: () => NativeContentIndex | undefined,
   publish: (terminal: string, label: string) => Promise<void> = publishLabel,
-  controls?: () => GuiControls | undefined, workspace?: () => string): Promise<() => Promise<void>> {
+  controls?: () => GuiControls | undefined, workspace?: () => string,
+  liveSession?: () => LivePageSession | undefined): Promise<() => Promise<void>> {
   if (process.platform === "win32") throw new Error("Native Windows bridge is not supported yet");
   const directory = await mkdtemp(join("/tmp", "stereo-"));
   const socketPath = join(directory, "s");
@@ -107,7 +109,7 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
             socket.removeAllListeners("data");
             socket.resume();
             attachTreeStream(socket, tree, raw.pane, request.slice(end + 1), "cols" in raw && typeof raw.cols === "number" ? raw.cols : 0,
-              markdown => replyImageBlocks(markdown, workspace?.(), treeImages), diagrams);
+              markdown => replyImageBlocks(markdown, workspace?.(), treeImages), diagrams, liveSession);
             return;
           }
           if (raw && typeof raw === "object" && "transaction" in raw && typeof raw.transaction === "string") pasteTransaction = raw.transaction;

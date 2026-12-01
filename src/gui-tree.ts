@@ -5,6 +5,8 @@ import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
 import { GuiImages, type GuiImagePlacement } from "./gui-images.ts";
 import type { ReplyImageBlock } from "./gui-reply-images.ts";
 import type { ReplyDiagramBlock } from "./gui-reply-diagrams.ts";
+import type { LivePageSession } from "./gui-live-page-session.ts";
+import { replyLivePages, type ReplyLivePageBlock, type ReplyLivePageResult, type ReplyLiveSource } from "./gui-live-pages.ts";
 import type { DiagramResult } from "./gui-diagram-service.ts";
 import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
 import type { NativeProjectionNode } from "./native.ts";
@@ -45,9 +47,11 @@ export type ServerMessage =
   | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[]; folded?: boolean }
   /** Every body the GUI did not have has been sent. */
   | { t: "bodiesDone"; pane: Pane }
-  | { t: "cap"; rowsBatch: true; replyMarkdown: true; replyDiagrams?: true }
-  | { t: "replyMarkdown"; rq: number; id: string; markdown: string | null; imageBlocks?: ReplyImageBlock[]; diagramBlocks?: ReplyDiagramBlock[] }
+  | { t: "cap"; rowsBatch: true; replyMarkdown: true; replyDiagrams?: true; replyLivePages?: true }
+  | { t: "replyMarkdown"; rq: number; id: string; markdown: string | null; imageBlocks?: ReplyImageBlock[]; diagramBlocks?: ReplyDiagramBlock[];
+      livePages?: ReplyLivePageBlock[]; liveSources?: ReplyLiveSource[]; liveSession?: string; liveEntry?: string }
   | { t: "replyDiagram"; rq: number; result: DiagramResult }
+  | { t: "replyLivePage"; rq: number; result: ReplyLivePageResult }
   | { t: "rows"; rq: number; id: string; lines: readonly string[]; images?: GuiImagePlacement[] }
   | { t: "rowsBatch"; rq: number; items: { id: string; lines: readonly string[]; images?: GuiImagePlacement[] }[]; last: boolean; error?: string }
   | { t: "cp"; rq: number; pane?: Pane; id: string | null };
@@ -103,7 +107,8 @@ function describe(entry: ContentEntry): Described {
   }
   if ((entry.kind === "dialogue" || entry.kind === "thinking") && nameOf(source) === "AssistantMessageComponent") {
     // The pane's view of one assistant message holds its Markdown runs (dialogue) or its thinking blocks (activity).
-    const message = (source as { lastMessage?: { stopReason?: string; content?: { type: string; text?: string; thinking?: string }[] } }).lastMessage;
+    const native = source as { isStreaming?: boolean; lastMessage?: { stopReason?: string; content?: { type: string; text?: string; thinking?: string }[] } };
+    const message = native.lastMessage;
     const children = (entry.component as { contentContainer?: { children?: Component[] } }).contentContainer?.children ?? [];
     const value = entry.kind === "thinking"
       ? (message?.content ?? []).filter(block => block.type === "thinking" && block.thinking?.trim()).map(block => block.thinking).join("\n\n")
@@ -112,7 +117,8 @@ function describe(entry: ContentEntry): Described {
       const result = text(entry.kind === "thinking" ? "think" : "md", value);
       // The raw Combined tree also has assistant replies. Mark the source, not the presentation.
       if (result.k === "md" && value.length <= NATIVE_MARKDOWN_LIMIT && children.every(child => ["Markdown", "Spacer"].includes(nameOf(child)))) {
-        result.meta = { ...result.meta, replyMarkdown: true, ...(message?.stopReason === "pending" ? { replyStreaming: true } : {}) };
+        const streaming = native.isStreaming ?? (message?.stopReason === "pending");
+        result.meta = { ...result.meta, replyMarkdown: true, ...(streaming ? { replyStreaming: true } : {}) };
       }
       return result;
     }
@@ -364,11 +370,29 @@ export class TreeStream {
     return this.rowsById.get(id);
   }
 
-  /** Raw prose is sent on demand; the ANSI stream stays the default for other clients. */
-  replyMarkdown(rq: number, id: string): Extract<ServerMessage, { t: "replyMarkdown" }> {
+  private markdownRow(id: string) {
     const row = this.rowById(id);
     const markdown = row?.d.k === "md" && row.d.meta?.replyMarkdown ? row.d.body?.t : undefined;
-    return { t: "replyMarkdown", rq, id, markdown: markdown ?? null };
+    return row && markdown ? { row, markdown, streaming: row.d.meta?.replyStreaming === true } : undefined;
+  }
+
+  /** Raw prose is sent on demand; the ANSI stream stays the default for other clients. */
+  replyMarkdown(rq: number, id: string, session?: LivePageSession): Extract<ServerMessage, { t: "replyMarkdown" }> {
+    const source = this.markdownRow(id);
+    const message = { t: "replyMarkdown" as const, rq, id, markdown: source?.markdown ?? null };
+    if (!session || !source) return message;
+    const { pages, sources } = replyLivePages(source.markdown, source.streaming);
+    if (!pages.length && !sources.length) return message;
+    const entryId = pages.length ? session.entryId(source.row.entry.source) : undefined;
+    return { ...message, livePages: pages.map(({ block }) => block), ...(sources.length ? { liveSources: sources } : {}),
+      ...(entryId ? { liveSession: session.sessionId, liveEntry: entryId } : {}) };
+  }
+
+  /** Revalidate a narrow render request against the current source, not a path passed by the client. */
+  livePage(id: string, from: number, hash: string, session: LivePageSession) {
+    const source = this.markdownRow(id);
+    if (!source || source.streaming || !session.entryId(source.row.entry.source)) return undefined;
+    return replyLivePages(source.markdown, false).pages.find(({ block }) => block.from === from && block.hash === hash && block.closed);
   }
 
   /** The full snapshot in chunks: headers only, bodies for the tail. */

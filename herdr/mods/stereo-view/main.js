@@ -310,12 +310,25 @@ export default class StereoView extends View {
     this.viewCx = cx;
     /** The element-tree panels (LPT-1943); null while the switch is off. */
     this.trees = null;
+    this.visibleHistoryPanels = new Set();
+    /** @type {typeof import("herdr-browser") | undefined} */
+    let liveBrowser;
+    // The host may not have this module (or may not have the Windows-only live
+    // constructors). In either case ordinary Markdown and the terminal still work.
+    cx.spawn(async (/** @type {any} */ next) => {
+      const browser = await import("herdr-browser").catch(() => undefined);
+      if (typeof browser?.LivePage === "function" && typeof browser.LivePageState === "function") {
+        liveBrowser = browser;
+        next.notify();
+      }
+    });
     const startTrees = (/** @type {string | null} */ mode) => {
       const spawnStream = treeSpawn(mode);
       if (!spawnStream || this.trees) return;
       // Namespace import: older Herdr builds do not export AnsiRows.
       this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list, AnsiRows: gpuiBase.AnsiRows, TextView: gpuiBase.TextView }, {
         spawnStream, target: () => bridge(), imageReady: (/** @type {string} */ id) => !!this.imagePaths.get(id),
+        liveBrowser: () => liveBrowser,
       });
       cx.notify();
     };
@@ -421,9 +434,10 @@ export default class StereoView extends View {
    * @param {any} cx
    */
   tick(cx) {
-    // LPT-1943: the tree's stream and background measuring change what a frame shows between events.
-    if (this.trees?.wantsRender() && isShown()) cx.notify();
     const shown = isShown();
+    // LPT-1943: the tree's stream and background measuring change what a frame shows between events.
+    const liveChanged = this.trees?.tickLivePages(shown);
+    if (shown && (liveChanged || this.trees?.wantsRender())) cx.notify();
     const plan = refreshPlan({ shown, prefetchable: !shown && isPrefetchable(), wasShown: this.tickShown, elapsed: Date.now() - this.lastRead });
     this.tickShown = shown;
     if (plan === "idle") return;
@@ -1699,7 +1713,10 @@ export default class StereoView extends View {
           : div().h(LINE_HEIGHT).flex_none().whitespace_nowrap().text_color(t.muted).child(this.imageFailures.has(im.id) ? "[Image unavailable]" : "[Loading image…]");
       },
     }) : null;
-    if (treeRows) this.drewTree = true;
+    if (treeRows) {
+      this.drewTree = true;
+      this.visibleHistoryPanels.add(name);
+    }
     if (this.debugFrames) this.sampleFrames();
     const rows = treeRows ?? v_virtual_list(id, state.total ?? 0, LINE_HEIGHT,
       index => `${name}-${index}`,
@@ -1978,6 +1995,8 @@ export default class StereoView extends View {
   }
 
   render() {
+    this.visibleHistoryPanels = new Set();
+    this.trees?.setVisibleLivePanes(this.visibleHistoryPanels);
     syncTypography();
     const t = theme();
     const address = terminalAddress();

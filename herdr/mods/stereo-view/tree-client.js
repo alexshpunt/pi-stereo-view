@@ -58,13 +58,30 @@ export class TreeClient {
       this.supportsRowsBatch = message.rowsBatch === true;
       this.supportsReplyMarkdown = message.replyMarkdown === true;
       this.supportsReplyDiagrams = message.replyDiagrams === true;
+      this.supportsReplyLivePages = message.replyLivePages === true;
       return;
     }
     if (message.t === "replyMarkdown") {
       const waiter = this.pending.get(message.rq);
       if (!waiter || waiter.replyId !== message.id) return;
       this.pending.delete(message.rq);
-      waiter.resolve(typeof message.markdown === "string" ? { markdown: message.markdown, imageBlocks: message.imageBlocks, ...(this.supportsReplyDiagrams && Array.isArray(message.diagramBlocks) ? { diagramBlocks: message.diagramBlocks.slice(0, 8) } : {}) } : null);
+      const live = waiter.livePages && Array.isArray(message.livePages) ? {
+        livePages: message.livePages.slice(0, 8),
+        ...(Array.isArray(message.liveSources) ? { liveSources: message.liveSources.slice(0, 8) } : {}),
+        liveSession: message.liveSession,
+        liveEntry: message.liveEntry,
+      } : {};
+      waiter.resolve(typeof message.markdown === "string" ? { markdown: message.markdown, imageBlocks: message.imageBlocks,
+        ...(this.supportsReplyDiagrams && Array.isArray(message.diagramBlocks) ? { diagramBlocks: message.diagramBlocks.slice(0, 8) } : {}),
+        ...live,
+      } : null);
+      return;
+    }
+    if (message.t === "replyLivePage") {
+      const waiter = this.pending.get(message.rq);
+      if (!waiter?.livePage) return;
+      this.pending.delete(message.rq);
+      waiter.resolve(message.result);
       return;
     }
     if (message.t === "replyDiagram") {
@@ -119,7 +136,11 @@ export class TreeClient {
   request(request, transient = false) {
     if (this.closed || !this.process) return Promise.resolve(undefined);
     const rq = this.nextRq++;
-    return new Promise(resolve => { this.pending.set(rq, { resolve, transient, replyId: request.op === "replyMarkdown" ? request.id : undefined, diagram: request.op === "replyDiagram" }); this.send({ ...request, rq }); });
+    return new Promise(resolve => {
+      this.pending.set(rq, { resolve, transient, replyId: request.op === "replyMarkdown" ? request.id : undefined,
+        diagram: request.op === "replyDiagram", livePage: request.op === "replyLivePage", livePages: request.livePages === true });
+      this.send({ ...request, rq });
+    });
   }
 
   /** The GUI's text width: Pi answers with the exact row count of every item at it (`heights` messages). */
@@ -170,7 +191,11 @@ export class TreeClient {
     }
   }
   /** Source of one assistant reply, or null when it must stay on the ANSI path. */
-  replyMarkdown(id) { return this.request({ op: "replyMarkdown", id }); }
+  replyMarkdown(id, livePages = false) {
+    return this.request({ op: "replyMarkdown", id, ...(livePages && this.supportsReplyLivePages ? { livePages: true } : {}) });
+  }
+  /** Resolve one closed fence of the current reply, never a path supplied by the mod. */
+  replyLivePage(id, { from, hash }) { return this.request({ op: "replyLivePage", id, from, hash }); }
   /** Render only an exact closed block of a reply this session still owns. */
   replyDiagram(id, { from, hash }, width, theme) {
     return this.request({ op: "replyDiagram", id, from, hash, width, theme });

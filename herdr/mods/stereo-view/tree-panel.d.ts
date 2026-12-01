@@ -10,8 +10,11 @@ export function createTreePanels(gpui: { div: any; h_flex: any; v_flex: any; v_v
   spawnStream: (command: string, args: string[], options?: any) => any;
   target: (name: string) => { socket: string; on?: string; machine?: string; cwd?: string } | null;
   imageReady?: (id: string) => boolean;
+  liveBrowser?: () => import("./reply-live-pages.js").LiveBrowser | undefined;
 }): {
   active(name: string): boolean;
   claim(name: string): boolean;
+  setVisibleLivePanes(names: ReadonlySet<string>): void;
+  tickLivePages(shown: boolean): boolean;
   [method: string]: any;
 };
