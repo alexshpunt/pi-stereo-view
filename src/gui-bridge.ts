@@ -13,7 +13,7 @@ import type { NativeContentIndex } from "./content.ts";
 import { parseGuiRequest, type GuiAction, type GuiSetting } from "./gui-protocol.ts";
 import type { TranscriptLayout } from "./layout.ts";
 
-type GuiControls = { state(): ReturnType<TranscriptLayout["guiState"]>; action(action: GuiAction): void;
+type GuiControls = { state(): ReturnType<TranscriptLayout["guiState"]>; richReply?(ready: boolean): void; action(action: GuiAction): void;
   setting(setting: GuiSetting): void; renderer(): ReturnType<TranscriptLayout["guiRenderer"]>;
   search(): ReturnType<TranscriptLayout["guiSearchModel"]>; surface?(target?: "dock"): ReturnType<TranscriptLayout["guiSurface"]>;
   overlays?(): ReturnType<TranscriptLayout["guiOverlays"]>; clock?(entry: import("./content.ts").ContentEntry): string;
@@ -121,8 +121,10 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
               if (parsed.op === "surface-paste" || parsed.op === "overlay-paste") pastes.delete(parsed.transaction);
               throw new Error("Controls are unavailable");
             }
-            if (parsed.op === "state") socket.end(JSON.stringify(current.state()) + "\n");
-            else if (parsed.op === "surface-paste" || parsed.op === "overlay-paste")
+            if (parsed.op === "state") {
+              if (parsed.richReply !== undefined) current.richReply?.(parsed.richReply);
+              socket.end(JSON.stringify(current.state()) + "\n");
+            } else if (parsed.op === "surface-paste" || parsed.op === "overlay-paste")
               socket.end(JSON.stringify({ v: 1, ok: appendPaste(parsed, current) }) + "\n");
             else if (parsed.op === "overlays") {
               const overlays = current.overlays?.();

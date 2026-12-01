@@ -312,13 +312,13 @@ export default class StereoView extends View {
     this.trees = null;
     this.visibleHistoryPanels = new Set();
     /** @type {typeof import("herdr-browser") | undefined} */
-    let liveBrowser;
+    this.liveBrowser = undefined;
     // The host may not have this module (or may not have the Windows-only live
     // constructors). In either case ordinary Markdown and the terminal still work.
     cx.spawn(async (/** @type {any} */ next) => {
       const browser = await import("herdr-browser").catch(() => undefined);
       if (typeof browser?.LivePage === "function" && typeof browser.LivePageState === "function") {
-        liveBrowser = browser;
+        this.liveBrowser = browser;
         next.notify();
       }
     });
@@ -328,14 +328,16 @@ export default class StereoView extends View {
       // Namespace import: older Herdr builds do not export AnsiRows.
       this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list, AnsiRows: gpuiBase.AnsiRows, TextView: gpuiBase.TextView }, {
         spawnStream, target: () => bridge(), imageReady: (/** @type {string} */ id) => !!this.imagePaths.get(id),
-        liveBrowser: () => liveBrowser,
+        liveBrowser: () => this.liveBrowser,
       });
       cx.notify();
     };
     // The tree is the default. `stereo-view.tree` = "off" forces the old pages (to compare); `replay:<url>` plays a recording.
     let mode = null;
     try { mode = localStorage.getItem("stereo-view.tree"); } catch { /* no storage */ }
-    if (mode !== "off") startTrees(mode?.startsWith("replay:") ? mode : "live");
+    const treeMode = mode?.startsWith("replay:") ? mode : "live";
+    if (mode !== "off") startTrees(treeMode);
+    this.liveTrees = treeMode === "live" && !!this.trees;
     try { this.debugFrames = localStorage.getItem("stereo-view.debug") === "1"; } catch { this.debugFrames = false; }
     this.chat = paneState();
     this.activity = paneState();
@@ -656,7 +658,9 @@ export default class StereoView extends View {
     cx.spawn(async (/** @type {any} */ cx) => {
       const before = JSON.stringify([this.viewState, this.controlError]);
       try {
-        const result = await exec("node", ["-e", CLIENT, connection.socket, JSON.stringify({ v: 1, op: "state" })], { on: connection.machine, timeout: 5000 });
+        const richReply = props()?.view === "gui" ? this.liveTrees && !!this.liveBrowser && isShown() : undefined;
+        const request = JSON.stringify({ v: 1, op: "state", richReply });
+        const result = await exec("node", ["-e", CLIENT, connection.socket, request], { on: connection.machine, timeout: 5000 });
         if (result.code !== 0) throw new Error("Bridge unavailable");
         const state = JSON.parse(result.stdout);
         if (!validState(state)) throw new Error("Invalid bridge state");
