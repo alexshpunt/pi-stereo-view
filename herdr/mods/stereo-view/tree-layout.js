@@ -7,10 +7,41 @@ import { projectedToolHeader } from "./tool-header.js";
 import { wrapSemanticLines } from "./semantic-wrap.js";
 import { parseAnsi } from "./ansi.js";
 
-/** Parse only rows that are drawn; replacing the fallback discards its cache. */
+/** Older Herdr builds still paint from JS runs; replacing the fallback discards its cache. */
 export function fallbackRowRuns(fallback, index) {
   const cache = fallback.parsedRows ??= [];
   return cache[index] ??= parseAnsi(fallback.lines[index]);
+}
+
+/** A solid row extends behind the text; a highlighted fragment does not. */
+export function uniformAnsiBackground(runs) {
+  const background = runs[0]?.bg;
+  if (!background) return undefined;
+  return runs.every(run => typeof background === "string" ? run.bg === background :
+    run.bg && typeof run.bg !== "string" && run.bg.ansi === background.ansi) ? background : undefined;
+}
+
+const ACTION_FOOTER = /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/;
+const ANSI_ROWS_LIMIT = 10_000;
+const ANSI_BYTES_LIMIT = 1024 * 1024;
+
+/** The native API bounds both inputs. Three bytes per UTF-16 unit is an upper bound on UTF-8 size. */
+export function* ansiRowBatches(lines, from = 0, to = lines.length) {
+  let start = from, bytes = 0;
+  for (let i = from; i < to; i++) {
+    const rowBytes = lines[i].length * 3;
+    if (i - start === ANSI_ROWS_LIMIT || (i > start && bytes + rowBytes > ANSI_BYTES_LIMIT)) {
+      yield { start, end: i };
+      start = i;
+      bytes = 0;
+    }
+    if (rowBytes > ANSI_BYTES_LIMIT) {
+      // An exceptionally long control string can overrun the byte limit even on one physical terminal row.
+      yield { start: i, end: i + 1, oversized: true };
+      start = i + 1;
+    } else bytes += rowBytes;
+  }
+  if (start < to) yield { start, end: to };
 }
 /** Rows of padding/headers an item kind adds around its text. */
 const CHROME = { user: 2, md: 0, think: 1, tool: 1, bash: 1, "native-tool": 0, rows: 0 };
@@ -49,6 +80,8 @@ export class TreeLayout {
     /** Wrapped rows per id at `cols`; dropped on a width change. */
     this.wrapped = new Map();
     this.fallbackRows = new Map();
+    /** @type {import("./tree-layout.js").InspectAnsiRows | undefined} */
+    this.inspectAnsiRows = undefined;
     /** Rendered native rows survive buffer eviction and width changes until the item changes. */
     this.nativeCache = new Map();
     this.cursor = 0;
@@ -251,7 +284,7 @@ export class TreeLayout {
   relayout(cols) {
     this.cols = cols;
     // Keep the last native rows visible while a new width is rendered in Pi.
-    this.wrapped = new Map(); this.piRows = new Map();
+    this.piRows = new Map();
     this.measured.fill(0);
     for (const i of this.rowItems ?? []) this.measured[i] = 1;
     this.unmeasured = this.heights.length - (this.rowItems?.length ?? 0);
@@ -367,14 +400,18 @@ export class TreeLayout {
   }
 
   /** Wrapped rows of the body parts, cached per id for the current width. */
-  rowsOf(item, body) {
+  rowsOf(item, body, allowStale = false) {
+    const cols = this.bodyCols(item);
     let rows = this.wrapped.get(item.id);
-    if (rows && rows.body === body) return rows;
+    if (rows && rows.body === body && (allowStale || rows.cols === cols)) return rows;
     const parts = {};
     let total = 0;
-    const styled = body.s ? wrapSemanticLines(body.s, body.native ? 1_000_000 : this.bodyCols(item)) : undefined;
-    if (styled) { parts.t = styled.map(row => row.text); total = styled.length; }
-    for (const key of styled ? [] : ["t", "a", "o"]) {
+    const styled = body.s ? wrapSemanticLines(body.s, cols) : undefined;
+    if (body.nativeLines || styled) {
+      parts.t = body.nativeLines ?? styled.map(row => row.text);
+      total = parts.t.length;
+    }
+    for (const key of parts.t ? [] : ["t", "a", "o"]) {
       if (typeof body[key] !== "string") continue;
       parts[key] = wrapRows(body[key], this.bodyCols(item));
       if (key === "t" && (item.k === "md" || item.k === "think")) {
@@ -382,36 +419,46 @@ export class TreeLayout {
       }
       total += parts[key].length;
     }
-    rows = { body, parts, total, styled };
+    rows = { body, cols, parts, total, styled };
     // Only what is near the screen is kept; far items are re-wrapped when they come back.
     if (this.wrapped.size > 1500) this.wrapped.clear();
     this.wrapped.set(item.id, rows);
     return rows;
   }
 
-  /** Text and spans of native rows, without the surrounding message chrome or actions. */
-  visualBody(item, lines) {
+  /** The physical text rows of a Pi body, without its surrounding message chrome or actions. */
+  visualBody(item, lines, fallback = { lines }) {
     const first = this.headerRows(item).length;
-    const footer = lines.length ? parseAnsi(lines[lines.length - 1]).map(run => run.text).join("") : "";
     const controls = this.messageChrome(item);
-    const hasFooter = !!(controls?.copy || controls?.goTo) && /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/.test(footer);
-    const bodyLines = lines.slice(first, hasFooter ? -1 : undefined);
-    const text = bodyLines.map(line => parseAnsi(line).map(run => run.text).join("")).join("\n");
-    return { t: text, s: bodyLines.map(ansi => ({ ansi, continuation: "" })), native: true };
+    const metadata = [];
+    // Inspect replies once, before a list renderer needs them. Native painting shares the Rust parse cache.
+    for (const { start, end, oversized } of ansiRowBatches(lines)) {
+      if (this.inspectAnsiRows && !oversized) metadata.push(...this.inspectAnsiRows(lines.slice(start, end)));
+      else for (let index = start; index < end; index++) {
+        const runs = fallbackRowRuns(fallback, index);
+        metadata.push({ text: runs.map(run => run.text).join(""), background: uniformAnsiBackground(runs) });
+      }
+    }
+    fallback.firstBody = first;
+    fallback.actionFooter = !!(controls?.copy || controls?.goTo) && ACTION_FOOTER.test(metadata.at(-1)?.text ?? "");
+    fallback.bodyEndBackground = metadata.at(-2)?.background;
+    const nativeLines = metadata.slice(first, fallback.actionFooter ? -1 : undefined).map(row => row.text);
+    return { t: nativeLines.join("\n"), nativeLines, native: true };
   }
 
   /** A fallback item's rows from Pi (`rows` reply): their count is its exact height. */
   setFallback(id, lines, cols, bodyCols = cols, images = []) {
     if (cols !== this.cols) return false;
-    this.fallbackRows.set(id, { rows: Math.max(1, lines.length), lines, cols: bodyCols, images });
+    const fallback = { rows: Math.max(1, lines.length), lines, cols: bodyCols, images };
+    this.fallbackRows.set(id, fallback);
     const i = this.model.indexOf(id);
     if (i >= 0) {
       const item = this.model.items[i];
-      const visual = this.visualBody(item, lines);
+      const visual = this.visualBody(item, lines, fallback);
       this.model.visualBodies.set(id, visual);
       let widths = this.nativeCache.get(id);
       if (!widths) { widths = new Map(); this.nativeCache.set(id, widths); }
-      widths.set(bodyCols, { lines, images, visual });
+      widths.set(bodyCols, { fallback, visual });
       this.wrapped.delete(id);
       this.setHeight(i, Math.max(1, lines.length));
     }
@@ -423,10 +470,10 @@ export class TreeLayout {
     const cached = this.nativeCache.get(id)?.get(bodyCols);
     const i = this.model.indexOf(id);
     if (!cached || i < 0) return false;
-    this.fallbackRows.set(id, { rows: Math.max(1, cached.lines.length), lines: cached.lines, cols: bodyCols, images: cached.images });
+    this.fallbackRows.set(id, cached.fallback);
     this.model.visualBodies.set(id, cached.visual);
     this.wrapped.delete(id);
-    this.setHeight(i, Math.max(1, cached.lines.length));
+    this.setHeight(i, cached.fallback.rows);
     return true;
   }
 

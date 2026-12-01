@@ -2,6 +2,20 @@
 import { parseAnsi } from "./ansi.js";
 import { stringWidth, wrapRows } from "./wrap.js";
 
+const parsedLines = new WeakMap();
+
+function parsedLine(line) {
+  let parsed = parsedLines.get(line);
+  if (!parsed) {
+    const runs = parseAnsi(line.ansi);
+    const continuationRuns = parseAnsi(line.continuation);
+    parsed = { runs, plain: runs.map(run => run.text).join(""), continuationRuns,
+      continuation: continuationRuns.map(run => run.text).join("") };
+    parsedLines.set(line, parsed);
+  }
+  return parsed;
+}
+
 /**
  * @param {readonly {ansi: string, continuation: string}[]} lines
  * @param {number} cols
@@ -12,11 +26,8 @@ export function wrapSemanticLines(lines, cols) {
   const width = Math.max(1, Math.floor(cols));
   let sourceOffset = 0;
   for (const line of lines) {
-    const runs = parseAnsi(line.ansi);
-    const plain = runs.map(run => run.text).join("");
+    const { runs, plain, continuationRuns, continuation } = parsedLine(line);
     if (!plain) { out.push({ text: "", runs: [], background: line.background, start: sourceOffset, end: sourceOffset, prefixCells: 0 }); sourceOffset++; continue; }
-    const continuationRuns = parseAnsi(line.continuation);
-    const continuation = continuationRuns.map(run => run.text).join("");
     const first = wrapRows(plain, width)[0];
     const restStart = first.length + (plain[first.length] === " " ? 1 : 0);
     const capacity = Math.max(1, width - stringWidth(continuation));

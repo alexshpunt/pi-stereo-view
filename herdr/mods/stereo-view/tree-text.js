@@ -145,13 +145,28 @@ export class SpanCache {
 
   /** Spans of `body[key]` at `cols`. */
   get(item, body, key, cols) {
+    const spanCols = body.nativeLines ? undefined : cols;
     let entry = this.items.get(item.id);
-    if (!entry || entry.body !== body || entry.cols !== cols) {
+    if (!entry || entry.body !== body || entry.cols !== spanCols) {
       if (this.items.size >= this.limit) this.items.clear();
-      entry = { body, cols, parts: {} };
+      entry = { body, cols: spanCols, parts: {} };
       this.items.set(item.id, entry);
     }
-    return entry.parts[key] ??= body.s && key === "t" ? Int32Array.from(wrapSemanticLines(body.s, body.native ? 1_000_000 : cols).flatMap(row => [row.start, row.end])) : rowSpans(body[key], cols);
+    if (key === "t" && body.nativeLines) {
+      // Pi supplied the physical rows; their boundaries do not depend on the current viewport width.
+      if (!entry.parts.t) {
+        const spans = new Int32Array(body.nativeLines.length * 2);
+        let offset = 0;
+        for (const [row, line] of body.nativeLines.entries()) {
+          spans[2 * row] = offset;
+          spans[2 * row + 1] = offset + line.length;
+          offset += line.length + 1;
+        }
+        entry.parts.t = spans;
+      }
+      return entry.parts.t;
+    }
+    return entry.parts[key] ??= body.s && key === "t" ? Int32Array.from(wrapSemanticLines(body.s, cols).flatMap(row => [row.start, row.end])) : rowSpans(body[key], cols);
   }
 }
 

@@ -1,6 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { writeFile, unlink, readFile } from "fs/promises";
 import { h_flex, v_flex, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar, Input, InputState } from "gpui-base";
+import * as gpuiBase from "gpui-base";
 import { appHome, checking, exec, nextCommand, panes, props, run, settings, spaces, terminals, theme, window } from "herdr";
 import { parseAnsi } from "./ansi.js";
 import { overlaysSignature, surfaceSignature } from "./surface-signature.js";
@@ -312,7 +313,10 @@ export default class StereoView extends View {
     const startTrees = (/** @type {string | null} */ mode) => {
       const spawnStream = treeSpawn(mode);
       if (!spawnStream || this.trees) return;
-      this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list }, { spawnStream, target: () => bridge(), imageReady: (/** @type {string} */ id) => !!this.imagePaths.get(id) });
+      // Namespace import: older Herdr builds do not export AnsiRows.
+      this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list, AnsiRows: gpuiBase.AnsiRows }, {
+        spawnStream, target: () => bridge(), imageReady: (/** @type {string} */ id) => !!this.imagePaths.get(id),
+      });
       cx.notify();
     };
     // The tree is the default. `stereo-view.tree` = "off" forces the old pages (to compare); `replay:<url>` plays a recording.
@@ -1334,9 +1338,10 @@ export default class StereoView extends View {
   }
 
   /** @param {any} t @param {any} run @param {boolean} [grow] run on to the row's end, so a block's background has no ragged edge */
-  ansiRun(t, run, grow = false) {
+  ansiRun(t, run, grow = false, inheritFont = false) {
     const { fg, bg } = this.runColors(t, run);
-    let el = div().whitespace_nowrap().font_family(historyFont()).text_size(historyFontSize()).line_height(`${LINE_HEIGHT}px`).text_color(fg);
+    let el = div().whitespace_nowrap().text_color(fg);
+    if (!inheritFont) el = el.font_family(historyFont()).text_size(historyFontSize()).line_height(`${LINE_HEIGHT}px`);
     el = grow ? el.flex_grow(1).flex_shrink(0) : el.flex_none();
     if (bg) el = el.bg(bg);
     if (run.bold) el = el.font_semibold();
@@ -1649,7 +1654,9 @@ export default class StereoView extends View {
       notify: () => this.viewCx?.notify(), svg, scrollbarLane: SCROLLBAR_LANE + 2, cellWidth: this.cellWidth,
       // Pi's own rows (items without a native component, such as notices) keep their colours.
       ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
-      styledRow: (/** @type {any[]} */ runs) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(runs.map(run => this.ansiRun(t, run))),
+      styledRow: (/** @type {any[]} */ runs) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap()
+        .font_family(historyFont()).text_size(historyFontSize()).line_height(`${LINE_HEIGHT}px`)
+        .children(runs.map(run => this.ansiRun(t, run, false, true))),
       // Inline images occupy exactly the cell rectangle reported by Pi.
       inlineImage: (/** @type {{ id: string, mime: string }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
         const path = this.imagePaths.get(im.id);

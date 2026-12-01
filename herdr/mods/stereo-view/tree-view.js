@@ -126,14 +126,14 @@ export class TreeView {
     if (cols !== this.layout.cols) {
       const { index, offset } = this.anchor;
       const height = this.layout.heights[index] || 1;
-      const fraction = height ? offset / height : 0;
+      const id = this.model.items[index]?.id;
+      const fraction = id && this.resizeAnchor?.id === id ? this.resizeAnchor.fraction : offset / height;
+      this.resizeAnchor = id && !this.following ? { id, fraction } : null;
       this.layout.relayout(cols);
       this.rowPreloadCursor = 0;
       this.rowPreloadCenter = this.anchor.index;
       this.rowResizeAt = now();
-      if (this.layout.count) this.layout.measure(index); // the item at the top is exact at once, so its fraction lands where it was
       this.requestedRows.clear();
-      this.anchor = { index, offset: Math.min(Math.floor(fraction * (this.layout.heights[index] || 1)), Math.max(0, (this.layout.heights[index] || 1) - 1)) };
     }
     // Pi answers with the exact heights at this width (applyHeights); asked after the rebuild so the answer fits.
     if (this.client.setCols && this.client.sentCols !== cols) {
@@ -150,6 +150,7 @@ export class TreeView {
   }
 
   scrollTo(row) {
+    this.resizeAnchor = null;
     const top = Math.max(0, Math.min(this.maxTop, Math.round(row)));
     if (top !== this.top) this.direction = top < this.top ? -1 : 1;
     this.anchor = this.layout.locate(top);
@@ -158,9 +159,9 @@ export class TreeView {
   }
   scrollBy(rows) { this.scrollTo(this.top + rows); }
   toTop() { this.scrollTo(0); }
-  toBottom() { this.following = true; this.anchor = this.layout.locate(this.maxTop); this.pin(); }
+  toBottom() { this.resizeAnchor = null; this.following = true; this.anchor = this.layout.locate(this.maxTop); this.pin(); }
   /** Jump to an item (Go to, search hit). */
-  toItem(index) { const i = Math.max(0, Math.min(index, this.layout.count - 1)); this.anchor = { index: i, offset: 0 }; this.following = false; this.pin(); }
+  toItem(index) { this.resizeAnchor = null; const i = Math.max(0, Math.min(index, this.layout.count - 1)); this.anchor = { index: i, offset: 0 }; this.following = false; this.pin(); }
 
   /**
    * One GUI frame: measure what is on screen (and just around it), start loading what is near, and describe the
@@ -217,14 +218,14 @@ export class TreeView {
       const needsBody = missingBody && !this.askedBodies.has(item.id);
       const needsMeasure = !rows && !layout.measured[i] && (item.k === "tool-header" || this.model.bodies.has(item.id));
       if (!needsRows && !needsBody && !needsMeasure) continue;
-      if (workDone > 0 && now() - started > this.budgetMs && (i < visibleFirst || i > visibleLast)) { this.bufferPending = true; break; }
+      if (workDone > 0 && now() - started > this.budgetMs) { this.bufferPending = true; break; }
       workDone++;
       const visible = i >= visibleFirst && i <= visibleLast;
       if (needsRows) this.wantRows(i, visible);
       else if (needsBody) (visible ? visibleBodies : marginBodies).push(item.id);
       else if (needsMeasure && layout.measure(i) !== undefined) measuredCount++;
     }
-    if (!this.rowQueue.length && !this.rowBatchPending && !visibleBodiesPending && !visibleRowsPending) this.preloadRows();
+    if (!this.bufferPending && !this.rowQueue.length && !this.rowBatchPending && !visibleBodiesPending && !visibleRowsPending) this.preloadRows();
     this.pumpRows(visibleFirst, visibleLast);
     // Bodies the background stream has not delivered for what is on screen: ask Pi now (a ~10 ms round trip), and tell it
     // where the GUI looks so the stream continues from here.
@@ -239,7 +240,12 @@ export class TreeView {
       const id = this.model.items[this.anchor.index]?.id;
       if (id) this.client.focus(id);
     }
-    if (!visibleBodiesPending && !visibleRowsPending) this.preloadBodies();
+    if (!this.bufferPending && !visibleBodiesPending && !visibleRowsPending) this.preloadBodies();
+    if (this.resizeAnchor && this.anchorId === this.resizeAnchor.id && layout.measured[this.anchor.index]) {
+      const height = layout.heights[this.anchor.index] || 1;
+      this.anchor.offset = Math.min(Math.floor(this.resizeAnchor.fraction * height), height - 1);
+      this.resizeAnchor = null;
+    }
     if (this.following) this.toBottom(); else this.clampAnchor();
     top = this.top;
     const nextFirst = layout.locate(Math.max(0, top - (this.following ? 2 : 1) * this.viewport)).index;

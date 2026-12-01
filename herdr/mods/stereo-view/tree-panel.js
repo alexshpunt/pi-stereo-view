@@ -4,7 +4,7 @@
 import { TreeClient } from "./tree-client.js";
 import { skeletonWidth } from "./skeleton.js";
 import { TreeView } from "./tree-view.js";
-import { fallbackRowRuns, imageBox } from "./tree-layout.js";
+import { ansiRowBatches, fallbackRowRuns, imageBox, uniformAnsiBackground } from "./tree-layout.js";
 import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
@@ -24,7 +24,8 @@ export function treeItemCacheKey(generation, contentKey, index, item, win, prefe
   const hover = !!preferences?.turnHover && item?.m?.turn > 0 && item.m.turn === hoveredTurn;
   return JSON.stringify([generation, contentKey, index, item?.id, win.from, win.to, hover, showFooter]);
 }
-const ROW_MARGIN = 12;
+// Keep a small overscan for smooth scrolling without rebuilding dozens of offscreen styled rows per item.
+const ROW_MARGIN = 3;
 
 /** A stable row window for one item. Short items are kept whole; tall ones move in small steps. */
 export function treeItemWindow(height, viewport, geometry, lineHeight) {
@@ -39,11 +40,11 @@ export function treeItemWindow(height, viewport, geometry, lineHeight) {
 const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout.cellRatio); return [box.cols, box.rows]; };
 
 /**
- * @param {{ div: any, h_flex: any, v_flex: any, v_virtual_list: any }} gpui
- * @param {{ spawnStream: any, target: (name: string) => ({ socket: string, on?: string } | null), parseAnsi?: (line: string) => any[] }} deps
+ * @param {{ div: any, h_flex: any, v_flex: any, v_virtual_list: any, AnsiRows?: import("./tree-panel.js").NativeAnsiRows }} gpui
+ * @param {{ spawnStream: any, target: (name: string) => ({ socket: string, on?: string, machine?: string } | null), imageReady?: (id: string) => boolean }} deps
  */
 export function createTreePanels(gpui, deps) {
-  const { div, h_flex, v_flex, v_virtual_list } = gpui;
+  const { div, h_flex, v_flex, v_virtual_list, AnsiRows } = gpui;
   const COPIED_MS = 1500;
   const ACTION_WIDTH = 24; // Width of an action on its transcript row.
   const ACTION_ICON = 14; // Edge of an action icon.
@@ -97,6 +98,7 @@ export function createTreePanels(gpui, deps) {
     entry.client = client;
     entry.view = new TreeView(client, { viewport: 40, cols: savedCols || 100, onRows: () => { entry.contentVersion++; entry.dirty = true; entry.notify?.(); } });
     if (deps.imageReady) entry.view.layout.imageReady = deps.imageReady;
+    if (AnsiRows?.inspect) entry.view.layout.inspectAnsiRows = lines => AnsiRows.inspect(lines);
     entry.ui = new TreeInteraction(entry.view);
     entry.ui.wake = () => entry.notify?.();
     client.start();
@@ -210,19 +212,53 @@ export function createTreePanels(gpui, deps) {
     return bar;
   }
 
-  /** Background used by a message's body, extended behind its action row. */
-  function messageSurface(item, body, layer, theme, fallback) {
-    const key = item.k === "user" ? "user" : item.k === "native-tool" || (item.m?.projected && (item.k === "tool" || item.k === "bash"))
-      ? item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess" : null;
+  /** The turn's status background, shared by semantic and Pi-rendered messages. */
+  function surfaceKey(item) {
+    if (item.k === "user") return "user";
+    if (item.k !== "native-tool" && !(item.m?.projected && (item.k === "tool" || item.k === "bash"))) return null;
+    return item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess";
+  }
+
+  /** Background used by a semantic message's body, extended behind its action row. */
+  function messageSurface(item, body, layer, theme) {
+    const key = surfaceKey(item);
     const projected = key && layer?.backgrounds?.[key];
     if (projected) return turnColor(projected, theme);
-    const native = fallback === undefined ? body?.s?.at(-1)?.background : undefined;
-    const runs = fallback ? parseAnsi(fallback) : [];
-    // Only extend a native row's background when it covers the entire row, not a highlighted fragment.
-    const candidate = runs[0]?.bg;
-    const fallbackBg = candidate && runs.every(run => JSON.stringify(run.bg) === JSON.stringify(candidate)) ? candidate : undefined;
-    const color = layer?.backgrounds?.[key] ?? (native ? parseAnsi(native)[0]?.bg : undefined) ?? fallbackBg;
-    return turnColor(color, theme) ?? (key && !body?.s && !fallback ? theme.raised ?? theme.background : undefined);
+    const native = body?.s?.at(-1)?.background;
+    return turnColor(native ? parseAnsi(native)[0]?.bg : undefined, theme) ??
+      (key && !body?.s ? theme.raised ?? theme.background : undefined);
+  }
+
+  function nativeMark(mark, row, ctx) {
+    return div().absolute().top(row * ctx.lineHeight).h(ctx.lineHeight)
+      .left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, ctx.theme)).opacity(0.45);
+  }
+
+  function paintNativeBody(box, fallback, start, end, marks, status, empty, ansiStyle, ctx) {
+    if (start >= end) return;
+    const firstBody = fallback.firstBody;
+    const body = v_flex().relative().w_full().h((end - start) * ctx.lineHeight).flex_none();
+    for (const batch of ansiRowBatches(fallback.lines, start, end)) {
+      if (ansiStyle && !batch.oversized) {
+        const rows = fallback.lines.slice(batch.start, batch.end);
+        // AnsiRows may extend a uniform background behind its text. Do that for the body, but not its chrome.
+        const bg = rows.map((line, i) => batch.start + i < firstBody ? "#00000000" : status ?? (line ? null : empty ?? null));
+        body.child(AnsiRows(rows, { ...ansiStyle, bg }));
+      } else {
+        // Old hosts and rows beyond the native byte limit use the existing, cached JS runs.
+        for (let n = batch.start; n < batch.end; n++) {
+          const line = fallback.lines[n], runs = fallbackRowRuns(fallback, n);
+          const row = div().w_full().h(ctx.lineHeight).flex_none();
+          const surface = n >= firstBody ? status ?? turnColor(uniformAnsiBackground(runs), ctx.theme) ?? (line ? undefined : empty) : undefined;
+          if (surface) row.bg(surface);
+          body.child(row.child(ctx.styledRow ? ctx.styledRow(runs) : ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line)));
+        }
+      }
+    }
+    if (marks) for (let n = start; n < end; n++) for (const mark of marks[n - firstBody] ?? []) {
+      body.child(nativeMark(mark, n - start, ctx));
+    }
+    box.child(body);
   }
 
   function footerRow(entry, item, ctx, background, show) {
@@ -231,7 +267,7 @@ export function createTreePanels(gpui, deps) {
     if (show) row.child(buildBar(entry, item, ctx));
     return row;
   }
-  function renderItem(entry, index, ctx, geometry) {
+  function renderItem(entry, index, ctx, geometry, ansiStyle) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
     const item = model.items[index];
@@ -296,14 +332,25 @@ export function createTreePanels(gpui, deps) {
         [plan.attachment, m.styles?.accent, false],
         [plan.description ? ` ${plan.description}` : "", m.styles?.muted, false],
       ];
+      const ansi = ansiStyle ? [] : null;
       let at = 0;
       for (const [piece, color, bold] of pieces) {
         const part = body.slice(at, at + piece.length);
         at += piece.length;
-        if (part) row.child(headerFragment(part, color, bold, ctx));
+        if (!part) continue;
+        if (ansi) {
+          // Pi's projected styles each wrap one sample glyph. Preserve the escapes but draw the clipped text.
+          const styled = color ? color.replace(piece === "●" ? "●" : "x", () => part) : part;
+          ansi.push(bold ? `\u001b[1m${styled}\u001b[22m` : styled);
+        } else row.child(headerFragment(part, color, bold, ctx));
+      }
+      if (ansi?.length) {
+        row.child(div().flex_1().min_w(0).child(AnsiRows([ansi.join("")], ansiStyle)));
       }
       box.child(row);
-      for (const line of plan.lines.slice(1)) box.child(lines([line], ctx, t.muted)[0]);
+      const notes = plan.lines.slice(1);
+      if (ansiStyle && notes.length) box.child(AnsiRows(notes, { ...ansiStyle, foreground: t.muted }));
+      else for (const line of notes) box.child(lines([line], ctx, t.muted)[0]);
       return box;
     }
     const nativeRows = layout.needsRows(item);
@@ -326,32 +373,19 @@ export function createTreePanels(gpui, deps) {
       return box;
     }
     if (nativeRows && fallback) {
-      const nativeFooter = fallback.lines.at(-1);
-      const controls = layout.messageChrome(item);
-      const plain = nativeFooter ? parseAnsi(nativeFooter).map(run => run.text).join("") : "";
-      // Only replace a footer when the source CompactMessage confirms its actions. Other native text stays intact.
-      const replaceFooter = !!ctx.svg && !!controls && !!(controls.copy || controls.goTo) &&
-        /^(?:\s*\[(?:Go to| ⇄ |Copy| ⧉\u034f )\]\s*)+$/.test(plain);
-      const visible = replaceFooter ? fallback.lines.slice(0, -1) : fallback.lines;
+      const replaceFooter = !!ctx.svg && fallback.actionFooter;
+      const bodyEnd = fallback.lines.length - (replaceFooter ? 1 : 0);
       const visual = model.bodyFor(item.id);
       const wrapped = visual?.native ? layout.rowsOf(item, visual) : null;
       const marks = wrapped ? entry.ui.marks(index, item, visual, wrapped)?.t : null;
-      const firstBody = layout.headerRows(item).length;
-      const surface = messageSurface(item, body, layer, t, visible.at(-1));
+      const key = surfaceKey(item);
+      const status = turnColor(key && layer?.backgrounds?.[key], t);
+      const empty = key && !body?.s ? t.raised ?? t.background : undefined;
       const { from, to } = treeItemWindow(layout.heights[index], view.viewport, geometry, ctx.lineHeight);
-      let skipped = 0;
-      for (let n = 0; n < visible.length; n++) {
-        if (n < from || n >= to) { skipped++; continue; }
-        if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
-        const line = visible[n], own = marks?.[n - firstBody];
-        let row = div().relative().w_full().h(ctx.lineHeight).flex_none();
-        const rowSurface = n >= firstBody ? messageSurface(item, body, layer, t, line) : undefined;
-        if (rowSurface) row.bg(rowSurface);
-        row = row.child(ctx.styledRow ? ctx.styledRow(fallbackRowRuns(fallback, n)) : ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line));
-        for (const mark of own ?? []) row = row.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)).opacity(0.45));
-        box.child(row);
-      }
-      if (skipped) box.child(spacer(skipped, ctx));
+      const start = Math.min(from, bodyEnd), end = Math.min(to, bodyEnd);
+      if (start) box.child(spacer(start, ctx));
+      paintNativeBody(box, fallback, start, end, marks, status, empty, ansiStyle, ctx);
+      if (end < bodyEnd) box.child(spacer(bodyEnd - end, ctx));
       // Native image protocol rows carry placements in terminal cells; paint the bitmap over those reserved rows.
       for (const im of fallback.images ?? []) {
         if (!ctx.inlineImage || im.row + im.rows <= from || im.row >= to) continue;
@@ -360,10 +394,13 @@ export function createTreePanels(gpui, deps) {
         box.child(div().absolute().top(im.row * ctx.lineHeight).left(left)
           .w(im.columns * cell).h(im.rows * ctx.lineHeight).child(ctx.inlineImage(im, im.columns, im.rows)));
       }
-      if (replaceFooter) box.child(footerRow(entry, item, ctx, surface, showFooter));
+      if (replaceFooter) {
+        const surface = status ?? turnColor(fallback.bodyEndBackground, t) ?? (fallback.lines[bodyEnd - 1] ? undefined : empty);
+        box.child(footerRow(entry, item, ctx, surface, showFooter));
+      }
       return box;
     }
-    const wrapped = layout.rowsOf(item, body);
+    const wrapped = layout.rowsOf(item, body, !layout.measured[index]);
     const rows = wrapped.parts;
     const marks = entry.ui.marks(index, item, body, wrapped); // selection and find highlights: { [part]: rows of { c0, c1, kind }[] }
     // Only the rows near the viewport are built; the item keeps its height, the others are spacers. `from`/`to` are rows of
@@ -626,6 +663,11 @@ export function createTreePanels(gpui, deps) {
       entry.lastTotal = frame.total;
       entry.frame = frame;
       const items = view.model.items;
+      const ansiStyle = AnsiRows?.inspect ? {
+        foreground: ctx.theme.foreground, inverseBackground: ctx.theme.surface,
+        palette: Array.from({ length: 16 }, (_, i) => ctx.theme[`ansi${i}`] ?? ctx.theme.foreground),
+        fontFamily: ctx.font, fontSize: ctx.fontSize, lineHeight,
+      } : undefined;
       const signature = treeRenderSignature(entry, ctx, hoveredTurn);
       if (entry.contentSignature !== signature) { entry.contentSignature = signature; entry.contentKey = (entry.contentKey ?? 0) + 1; }
       const itemSignature = treeRenderSignature(entry, ctx, hoveredTurn, true);
@@ -638,7 +680,7 @@ export function createTreePanels(gpui, deps) {
             entry.visibleGeometry = new Map(geometry.map((bounds, n) => [range.start + n, bounds]));
             entry.ui.metrics.visibleGeometry = entry.visibleGeometry;
           }
-          for (let i = range.start; i < range.end; i++) out.push(renderItem(entry, i, ctx, geometry?.[i - range.start]));
+          for (let i = range.start; i < range.end; i++) out.push(renderItem(entry, i, ctx, geometry?.[i - range.start], ansiStyle));
           return out;
         }, {
           content_key: `${entry.generation}:${entry.contentKey}`,

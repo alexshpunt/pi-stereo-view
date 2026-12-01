@@ -118,7 +118,7 @@ it("limits turn hover cache changes to the turns entering or leaving hover", asy
   expect(keys(1, false)).toEqual(keys(2, false));
 });
 it("keeps complete short items and a stable, covered window for tall items", () => {
-  expect(treeItemWindow(60, 40, { offset: -200, size: 1200 }, 20)).toEqual({ from: 0, to: 60 });
+  expect(treeItemWindow(40, 40, { offset: -200, size: 800 }, 20)).toEqual({ from: 0, to: 40 });
   expect(treeItemWindow(1000, 40, null, 20)).toEqual({ from: 0, to: 1000 });
   for (let row = 0; row < 950; row += 0.5) {
     const win = treeItemWindow(1000, 40, { offset: -row * 20, size: 20000 }, 20);
