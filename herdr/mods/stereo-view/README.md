@@ -22,6 +22,8 @@ Top-level `mermaid` and `vega-lite` fences render as static SVG with the current
 
 On a compatible Windows App, Advanced rendering also runs top-level `html live` fences in assistant replies. Use `html live id=report height=360` as the fence info string and put the HTML document inside the fence. For a file, use `html live id=report src=./out/report.html` and leave the body empty. File paths are resolved inside the Pi session workspace. IDs must be unique within the reply. Height and optional width are logical pixels; absent width fits the pane. The fence reserves space while the reply streams, and the page starts once Pi saves the reply. Pages release their browser when scrolled far away and can restore saved state when they return. Unsupported or failed pages show selectable source. Turning Advanced rendering off shows the original terminal rendering.
 
+When Advanced rendering is on and the compatible Windows GUI pane is showing, Stereo View adds a short guide to the next model request. It explains the diagram, chart and live-page fences. The guide is not stored in the session and is not sent in terminal view.
+
 Debug setting: `stereo-view.debug` = `1` in `localStorage` or an empty `data/stereo-view/stereo-debug.txt` file in the app home samples the host's frame statistics (`frameStats`, window level) four times a second and writes them to `data/stereo-view/stereo-frames.json` in the app home.
 
 `ansi.js` is copied from pi-agent-paste; its MIT license is in `ANSI-LICENSE`.
