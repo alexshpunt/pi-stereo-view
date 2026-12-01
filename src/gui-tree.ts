@@ -4,6 +4,8 @@ import type { SemanticLine } from "./gui-semantic-body.ts";
 import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
 import { GuiImages, type GuiImagePlacement } from "./gui-images.ts";
 import type { ReplyImageBlock } from "./gui-reply-images.ts";
+import type { ReplyDiagramBlock } from "./gui-reply-diagrams.ts";
+import type { DiagramResult } from "./gui-diagram-service.ts";
 import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
 import type { NativeProjectionNode } from "./native.ts";
 import type { MessageChromeInput } from "../herdr/mods/stereo-view/message-chrome.js";
@@ -27,7 +29,7 @@ export interface TreeItem {
   /** Characters of the unwrapped text. */
   c: number;
   /** Small facts: tool name, status. */
-  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; replyMarkdown?: true; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput; turnStyle?: NativeProjectionNode["turnStyle"]; styles?: { dot: string; muted: string; dim: string; accent: string } };
+  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; replyMarkdown?: true; replyStreaming?: true; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput; turnStyle?: NativeProjectionNode["turnStyle"]; styles?: { dot: string; muted: string; dim: string; accent: string } };
   /** Body, only when it is small or the item is at the tail. */
   b?: ItemBody;
   /** Images of a tool result: id (fetched with `op: "image"`), pixel size, type. The GUI draws them under the text. */
@@ -43,8 +45,9 @@ export type ServerMessage =
   | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[]; folded?: boolean }
   /** Every body the GUI did not have has been sent. */
   | { t: "bodiesDone"; pane: Pane }
-  | { t: "cap"; rowsBatch: true; replyMarkdown: true }
-  | { t: "replyMarkdown"; rq: number; id: string; markdown: string | null; imageBlocks?: ReplyImageBlock[] }
+  | { t: "cap"; rowsBatch: true; replyMarkdown: true; replyDiagrams?: true }
+  | { t: "replyMarkdown"; rq: number; id: string; markdown: string | null; imageBlocks?: ReplyImageBlock[]; diagramBlocks?: ReplyDiagramBlock[] }
+  | { t: "replyDiagram"; rq: number; result: DiagramResult }
   | { t: "rows"; rq: number; id: string; lines: readonly string[]; images?: GuiImagePlacement[] }
   | { t: "rowsBatch"; rq: number; items: { id: string; lines: readonly string[]; images?: GuiImagePlacement[] }[]; last: boolean; error?: string }
   | { t: "cp"; rq: number; pane?: Pane; id: string | null };
@@ -100,7 +103,7 @@ function describe(entry: ContentEntry): Described {
   }
   if ((entry.kind === "dialogue" || entry.kind === "thinking") && nameOf(source) === "AssistantMessageComponent") {
     // The pane's view of one assistant message holds its Markdown runs (dialogue) or its thinking blocks (activity).
-    const message = (source as { lastMessage?: { content?: { type: string; text?: string; thinking?: string }[] } }).lastMessage;
+    const message = (source as { lastMessage?: { stopReason?: string; content?: { type: string; text?: string; thinking?: string }[] } }).lastMessage;
     const children = (entry.component as { contentContainer?: { children?: Component[] } }).contentContainer?.children ?? [];
     const value = entry.kind === "thinking"
       ? (message?.content ?? []).filter(block => block.type === "thinking" && block.thinking?.trim()).map(block => block.thinking).join("\n\n")
@@ -109,7 +112,7 @@ function describe(entry: ContentEntry): Described {
       const result = text(entry.kind === "thinking" ? "think" : "md", value);
       // The raw Combined tree also has assistant replies. Mark the source, not the presentation.
       if (result.k === "md" && value.length <= NATIVE_MARKDOWN_LIMIT && children.every(child => ["Markdown", "Spacer"].includes(nameOf(child)))) {
-        result.meta = { ...result.meta, replyMarkdown: true };
+        result.meta = { ...result.meta, replyMarkdown: true, ...(message?.stopReason === "pending" ? { replyStreaming: true } : {}) };
       }
       return result;
     }

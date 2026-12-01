@@ -63,6 +63,16 @@ export class GuiImages {
     return { id: placement.id, mime: placement.mime, w: size?.w ?? 4, h: size?.h ?? 3 };
   }
 
+  /** Generated, validated SVG is separate from all assistant/workspace and terminal images. */
+  registerDiagram(svg: string, w: number, h: number): { id: string; mime: "image/svg+xml"; w: number; h: number } {
+    const bytes = Buffer.from(svg);
+    const id = createHash("sha256").update(bytes).digest("hex");
+    this.store(id, bytes.toString("base64"));
+    return { id, mime: "image/svg+xml", w, h };
+  }
+
+  has(id: string): boolean { return this.data.has(id); }
+
   chunk(id: string, offset: number, length: number): { data: string; total: number } | undefined {
     const data = this.data.get(id);
     if (!data || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > 524288) return undefined;
@@ -81,7 +91,14 @@ export class GuiImages {
     if (!mime) return;
     const id = createHash("sha256").update(bytes).digest("hex");
     if (onlyId && id !== onlyId) return;
-    if (!this.data.has(id)) { this.data.set(id, payload); this.known.set(payload, { id, mime }); this.size += payload.length; }
+    if (!this.data.has(id)) { this.known.set(payload, { id, mime }); this.store(id, payload); }
+    return { id, row, column, rows, columns, mime };
+  }
+
+  private store(id: string, payload: string): void {
+    if (this.data.has(id)) return;
+    this.data.set(id, payload);
+    this.size += payload.length;
     while (this.size > MAX_STORE && this.data.size > 1) {
       const oldest = this.data.keys().next().value!;
       const removed = this.data.get(oldest)!;
@@ -89,7 +106,6 @@ export class GuiImages {
       this.known.delete(removed);
       this.data.delete(oldest);
     }
-    return { id, row, column, rows, columns, mime };
   }
 }
 

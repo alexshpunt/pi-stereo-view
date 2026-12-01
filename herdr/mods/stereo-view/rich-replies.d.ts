@@ -10,5 +10,6 @@ export class RichReplies {
   sync(epoch: number): boolean;
 }
 
-export function replyParts(reply: ReplyMarkdownData): (string | { alt: string; bitmap: Bitmap | null })[];
+type Diagram = NonNullable<ReplyMarkdownData["diagramBlocks"]>[number];
+export function replyParts(reply: ReplyMarkdownData): (string | { alt: string; bitmap: Bitmap | null } | { diagram: Diagram; source: string })[];
 export function replyMarkdown<T>(textView: { markdown(id: string, source: string): T }, id: string, source: string, fontSize: number): T;

@@ -1,7 +1,10 @@
 import type { TreeModel } from "./tree-model.js";
+import type { DiagramResult, DiagramTheme } from "../../../src/gui-diagram-service.ts";
+import type { ReplyDiagramBlock } from "../../../src/gui-reply-diagrams.ts";
 export const RELAY: string;
 export interface ReplyMarkdownData {
   markdown: string;
+  diagramBlocks?: ReplyDiagramBlock[];
   imageBlocks?: { from: number; to: number; alt: string; url?: string; bitmap?: { id: string; mime: string; w: number; h: number } }[];
 }
 export interface StreamProcess { onLine(cb: (line: string) => void): void; onExit(cb: (info?: number | null | { code?: number | null; signal?: string | null; stderr?: string; killed?: boolean; error?: string }, why?: string) => void): void; write(line: string): void; kill(): void }
@@ -21,7 +24,9 @@ export class TreeClient {
   fetchTransient(ids: string[], full?: boolean): Promise<Record<string, import("./tree-model.js").TreeBody | null> | undefined>;
   supportsRowsBatch?: boolean;
   supportsReplyMarkdown?: boolean;
+  supportsReplyDiagrams?: boolean;
   replyMarkdown(id: string): Promise<ReplyMarkdownData | null | undefined>;
+  replyDiagram(id: string, block: ReplyDiagramBlock, width: number, theme: DiagramTheme): Promise<DiagramResult | undefined>;
   rowsBatch(items: { id: string; width: number }[], onItem: (item: { id: string; lines: readonly string[]; images?: unknown[] }) => void): Promise<boolean>;
   cancelRowsBatch(): void;
   focus(id: string): void;

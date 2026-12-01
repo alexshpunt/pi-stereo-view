@@ -1,0 +1,146 @@
+import { expect, test } from "vitest";
+import { replyDiagrams } from "../src/gui-reply-diagrams.ts";
+import { diagramViewport, GuiDiagramService, type DiagramAsset, type DiagramResult } from "../src/gui-diagram-service.ts";
+import { GuiImages } from "../src/gui-images.ts";
+import { replyParts } from "../herdr/mods/stereo-view/rich-replies.js";
+import { diagramBox, diagramColors, ReplyDiagrams } from "../herdr/mods/stereo-view/reply-diagrams.js";
+
+const light = { background: "#ffffff", foreground: "#222222", muted: "#555555", border: "#cccccc", accent: "#603995", ansi6: "#16636b" };
+const dark = { background: "#17191d", foreground: "#eeeeef", muted: "#a4a4a4", border: "#404040", accent: "#d8b8ff", ansi6: "#9acec8" };
+const viewportAt = (width: number, theme = light) => diagramViewport(width, diagramColors(theme))!;
+const flow = "```mermaid height=240 width=540\nflowchart LR\n  Build --> Verify\n```";
+const chart = { data: { values: [{ stage: "Build", minutes: 8 }, { stage: "Verify", minutes: 12 }] }, mark: "bar",
+  encoding: { x: { field: "stage", type: "nominal" }, y: { field: "minutes", type: "quantitative" } } };
+const chartFence = (value: object) => `~~~vega-lite height=200\n${JSON.stringify(value)}\n~~~`;
+
+function one(source: string) {
+  const blocks = replyDiagrams(source);
+  expect(blocks).toHaveLength(1);
+  return blocks[0];
+}
+
+function readSvg(store: GuiImages, result: DiagramResult) {
+  if (!("asset" in result)) throw new Error(JSON.stringify(result));
+  const chunk = store.chunk(result.asset.id, 0, 524_288);
+  expect(chunk).toBeDefined();
+  return { asset: result.asset, svg: Buffer.from(chunk!.data, "base64").toString() };
+}
+
+test("maps top-level closed and pending fences back to source without changing Markdown", () => {
+  const open = "~~~vega-lite width=100% height=180\n{";
+  const markdown = ["# Before", flow, "![photo](./example.png)", open].join("\r\n\r\n");
+  const diagrams = replyDiagrams(markdown);
+  expect(diagrams.map(({ block }) => block)).toMatchObject([
+    { kind: "mermaid", closed: true, height: 240, width: 540 },
+    { kind: "vega-lite", closed: false, height: 180, hash: "" },
+  ]);
+  const normalized = markdown.replace(/\r\n/g, "\n");
+  const split = replyParts({ markdown, diagramBlocks: diagrams.map(item => item.block), imageBlocks: [{
+    from: normalized.indexOf("!["), to: normalized.indexOf("![") + "![photo](./example.png)".length, alt: "photo",
+  }] });
+  expect(split).toMatchObject(["# Before\n\n", { source: expect.stringContaining(flow) }, { alt: "photo" }, { source: open }]);
+  expect(markdown).toContain("\r\n");
+  expect(replyDiagrams("````js\n" + flow + "\n````\n\n> " + flow.replaceAll("\n", "\n> "))).toEqual([]);
+  expect(one("````mermaid\nflowchart LR\nA-->B\n```").block.closed).toBe(false);
+  expect(one("````mermaid\nflowchart LR\nA-->B\n`````").block.closed).toBe(true);
+  expect(replyDiagrams(Array.from({ length: 10 }, () => flow).join("\n\n"))).toHaveLength(8);
+});
+
+test("draws SVG with local styles, caches by request, and recomputes when palette and width change", async () => {
+  const store = new GuiImages();
+  const renderer = new GuiDiagramService(store);
+  const { block, text } = one(flow);
+  const a = readSvg(store, await renderer.render(block, text, viewportAt(650)));
+  const b = readSvg(store, await renderer.render(block, text, viewportAt(650, dark)));
+  expect(a.svg).toContain("Build");
+  expect(a.svg).toContain(light.foreground);
+  expect(b.svg).toContain(dark.foreground);
+  expect(a.svg).not.toContain("var(--");
+  expect(a.svg).not.toContain("<style");
+  const labeled = one("```mermaid height=128\nflowchart LR\n  Build[Build artifact] --> Test[Run checks] --> Review[Review change]\n```");
+  const tight = readSvg(store, await renderer.render(labeled.block, labeled.text, viewportAt(650)));
+  expect(tight.asset.h).toBe(53);
+  expect(diagramBox(labeled.block, 650, tight.asset).height).toBe(53);
+  expect(tight.svg).toContain("Review change");
+  expect(b.asset.id).not.toBe(a.asset.id);
+  expect(await renderer.render(block, text, viewportAt(650))).toEqual({ asset: a.asset });
+  expect(store.register(Buffer.from(a.svg).toString("base64"))).toBeUndefined();
+
+  const vega = one(chartFence(chart));
+  const full = readSvg(store, await renderer.render(vega.block, vega.text, viewportAt(620)));
+  const narrow = readSvg(store, await renderer.render(vega.block, vega.text, viewportAt(330)));
+  expect(full.svg).toContain("Verify");
+  expect(full.asset).toMatchObject({ mime: "image/svg+xml", w: 620, h: 200 });
+  expect(narrow.asset).toMatchObject({ w: 330, h: 200 });
+  expect(narrow.asset.id).not.toBe(full.asset.id);
+  expect(full.svg).toContain(`fill="${light.accent}"`);
+  const darkChart = readSvg(store, await renderer.render(vega.block, vega.text, viewportAt(620, dark)));
+  expect(darkChart.svg).toContain(`fill="${dark.accent}"`);
+  const series = one(chartFence({ ...chart, encoding: { ...chart.encoding, color: { field: "stage", type: "nominal" } } }));
+  const colored = readSvg(store, await renderer.render(series.block, series.text, viewportAt(620)));
+  expect(colored.svg).toContain(`fill="${light.accent}"`);
+  expect(colored.svg).toContain(`fill="${light.ansi6}"`);
+}, 10_000);
+
+test("returns a source fallback reason for unsupported diagrams and charts with non-inline features", async () => {
+  const renderer = new GuiDiagramService(new GuiImages());
+  const viewport = viewportAt(500);
+  const sources = [
+    ["```mermaid\npie\n A : 5\n```", /Mermaid diagram type/],
+    [chartFence({ ...chart, data: { url: "https://example.invalid/data.json" } }), /inline data/],
+    [chartFence({ ...chart, mark: "image" }), /image marks/],
+    [chartFence({ ...chart, transform: [{ calculate: "datum.minutes + 1", as: "new" }] }), /expression/],
+    [chartFence({ ...chart, transform: [{ filter: { and: [{ field: "stage", equal: "Build" }, "datum.minutes > 0"] } }] }), /expression/],
+    [chartFence({ ...chart, encoding: { ...chart.encoding, href: { field: "stage" } } }), /without links/],
+  ] as const;
+  for (const [source, reason] of sources) {
+    const { block, text } = one(source);
+    expect(await renderer.render(block, text, viewport)).toEqual({ error: expect.stringMatching(reason) });
+    expect(replyParts({ markdown: source, diagramBlocks: [block] })).toEqual([{ diagram: block, source }]);
+  }
+  expect(diagramViewport(9999, diagramColors(light))).toBeUndefined();
+  expect(diagramViewport(500, { ...diagramColors(light), border: "transparent" })).toBeUndefined();
+  expect(diagramViewport(500, { ...diagramColors(light), category: [] })).toBeUndefined();
+}, 10_000);
+
+test("does not render a partial fence; while resizing keeps the last image until the new one is ready", async () => {
+  const closed = one(flow).block;
+  const pending = one(flow.slice(0, -3)).block;
+  const calls: { width: number; reply: (result: DiagramResult) => void }[] = [];
+  const display = new Map<string, string>();
+  const wakeups: (() => void)[] = [];
+  const cache = new ReplyDiagrams({ supportsReplyDiagrams: true, replyDiagram: (_id, _block, width) =>
+    new Promise(resolve => calls.push({ width, reply: resolve })) }, () => {});
+  const context = (now: number, width: number, block = closed, theme = light) => cache.sync([{ id: "answer", block }], width, theme,
+    (_delay, wake) => wakeups.push(wake), asset => ({ path: display.get(asset.id) }), now);
+  const lightKey = JSON.stringify(diagramColors(light));
+  const svg = (digit: string, w: number): DiagramAsset => ({ id: digit.repeat(64), w, h: 100, mime: "image/svg+xml" });
+  const first = svg("a", 500), next = svg("b", 300);
+  expect(diagramBox(pending, 500)).toEqual({ width: 500, height: 240 });
+  context(0, 500, pending);
+  expect(calls).toHaveLength(0);
+  context(1, 500);
+  expect(calls.map(x => x.width)).toEqual([500]);
+  calls[0].reply({ asset: first });
+  await Promise.resolve();
+  expect(cache.get("answer", closed, lightKey)).toBeUndefined();
+  display.set(first.id, "first.svg");
+  context(2, 500);
+  expect(cache.get("answer", closed, lightKey)).toEqual({ path: "first.svg", asset: first });
+  context(3, 300);
+  expect(wakeups).toHaveLength(1);
+  expect(cache.get("answer", closed, lightKey)).toMatchObject({ path: "first.svg" });
+  expect(diagramBox(closed, 300, first)).toEqual({ width: 300, height: 60 });
+  context(150, 300);
+  expect(calls.map(x => x.width)).toEqual([500, 300]);
+  calls[1].reply({ asset: next });
+  await Promise.resolve();
+  context(151, 300);
+  expect(cache.get("answer", closed, lightKey)).toMatchObject({ path: "first.svg" });
+  display.set(next.id, "next.svg");
+  context(152, 300);
+  expect(cache.get("answer", closed, lightKey)).toEqual({ path: "next.svg", asset: next });
+  context(153, 300, closed, dark);
+  expect(cache.get("answer", closed, JSON.stringify(diagramColors(dark)))).toBeUndefined();
+  expect(calls).toHaveLength(3);
+});

@@ -10,6 +10,7 @@ import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
 import { RichReplies, replyMarkdown, replyParts } from "./rich-replies.js";
+import { ReplyDiagrams, diagramBox, diagramColors } from "./reply-diagrams.js";
 
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
 export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
@@ -27,6 +28,12 @@ export function treeItemCacheKey(generation, contentKey, index, item, win, prefe
 }
 // Keep a small overscan for smooth scrolling without rebuilding dozens of offscreen styled rows per item.
 const ROW_MARGIN = 3;
+// Diagram placeholders align with the native code panel insets.
+const DIAGRAM_RADIUS = 6;
+const DIAGRAM_LABEL_INSET = 12;
+const DIAGRAM_FALLBACK_GAP = 6;
+const DIAGRAM_OVERSCAN = 16; // Rows around the viewport allowed to start background rendering.
+const replyWidth = (layout, ctx) => Math.max(1, (layout.cols - 1) * (ctx.cellWidth ?? 8));
 
 /** A stable row window for one item. Short items are kept whole; tall ones move in small steps. */
 export function treeItemWindow(height, viewport, geometry, lineHeight) {
@@ -289,6 +296,28 @@ export function createTreePanels(gpui, deps) {
     }
   }
 
+  function renderDiagram(entry, item, { diagram, source }, available, ctx) {
+    const id = `stereo-diagram-${item.id}-${diagram.from}`;
+    const nativeSource = () => replyMarkdown(TextView, id, source, ctx.fontSize);
+    if (!entry.diagrams || !ctx.drawDiagram) return nativeSource();
+    const t = ctx.theme;
+    const label = diagram.kind === "mermaid" ? "Mermaid diagram" : "Vega-Lite chart";
+    const current = entry.diagrams.get(item.id, diagram, JSON.stringify(diagramColors(t)));
+    const note = current?.error ?? (!diagram.closed && !item.m?.replyStreaming ? "The diagram fence was not closed" : undefined);
+    if (note) return v_flex().w_full().gap(DIAGRAM_FALLBACK_GAP)
+      .child(div().text_color(t.muted).child(`${note}. Showing source.`)).child(nativeSource());
+    if (current?.path) {
+      const box = diagramBox(diagram, available, current.asset);
+      // Height reserves space while the fence is open or the SVG is loading.
+      // A settled picture only takes its own height (capped by the hint).
+      return ctx.drawDiagram(current.path, box.width, box.height, label);
+    }
+    const box = diagramBox(diagram, available);
+    return h_flex().w(box.width).h(box.height).flex_none().items_center()
+      .px(DIAGRAM_LABEL_INSET).rounded(DIAGRAM_RADIUS).bg(t.raised ?? t.surface).text_color(t.muted)
+      .child(diagram.closed ? `Rendering ${label}…` : `${label} · reply still streaming…`);
+  }
+
   function renderItem(entry, index, ctx, geometry, ansiStyle) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
@@ -378,7 +407,7 @@ export function createTreePanels(gpui, deps) {
     const reply = entry.rich?.get(item.id);
     if (reply) {
       renderMessageHeader(box, layout.headerRows(item), entry, item, ctx, layer);
-      const width = Math.max(1, (layout.cols - 1) * (ctx.cellWidth ?? 8));
+      const width = replyWidth(layout, ctx);
       const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(ctx.cellWidth ?? 8).gap(6)
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => {
@@ -389,6 +418,8 @@ export function createTreePanels(gpui, deps) {
       for (const [i, part] of replyParts(reply).entries()) {
         if (typeof part === "string") {
           rich.child(replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}`, part, ctx.fontSize));
+        } else if (part.diagram) {
+          rich.child(renderDiagram(entry, item, part, width, ctx));
         } else if (part.bitmap && ctx.replyImage) {
           const imageWidth = Math.min(width, part.bitmap.w);
           rich.child(ctx.replyImage(part.bitmap, imageWidth, imageWidth * part.bitmap.h / part.bitmap.w, part.alt));
@@ -631,10 +662,14 @@ export function createTreePanels(gpui, deps) {
         supportsRichMarkdown = typeof probe?.static_code === "function" && typeof probe?.raw_html === "function";
       }
       if (wantsMarkdown && supportsRichMarkdown) {
-        entry.rich ??= new RichReplies(view, () => { entry.contentVersion++; entry.dirty = true; entry.notify?.(); });
+        const richChange = () => { entry.contentVersion++; entry.dirty = true; entry.notify?.(); };
+        entry.rich ??= new RichReplies(view, richChange);
+        if (entry.client.supportsReplyDiagrams && ctx.stageDiagram) entry.diagrams ??= new ReplyDiagrams(entry.client, richChange);
       } else if (entry.rich) {
         entry.rich.reset();
         entry.rich = undefined;
+        entry.diagrams?.clear();
+        entry.diagrams = undefined;
       }
       view.layout.setPresentation(ctx.preferences ?? {}, name);
       const lineHeight = ctx.lineHeight;
@@ -683,6 +718,26 @@ export function createTreePanels(gpui, deps) {
       }
       if (placed) entry.settled = true;
       const frame = view.frame(entry.rich ? () => entry.rich.sync(view.model.epoch) : undefined);
+      if (entry.diagrams && ctx.stageDiagram && ctx.schedule) {
+        if (entry.diagramEpoch !== view.model.epoch) {
+          entry.diagramEpoch = view.model.epoch;
+          entry.diagrams.clear();
+        }
+        // Visible replies go first. A small adjacent band warms one screen edge
+        // without launching work for the whole data buffer.
+        const first = view.layout.locate(view.top).index;
+        const last = view.layout.locate(view.top + view.viewport + DIAGRAM_OVERSCAN).index;
+        const before = view.layout.locate(Math.max(0, view.top - DIAGRAM_OVERSCAN)).index;
+        const jobs = [];
+        for (const [from, to] of [[first, last], [before, first - 1]]) {
+          for (let i = from; i <= to; i++) {
+            const id = view.model.items[i]?.id;
+            const source = id ? entry.rich.get(id) : undefined;
+            for (const block of source?.diagramBlocks ?? []) jobs.push({ id, block });
+          }
+        }
+        entry.diagrams.sync(jobs, replyWidth(view.layout, ctx), ctx.theme, ctx.schedule, ctx.stageDiagram);
+      }
       for (const id of entry.ui.spans.items.keys()) if (!view.inBuffer(id)) entry.ui.spans.items.delete(id);
       // Heights settle and bodies arrive over several frames: the mod's tick asks for the next render (wantsRender).
       // The host's list takes one size per item (up to 1,000,000) as a Float64Array; the same array is handed over again

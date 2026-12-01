@@ -64,19 +64,26 @@ export class RichReplies {
   }
 }
 
-/** Interleave verified bitmap boxes and link fallbacks with the native Markdown. */
-export function replyParts({ markdown, imageBlocks }) {
-  if (!Array.isArray(imageBlocks) || !imageBlocks.length) return [markdown];
+/** Interleave diagram slots and verified images with the original native Markdown. */
+export function replyParts({ markdown, imageBlocks, diagramBlocks }) {
+  const sources = [...(Array.isArray(imageBlocks) ? imageBlocks : []), ...(Array.isArray(diagramBlocks) ? diagramBlocks : [])];
+  if (!sources.length) return [markdown];
   const source = markdown.replace(/\r\n?/g, "\n");
   const parts = [];
   let at = 0;
-  for (const block of imageBlocks) {
+  for (const block of sources.sort((a, b) => (a?.from ?? 0) - (b?.from ?? 0))) {
     if (!block || !Number.isSafeInteger(block.from) || !Number.isSafeInteger(block.to) ||
-        block.from < at || block.to <= block.from || block.to > source.length ||
-        typeof block.alt !== "string") return [markdown];
+        block.from < at || block.to <= block.from || block.to > source.length) return [markdown];
     const prose = source.slice(at, block.from);
     if (prose.trim()) parts.push(prose);
     at = block.to;
+    if (block.kind === "mermaid" || block.kind === "vega-lite") {
+      if (typeof block.closed !== "boolean" || (block.closed ? !/^[0-9a-f]{64}$/.test(block.hash) : block.hash !== "") ||
+          [block.width, block.height].some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > 1600))) return [markdown];
+      parts.push({ diagram: block, source: source.slice(block.from, at) });
+      continue;
+    }
+    if (typeof block.alt !== "string") return [markdown];
     const url = typeof block.url === "string" && /^https?:\/\/[^\s<>\\]+$/i.test(block.url) ? block.url : null;
     if (url) {
       const label = (block.alt || "image").replace(/[\\\[\]`*_]/g, "\\$&");

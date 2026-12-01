@@ -57,13 +57,21 @@ export class TreeClient {
     if (message.t === "cap") {
       this.supportsRowsBatch = message.rowsBatch === true;
       this.supportsReplyMarkdown = message.replyMarkdown === true;
+      this.supportsReplyDiagrams = message.replyDiagrams === true;
       return;
     }
     if (message.t === "replyMarkdown") {
       const waiter = this.pending.get(message.rq);
       if (!waiter || waiter.replyId !== message.id) return;
       this.pending.delete(message.rq);
-      waiter.resolve(typeof message.markdown === "string" ? { markdown: message.markdown, imageBlocks: message.imageBlocks } : null);
+      waiter.resolve(typeof message.markdown === "string" ? { markdown: message.markdown, imageBlocks: message.imageBlocks, ...(this.supportsReplyDiagrams && Array.isArray(message.diagramBlocks) ? { diagramBlocks: message.diagramBlocks.slice(0, 8) } : {}) } : null);
+      return;
+    }
+    if (message.t === "replyDiagram") {
+      const waiter = this.pending.get(message.rq);
+      if (!waiter?.diagram) return;
+      this.pending.delete(message.rq);
+      waiter.resolve(message.result);
       return;
     }
     if (message.t === "rowsBatch") {
@@ -111,7 +119,7 @@ export class TreeClient {
   request(request, transient = false) {
     if (this.closed || !this.process) return Promise.resolve(undefined);
     const rq = this.nextRq++;
-    return new Promise(resolve => { this.pending.set(rq, { resolve, transient, replyId: request.op === "replyMarkdown" ? request.id : undefined }); this.send({ ...request, rq }); });
+    return new Promise(resolve => { this.pending.set(rq, { resolve, transient, replyId: request.op === "replyMarkdown" ? request.id : undefined, diagram: request.op === "replyDiagram" }); this.send({ ...request, rq }); });
   }
 
   /** The GUI's text width: Pi answers with the exact row count of every item at it (`heights` messages). */
@@ -163,6 +171,10 @@ export class TreeClient {
   }
   /** Source of one assistant reply, or null when it must stay on the ANSI path. */
   replyMarkdown(id) { return this.request({ op: "replyMarkdown", id }); }
+  /** Render only an exact closed block of a reply this session still owns. */
+  replyDiagram(id, { from, hash }, width, theme) {
+    return this.request({ op: "replyDiagram", id, from, hash, width, theme });
+  }
   /** Pi's own rendered rows of one item at a width: the fallback for items without a native component. */
   rows(id, width) { return this.request({ op: "rows", id, width }); }
 
