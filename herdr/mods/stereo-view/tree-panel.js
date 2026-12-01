@@ -36,6 +36,22 @@ const DIAGRAM_FALLBACK_GAP = 6;
 const DIAGRAM_OVERSCAN = 16; // Rows around the viewport allowed to start background rendering.
 const replyWidth = (layout, ctx) => Math.max(1, (layout.cols - 1) * (ctx.cellWidth ?? 8));
 
+// WCAG normal-text contrast, using the resolved sRGB colors supplied by the host and Pi.
+function luminance(color) {
+  if (typeof color !== "string" || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color)) return undefined;
+  const hex = color.slice(1);
+  const bytes = hex.length === 3 ? [...hex].map(digit => digit + digit) : hex.match(/../g);
+  const [r, g, b] = bytes.map(byte => {
+    const channel = parseInt(byte, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function lowContrast(foreground, background) {
+  const a = luminance(foreground), b = luminance(background);
+  return a !== undefined && b !== undefined && (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5;
+}
+
 /** A stable row window for one item. Short items are kept whole; tall ones move in small steps. */
 export function treeItemWindow(height, viewport, geometry, lineHeight) {
   const count = Math.max(0, height);
@@ -234,6 +250,32 @@ export function createTreePanels(gpui, deps) {
     return item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess";
   }
 
+  /** Pi and Herdr can use different appearances. Keep readable Pi card colors, otherwise use Herdr's surface. */
+  function userCardSurface(projected, native, theme) {
+    const source = turnColor(projected, theme), row = turnColor(native, theme);
+    const background = source ?? row;
+    const replaceSurface = lowContrast(theme.foreground, background);
+    return {
+      background: replaceSurface
+        ? [theme.raised, theme.background].find(color => color && !lowContrast(theme.foreground, color)) ?? theme.background
+        : background,
+      replace: replaceSurface || (row !== background && lowContrast(theme.foreground, row)),
+      source,
+      row,
+    };
+  }
+
+  function userCardRuns(runs, card, theme, row = card.row) {
+    if (!card.replace) return runs;
+    return runs.map(run => {
+      const bg = turnColor(run.bg, theme);
+      // Remap just the card backdrop, not a local ANSI highlight or reverse-video span.
+      if (run.inverse || (bg && bg !== row && bg !== card.source)) return run;
+      const fg = lowContrast(turnColor(run.fg, theme), card.background) ? undefined : run.fg;
+      return run.bg || fg !== run.fg ? { ...run, bg: undefined, fg } : run;
+    });
+  }
+
   /** Background used by a semantic message's body, extended behind its action row. */
   function messageSurface(item, body, layer, theme) {
     const key = surfaceKey(item);
@@ -249,24 +291,25 @@ export function createTreePanels(gpui, deps) {
       .left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, ctx.theme)).opacity(0.45);
   }
 
-  function paintNativeBody(box, fallback, start, end, marks, status, empty, ansiStyle, ctx) {
+  function paintNativeBody(box, fallback, start, end, marks, status, empty, ansiStyle, ctx, userCard) {
     if (start >= end) return;
     const firstBody = fallback.firstBody;
     const body = v_flex().relative().w_full().h((end - start) * ctx.lineHeight).flex_none();
     for (const batch of ansiRowBatches(fallback.lines, start, end)) {
-      if (ansiStyle && !batch.oversized) {
+      if (ansiStyle && !batch.oversized && !userCard?.replace) {
         const rows = fallback.lines.slice(batch.start, batch.end);
         // AnsiRows may extend a uniform background behind its text. Do that for the body, but not its chrome.
         const bg = rows.map((line, i) => batch.start + i < firstBody ? "#00000000" : status ?? (line ? null : empty ?? null));
         body.child(AnsiRows(rows, { ...ansiStyle, bg }));
       } else {
-        // Old hosts and rows beyond the native byte limit use the existing, cached JS runs.
+        // Use cached JS runs for old hosts, oversized rows, or when inline card colors need remapping.
         for (let n = batch.start; n < batch.end; n++) {
           const line = fallback.lines[n], runs = fallbackRowRuns(fallback, n);
           const row = div().w_full().h(ctx.lineHeight).flex_none();
           const surface = n >= firstBody ? status ?? turnColor(uniformAnsiBackground(runs), ctx.theme) ?? (line ? undefined : empty) : undefined;
           if (surface) row.bg(surface);
-          body.child(row.child(ctx.styledRow ? ctx.styledRow(runs) : ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line)));
+          const styled = userCard && n >= firstBody ? userCardRuns(runs, userCard, ctx.theme) : runs;
+          body.child(row.child(ctx.styledRow ? ctx.styledRow(styled) : ctx.ansiRow ? ctx.ansiRow(line) : div().h(ctx.lineHeight).child(line)));
         }
       }
     }
@@ -502,12 +545,13 @@ export function createTreePanels(gpui, deps) {
       const wrapped = visual?.native ? layout.rowsOf(item, visual) : null;
       const marks = wrapped ? entry.ui.marks(index, item, visual, wrapped)?.t : null;
       const key = surfaceKey(item);
-      const status = turnColor(key && layer?.backgrounds?.[key], t);
+      const card = item.k === "user" ? userCardSurface(layer?.backgrounds?.user, fallback.bodyEndBackground, t) : undefined;
+      const status = card?.replace ? card.background : turnColor(key && layer?.backgrounds?.[key], t);
       const empty = key && !body?.s ? t.raised ?? t.background : undefined;
       const { from, to } = treeItemWindow(layout.heights[index], view.viewport, geometry, ctx.lineHeight);
       const start = Math.min(from, bodyEnd), end = Math.min(to, bodyEnd);
       if (start) box.child(spacer(start, ctx));
-      paintNativeBody(box, fallback, start, end, marks, status, empty, ansiStyle, ctx);
+      paintNativeBody(box, fallback, start, end, marks, status, empty, ansiStyle, ctx, card);
       if (end < bodyEnd) box.child(spacer(bodyEnd - end, ctx));
       // Native image protocol rows carry placements in terminal cells; paint the bitmap over those reserved rows.
       for (const im of fallback.images ?? []) {
@@ -535,6 +579,9 @@ export function createTreePanels(gpui, deps) {
     const header = layout.headerRows(item);
     renderMessageHeader(box, header, entry, item, ctx, layer);
     const headerSize = header.length;
+    const nativeSurface = item.k === "user" ? body?.s?.at(-1)?.background : undefined;
+    const card = item.k === "user" ? userCardSurface(layer?.backgrounds?.user,
+      nativeSurface ? parseAnsi(nativeSurface)[0]?.bg : undefined, t) : undefined;
     if (wrapped.styled) {
       let skipped = 0;
       for (let n = 0; n < wrapped.styled.length; n++) {
@@ -542,17 +589,18 @@ export function createTreePanels(gpui, deps) {
         if (skipped) { box.child(spacer(skipped, ctx)); skipped = 0; }
         const row = wrapped.styled[n];
         const nativeBg = row.background ? parseAnsi(row.background)[0]?.bg : undefined;
-        const shifted = item.k === "user" ? layer?.backgrounds?.user : item.k === "native-tool" ? layer?.backgrounds?.[item.m?.status === "error" ? "toolError" : item.m?.status === "running" ? "toolPending" : "toolSuccess"] : undefined;
-        const bg = turnColor(shifted ?? nativeBg, t);
+        const shifted = item.k === "native-tool" ? layer?.backgrounds?.[surfaceKey(item)] : undefined;
+        const bg = card?.background ?? turnColor(shifted ?? nativeBg, t);
         let el = div().relative().w_full().h(ctx.lineHeight).flex_none();
         if (bg) el = el.bg(bg);
-        el = el.child(ctx.styledRow ? ctx.styledRow(row.runs) : div().h(ctx.lineHeight).child(row.text || " "));
+        const runs = card ? userCardRuns(row.runs, card, t, turnColor(nativeBg, t) ?? card.row) : row.runs;
+        el = el.child(ctx.styledRow ? ctx.styledRow(runs) : div().h(ctx.lineHeight).child(row.text || " "));
         for (const mark of marks?.t?.[n] ?? []) el = el.child(div().absolute().top(0).h(ctx.lineHeight).left(mark.c0 * ctx.cellWidth).w((mark.c1 - mark.c0) * ctx.cellWidth).bg(markColor(mark.kind, t)).opacity(0.45));
         box.child(el);
       }
       if (skipped) box.child(spacer(skipped, ctx));
     } else if (item.k === "user") {
-      const userBg = turnColor(layer?.backgrounds?.user, t) ?? t.raised ?? t.background;
+      const userBg = card?.background ?? t.raised ?? t.background;
       if (!item.m?.projected) box.child(div().h(ctx.lineHeight).flex_none().bg(userBg));
       for (const el of lines(rows.t ?? [], ctx, t.foreground, { marks: marks?.t, win: win(headerSize + (item.m?.projected ? 0 : 1)) })) box.child(el.w_full().bg(userBg));
       if (!item.m?.projected) box.child(div().h(ctx.lineHeight).flex_none().bg(userBg));
@@ -589,7 +637,8 @@ export function createTreePanels(gpui, deps) {
     // Images of a tool result under its text (their rows are part of the item's height: layout.chrome).
     if (item.im) for (const im of item.im) box.child(ctx.image ? ctx.image(im, ...imageArgs(im, layout)) : div().h(ctx.lineHeight).text_color(t.muted).child("[image]"));
     if (model.isFolded(item)) for (const el of lines([`… ${item.x} more line${item.x === 1 ? "" : "s"}`], ctx, t.muted, { italic: true })) box.child(el);
-    if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t), showFooter));
+    if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx,
+      card?.background ?? messageSurface(item, body, layer, t), showFooter));
     return box;
   }
 
