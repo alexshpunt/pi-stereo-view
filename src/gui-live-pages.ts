@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { Marked } from "marked";
+import { defaultTreeAdapter, parse } from "parse5";
+import { LIVE_PAGE_FONT_STYLE } from "../herdr/mods/stereo-view/rich-replies.js";
 import { readWorkspaceFile, workspaceFilePath } from "./gui-workspace-file.ts";
 
 export const LIVE_PAGE_BYTES_LIMIT = 128 * 1024;
@@ -105,6 +107,19 @@ function validInlineHtml(text: string): boolean {
 function sourcePath(src: string): boolean {
   const path = src.length <= MAX_SOURCE_CHARS ? workspaceFilePath(src) : undefined;
   return !!path && !/[\x00-\x1f\x7f]/.test(path) && HTML_PATH.test(path);
+}
+
+/** Insert the reply's fallback before authored styles without reserializing the page. */
+export function withReplyFont(html: string): string {
+  const document = parse(html, { sourceCodeLocationInfo: true });
+  const root = document.childNodes.find(defaultTreeAdapter.isElementNode);
+  const head = root?.childNodes.filter(defaultTreeAdapter.isElementNode).find(node => node.tagName === "head");
+  const doctype = document.childNodes.find(defaultTreeAdapter.isDocumentTypeNode);
+  const offset = head?.sourceCodeLocation?.startTag?.endOffset
+    ?? root?.sourceCodeLocation?.startTag?.endOffset
+    ?? doctype?.sourceCodeLocation?.endOffset
+    ?? (html.startsWith("\uFEFF") ? 1 : 0);
+  return html.slice(0, offset) + LIVE_PAGE_FONT_STYLE + html.slice(offset);
 }
 
 /** Use only a block already validated against the current reply, never a path from the wire request. */

@@ -2,6 +2,7 @@
 // result on screen while the next streamed revision is in flight.
 const FETCH_LIMIT = 4;
 const REPLY_FONT = "Arial";
+export const LIVE_PAGE_FONT_STYLE = `<style>@layer { :where(html) { font-family: ${REPLY_FONT}, system-ui, sans-serif; } }</style>`;
 
 export class RichReplies {
   constructor(view, notify, livePages = false) {
