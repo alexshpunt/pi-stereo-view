@@ -95,6 +95,6 @@ export function replyParts({ markdown, imageBlocks }) {
 
 /** Port the stand's selectable, proportional native TextView with static code. */
 export function replyMarkdown(TextView, id, source, fontSize) {
-  return TextView.markdown(id, source).raw_html(false).static_code(true)
+  return TextView.markdown(id, source).raw_html(false).static_code("panel")
     .selectable(true).scrollable(false).font_family(REPLY_FONT).text_size(fontSize).w_full();
 }
