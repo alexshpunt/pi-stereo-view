@@ -11,6 +11,7 @@ export class RichReplies {
 }
 
 type Diagram = NonNullable<ReplyMarkdownData["diagramBlocks"]>[number];
+export const LIVE_PAGE_FONT_STYLE: string;
 export type RichReplyPart = string | { alt: string; bitmap: Bitmap | null } | { diagram: Diagram; source: string } | { livePage: ReplyLivePageBlock; source: string } | { liveSource: string };
 export function replyParts(reply: ReplyMarkdownData): RichReplyPart[];
 export function replyMarkdown<T>(textView: { markdown(id: string, source: string): T }, id: string, source: string, fontSize: number): T;

@@ -6,7 +6,7 @@ import type { ReplyImageBlock } from "./gui-reply-images.ts";
 import { diagramViewport, type GuiDiagramService } from "./gui-diagram-service.ts";
 import { replyDiagrams } from "./gui-reply-diagrams.ts";
 import type { LivePageSession } from "./gui-live-page-session.ts";
-import { readReplyLivePage } from "./gui-live-pages.ts";
+import { readReplyLivePage, withReplyFont } from "./gui-live-pages.ts";
 
 /** Streams wake on any change of the transcript; Pi calls `notifyGuiChange` where it invalidates the GUI. */
 const listeners = new Set<() => void>();
@@ -139,7 +139,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     void readReplyLivePage(page, session.cwd).then(result => {
       if (closed) return;
       if (liveSession?.() !== session || (page.block.src && !stream.livePage(id, from, hash, session))) { unavailable(); return; }
-      send({ t: "replyLivePage", rq, result });
+      send({ t: "replyLivePage", rq, result: "html" in result ? { html: withReplyFont(result.html) } : result });
     }).catch(unavailable).finally(() => { livePageJobs--; });
   };
   const handle = (line: string): void => {

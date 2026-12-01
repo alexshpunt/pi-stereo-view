@@ -1,8 +1,10 @@
 // Only slots in the existing rich-reply buffer have records. Native states and
 // HTML requests have separate, much smaller limits, including for a tall reply.
+import { LIVE_PAGE_FONT_STYLE } from "./rich-replies.js";
+
 const NATIVE_LIMIT = 8;
 const REQUEST_LIMIT = 2;
-const MAX_HTML = 128 * 1024;
+const MAX_HTML = 128 * 1024 + LIVE_PAGE_FONT_STYLE.length;
 export const REPLY_PART_GAP = 6;
 
 function entryKey(reply) {

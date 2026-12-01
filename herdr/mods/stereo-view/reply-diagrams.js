@@ -91,8 +91,11 @@ export class ReplyDiagrams {
       if (this.slots.size > MAX_SLOTS) this.slots.delete(this.slots.keys().next().value);
       if (slot.candidate) {
         const local = stage(slot.candidate);
-        if (local?.path) slot.display = { path: local.path, asset: slot.candidate, palette };
-        else if (local?.failed) slot.error = "Could not display this diagram";
+        if (local?.path) {
+          slot.display = { path: local.path, asset: slot.candidate, palette };
+          slot.error = undefined;
+        } else if (local?.retryAt > now) nextWake = Math.min(nextWake, local.retryAt);
+        else if (local?.failed) slot.error = "Could not load the rendered diagram";
       }
       if (slot.requestKey === key) continue;
       const at = Math.max(this.settleAt, slot.retryAt ?? 0);

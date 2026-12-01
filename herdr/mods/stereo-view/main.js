@@ -139,6 +139,8 @@ function wheelLines(event) {
   if (!Number.isFinite(value) || value === 0) return 0;
   return -Math.sign(value) * Math.min(100, Math.max(1, Math.round(Math.abs(value)))) * (event.modifiers?.alt ? 5 : 1);
 }
+const IMAGE_RETRY_MS = 5_000;
+const DIAGRAM_MAX_STAGE_ATTEMPTS = 3;
 // The shell's binary fs bindings can yield empty files. Decode and verify in a
 // local Node process after writing only ASCII through its text binding.
 const IMAGE_DECODE = `const fs=require('node:fs'),crypto=require('node:crypto');
@@ -1373,8 +1375,8 @@ export default class StereoView extends View {
   /** @param {any} placement @param {{socket:string,machine?:string}} connection @param {any} cx */
   loadImage(placement, connection, cx) {
     const id = placement.id;
-    if (this.imagePaths.get(id) || this.imagePending.has(id) || Date.now() - (this.imageFailures.get(id) ?? 0) < 5000) return;
-    this.imageFailures.delete(id);
+    const failure = this.imageFailures.get(id);
+    if (this.imagePaths.get(id) || this.imagePending.has(id) || (failure && Date.now() < failure.retryAt)) return;
     this.imagePending.add(id);
     this.imageQueue.push({ placement, connection });
     if (this.imageQueue.length > 64) this.imagePending.delete(this.imageQueue.shift().placement.id);
@@ -1395,7 +1397,9 @@ export default class StereoView extends View {
           while (total < 0 || encoded.length < total) {
             const request = { v: 1, op: "image", id, offset: encoded.length, length: 524288 };
             const result = await exec("node", ["-e", CLIENT, connection.socket, JSON.stringify(request)], { on: connection.machine, timeout: 5000 });
-            if (result.code !== 0 || bridge()?.socket !== connection.socket) throw new Error(`Image unavailable (code ${result.code}, ${bridge()?.socket === connection.socket ? "same" : "other"} bridge, stderr ${String(result.stderr ?? "").slice(0, 200)}, stdout ${String(result.stdout ?? "").slice(0, 120)})`);
+            // The cache checks the bytes against id before publication. A transient foreground PID
+            // change does not invalidate content already requested from this captured bridge.
+            if (result.code !== 0) throw new Error(`Image unavailable (code ${result.code}, stderr ${String(result.stderr ?? "").slice(0, 200)})`);
             const chunk = JSON.parse(result.stdout);
             if (chunk.v !== 1 || !Number.isSafeInteger(chunk.total) || chunk.total < 1 || chunk.total > 22369624 ||
                 (total !== -1 && total !== chunk.total) || typeof chunk.data !== "string" || !chunk.data.length ||
@@ -1416,9 +1420,12 @@ export default class StereoView extends View {
           } finally { await unlink(temporary); }
           return { path: relative, size: Math.floor(encoded.length * 3 / 4) };
         });
+        this.imageFailures.delete(id);
         this.trees?.imageChanged(id);
       } catch (error) {
-        this.imageFailures.set(id, Date.now());
+        const attempts = (this.imageFailures.get(id)?.attempts ?? 0) + 1;
+        this.imageFailures.delete(id);
+        this.imageFailures.set(id, { attempts, retryAt: Date.now() + IMAGE_RETRY_MS });
         if (placement.mime === "image/svg+xml") this.trees?.imageChanged(id);
         while (this.imageFailures.size > 512) this.imageFailures.delete(this.imageFailures.keys().next().value);
         console.warn("Stereo View image failed:", error instanceof Error ? error.message : String(error));
@@ -1676,7 +1683,9 @@ export default class StereoView extends View {
       stageDiagram: (/** @type {{ id: string, mime: string }} */ im) => {
         const path = this.imagePaths.get(im.id);
         if (path) return { path };
-        if (this.imageFailures.has(im.id)) return { failed: true };
+        const failure = this.imageFailures.get(im.id);
+        if (failure?.attempts >= DIAGRAM_MAX_STAGE_ATTEMPTS) return { failed: true };
+        if (failure?.retryAt > Date.now()) return { retryAt: failure.retryAt };
         const connection = bridge();
         if (connection && this.viewCx) this.loadImage(im, connection, this.viewCx);
         return undefined;
