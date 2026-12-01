@@ -26,6 +26,7 @@ export class TreeLayout {
   prefix(i: number): number;
   locate(row: number): { index: number; offset: number };
   setHeight(i: number, rows: number): number;
+  setRichRows(id: string, rows: number | null): boolean;
   measure(i: number, keep?: boolean): number | undefined;
   measureSlice(budgetMs: number): boolean;
   remeasure(id: string): number;

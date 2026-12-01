@@ -3,6 +3,7 @@ import { CompactMessage } from "./timestamps.ts";
 import type { SemanticLine } from "./gui-semantic-body.ts";
 import { bodyRows } from "../herdr/mods/stereo-view/wrap.js";
 import { GuiImages, type GuiImagePlacement } from "./gui-images.ts";
+import type { ReplyImageBlock } from "./gui-reply-images.ts";
 import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
 import type { NativeProjectionNode } from "./native.ts";
 import type { MessageChromeInput } from "../herdr/mods/stereo-view/message-chrome.js";
@@ -26,7 +27,7 @@ export interface TreeItem {
   /** Characters of the unwrapped text. */
   c: number;
   /** Small facts: tool name, status. */
-  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput; turnStyle?: NativeProjectionNode["turnStyle"]; styles?: { dot: string; muted: string; dim: string; accent: string } };
+  m?: { name?: string; status?: string; description?: string; clock?: string; usage?: string; duration?: string; toolUsage?: string; turn?: number; turnStart?: boolean; depth?: number; count?: number; expanded?: boolean; projected?: boolean; replyMarkdown?: true; leadingRows?: number; headerRows?: number; bodyRows?: number; copy?: boolean; goTo?: boolean; clockAction?: boolean; images?: number; alignControl?: boolean; glyphs?: [string, number][]; chrome?: MessageChromeInput; turnStyle?: NativeProjectionNode["turnStyle"]; styles?: { dot: string; muted: string; dim: string; accent: string } };
   /** Body, only when it is small or the item is at the tail. */
   b?: ItemBody;
   /** Images of a tool result: id (fetched with `op: "image"`), pixel size, type. The GUI draws them under the text. */
@@ -42,7 +43,8 @@ export type ServerMessage =
   | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[]; folded?: boolean }
   /** Every body the GUI did not have has been sent. */
   | { t: "bodiesDone"; pane: Pane }
-  | { t: "cap"; rowsBatch: true }
+  | { t: "cap"; rowsBatch: true; replyMarkdown: true }
+  | { t: "replyMarkdown"; rq: number; id: string; markdown: string | null; imageBlocks?: ReplyImageBlock[] }
   | { t: "rows"; rq: number; id: string; lines: readonly string[]; images?: GuiImagePlacement[] }
   | { t: "rowsBatch"; rq: number; items: { id: string; lines: readonly string[]; images?: GuiImagePlacement[] }[]; last: boolean; error?: string }
   | { t: "cp"; rq: number; pane?: Pane; id: string | null };
@@ -55,6 +57,8 @@ const FIRST_BODIES = 120;
 /** A body above this is cut: the GUI shows the head and the item's real line count. */
 export const BODY_LIMIT = 512 * 1024;
 const ARGS_LIMIT = 64 * 1024;
+// Native Markdown materializes one reply at a time; oversized replies retain the windowed ANSI path.
+const NATIVE_MARKDOWN_LIMIT = 64 * 1024;
 /** Collapsed form, like the folded rows of the TUI: every item's body is always on the wire, big ones cut. */
 const COLLAPSED_TEXT = 20_000;
 const COLLAPSED_ARGS_LINES = 12;
@@ -101,7 +105,14 @@ function describe(entry: ContentEntry): Described {
     const value = entry.kind === "thinking"
       ? (message?.content ?? []).filter(block => block.type === "thinking" && block.thinking?.trim()).map(block => block.thinking).join("\n\n")
       : children.filter(child => nameOf(child) === "Markdown").map(child => componentText(child) ?? "").join("\n\n");
-    if (value) return text(entry.kind === "thinking" ? "think" : "md", value);
+    if (value) {
+      const result = text(entry.kind === "thinking" ? "think" : "md", value);
+      // The raw Combined tree also has assistant replies. Mark the source, not the presentation.
+      if (result.k === "md" && value.length <= NATIVE_MARKDOWN_LIMIT && children.every(child => ["Markdown", "Spacer"].includes(nameOf(child)))) {
+        result.meta = { ...result.meta, replyMarkdown: true };
+      }
+      return result;
+    }
   } else if (entry.kind === "dialogue" || entry.kind === "thinking") {
     const value = componentText(entry.component);
     if (value !== undefined) return text(entry.kind === "thinking" ? "think" : "md", value);
@@ -348,6 +359,13 @@ export class TreeStream {
   private rowById(id: string): ScannedRow | undefined {
     if (this.rowsDirty) this.rememberRows(this.tree.scanFor(this.pane).rows);
     return this.rowsById.get(id);
+  }
+
+  /** Raw prose is sent on demand; the ANSI stream stays the default for other clients. */
+  replyMarkdown(rq: number, id: string): Extract<ServerMessage, { t: "replyMarkdown" }> {
+    const row = this.rowById(id);
+    const markdown = row?.d.k === "md" && row.d.meta?.replyMarkdown ? row.d.body?.t : undefined;
+    return { t: "replyMarkdown", rq, id, markdown: markdown ?? null };
   }
 
   /** The full snapshot in chunks: headers only, bodies for the tail. */

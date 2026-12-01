@@ -6,7 +6,7 @@ export interface NativeAnsiRows {
   (lines: readonly string[], options: { bg?: readonly (string | null)[]; foreground: string; palette: readonly string[]; inverseBackground: string; fontFamily: string; fontSize: number; lineHeight: number }): any;
   inspect: InspectAnsiRows;
 }
-export function createTreePanels(gpui: { div: any; h_flex: any; v_flex: any; v_virtual_list: any; AnsiRows?: NativeAnsiRows }, deps: {
+export function createTreePanels(gpui: { div: any; h_flex: any; v_flex: any; v_virtual_list: any; AnsiRows?: NativeAnsiRows; TextView?: any }, deps: {
   spawnStream: (command: string, args: string[], options?: any) => any;
   target: (name: string) => { socket: string; on?: string; machine?: string; cwd?: string } | null;
   imageReady?: (id: string) => boolean;

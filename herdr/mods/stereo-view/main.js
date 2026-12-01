@@ -314,7 +314,7 @@ export default class StereoView extends View {
       const spawnStream = treeSpawn(mode);
       if (!spawnStream || this.trees) return;
       // Namespace import: older Herdr builds do not export AnsiRows.
-      this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list, AnsiRows: gpuiBase.AnsiRows }, {
+      this.trees = createTreePanels({ div, h_flex, v_flex, v_virtual_list, AnsiRows: gpuiBase.AnsiRows, TextView: gpuiBase.TextView }, {
         spawnStream, target: () => bridge(), imageReady: (/** @type {string} */ id) => !!this.imagePaths.get(id),
       });
       cx.notify();
@@ -1650,7 +1650,7 @@ export default class StereoView extends View {
     // LPT-1943: with the element tree on, the list is drawn from the local tree (no per-scroll request to Pi).
     const treeRows = this.trees ? this.trees.list(name, state, {
       theme: t, lineHeight: LINE_HEIGHT, font: historyFont(), fontSize: historyFontSize(), gutter: ROW_GUTTER,
-      preferences: this.viewState?.preferences ?? {},
+      preferences: this.viewState?.preferences ?? {}, scale: settings().zoom || 1,
       notify: () => this.viewCx?.notify(), svg, scrollbarLane: SCROLLBAR_LANE + 2, cellWidth: this.cellWidth,
       // Pi's own rows (items without a native component, such as notices) keep their colours.
       ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
@@ -1663,6 +1663,15 @@ export default class StereoView extends View {
         const connection = bridge(); if (!path && connection && this.viewCx) this.loadImage({ id: im.id, mime: im.mime }, connection, this.viewCx);
         const width = cols * this.cellWidth, height = rows * LINE_HEIGHT;
         return path ? image(path).w(width).h(height) : div().w(width).h(height).bg(t.raised ?? t.background);
+      },
+      // Reply images share the bounded bitmap cache but reserve their measured box from the start.
+      replyImage: (/** @type {{ id: string, mime: string }} */ im, /** @type {number} */ width, /** @type {number} */ height, /** @type {string} */ alt) => {
+        const path = this.imagePaths.get(im.id);
+        const connection = bridge();
+        if (!path && connection && this.viewCx) this.loadImage(im, connection, this.viewCx);
+        const box = div().h(Math.max(LINE_HEIGHT, height)).flex_none();
+        if (path) return box.tooltip(alt || "Image").child(image(path).w(width).h(height));
+        return box.text_color(t.muted).child(this.imageFailures.has(im.id) ? `[Image unavailable: ${alt || "image"}]` : `[Loading image: ${alt || "image"}]`);
       },
       // Images of tool results: fetched through the bridge like the old pages' images, drawn at their shape.
       image: (/** @type {{ id: string, mime: string, w: number, h: number }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {

@@ -1,5 +1,9 @@
 import type { TreeModel } from "./tree-model.js";
 export const RELAY: string;
+export interface ReplyMarkdownData {
+  markdown: string;
+  imageBlocks?: { from: number; to: number; alt: string; url?: string; bitmap?: { id: string; mime: string; w: number; h: number } }[];
+}
 export interface StreamProcess { onLine(cb: (line: string) => void): void; onExit(cb: (info?: number | null | { code?: number | null; signal?: string | null; stderr?: string; killed?: boolean; error?: string }, why?: string) => void): void; write(line: string): void; kill(): void }
 export type SpawnStream = (command: string, args: string[], options?: { on?: string; cwd?: string }) => StreamProcess;
 export class TreeClient {
@@ -16,6 +20,8 @@ export class TreeClient {
   fetchFolded(ids: string[]): Promise<string[] | undefined>;
   fetchTransient(ids: string[], full?: boolean): Promise<Record<string, import("./tree-model.js").TreeBody | null> | undefined>;
   supportsRowsBatch?: boolean;
+  supportsReplyMarkdown?: boolean;
+  replyMarkdown(id: string): Promise<ReplyMarkdownData | null | undefined>;
   rowsBatch(items: { id: string; width: number }[], onItem: (item: { id: string; lines: readonly string[]; images?: unknown[] }) => void): Promise<boolean>;
   cancelRowsBatch(): void;
   focus(id: string): void;

@@ -54,7 +54,18 @@ export class TreeClient {
     let message;
     try { message = JSON.parse(line); } catch { this.hooks.error?.("Bad line from the relay"); return; }
     if (message.error && message.t !== "rowsBatch") { this.hooks.error?.(message.error); return; }
-    if (message.t === "cap") { this.supportsRowsBatch = message.rowsBatch === true; return; }
+    if (message.t === "cap") {
+      this.supportsRowsBatch = message.rowsBatch === true;
+      this.supportsReplyMarkdown = message.replyMarkdown === true;
+      return;
+    }
+    if (message.t === "replyMarkdown") {
+      const waiter = this.pending.get(message.rq);
+      if (!waiter || waiter.replyId !== message.id) return;
+      this.pending.delete(message.rq);
+      waiter.resolve(typeof message.markdown === "string" ? { markdown: message.markdown, imageBlocks: message.imageBlocks } : null);
+      return;
+    }
     if (message.t === "rowsBatch") {
       const waiter = this.pending.get(message.rq);
       if (!waiter) return;
@@ -100,7 +111,7 @@ export class TreeClient {
   request(request, transient = false) {
     if (this.closed || !this.process) return Promise.resolve(undefined);
     const rq = this.nextRq++;
-    return new Promise(resolve => { this.pending.set(rq, { resolve, transient }); this.send({ ...request, rq }); });
+    return new Promise(resolve => { this.pending.set(rq, { resolve, transient, replyId: request.op === "replyMarkdown" ? request.id : undefined }); this.send({ ...request, rq }); });
   }
 
   /** The GUI's text width: Pi answers with the exact row count of every item at it (`heights` messages). */
@@ -150,6 +161,8 @@ export class TreeClient {
       if (waiter.rowBatch && !waiter.cancelled) { waiter.cancelled = true; this.send({ op: "cancelRows", rq }); }
     }
   }
+  /** Source of one assistant reply, or null when it must stay on the ANSI path. */
+  replyMarkdown(id) { return this.request({ op: "replyMarkdown", id }); }
   /** Pi's own rendered rows of one item at a width: the fallback for items without a native component. */
   rows(id, width) { return this.request({ op: "rows", id, width }); }
 

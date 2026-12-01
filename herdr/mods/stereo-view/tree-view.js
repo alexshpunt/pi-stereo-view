@@ -167,11 +167,12 @@ export class TreeView {
    * One GUI frame: measure what is on screen (and just around it), start loading what is near, and describe the
    * window. `pending` lists visible items without a body: they must be zero on any frame after the first.
    */
-  frame() {
+  frame(afterBuffer) {
     const started = now();
     const layout = this.layout;
     this.rowResizeWaiting = false;
     this.updateBuffer();
+    if (afterBuffer?.()) this.updateBuffer();
     let top = this.top;
     const first = { index: this.buffer.first };
     const last = { index: this.buffer.last };

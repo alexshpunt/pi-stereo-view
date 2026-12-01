@@ -80,6 +80,8 @@ export class TreeLayout {
     /** Wrapped rows per id at `cols`; dropped on a width change. */
     this.wrapped = new Map();
     this.fallbackRows = new Map();
+    // Only the nearby replies using native Markdown have replacement body measurements.
+    this.richRows = new Map();
     /** @type {import("./tree-layout.js").InspectAnsiRows | undefined} */
     this.inspectAnsiRows = undefined;
     /** Rendered native rows survive buffer eviction and width changes until the item changes. */
@@ -119,7 +121,7 @@ export class TreeLayout {
       const i = this.model.indexOf(ids[k]);
       if (i < 0) { this.piRows.set(ids[k], rows[k]); continue; }
       const item = this.model.items[i];
-      if (isStructuralRow(item)) continue;
+      if (isStructuralRow(item) || this.richRows.has(item.id)) continue;
       const body = this.model.bodies.get(item.id);
       // Once a body is available, only the GUI's own wrapping and chrome describe what it draws.
       if (body && item.k !== "rows") continue;
@@ -237,12 +239,38 @@ export class TreeLayout {
   }
 
   estimate(item) {
+    const rich = this.richHeight(item);
+    if (rich !== undefined) return rich;
     if (item.k === "tool-header") return projectedToolHeader(item, this.cols).lines.length;
     if (isStructuralRow(item)) return 1;
     if (item.k === "rows") return this.fallbackRows.get(item.id)?.rows ?? FALLBACK_ROWS;
     // A folded item draws only its first lines: estimate from what is shown, not from the full text.
     const shown = item.x ? Math.max(1, item.n - item.x) : item.n;
     return this.chrome(item) + estimateRows(shown, item.x ? Math.min(item.c, shown * 80) : item.c, this.bodyCols(item));
+  }
+
+  richHeight(item) {
+    const rows = this.richRows.get(item.id);
+    return rows === undefined ? undefined : rows + this.headerRows(item).length + (this.footer(item) ? 1 : 0);
+  }
+
+  /** Replace the body height without disturbing the view's item anchor. */
+  setRichRows(id, rows) {
+    if (rows === null) {
+      if (!this.richRows.delete(id)) return false;
+      const index = this.model.indexOf(id);
+      if (index >= 0) {
+        const item = this.model.items[index];
+        this.setHeight(index, this.needsRows(item) ? this.fallbackRows.get(id)?.rows ?? this.estimate(item) : this.estimate(item));
+        this.remeasure(id);
+      }
+      return true;
+    }
+    const index = this.model.indexOf(id);
+    if (index < 0 || this.richRows.get(id) === rows) return false;
+    this.richRows.set(id, rows);
+    this.setHeight(index, this.richHeight(this.model.items[index]));
+    return true;
   }
 
   /** Rebuild everything from the model: after a snapshot or a width change. */
@@ -258,7 +286,7 @@ export class TreeLayout {
       const item = items[i];
       const body = this.model.bodies.get(item.id);
       const exact = body || (item.m?.chrome && item.m.depth > 0 && item.k !== "rows") ? undefined : this.piRows.get(item.id);
-      if (isStructuralRow(item)) { this.heights[i] = this.estimate(item); this.measured[i] = 1; }
+      if (this.richRows.has(item.id) || isStructuralRow(item)) { this.heights[i] = this.estimate(item); this.measured[i] = 1; }
       else if (exact !== undefined && item.k === "rows") this.heights[i] = exact;
       else if (exact !== undefined && !(item.x && this.model.full.has(item.id))) { this.heights[i] = this.chrome(item) + exact; this.measured[i] = 1; }
       else this.heights[i] = this.estimate(item);
@@ -367,6 +395,8 @@ export class TreeLayout {
   measure(i, keep = true) {
     const item = this.model.items[i];
     if (this.measured[i]) return 0;
+    const rich = this.richHeight(item);
+    if (rich !== undefined) return this.setHeight(i, rich);
     if (item.k === "tool-header") return this.setHeight(i, this.estimate(item));
     if (this.needsRows(item)) return this.setHeight(i, this.fallbackRows.get(item.id)?.rows ?? this.heights[i]);
     const body = this.model.bodies.get(item.id);
@@ -460,7 +490,7 @@ export class TreeLayout {
       if (!widths) { widths = new Map(); this.nativeCache.set(id, widths); }
       widths.set(bodyCols, { fallback, visual });
       this.wrapped.delete(id);
-      this.setHeight(i, Math.max(1, lines.length));
+      this.setHeight(i, this.richHeight(item) ?? Math.max(1, lines.length));
     }
     return i >= 0;
   }
@@ -473,7 +503,7 @@ export class TreeLayout {
     this.fallbackRows.set(id, cached.fallback);
     this.model.visualBodies.set(id, cached.visual);
     this.wrapped.delete(id);
-    this.setHeight(i, cached.fallback.rows);
+    this.setHeight(i, this.richHeight(this.model.items[i]) ?? cached.fallback.rows);
     return true;
   }
 

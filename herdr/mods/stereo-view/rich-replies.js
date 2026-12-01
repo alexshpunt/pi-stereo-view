@@ -1,0 +1,100 @@
+// Fetch raw replies only for the existing viewport buffer. Keep the last complete
+// result on screen while the next streamed revision is in flight.
+const FETCH_LIMIT = 4;
+const REPLY_FONT = "Arial";
+
+export class RichReplies {
+  constructor(view, notify) {
+    this.view = view;
+    this.notify = notify;
+    this.entries = new Map();
+    this.pending = 0;
+  }
+
+  get(id) { return this.entries.get(id)?.reply; }
+
+  reset() {
+    let heightsChanged = false;
+    for (const id of this.entries.keys()) heightsChanged = this.view.layout.setRichRows(id, null) || heightsChanged;
+    this.entries.clear();
+    return heightsChanged;
+  }
+
+  sync(epoch) {
+    let heightsChanged = false;
+    if (this.epoch !== epoch) {
+      heightsChanged = this.reset();
+      this.epoch = epoch;
+    }
+    const { view } = this;
+    for (const id of this.entries.keys()) {
+      const item = view.model.items[view.model.indexOf(id)];
+      if (view.inBuffer(id) && item?.m?.replyMarkdown) continue;
+      heightsChanged = view.layout.setRichRows(id, null) || heightsChanged;
+      this.entries.delete(id);
+    }
+    const { first, last } = view.buffer;
+    const visible = view.layout.locate(view.top).index;
+    for (const [from, to] of [[visible, last], [first, visible - 1]]) {
+      for (let i = from; i <= to && this.pending < FETCH_LIMIT; i++) {
+        const item = view.model.items[i];
+        if (item?.k !== "md" || !item.m?.replyMarkdown) continue;
+        const previous = this.entries.get(item.id);
+        if (previous?.item === item || previous?.pending) continue;
+        this.fetch(item, previous?.reply);
+      }
+    }
+    return heightsChanged;
+  }
+
+  fetch(item, reply) {
+    const { view } = this;
+    const entry = { item, reply, pending: true };
+    this.entries.set(item.id, entry);
+    this.pending++;
+    view.client.replyMarkdown(item.id).then(result => {
+      this.pending--;
+      if (this.entries.get(item.id) === entry) {
+        entry.pending = false;
+        entry.reply = result;
+        if (!result) view.layout.setRichRows(item.id, null);
+      }
+      this.notify();
+    });
+  }
+}
+
+/** Interleave verified bitmap boxes and link fallbacks with the native Markdown. */
+export function replyParts({ markdown, imageBlocks }) {
+  if (!Array.isArray(imageBlocks) || !imageBlocks.length) return [markdown];
+  const source = markdown.replace(/\r\n?/g, "\n");
+  const parts = [];
+  let at = 0;
+  for (const block of imageBlocks) {
+    if (!block || !Number.isSafeInteger(block.from) || !Number.isSafeInteger(block.to) ||
+        block.from < at || block.to <= block.from || block.to > source.length ||
+        typeof block.alt !== "string") return [markdown];
+    const prose = source.slice(at, block.from);
+    if (prose.trim()) parts.push(prose);
+    at = block.to;
+    const url = typeof block.url === "string" && /^https?:\/\/[^\s<>\\]+$/i.test(block.url) ? block.url : null;
+    if (url) {
+      const label = (block.alt || "image").replace(/[\\\[\]`*_]/g, "\\$&");
+      parts.push(`[Open image: ${label}](<${url.replaceAll("&", "&amp;")}>)`);
+    } else {
+      const im = block.bitmap;
+      const bitmap = im && typeof im.id === "string" && /^[0-9a-f]{64}$/.test(im.id) &&
+        ["image/png", "image/jpeg"].includes(im.mime) && [im.w, im.h].every(n => Number.isSafeInteger(n) && n > 0 && n <= 4096) ? im : null;
+      parts.push({ alt: block.alt, bitmap });
+    }
+  }
+  const tail = source.slice(at);
+  if (tail.trim()) parts.push(tail);
+  return parts;
+}
+
+/** Port the stand's selectable, proportional native TextView with static code. */
+export function replyMarkdown(TextView, id, source, fontSize) {
+  return TextView.markdown(id, source).raw_html(false).static_code("panel")
+    .selectable(true).scrollable(false).font_family(REPLY_FONT).text_size(fontSize).w_full();
+}

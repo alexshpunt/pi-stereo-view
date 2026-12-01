@@ -18,7 +18,7 @@ test.each(["chat", "activity", null] as const)("ignores legacy temporary state w
   try {
     for (const mode of ["split", "combined"]) {
       await writeFile(file, JSON.stringify({ ...arrangement, mode, zoom }));
-      expect(await loadPreferences(file)).toEqual({ ...arrangement, mode: "split", zoom: null });
+      expect(await loadPreferences(file)).toEqual({ ...arrangement, mode: "split", zoom: null, advancedRendering: false });
     }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
@@ -27,11 +27,12 @@ test.each(["columns", "rows"] as const)("saves the %s arrangement without tempor
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");
   try {
-    const state: Preferences = { ...arrangement, layout, mode: "combined", zoom: "activity" };
+    const saved = { ...arrangement, layout, advancedRendering: true };
+    const state: Preferences = { ...saved, mode: "combined", zoom: "activity" };
     await savePreferences(file, state);
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ ...arrangement, layout });
-    expect(state).toEqual({ ...arrangement, layout, mode: "combined", zoom: "activity" });
-    expect(await loadPreferences(file)).toEqual({ ...arrangement, layout, mode: "split", zoom: null });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual(saved);
+    expect(state).toEqual({ ...saved, mode: "combined", zoom: "activity" });
+    expect(await loadPreferences(file)).toEqual({ ...saved, mode: "split", zoom: null });
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

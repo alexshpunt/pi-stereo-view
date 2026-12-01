@@ -12,6 +12,7 @@ export function settingGroups(p) {
   const row = (key, label, values, labels) => ({ key, label, value: p[key], values, labels });
   return [
     { title: "Blocks", rows: [
+      row("advancedRendering", "Advanced rendering", bool),
       row("showTimestamps", "Block clocks", bool),
       row("showCopyButtons", "Copy buttons", bool),
       row("buttonStyle", "Button labels", ["text", "icons"], ["words", "icons"]),

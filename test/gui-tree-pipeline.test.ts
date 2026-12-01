@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GuiTree } from "../src/gui-tree.ts";
 import { CompactTool } from "../src/compact-tools.ts";
+import { Markdown, Text } from "@earendil-works/pi-tui";
 import { TreeClient } from "../herdr/mods/stereo-view/tree-client.js";
 import { TreeModel } from "../herdr/mods/stereo-view/tree-model.js";
 import { TreeLayout, imageBox, imageCols, imageRows } from "../herdr/mods/stereo-view/tree-layout.js";
@@ -33,6 +34,7 @@ function connect(tree: GuiTree, pane: "chat" | "activity" | "combined" = "chat")
       const request = JSON.parse(line);
       if (request.op === "get") out(stream.bodies(request.rq, request.ids, request.full !== false));
       else if (request.op === "counterpart") out(stream.counterpart(request.rq, request.id));
+      else if (request.op === "replyMarkdown") out(stream.replyMarkdown(request.rq, request.id));
       else if (request.op === "rows") out(stream.rows(request.rq, request.id, request.width));
       else if (request.op === "resync") out(stream.snapshot());
       else if (request.op === "cols") for (const chunk of stream.heightChunks(request.cols, 2)) out(chunk);
@@ -43,6 +45,44 @@ function connect(tree: GuiTree, pane: "chat" | "activity" | "combined" = "chat")
   out(stream.snapshot());
   return { client, stream, out, push: () => { const delta = stream.delta(); if (delta) out(delta); return delta; } };
 }
+
+it("serves the current assistant Markdown separately from the rendered rows", async () => {
+  const theme = { heading: (s: string) => s } as never;
+  const sourceText = "# Original **heading**\n\n```ts\nconst π = 3;\n```";
+  const markdown = new Markdown(sourceText, 0, 0, theme);
+  class AssistantMessageComponent {
+    contentContainer: { children: (Markdown | Text)[] } = { children: [markdown] };
+    render() { return ["A different native display row"]; }
+  }
+  const assistant = new AssistantMessageComponent();
+  const user = new UserMessageComponent("# User input");
+  const entries = [user, assistant].map(source => ({
+    source, owner: source, component: source, spacing: [], compact: false,
+    kind: "dialogue", search: () => ({}),
+  }));
+  const index = { beginFrame() {}, entries: () => entries } as never;
+  for (const pane of ["chat", "combined"] as const) {
+    markdown.setText(sourceText);
+    assistant.contentContainer.children = [markdown];
+    const { client, push } = connect(new GuiTree(() => index), pane);
+    const [question, answer] = client.model.items;
+    expect(await client.replyMarkdown(question.id)).toBeNull();
+    expect(await client.replyMarkdown(answer.id)).toEqual({ markdown: sourceText });
+
+    markdown.setText(sourceText + "\n\nNext chunk.");
+    push();
+    expect(await client.replyMarkdown(answer.id)).toEqual({ markdown: sourceText + "\n\nNext chunk." });
+
+    markdown.setText("x".repeat(65_537));
+    push();
+    expect(await client.replyMarkdown(answer.id)).toBeNull();
+
+    markdown.setText(sourceText);
+    assistant.contentContainer.children.push(new Text("Diagnostic"));
+    push();
+    expect(await client.replyMarkdown(answer.id)).toBeNull();
+  }
+});
 
 it("streams native projected rows and invokes the native disclosure action", () => {
   const source = new UserMessageComponent("body");
