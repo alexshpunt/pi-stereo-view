@@ -16,6 +16,8 @@ export class TreeClient {
   fetchFolded(ids: string[]): Promise<string[] | undefined>;
   fetchTransient(ids: string[], full?: boolean): Promise<Record<string, import("./tree-model.js").TreeBody | null> | undefined>;
   supportsRowsBatch?: boolean;
+  supportsReplyMarkdown?: boolean;
+  replyMarkdown(id: string): Promise<string | null | undefined>;
   rowsBatch(items: { id: string; width: number }[], onItem: (item: { id: string; lines: readonly string[]; images?: unknown[] }) => void): Promise<boolean>;
   cancelRowsBatch(): void;
   focus(id: string): void;

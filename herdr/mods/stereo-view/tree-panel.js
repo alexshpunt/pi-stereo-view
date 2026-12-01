@@ -9,6 +9,7 @@ import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
+import { RichReplies, replyMarkdown } from "./rich-replies.js";
 
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
 export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
@@ -40,11 +41,12 @@ export function treeItemWindow(height, viewport, geometry, lineHeight) {
 const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout.cellRatio); return [box.cols, box.rows]; };
 
 /**
- * @param {{ div: any, h_flex: any, v_flex: any, v_virtual_list: any, AnsiRows?: import("./tree-panel.js").NativeAnsiRows }} gpui
+ * @param {{ div: any, h_flex: any, v_flex: any, v_virtual_list: any, AnsiRows?: import("./tree-panel.js").NativeAnsiRows, TextView?: any }} gpui
  * @param {{ spawnStream: any, target: (name: string) => ({ socket: string, on?: string, machine?: string } | null), imageReady?: (id: string) => boolean }} deps
  */
 export function createTreePanels(gpui, deps) {
-  const { div, h_flex, v_flex, v_virtual_list, AnsiRows } = gpui;
+  const { div, h_flex, v_flex, v_virtual_list, AnsiRows, TextView } = gpui;
+  let supportsRichMarkdown;
   const COPIED_MS = 1500;
   const ACTION_WIDTH = 24; // Width of an action on its transcript row.
   const ACTION_ICON = 14; // Edge of an action icon.
@@ -166,6 +168,8 @@ export function createTreePanels(gpui, deps) {
       cx.timer?.after?.(COPIED_MS, next => next.notify());
       return text;
     };
+    const markdown = entry.rich?.get(item.id);
+    if (markdown) { cx.write_to_clipboard(done(markdown)); return; }
     cx.spawn(async next => {
       const body = item.k === "rows" ? (await entry.client.get([item.id]), entry.view.model.bodies.get(item.id)) : await entry.view.fullBody(item.id);
       const text = itemText(body);
@@ -267,6 +271,24 @@ export function createTreePanels(gpui, deps) {
     if (show) row.child(buildBar(entry, item, ctx));
     return row;
   }
+  function renderMessageHeader(box, header, entry, item, ctx, layer) {
+    const t = ctx.theme;
+    for (const row of header) {
+      const clock = item.m?.clock;
+      const offset = clock ? row.indexOf(clock) : -1;
+      const jump = offset >= 0 && (item.m?.chrome ? item.m.clockAction : ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo));
+      if (offset < 0) { box.child(lines([row], ctx, t.muted)[0]); continue; }
+      const clockBg = turnColor(layer?.clock, t);
+      let button = div().id(`stereo-tree-clock-${item.id}`).text_color(clockBg ? t.foreground : t.muted);
+      if (clockBg) button = button.bg(clockBg);
+      if (jump) button = button.cursor_pointer().tooltip("Go to the other pane")
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); });
+      box.child(h_flex().h(ctx.lineHeight).flex_none().font_family(ctx.font).text_size(ctx.fontSize)
+        .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(row.slice(0, offset)).child(button.child(clock)).child(row.slice(offset + clock.length)));
+    }
+  }
+
   function renderItem(entry, index, ctx, geometry, ansiStyle) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
@@ -353,6 +375,20 @@ export function createTreePanels(gpui, deps) {
       else for (const line of notes) box.child(lines([line], ctx, t.muted)[0]);
       return box;
     }
+    const markdown = entry.rich?.get(item.id);
+    if (markdown) {
+      renderMessageHeader(box, layout.headerRows(item), entry, item, ctx, layer);
+      box.child(div().id(`stereo-rich-body-${item.id}`).w_full().flex_none()
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_size_change((size, cx) => {
+          if (entry.rich?.get(item.id) !== markdown) return;
+          const rows = Math.max(1, Math.ceil(size.height / (ctx.scale || 1) / ctx.lineHeight));
+          if (layout.setRichRows(item.id, rows)) cx.notify();
+        })
+        .child(replyMarkdown(TextView, `stereo-rich-reply-${item.id}`, markdown, ctx.fontSize)));
+      if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t), showFooter));
+      return box;
+    }
     const nativeRows = layout.needsRows(item);
     const fallback = nativeRows ? layout.fallbackRows.get(item.id) : null;
     // A previously rendered semantic body stays visible while a narrow native rendition arrives.
@@ -410,20 +446,7 @@ export function createTreePanels(gpui, deps) {
     const { from, to } = treeItemWindow(layout.heights[index], view.viewport, geometry, ctx.lineHeight);
     const win = at => ({ from, to, at });
     const header = layout.headerRows(item);
-    for (const row of header) {
-      const clock = item.m?.clock;
-      const offset = clock ? row.indexOf(clock) : -1;
-      const jump = offset >= 0 && (item.m?.chrome ? item.m.clockAction : ctx.preferences?.turns && entry.name !== "combined" && ["clock", "both"].includes(ctx.preferences.goTo));
-      if (offset < 0) { box.child(lines([row], ctx, t.muted)[0]); continue; }
-      const clockBg = turnColor(layer?.clock, t);
-      let button = div().id(`stereo-tree-clock-${item.id}`).text_color(clockBg ? t.foreground : t.muted);
-      if (clockBg) button = button.bg(clockBg);
-      if (jump) button = button.cursor_pointer().tooltip("Go to the other pane")
-        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-        .on_click((_event, cx) => { cx.stop_propagation(); goTo(entry, item, ctx); });
-      box.child(h_flex().h(ctx.lineHeight).flex_none().font_family(ctx.font).text_size(ctx.fontSize)
-        .line_height(`${ctx.lineHeight}px`).text_color(t.muted).child(row.slice(0, offset)).child(button.child(clock)).child(row.slice(offset + clock.length)));
-    }
+    renderMessageHeader(box, header, entry, item, ctx, layer);
     const headerSize = header.length;
     if (wrapped.styled) {
       let skipped = 0;
@@ -589,6 +612,18 @@ export function createTreePanels(gpui, deps) {
       entry.lineHeight = ctx.lineHeight;
       entry.dirty = false;
       const { view } = entry;
+      // The fixed-cell path owns Find's match geometry; restore native bodies when Find closes.
+      const wantsMarkdown = ctx.preferences?.advancedRendering && entry.client.supportsReplyMarkdown && name !== "activity" && !entry.ui.find.open;
+      if (wantsMarkdown && supportsRichMarkdown === undefined) {
+        const probe = TextView?.markdown?.("stereo-markdown-capability", "");
+        supportsRichMarkdown = typeof probe?.static_code === "function" && typeof probe?.raw_html === "function";
+      }
+      if (wantsMarkdown && supportsRichMarkdown) {
+        entry.rich ??= new RichReplies(view, () => { entry.contentVersion++; entry.dirty = true; entry.notify?.(); });
+      } else if (entry.rich) {
+        entry.rich.reset();
+        entry.rich = undefined;
+      }
       view.layout.setPresentation(ctx.preferences ?? {}, name);
       const lineHeight = ctx.lineHeight;
       // GPUI owns the scroll offset; the view follows it (rows from the handle), then plans around it.
@@ -635,7 +670,7 @@ export function createTreePanels(gpui, deps) {
         entry.lastOffsetRow = offsetRow;
       }
       if (placed) entry.settled = true;
-      const frame = view.frame();
+      const frame = view.frame(entry.rich ? () => entry.rich.sync(view.model.epoch) : undefined);
       for (const id of entry.ui.spans.items.keys()) if (!view.inBuffer(id)) entry.ui.spans.items.delete(id);
       // Heights settle and bodies arrive over several frames: the mod's tick asks for the next render (wantsRender).
       // The host's list takes one size per item (up to 1,000,000) as a Float64Array; the same array is handed over again

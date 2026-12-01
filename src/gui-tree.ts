@@ -42,7 +42,8 @@ export type ServerMessage =
   | { t: "bodies"; rq: number; bodies: Record<string, ItemBody | null>; truncated?: string[]; folded?: boolean }
   /** Every body the GUI did not have has been sent. */
   | { t: "bodiesDone"; pane: Pane }
-  | { t: "cap"; rowsBatch: true }
+  | { t: "cap"; rowsBatch: true; replyMarkdown: true }
+  | { t: "replyMarkdown"; rq: number; id: string; markdown: string | null }
   | { t: "rows"; rq: number; id: string; lines: readonly string[]; images?: GuiImagePlacement[] }
   | { t: "rowsBatch"; rq: number; items: { id: string; lines: readonly string[]; images?: GuiImagePlacement[] }[]; last: boolean; error?: string }
   | { t: "cp"; rq: number; pane?: Pane; id: string | null };
@@ -55,6 +56,8 @@ const FIRST_BODIES = 120;
 /** A body above this is cut: the GUI shows the head and the item's real line count. */
 export const BODY_LIMIT = 512 * 1024;
 const ARGS_LIMIT = 64 * 1024;
+// Native Markdown materializes one reply at a time; oversized replies retain the windowed ANSI path.
+const NATIVE_MARKDOWN_LIMIT = 64 * 1024;
 /** Collapsed form, like the folded rows of the TUI: every item's body is always on the wire, big ones cut. */
 const COLLAPSED_TEXT = 20_000;
 const COLLAPSED_ARGS_LINES = 12;
@@ -348,6 +351,17 @@ export class TreeStream {
   private rowById(id: string): ScannedRow | undefined {
     if (this.rowsDirty) this.rememberRows(this.tree.scanFor(this.pane).rows);
     return this.rowsById.get(id);
+  }
+
+  /** Raw prose is sent on demand; the ANSI stream stays the default for other clients. */
+  replyMarkdown(rq: number, id: string): Extract<ServerMessage, { t: "replyMarkdown" }> {
+    const row = this.rowById(id);
+    const body = row?.d.body?.t;
+    const eligible = row?.d.k === "md" && nameOf(row.entry.source) === "AssistantMessageComponent";
+    const children = eligible ? (row.entry.component as { contentContainer?: { children?: Component[] } }).contentContainer?.children : undefined;
+    // Do not replace a mixed component: terminal diagnostics and thinking still belong to Pi.
+    const proseOnly = children?.length && children.every(child => ["Markdown", "Spacer"].includes(nameOf(child)));
+    return { t: "replyMarkdown", rq, id, markdown: proseOnly && body && body.length <= NATIVE_MARKDOWN_LIMIT ? body : null };
   }
 
   /** The full snapshot in chunks: headers only, bodies for the tail. */

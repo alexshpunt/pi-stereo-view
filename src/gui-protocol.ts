@@ -8,7 +8,7 @@ export type GuiSetting = { key: keyof Preferences; value: boolean | string | num
 /** Only display preferences accepted from the local GUI, with the same bounds as saved settings. */
 function guiSetting(key: unknown, value: unknown): GuiSetting | undefined {
   if (typeof key !== "string") return undefined;
-  const booleans = ["showTimestamps", "showCopyButtons", "showToolbar", "showToolDurations", "showModelUsage", "compactTools", "groupTools", "nestedTree", "streamTools", "turns", "turnClock", "turnBackground", "turnSeparator", "turnHover"];
+  const booleans = ["advancedRendering", "showTimestamps", "showCopyButtons", "showToolbar", "showToolDurations", "showModelUsage", "compactTools", "groupTools", "nestedTree", "streamTools", "turns", "turnClock", "turnBackground", "turnSeparator", "turnHover"];
   let valid = booleans.includes(key) && typeof value === "boolean";
   if (key === "showPaneHeaders") valid = typeof value === "boolean" || value === "auto";
   if (key === "buttonStyle") valid = value === "icons" || value === "text";

@@ -54,3 +54,70 @@ test("projected headers reserve metric rows and activate their native disclosure
   expect(find.state().count).toBe(1);
   panels.close();
 });
+test("uses native Markdown only when opted in and keeps the reader anchored during measurement", async () => {
+  let receive!: (line: string) => void;
+  const sent: { op: string; rq?: number; id?: string }[] = [];
+  class Element {
+    nodes: unknown[] = [];
+    props: Record<string, unknown> = {};
+    constructor(public source?: string) {
+      return new Proxy(this, { get(target, prop, receiver) {
+        if (prop in target) return Reflect.get(target, prop, receiver);
+        return (value: unknown) => {
+          if (prop === "child") target.nodes.push(value);
+          else target.props[String(prop)] = value;
+          return receiver;
+        };
+      } });
+    }
+  }
+  const el = () => new Element();
+  const gpui = { div: el, h_flex: el, v_flex: el,
+    TextView: { markdown: (_id: string, text: string) => new Element(text) },
+    v_virtual_list: (_id: string, _n: number, sizes: Float64Array, _key: unknown, render: Function) => Object.assign(el(), { sizes: sizes.slice(), render }),
+  };
+  const panels = createTreePanels(gpui, { target: () => ({ socket: "unused" }), spawnStream: () => ({
+    onLine(cb: typeof receive) { receive = cb; }, onExit() {}, write(line: string) { sent.push(JSON.parse(line)); }, kill() {},
+  }) });
+  panels.claim("chat");
+  const deliver = (message: object) => receive(JSON.stringify(message));
+  const reply = (id: string, t: string, k = "md") => ({ id, k, n: 1, c: t.length, b: { t }, m: { projected: true } });
+  const items = [reply("user", "User input", "user"), reply("first", "First answer"), reply("second", "Second answer"),
+    ...Array.from({ length: 10 }, (_, i) => reply(`tail-${i}`, "History", "user"))];
+  deliver({ t: "cap", replyMarkdown: true });
+  deliver({ t: "snap", epoch: 1, rev: 1, at: 0, total: items.length, last: true, items });
+  const view = panels.view("chat");
+  view.toItemId("second");
+  let offset = view.top * 20;
+  const handle = { offset: () => ({ y: offset }), content_size: () => ({ height: 300 }), scroll_to_offset(y: number) { offset = y; } };
+  const state = { width: 80, height: 80, handle };
+  const ctx = { theme: { foreground: "fg", muted: "muted" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0,
+    notify() {}, preferences: { advancedRendering: false } };
+  const list = () => panels.list("chat", state, ctx) as { sizes: Float64Array; render: Function };
+  const flatten = (node: Element): Element[] => [node, ...node.nodes.filter((x): x is Element => x instanceof Element).flatMap(flatten)];
+  const row = (index: number) => flatten(list().render({ start: index, end: index + 1 })[0]);
+  expect(row(1).some(node => node.source)).toBe(false);
+  expect(sent.some(x => x.op === "replyMarkdown")).toBe(false);
+
+  ctx.preferences.advancedRendering = true;
+  list();
+  const request = sent.find(x => x.op === "replyMarkdown" && x.id === "first");
+  expect(request).toBeDefined();
+  expect(sent.some(x => x.id === "user" && x.op === "replyMarkdown")).toBe(false);
+  deliver({ t: "replyMarkdown", rq: request!.rq, id: "first", markdown: "# First answer" });
+  await Promise.resolve();
+  const rendered = row(1);
+  expect(rendered.find(node => node.source === "# First answer")?.props.static_code).toBe(true);
+  const measure = rendered.find(node => typeof node.props.on_size_change === "function")?.props.on_size_change as Function;
+  expect(measure).toBeTypeOf("function");
+  measure({ height: 65 }, { notify() {} });
+  expect(list().sizes[1]).toBe(80);
+  expect(view.model.items[view.anchor.index].id).toBe("second");
+  expect(offset).toBe(view.top * 20);
+
+  ctx.preferences.advancedRendering = false;
+  expect(row(1).some(node => node.source)).toBe(false);
+  expect(list().sizes[1]).toBe(20);
+  expect(view.model.items[view.anchor.index].id).toBe("second");
+  panels.close();
+});

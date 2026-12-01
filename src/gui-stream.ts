@@ -110,6 +110,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     const rq = typeof request.rq === "number" ? request.rq : 0;
     try {
       if (request.op === "get" && Array.isArray(request.ids)) send(stream.bodies(rq, request.ids.filter((id): id is string => typeof id === "string").slice(0, 64), request.full !== false));
+      else if (request.op === "replyMarkdown" && typeof request.id === "string") send(stream.replyMarkdown(rq, request.id));
       else if (request.op === "focus" && typeof request.id === "string") sendBodies(request.id);
       else if (request.op === "activate" && typeof request.id === "string") { if (stream.activate(request.id)) wake(); }
       else if (request.op === "cols" && typeof request.cols === "number") sendHeights(Math.max(8, Math.min(500, Math.floor(request.cols))));
@@ -146,7 +147,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   socket.on("error", () => socket.destroy());
   listeners.add(wake);
   try {
-    send({ t: "cap", rowsBatch: true });
+    send({ t: "cap", rowsBatch: true, replyMarkdown: true });
     send(stream.snapshot());
     // The width the GUI had last time: exact heights go out right behind the snapshot (no debounce), bodies after them.
     // Counting rows of every item takes ~20 ms in node: done in one go, so nothing queues in front of it.
