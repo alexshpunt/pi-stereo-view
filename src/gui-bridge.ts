@@ -7,6 +7,7 @@ import { GuiContent, type GuiPage } from "./gui-content.ts";
 import { attachTreeStream } from "./gui-stream.ts";
 import { GuiTree, treeImages } from "./gui-tree.ts";
 import { replyImageBlocks } from "./gui-reply-images.ts";
+import { GuiDiagramService } from "./gui-diagram-service.ts";
 import type { NativeContentIndex } from "./content.ts";
 import { parseGuiRequest, type GuiAction, type GuiSetting } from "./gui-protocol.ts";
 import type { TranscriptLayout } from "./layout.ts";
@@ -49,6 +50,7 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
   const sockets = new Set<Socket>();
   let currentIndex: NativeContentIndex | undefined;
   let content: GuiContent | undefined;
+  const diagrams = new GuiDiagramService(treeImages);
   const tree = new GuiTree(index, () => 100, entry => controls?.()?.clock?.(entry) ?? "",
     pane => controls?.()?.projection?.(pane), () => controls?.()?.projectionAction?.());
   type PasteChunk = Extract<import("./gui-protocol.ts").GuiRequest, { op: "surface-paste" | "overlay-paste" }>;
@@ -105,7 +107,7 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
             socket.removeAllListeners("data");
             socket.resume();
             attachTreeStream(socket, tree, raw.pane, request.slice(end + 1), "cols" in raw && typeof raw.cols === "number" ? raw.cols : 0,
-              markdown => replyImageBlocks(markdown, workspace?.(), treeImages));
+              markdown => replyImageBlocks(markdown, workspace?.(), treeImages), diagrams);
             return;
           }
           if (raw && typeof raw === "object" && "transaction" in raw && typeof raw.transaction === "string") pasteTransaction = raw.transaction;
@@ -206,6 +208,7 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
   } catch (error) {
     clearInterval(pasteTimer);
     pastes.clear();
+    diagrams.close();
     if (server?.listening) server.close();
     await rm(directory, { recursive: true, force: true });
     throw error;
@@ -216,6 +219,7 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
     stopped = true;
     clearInterval(pasteTimer);
     pastes.clear();
+    diagrams.close();
     for (const socket of sockets) socket.destroy();
     await new Promise<void>(resolve => server!.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });

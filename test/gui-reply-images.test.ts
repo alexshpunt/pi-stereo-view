@@ -46,7 +46,7 @@ test("links to remote images on click and does not resolve references outside th
     expect(imageBlocks?.map(x => x.bitmap)).toEqual([undefined, undefined, undefined, undefined, undefined]);
     const parts = replyParts({ markdown, imageBlocks });
     expect(parts[0]).toBe("[Open image: Web](<https://example.test/chart.png?x=1&amp;y=2>)");
-    expect(parts.slice(1).map(block => typeof block === "object" && block.bitmap)).toEqual([null, null, null, null]);
+    expect(parts.slice(1).map(block => typeof block === "object" && "bitmap" in block && block.bitmap)).toEqual([null, null, null, null]);
   });
 });
 

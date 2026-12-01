@@ -18,6 +18,8 @@ Element-tree panels (LPT-1943, the default). The Conversation, Activity and Comb
 
 Standalone PNG and JPEG image references may be embedded as base64 or read from within the Pi session workspace. The bridge checks file and bitmap bounds and reuses the bounded image cache; it does not fetch document-provided URLs. HTTP(S) images are links, and other unavailable images show their description.
 
+Top-level `mermaid` and `vega-lite` fences render as static SVG with the current Herdr colors. Optional `width=480` and `height=240` attributes use logical pixels; absent width fits the pane. A pending fence reserves its height during streaming. The existing drawing stays visible while a new width is settling. Unsupported or failed diagrams show an explanation and selectable source. The Vega-Lite renderer accepts inline data only, without resource links, image marks, or user-authored expressions and interactive parameters. Other readers still see ordinary code fences.
+
 Debug setting: `stereo-view.debug` = `1` in `localStorage` or an empty `data/stereo-view/stereo-debug.txt` file in the app home samples the host's frame statistics (`frameStats`, window level) four times a second and writes them to `data/stereo-view/stereo-frames.json` in the app home.
 
 `ansi.js` is copied from pi-agent-paste; its MIT license is in `ANSI-LICENSE`.

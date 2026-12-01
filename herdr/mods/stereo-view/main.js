@@ -1385,7 +1385,8 @@ export default class StereoView extends View {
             total = chunk.total;
             encoded += chunk.data;
           }
-          const extension = mime === "image/jpeg" ? "jpg" : mime.slice(6).replace(/[^a-z0-9]/g, "") || "png";
+          const extension = mime === "image/svg+xml" ? "svg"
+            : mime === "image/jpeg" ? "jpg" : mime.slice(6).replace(/[^a-z0-9]/g, "") || "png";
           const owner = await imageCache();
           const relative = `data/stereo-view/images/${owner}/${id}.${extension}`;
           const directory = `${appHome()}/data/stereo-view/images/${owner}`;
@@ -1400,6 +1401,7 @@ export default class StereoView extends View {
         this.trees?.imageChanged(id);
       } catch (error) {
         this.imageFailures.set(id, Date.now());
+        if (placement.mime === "image/svg+xml") this.trees?.imageChanged(id);
         while (this.imageFailures.size > 512) this.imageFailures.delete(this.imageFailures.keys().next().value);
         console.warn("Stereo View image failed:", error instanceof Error ? error.message : String(error));
       }
@@ -1652,6 +1654,17 @@ export default class StereoView extends View {
       theme: t, lineHeight: LINE_HEIGHT, font: historyFont(), fontSize: historyFontSize(), gutter: ROW_GUTTER,
       preferences: this.viewState?.preferences ?? {}, scale: settings().zoom || 1,
       notify: () => this.viewCx?.notify(), svg, scrollbarLane: SCROLLBAR_LANE + 2, cellWidth: this.cellWidth,
+      schedule: (/** @type {number} */ delay, /** @type {() => void} */ wake) => this.viewCx?.timer.after(delay, wake),
+      stageDiagram: (/** @type {{ id: string, mime: string }} */ im) => {
+        const path = this.imagePaths.get(im.id);
+        if (path) return { path };
+        if (this.imageFailures.has(im.id)) return { failed: true };
+        const connection = bridge();
+        if (connection && this.viewCx) this.loadImage(im, connection, this.viewCx);
+        return undefined;
+      },
+      drawDiagram: (/** @type {string} */ path, /** @type {number} */ width, /** @type {number} */ height, /** @type {string} */ label) =>
+        div().w(width).h(height).flex_none().role("image").accessibility_label(label).child(image(path).size_full()),
       // Pi's own rows (items without a native component, such as notices) keep their colours.
       ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
       styledRow: (/** @type {any[]} */ runs) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap()

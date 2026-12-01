@@ -3,6 +3,8 @@ import { StringDecoder } from "node:string_decoder";
 import type { Pane } from "./gui-tree.ts";
 import type { GuiTree, ServerMessage, TreeStream } from "./gui-tree.ts";
 import type { ReplyImageBlock } from "./gui-reply-images.ts";
+import { diagramViewport, type GuiDiagramService } from "./gui-diagram-service.ts";
+import { replyDiagrams } from "./gui-reply-diagrams.ts";
 
 /** Streams wake on any change of the transcript; Pi calls `notifyGuiChange` where it invalidates the GUI. */
 const listeners = new Set<() => void>();
@@ -19,7 +21,7 @@ const REPLY_JOBS_LIMIT = 4;
  * Server sends snapshot chunks, then deltas as the transcript changes; the client sends `get` and `rows`.
  */
 export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pending: string, cols = 0,
-  replyImages?: (markdown: string) => Promise<ReplyImageBlock[] | undefined>): () => void {
+  replyImages?: (markdown: string) => Promise<ReplyImageBlock[] | undefined>, diagrams?: GuiDiagramService): () => void {
   const stream: TreeStream = tree.open(pane);
   const decoder = new StringDecoder("utf8");
   let buffer = pending;
@@ -109,20 +111,32 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   };
   let replyJobs = 0;
   const sendReply = (rq: number, id: string): void => {
-    const result = stream.replyMarkdown(rq, id);
+    const message = stream.replyMarkdown(rq, id);
+    const blocks = diagrams && message.markdown ? replyDiagrams(message.markdown) : [];
+    const result = blocks.length ? { ...message, diagramBlocks: blocks.map(({ block }) => block) } : message;
     if (!result.markdown || !replyImages || !result.markdown.includes("![") || replyJobs >= REPLY_JOBS_LIMIT) { send(result); return; }
     replyJobs++;
     void replyImages(result.markdown).then(imageBlocks => send(imageBlocks ? { ...result, imageBlocks } : result), () => send(result))
       .finally(() => { replyJobs--; });
   };
   const handle = (line: string): void => {
-    let request: { op?: string; rq?: number; ids?: unknown; id?: unknown; width?: unknown; items?: unknown; full?: unknown; cols?: unknown };
+    let request: { op?: string; rq?: number; ids?: unknown; id?: unknown; width?: unknown; items?: unknown; full?: unknown; cols?: unknown;
+      from?: unknown; hash?: unknown; theme?: unknown };
     try { request = JSON.parse(line); } catch { return; }
     const rq = typeof request.rq === "number" ? request.rq : 0;
     try {
       if (request.op === "get" && Array.isArray(request.ids)) send(stream.bodies(rq, request.ids.filter((id): id is string => typeof id === "string").slice(0, 64), request.full !== false));
       else if (request.op === "replyMarkdown" && typeof request.id === "string") sendReply(rq, request.id);
-      else if (request.op === "focus" && typeof request.id === "string") sendBodies(request.id);
+      else if (request.op === "replyDiagram") {
+        const { id, from, hash } = request;
+        const viewport = diagramViewport(request.width, request.theme);
+        const markdown = diagrams && viewport && typeof id === "string" && Number.isSafeInteger(from) &&
+          typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash) ? stream.replyMarkdown(rq, id).markdown : null;
+        const matched = markdown ? replyDiagrams(markdown).find(({ block }) => block.from === from && block.hash === hash && block.closed) : undefined;
+        if (!matched || !viewport || !diagrams) { send({ t: "replyDiagram", rq, result: { error: "This diagram is no longer available" } }); return; }
+        void diagrams.render(matched.block, matched.text, viewport).then(result => send({ t: "replyDiagram", rq, result }),
+          () => send({ t: "replyDiagram", rq, result: { error: "Could not render this diagram" } }));
+      } else if (request.op === "focus" && typeof request.id === "string") sendBodies(request.id);
       else if (request.op === "activate" && typeof request.id === "string") { if (stream.activate(request.id)) wake(); }
       else if (request.op === "cols" && typeof request.cols === "number") sendHeights(Math.max(8, Math.min(500, Math.floor(request.cols))));
       else if (request.op === "counterpart" && typeof request.id === "string") send(stream.counterpart(rq, request.id));
@@ -158,7 +172,7 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
   socket.on("error", () => socket.destroy());
   listeners.add(wake);
   try {
-    send({ t: "cap", rowsBatch: true, replyMarkdown: true });
+    send({ t: "cap", rowsBatch: true, replyMarkdown: true, ...(diagrams ? { replyDiagrams: true } : {}) });
     send(stream.snapshot());
     // The width the GUI had last time: exact heights go out right behind the snapshot (no debounce), bodies after them.
     // Counting rows of every item takes ~20 ms in node: done in one go, so nothing queues in front of it.
