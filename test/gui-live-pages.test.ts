@@ -175,11 +175,32 @@ test("the reply stream fetches the current fence on demand, never a path from th
     await Promise.all([writeFile(join(cwd, "report.html"), html), writeFile(join(cwd, "other.html"), "<h1>Other</h1>")]);
     socket.request({ op: "replyLivePage", rq: 3, id, from: block?.from, hash: block?.hash, src: "./other.html" });
     await expect.poll(() => socket.sent.find(item => item.t === "replyLivePage" && item.rq === 3))
-      .toEqual({ t: "replyLivePage", rq: 3, result: { html } });
+      .toMatchObject({ t: "replyLivePage", rq: 3, result: { html: expect.stringMatching(/^<!doctype html>.*<style>[^<]+<\/style>\n<h1>Report<\/h1>$/s) } });
     socket.request({ op: "replyLivePage", rq: 4, id, from: block?.from, hash: "0".repeat(64), src: "./report.html" });
     expect(socket.sent.at(-1)).toMatchObject({ t: "replyLivePage", rq: 4, result: { error: expect.any(String) } });
   } finally {
     stop();
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+test("the reply stream gives live documents the reply font before authored styles", async () => {
+  const cwd = "/tmp";
+  const manager = SessionManager.inMemory(cwd);
+  const session = new LivePageSession(manager);
+  const page = "<!DOCTYPE html><!-- before head --><html lang='en'><head data-fixture>"
+    + "<style>@layer page { html { font-family: monospace; } }</style></head><body>Fixture</body></html>";
+  const source = fence("id=font", page);
+  const reply = message(source);
+  const native = new AssistantMessageComponent(reply, false, theme, "", 1, [], manager.appendMessage(reply));
+  const socket = new TestSocket();
+  const stop = attachTreeStream(socket as unknown as Socket, guiTree(native), "chat", "", 0, undefined, undefined, () => session);
+  try {
+    const id = socket.sent.find(item => item.t === "snap")?.items[0]?.id;
+    const block = one(source).block;
+    socket.request({ op: "replyLivePage", rq: 1, id, from: block.from, hash: block.hash });
+    await expect.poll(() => socket.sent.find(item => item.t === "replyLivePage" && item.rq === 1)).toMatchObject({
+      result: { html: expect.stringMatching(/^<!DOCTYPE html><!-- before head --><html lang='en'><head data-fixture><style>\s*@layer\s*\{[^<]*font-family:\s*Arial[^<]*<\/style><style>@layer page/) },
+    });
+  } finally { stop(); }
 });

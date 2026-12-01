@@ -82,6 +82,34 @@ test("draws SVG with local styles, caches by request, and recomputes when palett
   expect(colored.svg).toContain(`fill="${light.ansi6}"`);
 }, 10_000);
 
+test("draws decision branches, subgraphs and sequences with non-Latin labels", async () => {
+  const cases = [
+    { text: `flowchart LR
+  A[Ответ агента] --> B{Блок}
+  B -->|текст| C[Нативный Markdown]
+  B -->|mermaid| D[SVG-схема]
+  B -->|vega-lite| E[SVG-график]
+  B -->|html live| F[Живая страница WebView2]
+  F --> G[pierdr.saveState]
+  G --> H[Состояние переживает выгрузку]`, labels: ["Ответ агента", "Блок", "текст", "html live", "Живая страница WebView2", "pierdr.saveState", "Состояние переживает выгрузку"], edges: 7 },
+    { text: 'flowchart TD\n  subgraph Передача\n  A["Этап (1): setup.js"] -->|"да: 2.0"| B{Готово?}\n  end',
+      labels: ["Передача", "Этап (1): setup.js", "да: 2.0", "Готово?"] },
+    { text: "sequenceDiagram\n  participant P as Пи\n  participant H as Herdr 2.0\n  P->>H: Привет! Что нового?\n  H-->>P: SVG: готово.",
+      labels: ["Пи", "Herdr 2.0", "Привет! Что нового?", "SVG: готово."] },
+  ];
+  const store = new GuiImages();
+  const renderer = new GuiDiagramService(store);
+  for (const theme of [light, dark]) {
+    for (const sample of cases) {
+      const { block, text } = one("```mermaid\n" + sample.text + "\n```");
+      const { svg } = readSvg(store, await renderer.render(block, text, viewportAt(750, theme)));
+      for (const label of sample.labels) expect(svg).toContain(label);
+      expect(svg).toContain(`fill="${theme.foreground}"`);
+      if (sample.edges) expect(svg.match(/marker-end="url\(#arrowhead\)"/g)).toHaveLength(sample.edges);
+    }
+  }
+}, 10_000);
+
 test("returns a source fallback reason for unsupported diagrams and charts with non-inline features", async () => {
   const renderer = new GuiDiagramService(new GuiImages());
   const viewport = viewportAt(500);
@@ -143,4 +171,26 @@ test("does not render a partial fence; while resizing keeps the last image until
   context(153, 300, closed, dark);
   expect(cache.get("answer", closed, JSON.stringify(diagramColors(dark)))).toBeUndefined();
   expect(calls).toHaveLength(3);
+});
+
+test("recovers a rendered diagram when the local image cache can stage it on retry", async () => {
+  const block = one(flow).block;
+  const wakes: { delay: number; wake: () => void }[] = [];
+  const asset = { id: "c".repeat(64), mime: "image/svg+xml" as const, w: 400, h: 100 };
+  let local: { retryAt?: number; path?: string } = { retryAt: 550 };
+  const diagrams = new ReplyDiagrams({ supportsReplyDiagrams: true, replyDiagram: async () => ({ asset }) }, () => {});
+  const sync = (now: number) => diagrams.sync([{ id: "answer", block }], 500, light,
+    (delay, wake) => wakes.push({ delay, wake }), () => local, now);
+  const palette = JSON.stringify(diagramColors(light));
+
+  sync(100);
+  await Promise.resolve();
+  sync(150);
+  expect(diagrams.get("answer", block, palette)).toBeUndefined();
+  expect(wakes.map(({ delay }) => delay)).toEqual([400]);
+
+  wakes[0]!.wake();
+  local = { path: "recovered.svg" };
+  sync(550);
+  expect(diagrams.get("answer", block, palette)).toEqual({ path: "recovered.svg", asset });
 });
