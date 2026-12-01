@@ -1664,6 +1664,15 @@ export default class StereoView extends View {
         const width = cols * this.cellWidth, height = rows * LINE_HEIGHT;
         return path ? image(path).w(width).h(height) : div().w(width).h(height).bg(t.raised ?? t.background);
       },
+      // Reply images share the bounded bitmap cache but reserve their measured box from the start.
+      replyImage: (/** @type {{ id: string, mime: string }} */ im, /** @type {number} */ width, /** @type {number} */ height, /** @type {string} */ alt) => {
+        const path = this.imagePaths.get(im.id);
+        const connection = bridge();
+        if (!path && connection && this.viewCx) this.loadImage(im, connection, this.viewCx);
+        const box = div().h(Math.max(LINE_HEIGHT, height)).flex_none();
+        if (path) return box.tooltip(alt || "Image").child(image(path).w(width).h(height));
+        return box.text_color(t.muted).child(this.imageFailures.has(im.id) ? `[Image unavailable: ${alt || "image"}]` : `[Loading image: ${alt || "image"}]`);
+      },
       // Images of tool results: fetched through the bridge like the old pages' images, drawn at their shape.
       image: (/** @type {{ id: string, mime: string, w: number, h: number }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
         const path = this.imagePaths.get(im.id);

@@ -67,11 +67,11 @@ it("serves the current assistant Markdown separately from the rendered rows", as
     const { client, push } = connect(new GuiTree(() => index), pane);
     const [question, answer] = client.model.items;
     expect(await client.replyMarkdown(question.id)).toBeNull();
-    expect(await client.replyMarkdown(answer.id)).toBe(sourceText);
+    expect(await client.replyMarkdown(answer.id)).toEqual({ markdown: sourceText });
 
     markdown.setText(sourceText + "\n\nNext chunk.");
     push();
-    expect(await client.replyMarkdown(answer.id)).toBe(sourceText + "\n\nNext chunk.");
+    expect(await client.replyMarkdown(answer.id)).toEqual({ markdown: sourceText + "\n\nNext chunk." });
 
     markdown.setText("x".repeat(65_537));
     push();

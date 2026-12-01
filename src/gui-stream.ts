@@ -2,6 +2,7 @@ import type { Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
 import type { Pane } from "./gui-tree.ts";
 import type { GuiTree, ServerMessage, TreeStream } from "./gui-tree.ts";
+import type { ReplyImageBlock } from "./gui-reply-images.ts";
 
 /** Streams wake on any change of the transcript; Pi calls `notifyGuiChange` where it invalidates the GUI. */
 const listeners = new Set<() => void>();
@@ -11,12 +12,14 @@ const COALESCE_MS = 16;
 const LINE_LIMIT = 64 * 1024;
 const HEIGHTS_DEBOUNCE_MS = 40;
 const ROWS_BATCH_LIMIT = 8;
+const REPLY_JOBS_LIMIT = 4;
 
 /**
  * LPT-1943: a long-lived JSON-lines connection for one pane.
  * Server sends snapshot chunks, then deltas as the transcript changes; the client sends `get` and `rows`.
  */
-export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pending: string, cols = 0): () => void {
+export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pending: string, cols = 0,
+  replyImages?: (markdown: string) => Promise<ReplyImageBlock[] | undefined>): () => void {
   const stream: TreeStream = tree.open(pane);
   const decoder = new StringDecoder("utf8");
   let buffer = pending;
@@ -104,13 +107,21 @@ export function attachTreeStream(socket: Socket, tree: GuiTree, pane: Pane, pend
     };
     setImmediate(step);
   };
+  let replyJobs = 0;
+  const sendReply = (rq: number, id: string): void => {
+    const result = stream.replyMarkdown(rq, id);
+    if (!result.markdown || !replyImages || !result.markdown.includes("![") || replyJobs >= REPLY_JOBS_LIMIT) { send(result); return; }
+    replyJobs++;
+    void replyImages(result.markdown).then(imageBlocks => send(imageBlocks ? { ...result, imageBlocks } : result), () => send(result))
+      .finally(() => { replyJobs--; });
+  };
   const handle = (line: string): void => {
     let request: { op?: string; rq?: number; ids?: unknown; id?: unknown; width?: unknown; items?: unknown; full?: unknown; cols?: unknown };
     try { request = JSON.parse(line); } catch { return; }
     const rq = typeof request.rq === "number" ? request.rq : 0;
     try {
       if (request.op === "get" && Array.isArray(request.ids)) send(stream.bodies(rq, request.ids.filter((id): id is string => typeof id === "string").slice(0, 64), request.full !== false));
-      else if (request.op === "replyMarkdown" && typeof request.id === "string") send(stream.replyMarkdown(rq, request.id));
+      else if (request.op === "replyMarkdown" && typeof request.id === "string") sendReply(rq, request.id);
       else if (request.op === "focus" && typeof request.id === "string") sendBodies(request.id);
       else if (request.op === "activate" && typeof request.id === "string") { if (stream.activate(request.id)) wake(); }
       else if (request.op === "cols" && typeof request.cols === "number") sendHeights(Math.max(8, Math.min(500, Math.floor(request.cols))));

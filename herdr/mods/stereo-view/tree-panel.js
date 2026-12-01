@@ -9,7 +9,7 @@ import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
-import { RichReplies, replyMarkdown } from "./rich-replies.js";
+import { RichReplies, replyMarkdown, replyParts } from "./rich-replies.js";
 
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
 export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
@@ -168,8 +168,8 @@ export function createTreePanels(gpui, deps) {
       cx.timer?.after?.(COPIED_MS, next => next.notify());
       return text;
     };
-    const markdown = entry.rich?.get(item.id);
-    if (markdown) { cx.write_to_clipboard(done(markdown)); return; }
+    const reply = entry.rich?.get(item.id);
+    if (reply) { cx.write_to_clipboard(done(reply.markdown)); return; }
     cx.spawn(async next => {
       const body = item.k === "rows" ? (await entry.client.get([item.id]), entry.view.model.bodies.get(item.id)) : await entry.view.fullBody(item.id);
       const text = itemText(body);
@@ -375,17 +375,28 @@ export function createTreePanels(gpui, deps) {
       else for (const line of notes) box.child(lines([line], ctx, t.muted)[0]);
       return box;
     }
-    const markdown = entry.rich?.get(item.id);
-    if (markdown) {
+    const reply = entry.rich?.get(item.id);
+    if (reply) {
       renderMessageHeader(box, layout.headerRows(item), entry, item, ctx, layer);
-      box.child(div().id(`stereo-rich-body-${item.id}`).w_full().flex_none()
+      const width = Math.max(1, (layout.cols - 1) * (ctx.cellWidth ?? 8));
+      const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(ctx.cellWidth ?? 8).gap(6)
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => {
-          if (entry.rich?.get(item.id) !== markdown) return;
+          if (entry.rich?.get(item.id) !== reply) return;
           const rows = Math.max(1, Math.ceil(size.height / (ctx.scale || 1) / ctx.lineHeight));
           if (layout.setRichRows(item.id, rows)) cx.notify();
-        })
-        .child(replyMarkdown(TextView, `stereo-rich-reply-${item.id}`, markdown, ctx.fontSize)));
+        });
+      for (const [i, part] of replyParts(reply).entries()) {
+        if (typeof part === "string") {
+          rich.child(replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}`, part, ctx.fontSize));
+        } else if (part.bitmap && ctx.replyImage) {
+          const imageWidth = Math.min(width, part.bitmap.w);
+          rich.child(ctx.replyImage(part.bitmap, imageWidth, imageWidth * part.bitmap.h / part.bitmap.w, part.alt));
+        } else {
+          rich.child(div().text_color(t.muted).child(part.alt ? `[Image unavailable: ${part.alt}]` : "[Image unavailable]"));
+        }
+      }
+      box.child(rich);
       if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t), showFooter));
       return box;
     }
@@ -571,6 +582,7 @@ export function createTreePanels(gpui, deps) {
       entry.wheelPending = false;
       entry.view.toBottom();
       entry.anchorPixel = 0;
+      entry.latestPending = true;
       entry.bottomRequests = 2;
     },
     // LPT-1943 selection and find (tree-interact.js). Positions are px of the list box, already divided by the zoom.
@@ -694,7 +706,14 @@ export function createTreePanels(gpui, deps) {
         entry.lastOffsetRow = Math.round(offset / lineHeight);
       }
       entry.anchorVersion = layout.version;
-      if (view.following && !entry.wheelPending && (frame.total !== entry.lastTotal || !entry.settled)) { state.handle.scroll_to_bottom?.(); entry.bottomRequests = 2; }
+      if (view.following && !entry.wheelPending && (entry.latestPending || frame.total !== entry.lastTotal || !entry.settled)) {
+        // Native scroll_to_bottom aligns the last item, not the end of one taller than the viewport.
+        // The list clamps this requested content-end offset to its actual maximum at prepaint.
+        if (typeof state.handle.scroll_to_offset === "function") state.handle.scroll_to_offset(frame.total * lineHeight);
+        else state.handle.scroll_to_bottom?.();
+        entry.latestPending = false;
+        entry.bottomRequests = 2;
+      }
       entry.lastTotal = frame.total;
       entry.frame = frame;
       const items = view.model.items;

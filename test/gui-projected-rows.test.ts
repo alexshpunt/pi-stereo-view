@@ -81,7 +81,7 @@ test("uses native Markdown only when opted in and keeps the reader anchored duri
   }) });
   panels.claim("chat");
   const deliver = (message: object) => receive(JSON.stringify(message));
-  const reply = (id: string, t: string, k = "md") => ({ id, k, n: 1, c: t.length, b: { t }, m: { projected: true } });
+  const reply = (id: string, t: string, k = "md") => ({ id, k, n: 1, c: t.length, b: { t }, m: { projected: true, replyMarkdown: k === "md" } });
   const items = [reply("user", "User input", "user"), reply("first", "First answer"), reply("second", "Second answer"),
     ...Array.from({ length: 10 }, (_, i) => reply(`tail-${i}`, "History", "user"))];
   deliver({ t: "cap", replyMarkdown: true });
@@ -114,6 +114,11 @@ test("uses native Markdown only when opted in and keeps the reader anchored duri
   expect(list().sizes[1]).toBe(80);
   expect(view.model.items[view.anchor.index].id).toBe("second");
   expect(offset).toBe(view.top * 20);
+  panels.latest("chat");
+  const latest = list();
+  expect(offset).toBe(latest.sizes.reduce((a, b) => a + b, 0));
+  view.toItemId("second");
+  offset = view.top * 20;
 
   ctx.preferences.advancedRendering = false;
   expect(row(1).some(node => node.source)).toBe(false);

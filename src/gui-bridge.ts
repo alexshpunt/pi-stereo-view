@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { GuiContent, type GuiPage } from "./gui-content.ts";
 import { attachTreeStream } from "./gui-stream.ts";
 import { GuiTree, treeImages } from "./gui-tree.ts";
+import { replyImageBlocks } from "./gui-reply-images.ts";
 import type { NativeContentIndex } from "./content.ts";
 import { parseGuiRequest, type GuiAction, type GuiSetting } from "./gui-protocol.ts";
 import type { TranscriptLayout } from "./layout.ts";
@@ -40,7 +41,7 @@ function publishLabel(terminal: string, label: string): Promise<void> {
 /** Expose bounded pages from the live Pi process through a private Unix socket. */
 export async function startGuiBridge(terminal: string, index: () => NativeContentIndex | undefined,
   publish: (terminal: string, label: string) => Promise<void> = publishLabel,
-  controls?: () => GuiControls | undefined): Promise<() => Promise<void>> {
+  controls?: () => GuiControls | undefined, workspace?: () => string): Promise<() => Promise<void>> {
   if (process.platform === "win32") throw new Error("Native Windows bridge is not supported yet");
   const directory = await mkdtemp(join("/tmp", "stereo-"));
   const socketPath = join(directory, "s");
@@ -103,7 +104,8 @@ export async function startGuiBridge(terminal: string, index: () => NativeConten
           if (raw && typeof raw === "object" && "op" in raw && raw.op === "open" && "pane" in raw && (raw.pane === "chat" || raw.pane === "activity" || raw.pane === "combined")) {
             socket.removeAllListeners("data");
             socket.resume();
-            attachTreeStream(socket, tree, raw.pane, request.slice(end + 1), "cols" in raw && typeof raw.cols === "number" ? raw.cols : 0);
+            attachTreeStream(socket, tree, raw.pane, request.slice(end + 1), "cols" in raw && typeof raw.cols === "number" ? raw.cols : 0,
+              markdown => replyImageBlocks(markdown, workspace?.(), treeImages));
             return;
           }
           if (raw && typeof raw === "object" && "transaction" in raw && typeof raw.transaction === "string") pasteTransaction = raw.transaction;

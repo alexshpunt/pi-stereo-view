@@ -63,7 +63,7 @@ export class TreeClient {
       const waiter = this.pending.get(message.rq);
       if (!waiter || waiter.replyId !== message.id) return;
       this.pending.delete(message.rq);
-      waiter.resolve(typeof message.markdown === "string" ? message.markdown : null);
+      waiter.resolve(typeof message.markdown === "string" ? { markdown: message.markdown, imageBlocks: message.imageBlocks } : null);
       return;
     }
     if (message.t === "rowsBatch") {
