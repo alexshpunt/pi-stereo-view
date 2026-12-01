@@ -18,6 +18,13 @@ test("rejects malformed or unbounded requests", () => {
   }
 });
 
+test("accepts an optional rich-reply capability report with a state read", () => {
+  const request = { v: 1, op: "state" };
+  expect(parseGuiRequest(request)).toEqual(request);
+  for (const richReply of [true, false]) expect(parseGuiRequest({ ...request, richReply })).toEqual({ ...request, richReply });
+  for (const richReply of [null, 1, "true"]) expect(parseGuiRequest({ ...request, richReply })).toBeUndefined();
+});
+
 test("limits dialog frames and input", () => {
   expect(parseGuiRequest({ v: 1, op: "surface", width: 80 })).toEqual({ v: 1, op: "surface", width: 80 });
   expect(parseGuiRequest({ v: 1, op: "surface", width: 301 })).toBeUndefined();

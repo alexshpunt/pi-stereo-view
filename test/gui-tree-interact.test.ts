@@ -421,8 +421,12 @@ describe("pointer gestures", () => {
     let top = 0;
     const handle = { offset: () => ({ x: 0, y: top }), viewport_size: () => ({ width: 400, height: viewportRows * 20 }), scroll_to_item: (i: number) => { scrolls.push(i); } };
     const state = { handle, height: viewportRows * 20 };
-    const cx: { notified: number; notify(): void; timer: { after(ms: number, cb: (cx: unknown) => void): void }; write_to_clipboard(text: string): void } = {
-      notified: 0, notify() { this.notified++; }, timer: { after: (_ms, cb) => { timers.push(cb); } }, write_to_clipboard: text => { written.push(text); },
+    const cx = {
+      notified: 0,
+      notify() { this.notified++; },
+      timer: { after: (_ms: number, cb: (cx: unknown) => void) => { timers.push(cb); } },
+      write_to_clipboard: (text: string) => { written.push(text); },
+      spawn: () => { throw new Error("Unexpected link lookup in a text gesture"); },
     };
     return { view, ui, state, cx, timers, scrolls, written, setTop: (value: number) => { top = value; } };
   }
