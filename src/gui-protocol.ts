@@ -41,7 +41,7 @@ export type GuiSearchRequest = { v: 1; op: "search"; pane: Pane } & (
   { action: "query"; query: string } | { action: "next" | "previous" | "close" | "state" });
 export type GuiPasteChunk = { v: 1; transaction: string; index: number; count: number; data: string; frame: number } & (
   { op: "surface-paste"; target?: "dock" } | { op: "overlay-paste"; revision: number; id: number });
-export type GuiRequest = GuiPageRequest | GuiSearchRequest | GuiPasteChunk | { v: 1; op: "state" } | { v: 1; op: "action"; action: GuiAction } |
+export type GuiRequest = GuiPageRequest | GuiSearchRequest | GuiPasteChunk | { v: 1; op: "state"; richReply?: boolean } | { v: 1; op: "action"; action: GuiAction } |
   ({ v: 1; op: "setting" } & GuiSetting) |
   { v: 1; op: "image"; id: string; offset: number; length: number } |
   { v: 1; op: "overlays" } |
@@ -60,7 +60,11 @@ export function parseGuiRequest(value: unknown): GuiRequest | undefined {
     const setting = guiSetting(request.key, request.value);
     return setting ? { v: 1, op: "setting", ...setting } : undefined;
   }
-  if (request.v === 1 && request.op === "state") return { v: 1, op: "state" };
+  if (request.v === 1 && request.op === "state") {
+    const { richReply } = request;
+    if (richReply !== undefined && typeof richReply !== "boolean") return undefined;
+    return { v: 1, op: "state", ...(richReply === undefined ? {} : { richReply }) };
+  }
   if (request.v === 1 && request.op === "action" && typeof request.action === "string" &&
       (GUI_ACTIONS as readonly string[]).includes(request.action)) {
     return { v: 1, op: "action", action: request.action as GuiAction };

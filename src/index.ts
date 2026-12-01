@@ -14,6 +14,7 @@ import { NestedCalls } from "./nested-calls.ts";
 import { ProblemReporter } from "./report.ts";
 import { startGuiBridge } from "./gui-bridge.ts";
 import { LivePageSession } from "./gui-live-page-session.ts";
+import { GuiReplyInstruction } from "./gui-reply-instruction.ts";
 import { GuiHold, HOLD_LABEL, publishTerminalLabel } from "./gui-hold.ts";
 
 const DELAYS = [1, 2, 3, 5, 10, 30];
@@ -49,6 +50,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   let stopGuiBridge: (() => Promise<void>) | undefined;
   let livePageSession: LivePageSession | undefined;
   let guiHold: GuiHold | undefined;
+  const guiReply = new GuiReplyInstruction();
   let writes = Promise.resolve();
   let preferences: Preferences = { ...defaults };
   const file = path.join(getAgentDir(), "transcript.json");
@@ -386,7 +388,8 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       try {
         stopGuiBridge = await startGuiBridge(terminal, () => layout?.guiIndex(), undefined, () => {
           const current = layout;
-          return current ? { state: () => current.guiState(), action: action => current.guiAction(action),
+          return current ? { state: () => current.guiState(), richReply: ready => guiReply.report(ready),
+            action: action => current.guiAction(action),
             setting: setting => current.guiSetting(setting), renderer: () => current.guiRenderer(),
             surface: target => current.guiSurface(target), overlays: () => current.guiOverlays(),
             search: () => current.guiSearchModel(), clock: entry => current.guiClock(entry),
@@ -409,6 +412,12 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       }
       return undefined;
     });
+  });
+  pi.on("before_agent_start", async (event, ctx) => {
+    const terminal = process.env.HC_TERMINAL_ID;
+    if (ctx.mode !== "tui" || !terminal || !stopGuiBridge) return;
+    const systemPrompt = await guiReply.prompt(event.systemPrompt, terminal, () => preferences.advancedRendering);
+    if (systemPrompt !== undefined) return { systemPrompt };
   });
   pi.on("message_start", event => {
     layout?.invalidateGui();
@@ -459,6 +468,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     await stopGuiBridge?.();
     stopGuiBridge = undefined;
     livePageSession = undefined;
+    guiReply.report(false);
     releaseStartup();
     nativeEditor.dispose();
     closeSearch();
