@@ -18,6 +18,18 @@ const TOOL_EXCERPT = 64 * 1024;
 const BATCH_MS = 60;
 const ROW_BATCH = 32;
 const REQUEST_TIMEOUT_MS = 10_000;
+const COMPOSER_COMMAND = "paste-composer-control";
+const COMPOSER_STATUS = "paste-composer.state";
+const ATTACHMENT_ACTIONS = new Set(["stage", "attach-clipboard", "unstage", "open"]);
+type Model = { provider: string; id: string; name?: string };
+type SessionState = { sessionId: string; model?: Model; thinkingLevel?: string };
+type FooterItem = { id: string; text: string; runs?: { text: string }[] };
+type Stats = {
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  cost: number; assistantMessages: number;
+  contextUsage?: { percent: number | null; tokens: number | null; contextWindow: number };
+};
+const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
 type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; status?: string; hint?: string; version?: number };
 
@@ -66,7 +78,9 @@ async function main(): Promise<void> {
   }
   const directory = await mkdtemp("/tmp/pi-rpc-preview-");
   const path = join(directory, "s");
-  const pi = spawn(process.env.PI_RPC_PREVIEW_PI || "pi", ["--mode", "rpc", ...args], { stdio: ["pipe", "pipe", "inherit"] });
+  const pi = spawn(process.env.PI_RPC_PREVIEW_PI || "pi", ["--mode", "rpc", ...args], {
+    stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, PI_PASTE_RPC_COMPOSER: "1" },
+  });
   const history = new RpcPreviewHistory();
   const assets = new RpcPreviewAssets(process.cwd());
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
@@ -77,6 +91,18 @@ async function main(): Promise<void> {
   let wire: WireRow[] = [];
   let byId = new Map<string, HistoryRow>();
   let busy = false;
+  let writer: Socket | undefined;
+  let writableCommand = false;
+  let mutation = false;
+  let aborting = false;
+  let modelList: Model[] = [];
+  let session: SessionState | undefined;
+  let composer: Record<string, unknown> = {};
+  let extensionSpeed: string | undefined;
+  let timings: FooterItem[] = [];
+  let replyStart: number | undefined;
+  let replyFirst: number | undefined;
+  let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
   let closing = false;
@@ -142,7 +168,9 @@ async function main(): Promise<void> {
           size += cost;
         }
         await flush();
-        send(socket, { type: "ready", count: snapshot.length, ...state });
+        send(socket, { type: "ready", count: snapshot.length, ...state,
+          composer: { ...composer, ...pasteState, busy: state.busy, writable: writer === socket && !state.failure,
+            footerRight: extensionSpeed ? [{ id: "tps", text: extensionSpeed, runs: [{ text: extensionSpeed }] }] : timings } });
         listener.sent = snapshot;
       }
     } catch (error) {
@@ -183,23 +211,89 @@ async function main(): Promise<void> {
     }
   }
 
+  async function refreshComposer(loadCatalogue = false): Promise<void> {
+    session = await rpc("get_state") as SessionState;
+    const [available, stats] = await Promise.all([
+      rpc("get_available_thinking_levels") as Promise<{ levels: string[] }>,
+      rpc("get_session_stats") as Promise<Stats>,
+      ...(loadCatalogue ? [rpc("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
+        rpc("get_commands").then(data => {
+          writableCommand = (data as { commands: { name: string; source: string }[] }).commands
+            .some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
+        })] : []),
+    ]);
+    const usage = stats.contextUsage;
+    const context = usage && { percent: usage.percent, tokens: usage.tokens, window: usage.contextWindow };
+    composer = {
+      sessionId: session.sessionId,
+      model: session.model ? modelKey(session.model) : undefined,
+      models: modelList.slice(0, 200).map(model => ({ id: modelKey(model), name: model.name ?? model.id })),
+      thinking: session.thinkingLevel,
+      levels: available.levels,
+      attachments: writableCommand,
+      context,
+      footer: usage ? [{ id: "context", text: usage.percent === null ? "Context —" : `${Math.round(usage.percent)}% context` }] : [],
+      session: { ...stats.tokens, cost: stats.cost, costKnown: true, responses: stats.assistantMessages, source: "session" },
+    };
+    wake();
+  }
+
+  function recordTiming(event: RpcEvent): void {
+    if (event.type === "message_start" && event.message?.role === "assistant") {
+      replyStart = performance.now();
+      replyFirst = undefined;
+    } else if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta" && replyFirst === undefined && replyStart !== undefined) {
+      replyFirst = performance.now();
+    } else if (event.type === "message_end" && event.message?.role === "assistant" && replyStart !== undefined && replyFirst !== undefined) {
+      const elapsed = (performance.now() - replyFirst) / 1000;
+      const tokens = (event.message as { usage?: { output?: number } }).usage?.output;
+      const labels = [
+        tokens && elapsed > 0 ? `eff ${Math.round(tokens / elapsed)} t/s` : "",
+        `ttft ${((replyFirst - replyStart) / 1000).toFixed(1)}s`,
+      ].filter(Boolean);
+      timings = [{ id: "tps", text: labels.join(" "), runs: [{ text: labels.join(" ") }] }];
+    }
+  }
+
   receiveLines(pi.stdout, MAX_PI_LINE, line => {
-    let event: RpcEvent & RpcResponse & { id?: string };
+    let event: RpcEvent & RpcResponse & { id?: string; method?: string; statusKey?: string; statusText?: string; message?: RpcEvent["message"] };
     try { event = JSON.parse(line); } catch { failure = "Pi returned invalid RPC data"; wake(); return; }
-    if (event.type === "response" && event.id) {
+    recordTiming(event);
+    if (event.type === "extension_ui_request") {
+      if (event.method === "setStatus" && event.statusKey === COMPOSER_STATUS && event.statusText) {
+        try {
+          const state = JSON.parse(event.statusText);
+          if (!Number.isSafeInteger(state.attached) || !Array.isArray(state.staged)) throw new Error("Invalid attachment state");
+          pasteState = state;
+          wake();
+        } catch { failure = "The paste extension returned invalid composer state"; wake(); }
+      } else if (event.method === "setStatus" && event.statusKey === "tps") {
+        extensionSpeed = event.statusText && stripTerminalSequences(event.statusText);
+        wake();
+      } else if (event.id && ["select", "confirm", "input", "editor"].includes(event.method ?? "")) {
+        // This preview has no extension dialog host. Release Pi instead of leaving the turn blocked.
+        pi.stdin.write(JSON.stringify({ type: "extension_ui_response", id: event.id, cancelled: true }) + "\n");
+        for (const socket of listeners.keys()) send(socket, { type: "notice", message: "This extension dialog is unavailable in the RPC preview." });
+      }
+    } else if (event.type === "response" && event.id) {
       pending.get(event.id)?.(event);
       pending.delete(event.id);
     } else if (event.type === "agent_start") {
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
-      void commit().catch(() => undefined).finally(() => { busy = false; wake(); });
+      void commit().then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
+        .finally(() => { busy = false; wake(); });
     } else if (history.receive(event)) wake();
   }, () => { failure = "Pi RPC response exceeds its size limit"; pi.kill(); });
 
   const server = createServer(socket => {
     clients.add(socket);
-    socket.on("close", () => { listeners.delete(socket); clients.delete(socket); });
+    socket.on("close", () => {
+      listeners.delete(socket);
+      clients.delete(socket);
+      if (writer === socket) { writer = undefined; wake(); }
+    });
     socket.on("error", () => socket.destroy());
     let reading = 0;
     receiveLines(socket, MAX_REQUEST, line => {
@@ -209,6 +303,7 @@ async function main(): Promise<void> {
       if (!message || typeof message !== "object") { socket.destroy(); return; }
       const { op, rq, id } = message;
       if (op === "subscribe") {
+        if (message.writable === true && !writer) { writer = socket; wake(); }
         if (listeners.has(socket)) return;
         publish();
         listeners.set(socket, { sent: [], writing: false, dirty: false });
@@ -216,19 +311,65 @@ async function main(): Promise<void> {
         void sendRows(socket);
         return;
       }
-      if (!["prompt", "reply", "diagram", "livePage", "image", "tool"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["prompt", "abort", "control", "copy", "reply", "diagram", "livePage", "image", "tool"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       void (async () => {
         let result: unknown;
-        if (op === "prompt") {
-          if (busy || failure) throw new Error(failure || "Pi is already working");
-          if (typeof message.message !== "string" || !message.message.trim()) throw new Error("A prompt is required");
-          busy = true;
-          wake();
-          try {
-            result = await rpc("prompt", { message: message.message });
-            if ((result as { disposition?: string })?.disposition === "handled") { busy = false; wake(); }
-          } catch (error) { busy = false; wake(); throw error; }
+        if (op === "prompt" || op === "control" || op === "abort") {
+          if (writer !== socket) throw new Error("Another view owns the composer");
+          if (failure) throw new Error(failure);
+          if (op === "abort") {
+            if (!aborting) {
+              aborting = true;
+              try { await rpc("abort"); }
+              finally { aborting = false; }
+            }
+          } else {
+            if (mutation) throw new Error("Wait for the current composer action");
+            mutation = true;
+            try {
+              if (op === "prompt") {
+                if (busy) throw new Error("Pi is already working");
+                if (typeof message.message !== "string") throw new Error("A prompt is required");
+                const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
+                if (!text || text.trimStart().startsWith(`/${COMPOSER_COMMAND}`)) throw new Error("A prompt is required");
+                busy = true;
+                wake();
+                try {
+                  result = await rpc("prompt", { message: text });
+                  if ((result as { disposition?: string })?.disposition === "handled") {
+                    await refreshComposer();
+                    busy = false;
+                    wake();
+                  }
+                } catch (error) { busy = false; wake(); throw error; }
+              } else {
+                const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
+                if (request?.action === "model") {
+                  if (busy) throw new Error("Wait for Pi to finish before changing model");
+                  const model = modelList.find(item => modelKey(item) === request.model);
+                  if (!model) throw new Error("Unknown model");
+                  result = await rpc("set_model", { provider: model.provider, modelId: model.id });
+                  await refreshComposer();
+                } else if (request?.action === "thinking") {
+                  if (busy) throw new Error("Wait for Pi to finish before changing reasoning");
+                  if (!(composer.levels as string[]).includes(request.level ?? "")) throw new Error("Unknown reasoning level");
+                  result = await rpc("set_thinking_level", { level: request.level });
+                  await refreshComposer();
+                } else if (request?.action && ATTACHMENT_ACTIONS.has(request.action) && writableCommand) {
+                  if ((request.action === "stage" && typeof request.text !== "string") ||
+                    (["unstage", "open"].includes(request.action) && !Number.isSafeInteger(request.id))) throw new Error("Invalid attachment request");
+                  result = await rpc("prompt", { message: `/${COMPOSER_COMMAND} ${JSON.stringify(request)}` });
+                  if ((result as { disposition?: string })?.disposition !== "handled") throw new Error("Pi did not handle the attachment request");
+                } else throw new Error("Unsupported composer action");
+              }
+            } finally { mutation = false; }
+          }
+          result ??= { ok: true };
+        } else if (op === "copy") {
+          const row = typeof id === "string" ? byId.get(id) : undefined;
+          if (!row || (row.kind !== "user" && row.kind !== "assistant")) throw new Error("This message is no longer available");
+          result = { text: row.text };
         } else {
           const row = typeof id === "string" ? byId.get(id) : undefined;
           result = await assets.request(row, message);
@@ -265,13 +406,14 @@ async function main(): Promise<void> {
   pi.once("error", error => exited(error.message));
   pi.once("exit", code => exited(`Pi RPC exited (${code ?? "signal"})`));
   try {
-    const state = await rpc("get_state") as { sessionId: string };
-    assets.setSession(state.sessionId);
+    await refreshComposer(true);
+    if (!session) throw new Error("Pi did not return its session state");
+    assets.setSession(session.sessionId);
     await commit();
     publish();
     server.listen(path);
     await once(server, "listening");
-    console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: state.sessionId, mode: "rpc" }));
+    console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
   } catch (error) {
     await close();
     throw error;

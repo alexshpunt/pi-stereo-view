@@ -1,3 +1,4 @@
+import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 // LPT-1943: the GPUI side of the element tree. One TreeClient + TreeView per pane; `list()` returns a virtual list
 // whose items are drawn from the local tree: wrapping, heights and scroll position are computed here, so a scroll or
 // a resize never waits for Pi. Item kinds: user, md, think, tool, bash (native), rows (Pi's own rendered rows).
@@ -71,7 +72,7 @@ export function createTreePanels(gpui, deps) {
   let supportsRichMarkdown;
   let visibleLivePanes = new Set();
   const retiredLivePages = new Set();
-  const COPIED_MS = 1500;
+  const COPIED_MS = COPY_FEEDBACK_MS;
   const ACTION_WIDTH = 24; // Width of an action on its transcript row.
   const ACTION_ICON = 14; // Edge of an action icon.
   /** @type {Map<string, any>} */
@@ -194,11 +195,11 @@ export function createTreePanels(gpui, deps) {
       return text;
     };
     const reply = entry.rich?.get(item.id);
-    if (reply) { cx.write_to_clipboard(done(reply.markdown)); return; }
+    if (reply) { copyMessageText(cx, reply.markdown, done); return; }
     cx.spawn(async next => {
       const body = item.k === "rows" ? (await entry.client.get([item.id]), entry.view.model.bodies.get(item.id)) : await entry.view.fullBody(item.id);
       const text = itemText(body);
-      if (text) next.write_to_clipboard(done(text));
+      if (text) copyMessageText(next, text, done);
     });
   }
 
