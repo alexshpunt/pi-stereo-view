@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
+import { spawn, type SpawnOptions } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Readable } from "node:stream";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
@@ -11,6 +12,8 @@ import { toolDescription } from "../src/tool-description.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
+import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
+import { RpcDialogs } from "../src/rpc-dialogs.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
@@ -21,10 +24,12 @@ const TOOL_EXCERPT = 64 * 1024;
 const BATCH_MS = 60;
 const ROW_BATCH = 32;
 const REQUEST_TIMEOUT_MS = 10_000;
-const COMPOSER_COMMAND = "paste-composer-control";
 const ATTACHMENT_ACTIONS = new Set(["stage", "attach-clipboard", "unstage", "open"]);
 type Model = { provider: string; id: string; name?: string };
-type SessionState = { sessionId: string; model?: Model; thinkingLevel?: string };
+type SessionState = {
+  sessionId: string; sessionFile?: string; model?: Model; thinkingLevel?: string;
+  isStreaming: boolean; isCompacting: boolean; pendingMessageCount: number;
+};
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
 type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; status?: string; hint?: string; version?: number };
@@ -76,16 +81,22 @@ function describeWork(rows: WireRow[]): string {
   return "Pi is working…";
 }
 
-async function main(): Promise<void> {
-  const [separator, ...args] = process.argv.slice(2);
-  if (separator !== "--" || args.some(arg => arg === "--mode" || arg.startsWith("--mode="))) {
-    throw new Error("Usage: node scripts/serve-herdr-rpc-preview.ts -- [Pi options]");
-  }
+export type LivePane = {
+  identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
+  launch: { program: string; args: string[]; env: SpawnOptions["env"] };
+  start(socket: string, pid: number): Promise<void>;
+  status(state: "idle" | "working" | "blocked" | "error"): void;
+  exit(reason?: string): void;
+  stop(mode: "gui" | "tui", selection: { model: string; thinking: string }): Promise<void>;
+};
+
+export async function serveRpcPane(args: string[], live?: LivePane): Promise<void> {
   const directory = await mkdtemp("/tmp/pi-rpc-preview-");
   const path = join(directory, "s");
-  const pi = spawn(process.env.PI_RPC_PREVIEW_PI || "pi", ["--mode", "rpc", ...args], {
-    stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, PI_PASTE_RPC_COMPOSER: "1" },
-  });
+  const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
+    live?.launch.args ?? ["--mode", "rpc", ...args], {
+      stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1" },
+    });
   const history = new RpcPreviewHistory();
   const assets = new RpcPreviewAssets(process.cwd());
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
@@ -98,6 +109,10 @@ async function main(): Promise<void> {
   let busy = false;
   let writer: Socket | undefined;
   let writableCommand = false;
+  let commands: RpcCommand[] = [];
+  let directBash = false;
+  let acknowledgeDialog: (() => void) | undefined;
+  const dialogs = new RpcDialogs(wake);
   let mutation = false;
   let aborting = false;
   let modelList: Model[] = [];
@@ -108,11 +123,18 @@ async function main(): Promise<void> {
   let failure: string | undefined;
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
   let closing = false;
+  let attached = false;
+  let shuttingDown = false;
+  let transitionFence: string | undefined;
+  let receivedSignal = false;
 
-  function rpc(type: string, fields: object = {}): Promise<unknown> {
+  function rpc(type: string, fields: object = {}, timeout?: number): Promise<unknown> {
     const id = String(++requestId);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Pi did not answer ${type}`)); }, REQUEST_TIMEOUT_MS);
+      const timer = timeout === 0 ? undefined : setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`Pi did not answer ${type}`));
+      }, timeout ?? REQUEST_TIMEOUT_MS);
       pending.set(id, response => {
         clearTimeout(timer);
         if (response.success) resolve(response.data);
@@ -170,7 +192,7 @@ async function main(): Promise<void> {
           size += cost;
         }
         await flush();
-        send(socket, { type: "ready", count: snapshot.length, ...state,
+        send(socket, { type: "ready", count: snapshot.length, ...state, dialog: writer === socket ? dialogs.current : undefined,
           composer: { ...composer, ...pasteState, ...footer.snapshot(), busy: state.busy,
             workingMessage: state.busy ? describeWork(snapshot) : undefined,
             writable: writer === socket && !state.failure } });
@@ -197,6 +219,7 @@ async function main(): Promise<void> {
     }
     rows = next;
     byId = new Map(next.map(row => [row.id, row]));
+    if (attached && !shuttingDown) live?.status(failure ? "error" : dialogs.current ? "blocked" : busy ? "working" : "idle");
     for (const socket of listeners.keys()) void sendRows(socket);
   }
 
@@ -206,7 +229,9 @@ async function main(): Promise<void> {
     try {
       const data = await rpc("get_entries", history.cursor ? { since: history.cursor } : {});
       if (!data || !Array.isArray((data as Entries).entries)) throw new Error("Pi did not return session entries");
-      history.commit(data as Entries);
+      const entries = data as Entries;
+      if (!attached && live && entries.leafId !== live.identity.leafId) throw new Error("Pi reopened a different history position.");
+      history.commit(entries);
     } catch (error) {
       // Keep the live suffix, so a failed checkpoint can be retried without dropping an accepted turn.
       failure = errorMessage(error);
@@ -223,8 +248,8 @@ async function main(): Promise<void> {
       rpc("get_available_thinking_levels") as Promise<{ levels: string[] }>,
       ...(loadCatalogue ? [rpc("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
         rpc("get_commands").then(data => {
-          writableCommand = (data as { commands: { name: string; source: string }[] }).commands
-            .some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
+          commands = (data as { commands: RpcCommand[] }).commands;
+          writableCommand = commands.some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
         })] : []),
     ]);
     composer = {
@@ -255,7 +280,9 @@ async function main(): Promise<void> {
     try { event = JSON.parse(line); } catch { failure = "Pi returned invalid RPC data"; wake(); return; }
     recordTiming(event);
     if (event.type === "extension_ui_request") {
-      if (event.method === "setStatus" && event.statusKey === COMPOSER_STATUS && event.statusText) {
+      if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence") {
+        transitionFence = event.statusText;
+      } else if (event.method === "setStatus" && event.statusKey === COMPOSER_STATUS && event.statusText) {
         try {
           const state = JSON.parse(event.statusText);
           if (!Number.isSafeInteger(state.attached) || !Array.isArray(state.staged)) throw new Error("Invalid attachment state");
@@ -269,10 +296,10 @@ async function main(): Promise<void> {
       } else if (event.method === "setStatus" && event.statusKey) {
         footer.status(event.statusKey, event.statusText);
         wake();
-      } else if (event.id && ["select", "confirm", "input", "editor"].includes(event.method ?? "")) {
-        // This preview has no extension dialog host. Release Pi instead of leaving the turn blocked.
-        pi.stdin.write(JSON.stringify({ type: "extension_ui_response", id: event.id, cancelled: true }) + "\n");
-        for (const socket of listeners.keys()) send(socket, { type: "notice", message: "This extension dialog is unavailable in the RPC preview." });
+      } else if (dialogs.add(event as Record<string, unknown>)) {
+        acknowledgeDialog?.();
+      } else if (event.method === "notify" && typeof event.message === "string") {
+        notice(event.message);
       }
     } else if (event.type === "response" && event.id) {
       pending.get(event.id)?.(event);
@@ -285,6 +312,42 @@ async function main(): Promise<void> {
         .finally(() => { busy = false; wake(); });
     } else if (history.receive(event)) wake();
   }, () => { failure = "Pi RPC response exceeds its size limit"; pi.kill(); });
+
+  function notice(message: string): void {
+    for (const socket of listeners.keys()) {
+      send(socket, { type: "notice", message: stripTerminalSequences(message).slice(0, TOOL_EXCERPT) });
+    }
+  }
+
+  async function submit(text: string, acknowledge: () => void): Promise<unknown> {
+    const input = routeRpcInput(text, commands);
+    const command = input.type === "prompt" && input.command;
+    const direct = input.type !== "prompt" || command;
+    busy = true;
+    directBash = input.type === "bash";
+    if (command) acknowledgeDialog = acknowledge;
+    wake();
+    try {
+      const result = await rpc(input.type, input.fields, direct ? 0 : undefined);
+      if (directBash) {
+        const { output, exitCode, cancelled } = result as { output?: string; exitCode?: number; cancelled?: boolean };
+        notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
+      }
+      if (direct || (result as { disposition?: string })?.disposition === "handled") {
+        await commit();
+        await refreshComposer(Boolean(command));
+        busy = Boolean(session?.isStreaming || session?.isCompacting);
+      }
+      return result;
+    } catch (error) {
+      busy = Boolean(session?.isStreaming || session?.isCompacting);
+      throw error;
+    } finally {
+      acknowledgeDialog = undefined;
+      directBash = false;
+      wake();
+    }
+  }
 
   const server = createServer(socket => {
     clients.add(socket);
@@ -310,20 +373,55 @@ async function main(): Promise<void> {
         void sendRows(socket);
         return;
       }
-      if (!["prompt", "abort", "control", "copy", "reply", "diagram", "livePage", "image", "tool"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "reply", "diagram", "livePage", "image", "tool"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
+      let acknowledged = false;
       void (async () => {
         let result: unknown;
-        if (op === "prompt" || op === "control" || op === "abort") {
+        if (op === "handoff" || op === "herdr-stop") {
+          if (!live || attached === false || shuttingDown || failure) throw new Error("The Pi GUI v2 process is unavailable.");
+          if (message.owner !== process.pid || message.session !== session?.sessionId) throw new Error("The current Pi identity changed.");
+          if (op === "herdr-stop") {
+            if (dialogs.current) throw new Error("Pi is waiting for an answer. Cancel or answer its dialog first.");
+            await rpc(directBash ? "abort_bash" : "abort");
+            result = { outcome: "stopped", key: "rpc" };
+          } else {
+            if (message.mode !== "gui" && message.mode !== "tui") throw new Error("Choose GUI v1 or TUI.");
+            if (busy || mutation || aborting || dialogs.current || pasteState.staged.length) throw new Error("Finish the current turn, dialog, or attachments before switching.");
+            if (writer !== socket || message.draft !== false) throw new Error("Reconnect the GUI v2 composer and send or clear its draft before switching.");
+            shuttingDown = true;
+            try {
+              await refreshComposer();
+              if (busy || dialogs.current || pasteState.staged.length || session?.isStreaming || session?.isCompacting ||
+                session?.pendingMessageCount !== 0) throw new Error("Pi has pending work. Wait for it before switching.");
+              transitionFence = undefined;
+              await rpc("prompt", { message: "/herdr-rpc-fence" });
+              if (transitionFence !== "reserved") throw new Error("Pi has a pending turn, dialog, or extension operation.");
+              if (!session?.model || !session.thinkingLevel) throw new Error("Pi did not report its model and reasoning level.");
+              await live.stop(message.mode, { model: modelKey(session.model), thinking: session.thinkingLevel });
+              await new Promise<void>(resolve => socket.write(JSON.stringify({
+                type: "response", rq, result: { outcome: "switching" },
+              }) + "\n", () => resolve()));
+              acknowledged = true;
+              await close();
+            } catch (error) { shuttingDown = false; wake(); throw error; }
+          }
+        } else if (op === "dialog") {
+          if (writer !== socket || failure) throw new Error("This view cannot answer the Pi dialog.");
+          pi.stdin.write(JSON.stringify(dialogs.answer(id, message.answer)) + "\n");
+          result = { ok: true };
+        } else if (op === "prompt" || op === "control" || op === "abort") {
           if (writer !== socket) throw new Error("Another view owns the composer");
+          if (shuttingDown) throw new Error("Wait for the pane to finish switching.");
           if (failure) throw new Error(failure);
           if (op === "abort") {
             if (!aborting) {
               aborting = true;
-              try { await rpc("abort"); }
+              try { await rpc(directBash ? "abort_bash" : "abort"); }
               finally { aborting = false; }
             }
           } else {
+            if (dialogs.current) throw new Error("Answer Pi's open dialog first.");
             if (mutation) throw new Error("Wait for the current composer action");
             mutation = true;
             try {
@@ -331,17 +429,12 @@ async function main(): Promise<void> {
                 if (busy) throw new Error("Pi is already working");
                 if (typeof message.message !== "string") throw new Error("A prompt is required");
                 const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
-                if (!text || text.trimStart().startsWith(`/${COMPOSER_COMMAND}`)) throw new Error("A prompt is required");
-                busy = true;
-                wake();
-                try {
-                  result = await rpc("prompt", { message: text });
-                  if ((result as { disposition?: string })?.disposition === "handled") {
-                    await refreshComposer();
-                    busy = false;
-                    wake();
-                  }
-                } catch (error) { busy = false; wake(); throw error; }
+                if (!text) throw new Error("A prompt is required");
+                result = await submit(text, () => {
+                  if (acknowledged) return;
+                  acknowledged = true;
+                  send(socket, { type: "response", rq, result: { ok: true } });
+                });
               } else {
                 const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
@@ -374,8 +467,11 @@ async function main(): Promise<void> {
           result = await assets.request(row, message);
           if (op === "tool" && result) result = compactToolResponse(result);
         }
-        send(socket, { type: "response", rq, result: result ?? null });
-      })().catch(error => send(socket, { type: "response", rq, result: { error: errorMessage(error) } }))
+        if (!acknowledged) send(socket, { type: "response", rq, result: result ?? null });
+      })().catch(error => {
+        if (acknowledged) notice(errorMessage(error));
+        else send(socket, { type: "response", rq, result: { error: errorMessage(error) } });
+      })
         .finally(() => { reading--; });
     }, () => socket.destroy());
   });
@@ -383,6 +479,7 @@ async function main(): Promise<void> {
   async function close(): Promise<void> {
     if (closing) return;
     closing = true;
+    dialogs.close();
     assets.close();
     for (const socket of clients) socket.destroy();
     server.close();
@@ -390,8 +487,12 @@ async function main(): Promise<void> {
     if (pi.stdin.writable) pi.stdin.end();
     await rm(directory, { recursive: true, force: true });
   }
-  process.once("SIGINT", () => void close());
-  process.once("SIGTERM", () => void close());
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(signal, () => {
+      receivedSignal = true;
+      void close();
+    });
+  }
   pi.stdin.on("error", () => { /* The child exit resolves pending command failures. */ });
   const exited = (error: string) => {
     for (const respond of pending.values()) respond({ success: false, error });
@@ -403,20 +504,46 @@ async function main(): Promise<void> {
     }
   };
   pi.once("error", error => exited(error.message));
-  pi.once("exit", code => exited(`Pi RPC exited (${code ?? "signal"})`));
+  pi.once("close", code => {
+    exited(`Pi RPC exited (${code ?? "signal"})`);
+    if (attached && live && !receivedSignal) {
+      void close().finally(() => live.exit(shuttingDown ? undefined : "Pi RPC closed. Returning to the saved terminal session."));
+    }
+  });
   try {
     await refreshComposer(true);
     if (!session) throw new Error("Pi did not return its session state");
+    if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
+      !session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking || !writableCommand)) {
+      throw new Error("Pi RPC did not reopen the expected session, model, reasoning level and composer.");
+    }
     assets.setSession(session.sessionId);
     await commit();
     publish();
     server.listen(path);
     await once(server, "listening");
-    console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
+    if (live) {
+      if (!pi.pid) throw new Error("Pi RPC did not start.");
+      await live.start(path, pi.pid);
+    } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
+    attached = true;
+    wake();
   } catch (error) {
+    const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
-    throw error;
+    if (childClosed) {
+      const kill = setTimeout(() => pi.kill("SIGKILL"), REQUEST_TIMEOUT_MS);
+      await childClosed;
+      clearTimeout(kill);
+    }
+    if (!receivedSignal) throw error;
   }
 }
 
-main().catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const [separator, ...args] = process.argv.slice(2);
+  if (separator !== "--" || args.some(arg => arg === "--mode" || arg.startsWith("--mode="))) {
+    console.error("Usage: node scripts/serve-herdr-rpc-preview.ts -- [Pi options]");
+    process.exitCode = 1;
+  } else void serveRpcPane(args).catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
+}

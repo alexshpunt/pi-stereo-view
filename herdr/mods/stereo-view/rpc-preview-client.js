@@ -55,7 +55,7 @@ export class RpcPreviewClient {
       rows.length = packet.count;
       this.rows = rows;
       this.staged = undefined;
-      this.changed(rows, packet.busy === true, packet.failure, packet.composer);
+      this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog);
     } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);
     else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
   }

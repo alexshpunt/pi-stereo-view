@@ -250,6 +250,9 @@ export class TranscriptLayout {
   private guiDock?: GuiSurface;
   private guiOverlayLayers?: GuiOverlays;
   guiOverlays(): GuiOverlays | undefined { return this.guiOverlayLayers; }
+  /** A mode handoff may close only the main editor, never a dialog or selector. */
+  canLeaveEditor(focused: Component): boolean { return focused === this.getEditor(); }
+
   /** Whether the GUI can show and drive the component that has Pi's focus. */
   guiProjectable(focused: Component): boolean {
     if (!this.host || this.host.layoutRoot !== this.mounted) return true;
