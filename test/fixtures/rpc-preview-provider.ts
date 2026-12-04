@@ -5,13 +5,13 @@ import { Type } from "typebox";
 
 export const SAVED_PROMPT = "# Review the sample\nKeep **this** and `that` literal.\n<sample> & [labels]";
 export const LIVE_PROMPT = "Run the file, command, and custom tools.";
-const rich = [
+export const RICH_REPLY = [
   "## Release checklist", "**Candidate B** is ready. This is native Markdown with a `fixture` value.",
   "```typescript\nconst candidate = { name: 'B', ready: true };\n```",
   "![Candidate alignment](./candidate.png)",
   "```mermaid width=360 height=106\nflowchart LR\n  Build --> Verify --> Review\n```",
   '```vega-lite width=360 height=130\n{"data":{"values":[{"stage":"Build","count":4},{"stage":"Verify","count":3},{"stage":"Review","count":2}]},"mark":"bar","encoding":{"x":{"field":"stage","type":"nominal"},"y":{"field":"count","type":"quantitative"}}}\n```',
-  '```html live id=release-summary width=360 height=70\n<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.\n```',
+  '```html live id=release-summary width=360 height=70\n<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.<br><button onclick="this.textContent=&quot;Click received&quot;">Click to verify</button>\n```',
 ].join("\n\n");
 
 const calls: ToolCall[] = [
@@ -30,20 +30,26 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
   pi.registerProvider("rpc-preview-fixture", {
     name: "RPC preview fixture", api: "openai-completions", apiKey: "fixture", baseUrl: "http://127.0.0.1:1",
     models: [{ id: "fixture", name: "RPC preview fixture", reasoning: false, input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32_000, maxTokens: 4096 },
+    { id: "fixture-thinking", name: "Fixture Reasoning", reasoning: true, input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32_000, maxTokens: 4096 }],
-    streamSimple(model, context) {
+    streamSimple(model, context, options) {
       const stream = createAssistantMessageEventStream();
       const last = context.messages.at(-1);
       const user = context.messages.filter(message => message.role === "user").at(-1);
       const source = user?.content;
       const prompt = typeof source === "string" ? source : source?.map(block => block.type === "text" ? block.text : "").join("");
-      const plan = last?.role === "user" && prompt !== SAVED_PROMPT;
-      const text = prompt === SAVED_PROMPT ? rich : plan
+      const stopProbe = prompt?.startsWith("Abort the scripted reply");
+      const plain = prompt?.startsWith("History marker ");
+      const plan = last?.role === "user" && prompt !== SAVED_PROMPT && !stopProbe && !plain;
+      const text = prompt === SAVED_PROMPT ? RICH_REPLY : stopProbe
+        ? "The first chunk arrived. The scripted turn stays active until Stop is pressed."
+        : plain ? "Use the scroll wheel to continue through the sample history. The reply remains readable as the next message reaches the bottom of the view." : plan
         ? "I’ll inspect the saved file, run a local check, and read the custom inventory."
         : "### Checks complete\n\nThe file, command, and inventory returned in order. **Candidate B is ready for review.**";
       const output: AssistantMessage = {
         role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
-        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        usage: { input: 35, output: 24, cacheRead: 0, cacheWrite: 0, totalTokens: 59, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         stopReason: plan ? "toolUse" : "stop",
       };
       void (async () => {
@@ -52,10 +58,11 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
         output.content.push(block);
         stream.push({ type: "text_start", contentIndex: 0, partial: output });
         for (const delta of text.match(/[\s\S]{1,14}/g) ?? []) {
-          if (prompt !== SAVED_PROMPT) await sleep(Number(process.env.RPC_PREVIEW_FIXTURE_CHUNK_MS ?? 100));
+          if (prompt !== SAVED_PROMPT && !plain) await sleep(Number(process.env.RPC_PREVIEW_FIXTURE_CHUNK_MS ?? 100), undefined, { signal: options?.signal });
           block.text += delta;
           stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
         }
+        if (stopProbe) await sleep(30_000, undefined, { signal: options?.signal });
         stream.push({ type: "text_end", contentIndex: 0, content: text, partial: output });
         if (plan) for (const [index, call] of calls.entries()) {
           const toolCall = { ...call };
@@ -65,7 +72,12 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
         }
         stream.push({ type: "done", reason: plan ? "toolUse" : "stop", message: output });
         stream.end();
-      })();
+      })().catch(error => {
+        output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+        output.errorMessage = error.message;
+        stream.push({ type: "error", reason: output.stopReason, error: output });
+        stream.end();
+      });
       return stream;
     },
   });

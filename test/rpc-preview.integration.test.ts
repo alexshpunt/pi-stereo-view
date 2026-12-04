@@ -7,32 +7,45 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { LIVE_PROMPT, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
+import { LIVE_PROMPT, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", import.meta.url));
 
 type Row = { id: string; kind: string; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number };
 
-function view(path: string) {
+function view(path: string, writable = true) {
   const socket = connect(path);
   const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
-  socket.write('{"op":"subscribe"}\n');
+  socket.write(JSON.stringify({ op: "subscribe", writable }) + "\n");
   const current: Row[] = [];
+  const replies = new Map<number, unknown>();
+  let composer: unknown;
+  const packet = async () => {
+    const { value, done } = await lines.next();
+    if (done) throw new Error("RPC preview closed before the requested state");
+    const packet = JSON.parse(value);
+    if (packet.type === "reset") current.length = 0;
+    if (packet.type === "rows") current.splice(packet.at, packet.rows.length, ...packet.rows);
+    if (packet.type === "response") replies.set(packet.rq, packet.result);
+    if (packet.type === "ready") {
+      if (packet.failure) throw new Error(packet.failure);
+      current.length = packet.count;
+      composer = packet.composer;
+    }
+    return packet;
+  };
   return {
     close: () => socket.destroy(),
     send: (op: object) => socket.write(JSON.stringify(op) + "\n"),
-    async until(match: (rows: Row[], busy: boolean) => boolean) {
+    async result(rq: number) {
+      while (!replies.has(rq)) await packet();
+      return replies.get(rq);
+    },
+    async until(match: (rows: Row[], busy: boolean, composer: unknown) => boolean) {
       for (;;) {
-        const { value, done } = await lines.next();
-        if (done) throw new Error("RPC preview closed before the requested state");
-        const packet = JSON.parse(value);
-        if (packet.type === "reset") current.length = 0;
-        if (packet.type === "rows") current.splice(packet.at, packet.rows.length, ...packet.rows);
-        if (packet.type !== "ready") continue;
-        if (packet.failure) throw new Error(packet.failure);
-        current.length = packet.count;
-        if (match(current, packet.busy)) return current.slice();
+        const next = await packet();
+        if (next.type === "ready" && match(current, next.busy, composer)) return current.slice();
       }
     },
   };
@@ -82,6 +95,10 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
     await client.until(settled(0));
     client.send({ op: "prompt", rq: 1, message: SAVED_PROMPT });
     const seed = await client.until(settled(2));
+    client.send({ op: "copy", rq: 31, id: seed[0]?.id });
+    client.send({ op: "copy", rq: 32, id: seed[1]?.id });
+    expect(await client.result(31)).toEqual({ text: SAVED_PROMPT });
+    expect(await client.result(32)).toEqual({ text: RICH_REPLY });
     client.close();
     await stop(owner.child);
 
@@ -90,6 +107,8 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
     compare(seed, await client.until(settled(2)));
     const detached = open(owner.socket);
     await detached.until(settled(2));
+    detached.send({ op: "prompt", rq: 20, message: "Must not enter Pi" });
+    expect(await detached.result(20)).toMatchObject({ error: expect.any(String) });
     client.send({ op: "prompt", rq: 2, message: LIVE_PROMPT });
     const during = await detached.until((rows, busy) => busy && rows.some(row => row.streaming && row.text?.startsWith("I’ll inspect")));
     expect(during.at(-1)?.saved).toBe(false);
@@ -105,7 +124,19 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
     await stop(owner.child);
 
     owner = await start();
-    compare(after, await open(owner.socket).until(settled(8)));
+    client = open(owner.socket);
+    compare(after, await client.until(settled(8)));
+    client.send({ op: "control", rq: 40, request: { action: "model", model: "rpc-preview-fixture/fixture-thinking" } });
+    expect(await client.result(40)).toMatchObject({ id: "fixture-thinking" });
+    client.send({ op: "control", rq: 41, request: { action: "thinking", level: "high" } });
+    expect(await client.result(41)).toEqual({ ok: true });
+    await client.until((_rows, _busy, state) => (state as { thinking: string }).thinking === "high");
+    client.send({ op: "prompt", rq: 42, message: "Abort the scripted reply" });
+    await client.until((rows, busy) => busy && rows.some(row => row.streaming && row.text?.startsWith("The first chunk")));
+    client.send({ op: "abort", rq: 43 });
+    expect(await client.result(43)).toEqual({ ok: true });
+    const stopped = await client.until((rows, busy) => !busy && rows.length > after.length);
+    expect(stopped.at(-1)?.kind).toBe("notice");
   } finally {
     for (const client of views) client.close();
     await Promise.all(children.map(stop));
