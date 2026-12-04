@@ -1,3 +1,5 @@
+import { MAX_RPC_PREVIEW_REQUEST } from "./rpc-preview-limits.js";
+
 const SOCKET = /^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/;
 const ASSET_TIMEOUT_MS = 15_000;
 
@@ -58,14 +60,22 @@ export class RpcPreviewClient {
     else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
   }
 
-  request(op, fields) {
-    if (this.closed) return Promise.resolve(null);
+  async request(op, fields) {
+    if (this.closed) return null;
     const rq = ++this.sequence;
+    let line;
+    try { line = JSON.stringify({ op, rq, ...fields }); }
+    catch { return null; }
+    if (line.length > MAX_RPC_PREVIEW_REQUEST) {
+      return { error: op === "prompt"
+        ? "This message is too long to send. Shorten it or split it into smaller messages."
+        : "This action is too large for the preview. Use a smaller input." };
+    }
     return new Promise(resolve => {
       const finish = result => { if (this.pending.delete(rq)) resolve(result); };
       this.pending.set(rq, finish);
       this.cx.timer.after(ASSET_TIMEOUT_MS, () => finish(null));
-      try { this.stream.write(JSON.stringify({ op, rq, ...fields })); }
+      try { this.stream.write(line); }
       catch { finish(null); }
     });
   }

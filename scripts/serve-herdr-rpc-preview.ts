@@ -6,6 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
 import { toolDescription } from "../src/tool-description.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
@@ -13,7 +14,6 @@ import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
 const MAX_CONCURRENT_REQUESTS = 24;
-const MAX_REQUEST = 128 * 1024;
 const MAX_RECORD = 1024 * 1024;
 const MAX_QUEUED = 8 * MAX_RECORD;
 const TOOL_EXCERPT = 64 * 1024;
@@ -111,7 +111,7 @@ async function main(): Promise<void> {
   let composer: Record<string, unknown> = {};
   let extensionSpeed: string | undefined;
   let timings: FooterItem[] = [];
-  let replyStart: number | undefined;
+  let turnStart: number | undefined;
   let replyFirst: number | undefined;
   let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
@@ -252,17 +252,22 @@ async function main(): Promise<void> {
   }
 
   function recordTiming(event: RpcEvent): void {
-    if (event.type === "message_start" && event.message?.role === "assistant") {
-      replyStart = performance.now();
+    // Pi emits turn_start before invoking its provider; assistant message_start follows the first stream event.
+    if (event.type === "turn_start") {
+      turnStart = performance.now();
       replyFirst = undefined;
-    } else if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta" && replyFirst === undefined && replyStart !== undefined) {
+    } else if (event.type === "turn_end" || event.type === "agent_settled") {
+      turnStart = undefined;
+      replyFirst = undefined;
+    } else if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta" &&
+        event.assistantMessageEvent.delta && replyFirst === undefined && turnStart !== undefined) {
       replyFirst = performance.now();
-    } else if (event.type === "message_end" && event.message?.role === "assistant" && replyStart !== undefined && replyFirst !== undefined) {
+    } else if (event.type === "message_end" && event.message?.role === "assistant" && turnStart !== undefined && replyFirst !== undefined) {
       const elapsed = (performance.now() - replyFirst) / 1000;
       const tokens = (event.message as { usage?: { output?: number } }).usage?.output;
       const labels = [
         tokens && elapsed > 0 ? `eff ${Math.round(tokens / elapsed)} t/s` : "",
-        `ttft ${((replyFirst - replyStart) / 1000).toFixed(1)}s`,
+        `ttft ${((replyFirst - turnStart) / 1000).toFixed(1)}s`,
       ].filter(Boolean);
       timings = [{ id: "tps", text: labels.join(" "), runs: [{ text: labels.join(" ") }] }];
     }
@@ -309,7 +314,7 @@ async function main(): Promise<void> {
     });
     socket.on("error", () => socket.destroy());
     let reading = 0;
-    receiveLines(socket, MAX_REQUEST, line => {
+    receiveLines(socket, MAX_RPC_PREVIEW_REQUEST, line => {
       if (reading >= MAX_CONCURRENT_REQUESTS) { socket.destroy(); return; }
       let message: Record<string, unknown>;
       try { message = JSON.parse(line); } catch { socket.destroy(); return; }
