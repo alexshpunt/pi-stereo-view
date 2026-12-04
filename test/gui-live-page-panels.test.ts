@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { ReplyLivePages, liveSourceMarkdown } from "../herdr/mods/stereo-view/reply-live-pages.js";
-import { replyParts } from "../herdr/mods/stereo-view/rich-replies.js";
+import { replyMarkdown, replyParts } from "../herdr/mods/stereo-view/rich-replies.js";
 import { TreeClient, type ReplyLivePageBlock, type ReplyLivePageResult } from "../herdr/mods/stereo-view/tree-client.js";
 import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 
@@ -50,6 +50,23 @@ test("only opts into live metadata explicitly on a supported stream", async () =
   expect(sent[2]).toEqual({ op: "replyLivePage", rq: sent[2].rq, id: "row", from: 0, hash: "a".repeat(64) });
   client.line(JSON.stringify({ t: "replyLivePage", rq: sent[2].rq, result: { html } }));
   expect(await load).toEqual({ html });
+});
+
+test("uses the requested chat font without changing the existing GUI font", () => {
+  const view = {
+    raw_html: vi.fn().mockReturnThis(),
+    static_code: vi.fn().mockReturnThis(),
+    selectable: vi.fn().mockReturnThis(),
+    scrollable: vi.fn().mockReturnThis(),
+    font_family: vi.fn().mockReturnThis(),
+    text_size: vi.fn().mockReturnThis(),
+    w_full: vi.fn().mockReturnThis(),
+  };
+  const native = { markdown: () => view };
+  replyMarkdown(native, "legacy", "Reply", 14);
+  replyMarkdown(native, "preview", "Reply", 13, "Test UI Font");
+  expect(view.font_family.mock.calls).toEqual([["Arial"], ["Test UI Font"]]);
+  expect(view.text_size.mock.calls).toEqual([[14], [13]]);
 });
 
 test("interleaves live slots with Markdown and preserves raw source on invalid metadata", () => {

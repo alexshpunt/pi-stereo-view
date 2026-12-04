@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { RpcPreviewClient } from "../herdr/mods/stereo-view/rpc-preview-client.js";
-import { LIVE_PROMPT, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
+import { LIVE_PAGE_HTML, LIVE_PROMPT, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", import.meta.url));
@@ -162,6 +162,34 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
     await close();
   }
 }, 30_000);
+
+it("shows a terminal reply before the session checkpoint and copies the same source after saving", async () => {
+  const preview = await previewFixture();
+  try {
+    const { socket } = await preview.start();
+    const client = preview.open(socket);
+    await client.until(settled(0));
+    client.send({ op: "prompt", rq: 1, message: SAVED_PROMPT });
+    const first = await client.until(rows => rows.some(row => row.text === RICH_REPLY && !row.streaming));
+    const reply = first.find(row => row.text === RICH_REPLY)!;
+    expect(reply).toMatchObject({ kind: "assistant", saved: false });
+    expect(reply.streaming).not.toBe(true);
+    client.send({ op: "copy", rq: 2, id: reply.id });
+    expect(await client.result(2)).toEqual({ text: RICH_REPLY });
+
+    const final = await client.until(settled(2));
+    expect(final[1]).toMatchObject({ id: reply.id, text: RICH_REPLY, saved: true });
+    client.send({ op: "copy", rq: 3, id: reply.id });
+    expect(await client.result(3)).toEqual({ text: RICH_REPLY });
+    client.send({ op: "reply", rq: 4, id: reply.id });
+    const details = await client.result(4) as { livePages: { from: number; hash: string }[] };
+    const [{ from, hash }] = details.livePages;
+    client.send({ op: "livePage", rq: 5, id: reply.id, from, hash });
+    expect(await client.result(5)).toEqual({ html: LIVE_PAGE_HTML });
+  } finally {
+    await preview.close();
+  }
+}, 15_000);
 
 it("rejects an oversized pasted draft without sending it or disconnecting the writer", async () => {
   const preview = await previewFixture({ savedText: "z".repeat(1024 * 1024) });
