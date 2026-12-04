@@ -24,6 +24,28 @@ On a compatible Windows App, Advanced rendering also runs top-level `html live` 
 
 When Advanced rendering is on and the compatible Windows GUI pane is showing, Stereo View adds a short guide to the next model request. It explains the diagram, chart and live-page fences. The guide is not stored in the session and is not sent in terminal view.
 
+## RPC history preview (GUI v2)
+
+GUI v2 is a separate, read-only tab. It shows the current Pi branch in order, from saved messages through the current streamed turn. Each top-level tool call starts collapsed and opens its structured arguments and result. It uses the rich renderer above for Pi's replies, with no advanced-rendering setting. User messages are plain text. The existing GUI and TUI still open the same way.
+
+Use a separate Herdr App home, a recent App with `spawnStream`, and a Unix-side Node.js 24 and Pi release with RPC `get_entries`. Run the following from the Pi workspace, replacing the checkout and session paths. Stop any Pi already writing the chosen session file before starting the broker.
+
+```sh
+node /path/to/checkout/scripts/serve-herdr-rpc-preview.ts -- --session /path/to/preview.jsonl
+```
+
+The broker prints a JSON receipt with a private Unix `socket` path. It owns a single `pi --mode rpc` child using pipes. It does not open a terminal pane. Install the same checkout's mod into the separate App home, create a space there, then open a tab using the socket from the receipt:
+
+```sh
+herdr-app do tab.new '{"name":"GUI v2","mod":"stereo-view","props":{"rpcSocket":"/tmp/pi-rpc-preview-XXXXXX/s","rpcMachine":"workspace-machine"}}'
+```
+
+Use the returned `pane` ID to give the pane the same title as the tab: `herdr-app do pane.rename --pane <pane-id> --name 'GUI v2'`.
+
+`rpcMachine` is the App's configured name for the machine on which the broker runs. Omit it if the App and Pi run on the same Unix machine. WSL works through a Herdr Core machine with a stream-capable transport. The tab talks to the broker over its local socket, which only the Unix account running it can reach. Closing or reopening the view does not stop Pi, replay a prompt, or open a second writer. Stop the broker with Ctrl+C when finished; it closes Pi's RPC stdin and removes its socket.
+
+The preview has no composer, session takeover, terminal widgets or extension dialogs. To run the offline verification, set `PI_RPC_PREVIEW_PI` to the exact Pi executable and run `npm test -- test/rpc-preview.integration.test.ts` from the checkout. The fixture sends its prompts through RPC using a deterministic local provider.
+
 Debug setting: `stereo-view.debug` = `1` in `localStorage` or an empty `data/stereo-view/stereo-debug.txt` file in the app home samples the host's frame statistics (`frameStats`, window level) four times a second and writes them to `data/stereo-view/stereo-frames.json` in the app home.
 
 `ansi.js` is copied from pi-agent-paste; its MIT license is in `ANSI-LICENSE`.
