@@ -93,6 +93,17 @@ test("uses each page's measured geometry, suspends then unloads, and restores th
   expect(create.mock.calls.at(-1)).toEqual(create.mock.calls[0]);
 });
 
+test("loads a live page at the viewport margin including the view's rich block spacing", () => {
+  const { pages, request } = runtime();
+  const block = live("second", 500);
+  const row = pages.prepare("row", answer, ["A preceding rich block", part(block)], 0, 14)!;
+  pages.measure(row, 0, 190);
+  pages.update(0, 100, layout);
+  expect(request).not.toHaveBeenCalled();
+  pages.update(4, 100, layout);
+  expect(request).toHaveBeenCalledWith("row", block);
+});
+
 test("reserves while streaming, caps reported height, and anchors text below a resized slot", async () => {
   const { pages, create, request, waiting, states } = runtime();
   const block = live("demo");
