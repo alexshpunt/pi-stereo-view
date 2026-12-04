@@ -6,13 +6,14 @@ import { Type } from "typebox";
 export const SAVED_PROMPT = "# Review the sample\nKeep **this** and `that` literal.\n<sample> & [labels]";
 export const LIVE_PROMPT = "Run the file, command, and custom tools.";
 export const FOCUS_PROMPT = "Open the keyboard focus fixture.";
+export const LIVE_PAGE_HTML = '<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.<br><button onclick="this.textContent=&quot;Click received&quot;">Click to verify</button>';
 export const RICH_REPLY = [
   "## Release checklist", "**Candidate B** is ready. This is native Markdown with a `fixture` value.",
   "```typescript\nconst candidate = { name: 'B', ready: true };\n```",
   "![Candidate alignment](./candidate.png)",
   "```mermaid width=360 height=106\nflowchart LR\n  Build --> Verify --> Review\n```",
   '```vega-lite width=360 height=130\n{"data":{"values":[{"stage":"Build","count":4},{"stage":"Verify","count":3},{"stage":"Review","count":2}]},"mark":"bar","encoding":{"x":{"field":"stage","type":"nominal"},"y":{"field":"count","type":"quantitative"}}}\n```',
-  '```html live id=release-summary width=360 height=70\n<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.<br><button onclick="this.textContent=&quot;Click received&quot;">Click to verify</button>\n```',
+  '```html live id=release-summary width=360 height=70\n' + LIVE_PAGE_HTML + '\n```',
 ].join("\n\n");
 
 const FOCUS_REPLY = [
