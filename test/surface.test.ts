@@ -111,6 +111,34 @@ test("selects panel text across scrolled rows and exposes it through Pi's select
   expect(tui.hasActiveSelection()).toBe(false);
 });
 
+test("highlights selected text in a nested widget inside an offset panel", () => {
+  const tui = host();
+  const ip = "192.0.2.10";
+  const prompt = { render: () => [`Open \x1b[34m${ip}\x1b[39m to continue`], invalidate() {} };
+  const gutter = 3;
+  const widget = new VStack([lines(1, "header"), new HStack([
+    { component: lines(1, ">>"), basis: gutter, shrink: 0 },
+    { component: prompt, basis: 0, grow: 1 },
+  ])]);
+  const view = new ScrollView(widget);
+  const split = surface(tui, new HStack([
+    { component: lines(2, "left"), basis: 10, shrink: 0 },
+    { component: view, basis: 0, grow: 1 },
+  ]));
+  split.render(40);
+  const start = 10 + gutter + "Open ".length;
+  const end = start + ip.length - 1;
+  expect(split.handleMouse(mouse("press", start, 1))?.capture).toBe(true);
+  split.handleMouse(mouse("drag", end, 1));
+  expect(tui.hasActiveSelection()).toBe(true);
+  const output = split.render(40);
+  expect(output[0]).not.toContain("\x1b[7m");
+  expect(output[1]).toContain(`\x1b[7m${ip}`);
+  split.handleMouse(mouse("release", end, 1));
+  expect(tui.copyTextToClipboard).toHaveBeenCalledWith(ip);
+  expect(split.render(40)[1]).toContain(`\x1b[7m${ip}`);
+});
+
 test("wheel scrolls the panel under the pointer and the proxy follows the active panel", () => {
   const first = new ScrollView(lines(30, "a"), { follow: "end", overscroll: "contain" });
   const second = new ScrollView(lines(30, "b"), { follow: "end", overscroll: "contain" });
