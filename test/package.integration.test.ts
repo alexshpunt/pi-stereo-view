@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -25,21 +25,26 @@ test("ships only public runtime files and loads the installed archive in real Pi
     });
     const [archive]: { filename: string; files: { path: string }[] }[] = JSON.parse(packed.stdout);
     const paths = archive.files.map(file => file.path).sort();
-    expect(paths.filter(file => !/^(package\.json|README\.md|CHANGELOG\.md|LICENSE|src\/.+\.ts|herdr\/mods\/stereo-view\/.+)$/.test(file))).toEqual([]);
+    expect(paths.filter(file => !/^(package\.json|README\.md|CHANGELOG\.md|LICENSE|src\/.+\.(?:ts|mjs)|scripts\/serve-herdr-rpc-preview\.ts|herdr\/mods\/stereo-view\/.+)$/.test(file))).toEqual([]);
     expect(paths).toContain("herdr/mods/stereo-view/main.js");
     expect(paths).toContain("LICENSE");
     expect(paths).toContain("CHANGELOG.md");
     expect(paths).toContain("src/index.ts");
+    expect(paths).toContain("src/reply-diagram-renderer.mjs");
+    expect(paths).toContain("scripts/serve-herdr-rpc-preview.ts");
 
     await writeFile(path.join(runtime, "package.json"), JSON.stringify({ private: true }));
     await exec("npm", ["install", path.join(scratch, archive.filename), "--omit=dev", "--ignore-scripts",
       "--legacy-peer-deps", "--no-audit", "--no-fund"], { cwd: runtime, maxBuffer: 1024 * 1024 });
-    expect(await readdir(path.join(runtime, "node_modules"))).toEqual([".package-lock.json", "pi-stereo-view"]);
+    const packages = await readdir(path.join(runtime, "node_modules"));
+    expect(packages).toContain("pi-stereo-view");
+    expect(packages).not.toContain("@earendil-works");
+    expect(packages).not.toContain("vitest");
     const installed = path.join(runtime, "node_modules/pi-stereo-view");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
     expect(manifest.private).not.toBe(true);
     expect(manifest.license).toBe("MIT");
-    expect(manifest.dependencies ?? {}).toEqual({});
+    await Promise.all(Object.keys(manifest.dependencies).map(name => access(path.join(runtime, "node_modules", name))));
     expect(manifest.peerDependencies).toMatchObject({
       "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*",
     });

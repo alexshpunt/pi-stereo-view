@@ -30,10 +30,10 @@ export class RpcPreviewClient {
       try { this.receive(JSON.parse(line)); }
       catch { this.close(); lost("The preview received an invalid history update."); }
     });
-    stream.onExit(() => {
+    stream.onExit(info => {
       if (this.closed) return;
       this.close(false);
-      lost("The Pi RPC connection closed.");
+      lost(info?.error || "The Pi RPC connection closed.");
     });
     this.subscribe();
   }
@@ -55,7 +55,7 @@ export class RpcPreviewClient {
       rows.length = packet.count;
       this.rows = rows;
       this.staged = undefined;
-      this.changed(rows, packet.busy === true, packet.failure, packet.composer);
+      this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog);
     } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);
     else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
   }

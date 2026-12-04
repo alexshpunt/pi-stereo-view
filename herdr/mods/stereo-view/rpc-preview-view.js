@@ -1,7 +1,8 @@
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { Button, h_flex, Scrollbar, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { props, settings, theme } from "herdr";
+import { focused, props, settings, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
+import { RpcDialogView } from "./rpc-dialog-view.js";
 import { renderToolBody, plainHtml, toolStatus } from "./rpc-preview-tools.js";
 import { createReplyRenderer } from "./reply-renderer.js";
 import { ReplyDiagrams } from "./reply-diagrams.js";
@@ -68,6 +69,11 @@ export class RpcPreviewView {
     this.width = 0;
     this.generation = 0;
     this.ready = false;
+    this.dialog = new RpcDialogView(cx, () => this.wake(), async (id, answer) => {
+      this.clearNotice();
+      const result = await this.client?.request("dialog", { id, answer });
+      if (!result || result.error) throw new Error(result?.error ?? "Pi did not confirm the answer.");
+    }, () => this.shown() && focused()?.pane === props()?.pane, () => this.composer?.input.focus());
     this.renderReply = createReplyRenderer({ div, h_flex, v_flex, TextView }, { liveBrowser: () => this.browser });
     this.connect();
     cx.spawn(async next => {
@@ -76,13 +82,14 @@ export class RpcPreviewView {
         if (this.closed) return;
         this.composer = createRpcComposer({
           state: () => this.composerState,
-          writable: () => this.composerState?.writable === true && !this.client?.closed,
+          writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
           draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
           width: MAX_TRANSCRIPT_WIDTH,
           viewportWidth: () => this.bodyWidth(),
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
           request: async (op, fields) => {
+            this.clearNotice();
             const response = await this.client?.request(op, fields);
             if (response?.error) throw new Error(response.error);
             if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
@@ -112,17 +119,23 @@ export class RpcPreviewView {
 
   wake() { if (!this.closed) { this.generation++; this.cx.notify(); } }
 
+  clearNotice() {
+    if (!this.notice) return;
+    this.notice = undefined;
+    this.wake();
+  }
+
   connect() {
     this.retryAt = undefined;
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
       this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
-        (rows, busy, failure, composer) => this.updateRows(rows, busy, failure, composer), note => {
+        (rows, busy, failure, composer, dialog) => this.updateRows(rows, busy, failure, composer, dialog), note => {
           this.failure = note;
           this.retryAt = Date.now() + RETRY_MS;
           this.wake();
         }, note => {
-          if (this.composer) this.composer.error = note;
+          this.notice = note;
           this.wake();
         });
       this.diagrams = new ReplyDiagrams(this.client, () => this.wake());
@@ -138,6 +151,7 @@ export class RpcPreviewView {
   }
 
   close() {
+    this.dialog.close();
     this.composer?.closeRpc();
     this.closed = true;
     this.client?.close();
@@ -145,7 +159,36 @@ export class RpcPreviewView {
     this.scroll.release();
   }
 
-  updateRows(rows, busy, failure, composer) {
+  takeFocus() {
+    if (this.dialog.dialog) (this.dialog.field ?? this.dialog.focus).focus();
+    else this.composer?.input.focus();
+  }
+
+  returnTo(mode) {
+    if (this.switching) return;
+    if (!this.composer || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
+      this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
+      this.wake();
+      return;
+    }
+    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
+    this.switching = true;
+    this.notice = "Returning to Pi…";
+    this.wake();
+    this.cx.spawn(async () => {
+      try {
+        const result = await this.client?.request("handoff", { owner, session, mode, draft: false });
+        if (result?.outcome !== "switching") throw new Error(result?.error ?? "Pi did not confirm the switch. Check the pane before retrying.");
+      } catch (error) {
+        this.switching = false;
+        this.notice = error.message;
+        this.wake();
+      }
+    });
+  }
+
+  updateRows(rows, busy, failure, composer, dialog) {
+    const dialogChanged = this.dialog.update(dialog);
     const changed = this.rows !== rows;
     const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
@@ -168,7 +211,7 @@ export class RpcPreviewView {
       for (const id of this.expanded) if (rows[this.index.get(id)]?.kind !== "tool") this.expanded.delete(id);
       this.rebuildPositions();
     }
-    if (changed || stateChanged || composerChanged) this.wake();
+    if (changed || stateChanged || composerChanged || dialogChanged) this.wake();
   }
 
   estimate(row) {
@@ -391,7 +434,7 @@ export class RpcPreviewView {
   render() {
     const t = theme();
     const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(FONT);
-    const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : null);
+    const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(SMALL_SIZE).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
@@ -423,10 +466,10 @@ export class RpcPreviewView {
           .on_click((_event, cx) => { cx.stop_propagation(); this.follow = true; this.scrollEnd(); this.wake(); })
           .child("Jump to latest")));
     } else if (!this.rows.length) {
-      const empty = this.failure ? "Start a preview broker and reconnect to its socket." : this.ready ? "No messages yet. Type below to start." : "Loading Pi history…";
+      const empty = this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.") : this.ready ? "No messages yet. Type below to start." : "Loading Pi history…";
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
     }
-    const footer = this.composer?.render() ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(SMALL_SIZE)
+    const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(SMALL_SIZE)
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     return app.when(header !== null, el => el.child(header)).child(area).when(footer !== null, el => el.child(footer));
   }

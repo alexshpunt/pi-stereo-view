@@ -173,7 +173,7 @@ c.on('end',()=>{if(!done)fail()});`;
 function isShown() {
   if (!window()?.visible) return false;
   const ownPane = panes().find(p => p.pane === props()?.pane);
-  if (!ownPane || (props()?.view === "gui" && ownPane.view !== "gui")) return false;
+  if (!ownPane || (["gui", "gui-v2"].includes(props()?.view) && ownPane.view !== props()?.view)) return false;
   const space = spaces().find(s => s.active);
   const tab = space?.tabs.find(t => t.id === ownPane.tab && t.active);
   return !!tab && (!tab.zoomed || ownPane.zoomed);
@@ -304,6 +304,13 @@ export default class StereoView extends View {
   init(_props, cx) {
     if (props()?.rpcSocket !== undefined) {
       this.rpcPreview = new RpcPreviewView(cx, hostApi.spawnStream, imageStore, isShown);
+      if (!checking() && props()?.view === "gui-v2") cx.spawn(async () => {
+        for (;;) {
+          const command = await nextCommand();
+          if (command === "focus" && isShown()) this.rpcPreview.takeFocus();
+          if (command === "rpc-return:gui" || command === "rpc-return:tui") this.rpcPreview.returnTo(command.slice("rpc-return:".length));
+        }
+      });
       return;
     }
     syncTypography();
