@@ -361,7 +361,8 @@ export class SplitSurface extends Container {
     const rows: Segment[][] = Array.from({ length: frame.height }, () => []);
     const punches: Segment[][] = Array.from({ length: frame.height }, () => []);
     const selection = this.selectionBounds();
-    const collect = (box: Box, selected?: Range): void => {
+    const selectionView = selection && frame.scrolls.get(selection.start.view);
+    const collect = (box: Box, insideSelectionView = false): void => {
       if (box.lines) {
         const offset = box.lineOffset ?? 0;
         const first = Math.max(box.rect.y, box.clip.y, 0);
@@ -371,11 +372,13 @@ export class SplitSurface extends Container {
           let line = box.lines[index];
           if (line === undefined) continue;
           if (line.startsWith("\x1b]133;")) line = line.replace(OSC133_ZONE_PREFIX, "");
-          if (selected && index >= selected.start.row && index <= selected.end.row) line = this.highlight(line, index, selected, box.rect.width);
+          if (insideSelectionView && selection && selectionView) {
+            line = this.highlightLeaf(line, row, box, selection, selectionView);
+          }
           rows[row].push({ x: box.rect.x, width: box.rect.width, line });
         }
       }
-      for (const child of box.children) collect(child, box.scrollView && selection?.start.view === box.scrollView ? selection : undefined);
+      for (const child of box.children) collect(child, insideSelectionView || box === selectionView);
       if (box.scrollView) this.scrollbar(box, punches, frame.height);
     };
     collect(frame.root);
@@ -834,8 +837,16 @@ export class SplitSurface extends Container {
     return { start: Math.max(0, start), end: Math.min(maxColumn, end) };
   }
 
-  private highlight(line: string, row: number, selection: Range, maxColumn: number): string {
-    const { start, end } = this.columns(line, row, selection, maxColumn);
+  private highlightLeaf(line: string, row: number, leaf: Box, selection: Range, view: Box): string {
+    // Widget trees can add their own row and column offsets inside the selected scroll view.
+    const contentRow = row - view.rect.y + selection.start.view.scrollTop;
+    if (contentRow < selection.start.row || contentRow > selection.end.row) return line;
+    const columnOffset = leaf.rect.x - view.rect.x;
+    const local = {
+      start: { ...selection.start, col: selection.start.col - columnOffset },
+      end: { ...selection.end, col: selection.end.col - columnOffset },
+    };
+    const { start, end } = this.columns(line, contentRow, local, leaf.rect.width);
     if (end <= start) return line;
     const width = this.widthOf(line);
     return sliceByColumn(line, 0, start, true) + highlightSelection(sliceByColumn(line, start, end - start, true)) +
