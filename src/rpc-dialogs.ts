@@ -11,7 +11,13 @@ function isMethod(value: unknown): value is Method {
 export class RpcDialogs {
   private readonly dialogs = new Map<string, { dialog: Dialog; timer?: ReturnType<typeof setTimeout> }>();
 
-  constructor(private readonly changed: () => void, private readonly now = Date.now) {}
+  private readonly changed: () => void;
+  private readonly now: () => number;
+
+  constructor(changed: () => void, now = Date.now) {
+    this.changed = changed;
+    this.now = now;
+  }
 
   get current(): Dialog | undefined {
     return this.dialogs.values().next().value?.dialog;
