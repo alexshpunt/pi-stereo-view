@@ -30,10 +30,10 @@ export class RpcPreviewClient {
       try { this.receive(JSON.parse(line)); }
       catch { this.close(); lost("The preview received an invalid history update."); }
     });
-    stream.onExit(() => {
+    stream.onExit(info => {
       if (this.closed) return;
       this.close(false);
-      lost("The Pi RPC connection closed.");
+      lost(info?.error || "The Pi RPC connection closed.");
     });
     this.subscribe();
   }
