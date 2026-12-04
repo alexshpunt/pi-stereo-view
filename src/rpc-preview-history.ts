@@ -36,7 +36,7 @@ export type RpcEvent = {
 type ToolStatus = "queued" | "running" | "completed" | "failed" | "no-result";
 type ToolResult = { content?: ContentBlock[]; details?: unknown };
 export type ToolRow = { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; result?: ToolResult };
-export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; entryId?: string; streaming?: boolean };
+export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean };
 export type HistoryRow = TextRow | ToolRow;
 
 type EventMessage = { message: Message; streaming?: boolean; entryId?: string };
@@ -57,9 +57,11 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       continue;
     }
     if (message.role === "user") {
-      const text = typeof message.content === "string" ? message.content : (message.content ?? []).map(block =>
+      const content = message.content ?? "";
+      const copyText = typeof content === "string" ? content : content.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
+      const text = typeof content === "string" ? content : content.map(block =>
         block.type === "text" ? block.text ?? "" : block.type === "image" ? "[Image attached]" : "").filter(Boolean).join("\n");
-      if (text) rows.push({ id, kind: "user", text });
+      if (text) rows.push({ id, kind: "user", text, copyText });
       continue;
     }
     if (message.role !== "assistant") continue;

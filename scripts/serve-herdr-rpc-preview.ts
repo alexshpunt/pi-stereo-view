@@ -11,6 +11,8 @@ import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
+// Four reply fetches and four image fetches can coincide with a user action.
+const MAX_CONCURRENT_REQUESTS = 24;
 const MAX_REQUEST = 128 * 1024;
 const MAX_RECORD = 1024 * 1024;
 const MAX_QUEUED = 8 * MAX_RECORD;
@@ -51,7 +53,7 @@ function receiveLines(stream: Readable, max: number, receive: (line: string) => 
 function summarize(row: HistoryRow, version: number): WireRow {
   if (row.kind === "tool") return { id: row.id, kind: row.kind, name: row.name, status: row.status,
     hint: toolDescription(row.args).slice(0, 360), version };
-  const { entryId, ...textRow } = row;
+  const { entryId, copyText: _copyText, ...textRow } = row;
   const clean = stripTerminalSequences(textRow.text);
   return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
 }
@@ -62,7 +64,7 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
     return a.name === b.name && a.status === b.status && a.args === b.args &&
       a.result?.content === b.result?.content && a.result?.details === b.result?.details;
   }
-  return a.kind !== "tool" && b.kind !== "tool" && a.text === b.text && a.streaming === b.streaming && a.entryId === b.entryId;
+  return a.kind !== "tool" && b.kind !== "tool" && a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming && a.entryId === b.entryId;
 }
 
 /** Keep large file/command outputs accessible in Pi without stalling the native preview's JS renderer. */
@@ -297,7 +299,7 @@ async function main(): Promise<void> {
     socket.on("error", () => socket.destroy());
     let reading = 0;
     receiveLines(socket, MAX_REQUEST, line => {
-      if (reading >= 8) { socket.destroy(); return; }
+      if (reading >= MAX_CONCURRENT_REQUESTS) { socket.destroy(); return; }
       let message: Record<string, unknown>;
       try { message = JSON.parse(line); } catch { socket.destroy(); return; }
       if (!message || typeof message !== "object") { socket.destroy(); return; }
@@ -369,7 +371,7 @@ async function main(): Promise<void> {
         } else if (op === "copy") {
           const row = typeof id === "string" ? byId.get(id) : undefined;
           if (!row || (row.kind !== "user" && row.kind !== "assistant")) throw new Error("This message is no longer available");
-          result = { text: row.text };
+          result = { text: row.copyText ?? row.text };
         } else {
           const row = typeof id === "string" ? byId.get(id) : undefined;
           result = await assets.request(row, message);

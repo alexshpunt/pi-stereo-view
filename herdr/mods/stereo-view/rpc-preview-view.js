@@ -1,4 +1,4 @@
-import { Background, div, image, svg } from "gpui-kit";
+import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { Button, h_flex, Scrollbar, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { props, settings, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
@@ -32,6 +32,8 @@ const ICON = 14;
 const FADE_HEIGHT = 20;
 const FADE_ANGLE = 180; // Vertical, transparent at the top.
 const TAIL_SPACE = FADE_HEIGHT + PART_GAP;
+const FADE_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
+  .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
 const TICK_MS = 100;
 const RETRY_MS = 1500;
@@ -394,8 +396,8 @@ export class RpcPreviewView {
         range => rows.slice(range.start, range.end).map(row => this.row(row, t)),
         { content_key: `${this.generation}:${JSON.stringify(t)}` }).w_full().h(this.height).track_scroll(this.scroll));
       // A painted div without pointer handlers leaves scroll, selection and clicks to the history.
-      area.child(div().absolute().bottom_0().left_0().right_0().h(FADE_HEIGHT)
-        .bg(Background.linear_gradient(FADE_ANGLE, `${t.background.slice(0, 7)}00`, t.background)));
+      area.child(window.paint_path(FADE_SHAPE, Background.linear_gradient(FADE_ANGLE, `${t.background.slice(0, 7)}00`, t.background))
+        .absolute().bottom_0().left_0().w_full().h(FADE_HEIGHT));
       area.child(Scrollbar.vertical(LIST).absolute().inset_0());
       if (!this.follow) area.child(div().absolute().bottom(FADE_HEIGHT).right(INSET * 2)
         .child(Button.new("rpc-latest").h(TOOL_HEIGHT).px(CARD_INSET).rounded(TOOL_RADIUS).bg(t.surface)
