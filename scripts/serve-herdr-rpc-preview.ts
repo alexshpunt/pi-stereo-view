@@ -89,6 +89,7 @@ function describeWork(rows: WireRow[]): string {
 export type LivePane = {
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
+  preservesStartupLeaf(entries: Entries): boolean;
   start(socket: string, pid: number): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
@@ -235,7 +236,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const data = await rpc("get_entries", history.cursor ? { since: history.cursor } : {});
       if (!data || !Array.isArray((data as Entries).entries)) throw new Error("Pi did not return session entries");
       const entries = data as Entries;
-      if (!attached && live && entries.leafId !== live.identity.leafId) throw new Error("Pi reopened a different history position.");
+      if (!attached && live && !live.preservesStartupLeaf(entries)) throw new Error("Pi reopened a different history position.");
       history.commit(entries);
     } catch (error) {
       // Keep the live suffix, so a failed checkpoint can be retried without dropping an accepted turn.

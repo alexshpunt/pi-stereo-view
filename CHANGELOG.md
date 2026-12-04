@@ -9,6 +9,7 @@
 ### Fixed
 
 - Herdr App GUI mod: panels no longer go blank while the window or a divider is resized, even on a very long history. Pi now lays out the last rows at the new width first and reports when it is still measuring the rest, the mod keeps the rows on screen until a usable page arrives and reads again at once, so fresh rows appear in the frame the drag ends.
+- GUI v2 can reopen saved Pi sessions whose extensions append bookkeeping when Pi starts. The pane still refuses to switch to a different history branch.
 - Herdr App GUI mod: a pane's first GUI frame has its final structure instead of an empty pane followed by a layout jump: the toolbar and the panel headings are drawn from the first frame, from the layout the bridge reported last (kept in the app's `localStorage`, so it survives a restart), and the rows appear in place when their first page is here. A pane in TUI mode keeps its history current so the next switch to GUI is complete in one frame.
 - Herdr App GUI mod: a pointer event that Pi did not take (a frame it has replaced, or a spot a resize just moved) no longer shows "Could not change Stereo View controls".
 
