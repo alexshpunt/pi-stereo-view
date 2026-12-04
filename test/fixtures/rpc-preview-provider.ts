@@ -61,6 +61,8 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
         stopReason: plan ? "toolUse" : "stop",
       };
       void (async () => {
+        const startDelay = Number(process.env.RPC_PREVIEW_FIXTURE_START_MS ?? 0);
+        if (startDelay) await sleep(startDelay, undefined, { signal: options?.signal });
         stream.push({ type: "start", partial: output });
         const block = { type: "text" as const, text: "" };
         output.content.push(block);

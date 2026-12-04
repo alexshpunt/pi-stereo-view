@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { RpcPreviewClient } from "../herdr/mods/stereo-view/rpc-preview-client.js";
 import { LIVE_PROMPT, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
@@ -51,12 +52,21 @@ function view(path: string, writable = true) {
   };
 }
 
-it("reopens a single Pi RPC writer mid-stream and restores the same chronological history from its saved session", async () => {
+async function previewFixture(options: { startDelay?: number; savedText?: string } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
+  const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
+  if (options.savedText) {
+    const timestamp = new Date().toISOString();
+    await writeFile(session, [
+      { type: "session", version: 3, id: "00000000-0000-4000-8000-000000000001", timestamp, cwd },
+      { type: "message", id: "seed", parentId: null, timestamp, message: { role: "user", content: options.savedText, timestamp: Date.now() } },
+    ].map(line => JSON.stringify(line)).join("\n") + "\n");
+  }
   const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(cwd, "agent"),
-    PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80" };
-  const args = ["-ne", "-ns", "-np", "-e", fixture, "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", join(cwd, "session.jsonl")];
+    PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80",
+    RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0) };
+  const args = ["-ne", "-ns", "-np", "-e", fixture, "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", session];
   const children: ChildProcessWithoutNullStreams[] = [];
   const views: ReturnType<typeof view>[] = [];
   let stderr = "";
@@ -78,16 +88,27 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
     views.push(client);
     return client;
   };
-  const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
-  function compare(a: Row[], b: Row[]) {
-    const withoutVersion = (part: Row[]) => part.map(({ version: _version, ...row }) => row);
-    expect(withoutVersion(a)).toEqual(withoutVersion(b));
-  }
   async function stop(child: ChildProcessWithoutNullStreams) {
     if (child.exitCode !== null) return;
     const exited = once(child, "exit");
     child.kill("SIGTERM");
     await exited;
+  }
+  async function close() {
+    for (const client of views) client.close();
+    await Promise.all(children.map(stop));
+    await rm(cwd, { force: true, recursive: true });
+  }
+  return { start, open, stop, close };
+}
+
+const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
+
+it("reopens a single Pi RPC writer mid-stream and restores the same chronological history from its saved session", async () => {
+  const { start, open, stop, close } = await previewFixture();
+  function compare(a: Row[], b: Row[]) {
+    const withoutVersion = (part: Row[]) => part.map(({ version: _version, ...row }) => row);
+    expect(withoutVersion(a)).toEqual(withoutVersion(b));
   }
   try {
     let owner = await start();
@@ -138,8 +159,72 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
     const stopped = await client.until((rows, busy) => !busy && rows.length > after.length);
     expect(stopped.at(-1)?.kind).toBe("notice");
   } finally {
-    for (const client of views) client.close();
-    await Promise.all(children.map(stop));
-    await rm(cwd, { force: true, recursive: true });
+    await close();
   }
 }, 30_000);
+
+it("rejects an oversized pasted draft without sending it or disconnecting the writer", async () => {
+  const preview = await previewFixture({ savedText: "z".repeat(1024 * 1024) });
+  let client: RpcPreviewClient | undefined;
+  try {
+    const { socket } = await preview.start();
+    let state: { rows: Row[]; busy: boolean; writable: boolean } | undefined;
+    const writes: string[] = [];
+    client = new RpcPreviewClient((program, args) => {
+      const relay = spawn(program, args);
+      return {
+        onLine: callback => createInterface({ input: relay.stdout }).on("line", callback),
+        onExit: callback => relay.once("exit", callback),
+        write: line => { writes.push(line); relay.stdin.write(line + "\n"); },
+        kill: () => { relay.kill(); },
+      };
+    }, { timer: { after: (ms, callback) => { setTimeout(callback, ms).unref(); } } }, { socket },
+    (rows, busy, _failure, composer) => {
+      state = { rows: rows as Row[], busy, writable: (composer as { writable: boolean }).writable };
+    }, () => { state = undefined; });
+    await expect.poll(() => state).toMatchObject({ rows: [{ id: "m0" }], busy: false, writable: true });
+
+    // Every raw line break or quote takes two JSON code units. The draft itself is under 128 Ki.
+    const pasted = ("line \"quoted\"\n").repeat(8_500);
+    expect(pasted.length).toBeLessThan(128 * 1024);
+    expect(JSON.stringify(pasted).length).toBeGreaterThan(128 * 1024);
+    expect(await client.request("prompt", { message: pasted })).toMatchObject({ error: expect.any(String) });
+    expect(writes).toHaveLength(1);
+
+    // Copy must fail explicitly, never use the projected large-history placeholder as source.
+    const copy = await client.request("copy", { id: "m0" });
+    expect(copy).toMatchObject({ error: expect.any(String) });
+    expect(copy).not.toHaveProperty("text");
+    expect(await client.request("control", { request: { action: "model", model: "rpc-preview-fixture/fixture-thinking" } }))
+      .toMatchObject({ id: "fixture-thinking" });
+    expect(await client.request("prompt", { message: SAVED_PROMPT })).not.toHaveProperty("error");
+    await expect.poll(() => state).toMatchObject({
+      rows: [{ id: "m0" }, { kind: "user", text: SAVED_PROMPT }, { kind: "assistant", text: RICH_REPLY }],
+      busy: false, writable: true,
+    });
+    expect(client.closed).not.toBe(true);
+  } finally {
+    client?.close();
+    await preview.close();
+  }
+}, 15_000);
+
+it("includes the wait before Pi receives the provider's first stream event in fallback TTFT", async () => {
+  const startDelay = 600;
+  const preview = await previewFixture({ startDelay });
+  try {
+    const client = preview.open((await preview.start()).socket);
+    await client.until(settled(0));
+    client.send({ op: "prompt", rq: 1, message: SAVED_PROMPT });
+    let text = "";
+    await client.until((rows, busy, composer) => {
+      if (!settled(2)(rows, busy)) return false;
+      text = (composer as { footerRight: { text: string }[] }).footerRight[0]?.text ?? "";
+      return true;
+    });
+    const ttft = Number(/\bttft ([0-9.]+)s/.exec(text)?.[1]);
+    expect(ttft).toBeGreaterThanOrEqual(startDelay / 1000);
+  } finally {
+    await preview.close();
+  }
+}, 15_000);
