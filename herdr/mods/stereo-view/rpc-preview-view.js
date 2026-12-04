@@ -2,6 +2,7 @@ import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { Button, h_flex, Scrollbar, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { focused, props, settings, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
+import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { renderToolBody, plainHtml, toolStatus } from "./rpc-preview-tools.js";
 import { createReplyRenderer } from "./reply-renderer.js";
@@ -11,10 +12,7 @@ import { collectImage, publishImage } from "./publish-image.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 
 const LIST = "rpc-preview-history";
-const FONT = "Arial";
-const BODY_SIZE = 14;
-const SMALL_SIZE = 12;
-const LINE = 20; // First-frame estimate; the native widget reports measured heights.
+const ESTIMATED_LINE_HEIGHT = 1.45; // The native widget reports the measured height.
 const GAP = 20; // Space between messages; adjacent tool rows have their own compact rhythm.
 const PART_GAP = 6;
 const RICH_PART_GAP = 14;
@@ -24,7 +22,7 @@ const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
 const BUBBLE_RADIUS = 16;
 const BUBBLE_MAX_FRACTION = 0.78;
 const BUBBLE_MIN_WIDTH = 48;
-const AVERAGE_GLYPH = BODY_SIZE * 0.56; // Estimate the width of short bubbles; the text view wraps normally.
+const AVERAGE_GLYPH_EM = 0.56; // Estimate the width of short bubbles; the text view wraps normally.
 const TOOL_INSET = 18;
 const TOOL_RADIUS = 6;
 const TOOL_HEIGHT = 26;
@@ -117,7 +115,11 @@ export class RpcPreviewView {
     cx.timer.after(TICK_MS, () => this.tick());
   }
 
-  wake() { if (!this.closed) { this.generation++; this.cx.notify(); } }
+  wake(history = true) {
+    if (this.closed) return;
+    if (history) this.generation++;
+    this.cx.notify();
+  }
 
   clearNotice() {
     if (!this.notice) return;
@@ -189,7 +191,12 @@ export class RpcPreviewView {
 
   updateRows(rows, busy, failure, composer, dialog) {
     const dialogChanged = this.dialog.update(dialog);
-    const changed = this.rows !== rows;
+    const previous = this.rows;
+    if (this.receivedRows !== rows || previous.length !== rows.length) {
+      this.receivedRows = rows;
+      this.rows = reconcilePreviewRows(previous, rows, this.expanded);
+    }
+    const changed = this.rows !== previous;
     const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
     this.composerState = composer;
@@ -198,35 +205,34 @@ export class RpcPreviewView {
     this.failure = failure;
     this.ready = true;
     if (changed) {
-      const previous = this.rows;
       const oldIndex = this.index;
       const oldSizes = this.measured;
-      this.rows = rows;
-      this.index = new Map(rows.map((row, i) => [row.id, i]));
-      this.measured = Float64Array.from(rows, row => {
+      this.index = new Map(this.rows.map((row, i) => [row.id, i]));
+      this.measured = Float64Array.from(this.rows, row => {
         const i = oldIndex.get(row.id);
         return previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row);
       });
-      this.sizes = new Float64Array(rows.length);
-      for (const id of this.expanded) if (rows[this.index.get(id)]?.kind !== "tool") this.expanded.delete(id);
+      this.sizes = new Float64Array(this.rows.length);
+      for (const id of this.expanded) if (this.rows[this.index.get(id)]?.kind !== "tool") this.expanded.delete(id);
       this.rebuildPositions();
     }
-    if (changed || stateChanged || composerChanged || dialogChanged) this.wake();
+    if (changed || stateChanged || composerChanged || dialogChanged) this.wake(changed);
   }
 
   estimate(row) {
     if (row.kind === "tool") return TOOL_HEIGHT;
-    const cols = Math.max(12, Math.floor((row.kind === "user" ? this.bubbleWidth(row) : this.bodyWidth()) / AVERAGE_GLYPH));
+    const fontSize = settings().ui_font_size;
+    const cols = Math.max(12, Math.floor((row.kind === "user" ? this.bubbleWidth(row, fontSize) : this.bodyWidth()) / (fontSize * AVERAGE_GLYPH_EM)));
     const lines = row.text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / cols)), 0);
-    return LINE * lines + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
+    return Math.ceil(fontSize * ESTIMATED_LINE_HEIGHT) * lines + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
   }
 
   bodyWidth() { return Math.max(1, Math.min(MAX_TRANSCRIPT_WIDTH, this.width - 2 * INSET)); }
 
-  bubbleWidth(row) {
+  bubbleWidth(row, fontSize) {
     const longest = row.text.split("\n").reduce((n, line) => Math.max(n, [...line].length), 0);
     return Math.min(this.bodyWidth() * BUBBLE_MAX_FRACTION,
-      Math.max(BUBBLE_MIN_WIDTH, longest * AVERAGE_GLYPH + 2 * CARD_INSET));
+      Math.max(BUBBLE_MIN_WIDTH, longest * fontSize * AVERAGE_GLYPH_EM + 2 * CARD_INSET));
   }
 
   rebuildPositions() {
@@ -287,7 +293,7 @@ export class RpcPreviewView {
         this.fetch(this.replies, row, "reply");
         for (const block of this.replies.get(row.id)?.data?.diagramBlocks ?? []) jobs.push({ id: row.id, block });
       }
-      if (row.kind === "tool" && this.expanded.has(row.id)) this.fetch(this.tools, row, "tool");
+      if (row.kind === "tool" && this.expanded.has(row.id)) this.fetch(this.tools, this.receivedRows[index], "tool");
     }
     for (const cache of [this.replies, this.tools]) for (const id of cache.keys()) {
       const index = this.index.get(id);
@@ -344,7 +350,7 @@ export class RpcPreviewView {
 
   image(bitmap, width, height, alt, t) {
     const state = this.stageImage(bitmap);
-    const box = div().w(width).h(Math.max(LINE, height)).flex_none();
+    const box = div().w(width).h(height).flex_none();
     return state?.path ? box.tooltip(alt || "Image").child(image(state.path).w(width).h(height))
       : box.text_color(t.muted).child(state?.failed ? `[Image unavailable: ${alt || "image"}]` : `[Loading image: ${alt || "image"}]`);
   }
@@ -380,10 +386,11 @@ export class RpcPreviewView {
       .child(svg(`mods/stereo-view/icons/${copied ? "check" : "copy"}.svg`).size(ICON));
   }
 
-  row(row, t) {
-    const zoom = settings().zoom || 1;
+  row(row, t, typography) {
+    const { zoom, ui_font_family: fontFamily, ui_font_size: fontSize, font_size: codeSize } = typography;
+    const smallSize = fontSize - 2;
     const width = this.bodyWidth();
-    const ctx = { theme: t, scale: zoom, fontSize: BODY_SIZE, width, gap: GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
+    const ctx = { theme: t, scale: zoom, fontFamily, fontSize, codeSize, width, gap: GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
       replyImage: (bitmap, w, h, alt) => this.image(bitmap, w, h, alt, t),
       drawDiagram: (path, w, h, label) => div().w(w).h(h).flex_none().role("image").accessibility_label(label).child(image(path).size_full()) };
     const content = v_flex().id(`rpc-row-size-${row.id}`).w_full().flex_none().gap(PART_GAP)
@@ -404,26 +411,27 @@ export class RpcPreviewView {
           this.wake();
         }).child(h_flex().w_full().items_center().gap(PART_GAP)
           .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
-          .child(div().min_w(0).truncate().text_size(SMALL_SIZE).text_color(t.muted).child(row.name))
-          .child(div().min_w(0).flex_1().truncate().text_size(SMALL_SIZE).text_color(t.muted).child(row.hint))
-          .when(row.status !== "completed", el => el.child(div().flex_none().text_size(SMALL_SIZE).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
+          .child(div().min_w(0).truncate().text_size(smallSize).text_color(t.muted).child(row.name))
+          .child(div().min_w(0).flex_1().truncate().text_size(smallSize).text_color(t.muted).child(row.hint))
+          .when(row.status !== "completed", el => el.child(div().flex_none().text_size(smallSize).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
       if (open) card.child(div().pl(TOOL_INSET).pr(CARD_INSET).pb(CARD_INSET).pt(PART_GAP).child(renderToolBody({ div, v_flex, TextView }, row, this.tools.get(row.id)?.data, ctx)));
       content.child(card);
     } else if (row.kind === "assistant") {
       const data = this.replies.get(row.id)?.data;
       const reply = typeof data?.markdown === "string" && (data.markdown === row.text || !row.streaming) ? data : { markdown: row.text };
-      content.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.streaming || !row.saved } }, reply, width, ctx, {
+      content.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.rich && (!!row.streaming || !row.saved) } }, reply, width, ctx, {
         pages: this.livePages && typeof data?.markdown === "string" && reply === data ? this.livePages : undefined,
         headerHeight: 0,
+        textKey: row.finishedText ? "finished" : undefined,
         onSize: () => {},
       })).child(this.copyButton(row, t));
     } else {
-      const text = TextView.html(`rpc-${row.id}`, plainHtml(row.text)).selectable(true).scrollable(false).font_family(FONT).text_size(BODY_SIZE);
+      const text = TextView.html(`rpc-${row.id}`, plainHtml(row.text)).selectable(true).scrollable(false).font_family(fontFamily).text_size(fontSize);
       if (row.kind === "user") {
         content.items_end().child(div().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS).bg(t.raised ?? t.surface)
           .px(CARD_INSET).py(CARD_INSET).child(text)).child(this.copyButton(row, t));
       } else {
-        content.child(div().text_size(SMALL_SIZE).text_color(t.muted).child(row.text));
+        content.child(div().text_size(smallSize).text_color(t.muted).child(row.text));
       }
     }
     const index = this.index.get(row.id);
@@ -433,10 +441,14 @@ export class RpcPreviewView {
 
   render() {
     const t = theme();
-    const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(FONT);
+    const { zoom, ui_font_family, ui_font_size, font_size } = settings();
+    const typography = { zoom, ui_font_family, ui_font_size, font_size };
+    const smallSize = ui_font_size - 2;
+    const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .font_family(ui_font_family).text_size(ui_font_size);
     const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
-      .child(div().flex_1().min_w(0).truncate().text_size(SMALL_SIZE).text_color(t.muted).tooltip(status).child(status))
+      .child(div().flex_1().min_w(0).truncate().text_size(smallSize).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
         .cursor_pointer().hover(e => e.bg(t.hover)).on_click(() => this.connect()).child("Retry"))) : null;
     const area = div().id("rpc-history-area").relative().flex_1().min_h(0).w_full().on_size_change(size => {
@@ -451,8 +463,8 @@ export class RpcPreviewView {
     if (this.rows.length && this.height > 0) {
       const rows = this.rows;
       area.child(v_virtual_list(LIST, rows.length, this.sizes, index => rows[index].id,
-        range => rows.slice(range.start, range.end).map(row => this.row(row, t)),
-        { content_key: `${this.generation}:${JSON.stringify(t)}` }).w_full().h(this.height).track_scroll(this.scroll));
+        range => rows.slice(range.start, range.end).map(row => this.row(row, t, typography)),
+        { content_key: `${this.generation}:${JSON.stringify([t, typography])}` }).w_full().h(this.height).track_scroll(this.scroll));
       // A native paint path has no hitbox. The latest row can scroll completely above this layer.
       area.child(window.paint_path(FADE_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
         Background.stop(`${t.background.slice(0, 7)}00`, HISTORY_FADE_START), t.background))
@@ -460,7 +472,7 @@ export class RpcPreviewView {
       area.child(Scrollbar.vertical(LIST).absolute().inset_0());
       if (!this.follow) area.child(div().absolute().bottom_0().right((this.width - this.bodyWidth()) / 2)
         .child(Button.new("rpc-latest").h(ACTION_HEIGHT).px(CARD_INSET).rounded(TOOL_RADIUS).bg(t.raised ?? t.surface)
-          .text_size(SMALL_SIZE).accessibility_label("Jump to latest")
+          .text_size(smallSize).accessibility_label("Jump to latest")
           .cursor_pointer().hover(e => e.bg(t.hover))
           .focus(button => button.border_2().border_color(t.accent)).tooltip("Jump to latest")
           .on_click((_event, cx) => { cx.stop_propagation(); this.follow = true; this.scrollEnd(); this.wake(); })
@@ -469,7 +481,7 @@ export class RpcPreviewView {
       const empty = this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.") : this.ready ? "No messages yet. Type below to start." : "Loading Pi history…";
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
     }
-    const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(SMALL_SIZE)
+    const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(smallSize)
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     return app.when(header !== null, el => el.child(header)).child(area).when(footer !== null, el => el.child(footer));
   }

@@ -119,8 +119,8 @@ export function replyParts({ markdown, imageBlocks, diagramBlocks, livePages, li
   return parts;
 }
 
-/** Port the stand's selectable, proportional native TextView with static code. */
-export function replyMarkdown(TextView, id, source, fontSize) {
+/** Selectable native Markdown; GUI v1 keeps the original font unless its caller supplies one. */
+export function replyMarkdown(TextView, id, source, fontSize, fontFamily = REPLY_FONT) {
   return TextView.markdown(id, source).raw_html(false).static_code("panel")
-    .selectable(true).scrollable(false).font_family(REPLY_FONT).text_size(fontSize).w_full();
+    .selectable(true).scrollable(false).font_family(fontFamily).text_size(fontSize).w_full();
 }

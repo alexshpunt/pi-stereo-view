@@ -11,7 +11,7 @@ const DIAGRAM_FALLBACK_GAP = 6;
 export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
   function renderDiagram(entry, item, { diagram, source }, available, ctx) {
     const id = `stereo-diagram-${item.id}-${diagram.from}`;
-    const nativeSource = () => replyMarkdown(TextView, id, source, ctx.fontSize);
+    const nativeSource = () => replyMarkdown(TextView, id, source, ctx.codeSize ?? ctx.fontSize, ctx.fontFamily);
     if (!entry.diagrams || !ctx.drawDiagram) return nativeSource();
     const t = ctx.theme;
     const label = diagram.kind === "mermaid" ? "Mermaid diagram" : "Vega-Lite chart";
@@ -50,10 +50,10 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
   function renderLiveSource(item, key, source, reason, ctx) {
     return v_flex().w_full().gap(REPLY_PART_GAP)
       .child(div().text_color(ctx.theme.muted).child(`${reason}. Showing source.`))
-      .child(replyMarkdown(TextView, `stereo-live-source-${item.id}-${key}`, liveSourceMarkdown(source), ctx.fontSize));
+      .child(replyMarkdown(TextView, `stereo-live-source-${item.id}-${key}`, liveSourceMarkdown(source), ctx.codeSize ?? ctx.fontSize, ctx.fontFamily));
   }
 
-  return function renderReply(entry, item, reply, width, ctx, { pages, headerHeight = 0, inset = 0, onSize }) {
+  return function renderReply(entry, item, reply, width, ctx, { pages, headerHeight = 0, inset = 0, textKey, onSize }) {
     const partGap = ctx.richPartGap ?? REPLY_PART_GAP;
     const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(inset).gap(partGap)
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -64,7 +64,7 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
       const slot = liveRow?.slots.get(i);
       let element;
       if (typeof part === "string") {
-        element = replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}`, part, ctx.fontSize);
+        element = replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}${textKey ? `-${textKey}` : ""}`, part, ctx.fontSize, ctx.fontFamily);
       } else if (part.diagram) {
         element = renderDiagram(entry, item, part, width, ctx);
       } else if (part.livePage) {

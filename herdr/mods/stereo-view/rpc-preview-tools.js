@@ -45,13 +45,13 @@ export function renderToolBody({ div, v_flex, TextView }, item, result, ctx) {
   const blocks = result.truncated ? [["Call and result excerpt", result.excerpt]] : callSections(item.name, result.args);
   const label = title => div().text_sm().font_semibold().text_color(ctx.theme.muted).child(title);
   const section = (index, title, source, language) => v_flex().gap(ctx.partGap).w_full().child(label(title))
-    .child(replyMarkdown(TextView, `rpc-tool-${item.id}-${index}`, code(source, language), ctx.fontSize));
+    .child(replyMarkdown(TextView, `rpc-tool-${item.id}-${index}`, code(source, language), ctx.codeSize, ctx.fontFamily));
   for (const [index, [title, source, language]] of blocks.entries()) body.child(section(index, title, source, language));
   if (result.truncated) return body.child(label("This result exceeds the preview limit. Pi keeps the full result in its session."));
   const output = v_flex().gap(ctx.partGap).w_full();
   const title = COMMAND_TOOLS.has(item.name) ? "Output" : FILE_TOOLS.has(item.name) && item.name === "read" ? "File contents" : "Result";
   for (const [index, block] of (result.content ?? []).entries()) {
-    if (block.type === "text" && block.text) output.child(replyMarkdown(TextView, `rpc-result-${item.id}-${index}`, code(block.text), ctx.fontSize));
+    if (block.type === "text" && block.text) output.child(replyMarkdown(TextView, `rpc-result-${item.id}-${index}`, code(block.text), ctx.codeSize, ctx.fontFamily));
     else if (block.type === "image" && block.bitmap) {
       const width = Math.min(ctx.width, block.bitmap.w);
       output.child(ctx.replyImage(block.bitmap, width, width * block.bitmap.h / block.bitmap.w, "Tool image"));
