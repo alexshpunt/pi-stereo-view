@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.30 - 2026-12-04
+
+### Fixed
+
+- Show the text selection in nested panels, including background question forms, on light and dark themes.
+
 ## 0.1.29 - 2026-11-25
 
 ### Added
