@@ -11,12 +11,28 @@ const SETPRIV = "/usr/bin/setpriv";
 const ROUTE = "herdr.rpc";
 const OWNER = "PI_HERDR_RPC_OWNER";
 const PLAN = "PI_HERDR_PANE_RECOVERY";
-const CORE_ENV = new Set(["HC_SCOPE", "OSC7577_TOKEN", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "COLUMNS", "LINES", "PWD", "OLDPWD", "_", "SHLVL", PLAN]);
+const FENCE = "PI_HERDR_PANE_FENCE";
+const VIEW = "PI_HERDR_PANE_VIEW";
+const ERROR = "PI_HERDR_PANE_ERROR";
+const CORE_ENV = new Set(["HC_SCOPE", "OSC7577_TOKEN", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "COLUMNS", "LINES", "PWD", "OLDPWD", "_", "SHLVL", PLAN, FENCE, VIEW, ERROR]);
 
-type Plan = LivePane["identity"] & { version: 1; entry: string; args: string[]; cwd: string; terminal: string; hc: string; env: string; lock: string };
+type Plan = LivePane["identity"] & { version: 1; entry: string; args: string[]; cwd: string; terminal: string; hc: string; env: string; lock: string; fence: string };
 
-function environment(): string {
-  const values = Object.entries(process.env).filter(([key]) => !CORE_ENV.has(key)).sort(([a], [b]) => a.localeCompare(b));
+function environment(args: string[], recovering = false): string {
+  const env = { ...process.env };
+  if (recovering) {
+    // Pi 1.8 recreates these values before loading extensions. Compare the
+    // effective environment, not the Node launcher's pre-Pi environment.
+    env.PI_CODING_AGENT = "true";
+    env.AI_AGENT = "pi";
+    if (args.includes("--offline") || /^(1|true|yes|on)$/i.test(env.PI_OFFLINE ?? "")) {
+      env.PI_OFFLINE = "1";
+      env.PI_SKIP_VERSION_CHECK = "1";
+    }
+    const agentDir = args.indexOf("--agent-dir");
+    if (agentDir >= 0) env.PI_CODING_AGENT_DIR = args[agentDir + 1];
+  }
+  const values = Object.entries(env).filter(([key]) => !CORE_ENV.has(key)).sort(([a], [b]) => a.localeCompare(b));
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
 
@@ -35,7 +51,7 @@ function labels(plan: Plan, fields: Record<string, string>): void {
   core(plan.hc, ["label", plan.terminal, "--json", ...Object.entries(fields).map(([name, value]) => `${name}=${value}`)]);
 }
 
-export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc">, agentDir: string, hc: string, currentView: string): () => never {
+export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence">, agentDir: string, hc: string, currentView: string, fence: string) {
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal || !process.execve || !isAbsolute(input.entry) || !isAbsolute(hc)) throw new Error("GUI v2 needs a managed Linux Pi terminal.");
   for (const program of [SETPRIV, FLOCK, RUNTIME, input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
@@ -51,19 +67,13 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   if (!dir.isDirectory() || (dir.mode & 0o077) || dir.uid !== process.getuid?.()) throw new Error("Herdr cannot use the private pane recovery directory.");
   const lock = join(top, `${createHash("sha256").update(sessionFile).digest("hex")}.lock`);
   const file = join(top, `${terminal}-${randomUUID()}.json`);
-  const plan: Plan = { ...input, version: 1, env: environment(), lock, cwd: process.cwd(), terminal, hc };
+  const plan: Plan = { ...input, version: 1, env: environment(input.args), lock, cwd: process.cwd(), terminal, hc, fence };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
-  try {
-    // The durable command always chooses TUI and waits for the former RPC child's
-    // kernel lock, including after SIGKILL or holder loss. An ordinary handoff
-    // inherits the original environment directly without serializing credentials.
-    core(hc, ["keep", terminal, "--json", "--", process.execPath, RUNTIME, "recover", file, currentView]);
-    labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
-  } catch (error) {
-    // Keep an installed plan if Core accepted the keep before its reply was lost.
-    throw new Error("Herdr could not reserve recovery for this pane. The original Pi is still running.", { cause: error });
-  }
-  return () => exec(process.execPath, [RUNTIME, "broker", file, currentView]);
+  // Core installs this command atomically with the input fence, not before.
+  return {
+    recover: [process.execPath, RUNTIME, "recover", file, currentView],
+    start: () => exec(process.execPath, [RUNTIME, "broker", file, currentView]),
+  };
 }
 
 function loadPlan(file: string): Plan {
@@ -84,9 +94,9 @@ function waitForWriter(plan: Plan): void {
 
 function reopen(plan: Plan, file: string, mode: string, reason?: string, args = plan.args): never {
   waitForWriter(plan);
-  labels(plan, { [ROUTE]: "", "herdr.rpc.transition": "", "herdr.rpc.error": reason ?? "", "herdr.view": mode === "gui" ? "gui" : "tui" });
+  labels(plan, { [ROUTE]: "", "herdr.rpc.transition": "Reopening Pi…", "herdr.rpc.error": "" });
   process.chdir(plan.cwd);
-  return exec(process.execPath, [plan.entry, ...args], { ...process.env, [PLAN]: file });
+  return exec(process.execPath, [plan.entry, ...args], { ...process.env, [PLAN]: file, [FENCE]: plan.fence, [VIEW]: mode, [ERROR]: reason ?? "" });
 }
 
 async function runBroker(plan: Plan, file: string, mode: string): Promise<void> {
@@ -129,10 +139,17 @@ async function main([action, file, option]: string[]): Promise<void> {
   if (!file || !option || process.platform !== "linux") throw new Error("Invalid managed Pi pane launch.");
   const plan = loadPlan(file);
   if (action === "recover") {
-    if (environment() !== plan.env) throw new Error("The Pi launch environment changed. Reopen this session with its original configuration.");
+    if (environment(plan.args, true) !== plan.env) {
+      const error = "Pi could not reopen: its launch environment changed. Reopen the saved session with its original configuration.";
+      labels(plan, { [ROUTE]: "", "herdr.pi": "", "herdr.rpc.transition": "", "herdr.rpc.error": error, "herdr.view": "tui" });
+      throw new Error(error);
+    }
     reopen(plan, file, option, "The GUI v2 process ended. The saved terminal session was reopened.");
   } else if (action === "broker") {
-    try { await runBroker(plan, file, option); }
+    try {
+      labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
+      await runBroker(plan, file, option);
+    }
     catch { reopen(plan, file, option, "GUI v2 could not start. The saved terminal session was reopened."); }
   } else throw new Error("Unknown managed Pi pane launch.");
 }
