@@ -4,6 +4,7 @@ import { accessSync, constants, lstatSync, realpathSync, writeFileSync, readFile
 import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serveRpcPane, type LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
+import { preservesStartupLeaf, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const FLOCK = "/usr/bin/flock";
@@ -16,7 +17,7 @@ const VIEW = "PI_HERDR_PANE_VIEW";
 const ERROR = "PI_HERDR_PANE_ERROR";
 const CORE_ENV = new Set(["HC_SCOPE", "OSC7577_TOKEN", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "COLUMNS", "LINES", "PWD", "OLDPWD", "_", "SHLVL", PLAN, FENCE, VIEW, ERROR]);
 
-type Plan = LivePane["identity"] & { version: 1; entry: string; args: string[]; cwd: string; terminal: string; hc: string; env: string; lock: string; fence: string };
+type Plan = LivePane["identity"] & { version: 1; entry: string; args: string[]; cwd: string; terminal: string; hc: string; env: string; lock: string; fence: string; sessionBoundary?: SessionBoundary };
 
 function environment(args: string[], recovering = false): string {
   const env = { ...process.env };
@@ -51,7 +52,7 @@ function labels(plan: Plan, fields: Record<string, string>): void {
   core(plan.hc, ["label", plan.terminal, "--json", ...Object.entries(fields).map(([name, value]) => `${name}=${value}`)]);
 }
 
-export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence">, agentDir: string, hc: string, currentView: string, fence: string) {
+export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence" | "sessionBoundary">, agentDir: string, hc: string, currentView: string, fence: string) {
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal || !process.execve || !isAbsolute(input.entry) || !isAbsolute(hc)) throw new Error("GUI v2 needs a managed Linux Pi terminal.");
   for (const program of [SETPRIV, FLOCK, RUNTIME, input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
@@ -67,7 +68,8 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   if (!dir.isDirectory() || (dir.mode & 0o077) || dir.uid !== process.getuid?.()) throw new Error("Herdr cannot use the private pane recovery directory.");
   const lock = join(top, `${createHash("sha256").update(sessionFile).digest("hex")}.lock`);
   const file = join(top, `${terminal}-${randomUUID()}.json`);
-  const plan: Plan = { ...input, version: 1, env: environment(input.args), lock, cwd: process.cwd(), terminal, hc, fence };
+  const plan: Plan = { ...input, version: 1, env: environment(input.args), lock, cwd: process.cwd(), terminal, hc, fence,
+    sessionBoundary: sessionBoundary(sessionFile) };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   // Core installs this command atomically with the input fence, not before.
   return {
@@ -100,11 +102,14 @@ function reopen(plan: Plan, file: string, mode: string, reason?: string, args = 
 }
 
 async function runBroker(plan: Plan, file: string, mode: string): Promise<void> {
+  const boundary = plan.sessionBoundary;
+  if (!boundary) throw new Error("Missing saved Pi history boundary.");
   let desired = mode;
   let resumeArgs = plan.args;
   let status: string | undefined;
   await serveRpcPane([], {
     identity: plan,
+    preservesStartupLeaf: entries => preservesStartupLeaf(plan.sessionFile, boundary, plan.leafId, entries),
     // The shell exec retains flock's inherited descriptor. Node's execve
     // closes extra descriptors, so it must not sit between flock and Pi.
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
