@@ -1,3 +1,5 @@
+import { MAX_RPC_PREVIEW_REQUEST } from "./rpc-preview-limits.js";
+
 const SOCKET = /^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/;
 const ASSET_TIMEOUT_MS = 15_000;
 
@@ -13,11 +15,12 @@ socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
 
 /** A view owns only its relay, never the Pi process or the session file. */
 export class RpcPreviewClient {
-  constructor(spawnStream, cx, { socket, machine }, changed, lost) {
+  constructor(spawnStream, cx, { socket, machine }, changed, lost, notice) {
     if (!SOCKET.test(socket)) throw new Error("Invalid preview socket");
     this.cx = cx;
     this.changed = changed;
     this.lost = lost;
+    this.notice = notice;
     this.rows = [];
     this.pending = new Map();
     this.sequence = 0;
@@ -32,8 +35,10 @@ export class RpcPreviewClient {
       this.close(false);
       lost("The Pi RPC connection closed.");
     });
-    stream.write(JSON.stringify({ op: "subscribe" }));
+    this.subscribe();
   }
+
+  subscribe() { this.stream.write(JSON.stringify({ op: "subscribe", writable: true })); }
 
   receive(packet) {
     if (packet.type === "reset") this.staged = [];
@@ -50,18 +55,27 @@ export class RpcPreviewClient {
       rows.length = packet.count;
       this.rows = rows;
       this.staged = undefined;
-      this.changed(rows, packet.busy === true, packet.failure);
-    } else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
+      this.changed(rows, packet.busy === true, packet.failure, packet.composer);
+    } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);
+    else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
   }
 
-  request(op, fields) {
-    if (this.closed) return Promise.resolve(null);
+  async request(op, fields) {
+    if (this.closed) return null;
     const rq = ++this.sequence;
+    let line;
+    try { line = JSON.stringify({ op, rq, ...fields }); }
+    catch { return null; }
+    if (line.length > MAX_RPC_PREVIEW_REQUEST) {
+      return { error: op === "prompt"
+        ? "This message is too long to send. Shorten it or split it into smaller messages."
+        : "This action is too large for the preview. Use a smaller input." };
+    }
     return new Promise(resolve => {
       const finish = result => { if (this.pending.delete(rq)) resolve(result); };
       this.pending.set(rq, finish);
       this.cx.timer.after(ASSET_TIMEOUT_MS, () => finish(null));
-      try { this.stream.write(JSON.stringify({ op, rq, ...fields })); }
+      try { this.stream.write(line); }
       catch { finish(null); }
     });
   }

@@ -54,11 +54,12 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
   }
 
   return function renderReply(entry, item, reply, width, ctx, { pages, headerHeight = 0, inset = 0, onSize }) {
-    const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(inset).gap(REPLY_PART_GAP)
+    const partGap = ctx.richPartGap ?? REPLY_PART_GAP;
+    const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(inset).gap(partGap)
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
       .on_size_change(onSize);
     const parts = replyParts(reply);
-    const liveRow = pages?.prepare(item.id, reply, parts, headerHeight);
+    const liveRow = pages?.prepare(item.id, reply, parts, headerHeight, partGap);
     for (const [i, part] of parts.entries()) {
       const slot = liveRow?.slots.get(i);
       let element;
@@ -74,7 +75,7 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
         const imageWidth = Math.min(width, part.bitmap.w);
         element = ctx.replyImage(part.bitmap, imageWidth, imageWidth * part.bitmap.h / part.bitmap.w, part.alt);
       } else {
-        element = div().text_color(t.muted).child(part.alt ? `[Image unavailable: ${part.alt}]` : "[Image unavailable]");
+        element = div().text_color(ctx.theme.muted).child(part.alt ? `[Image unavailable: ${part.alt}]` : "[Image unavailable]");
       }
       // Measure the actual preceding parts (including fallbacks), not their
       // ANSI equivalents. One reply can contain pages several screens apart.
