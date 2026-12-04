@@ -29,6 +29,11 @@ const calls: ToolCall[] = [
 
 /** A local in-process Pi provider. It never uses the model's declared URL. */
 export default function rpcPreviewProvider(pi: ExtensionAPI): void {
+  if (process.env.RPC_PREVIEW_FIXTURE_TIMING_FOOTER === "1") {
+    pi.on("session_start", (_event, ctx) => {
+      ctx.ui.setStatus("paste-composer.footer", JSON.stringify({ footer: [], footerRight: ["status:tps"] }));
+    });
+  }
   pi.registerTool({ name: "preview_inventory", label: "Inventory", description: "Return the deterministic fixture inventory.",
     parameters: Type.Object({ batch: Type.String(), filter: Type.Object({ active: Type.Boolean() }) }),
     async execute(_id, args) {

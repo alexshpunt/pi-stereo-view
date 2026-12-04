@@ -10,6 +10,7 @@ import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-l
 import { toolDescription } from "../src/tool-description.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
+import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
@@ -21,16 +22,9 @@ const BATCH_MS = 60;
 const ROW_BATCH = 32;
 const REQUEST_TIMEOUT_MS = 10_000;
 const COMPOSER_COMMAND = "paste-composer-control";
-const COMPOSER_STATUS = "paste-composer.state";
 const ATTACHMENT_ACTIONS = new Set(["stage", "attach-clipboard", "unstage", "open"]);
 type Model = { provider: string; id: string; name?: string };
 type SessionState = { sessionId: string; model?: Model; thinkingLevel?: string };
-type FooterItem = { id: string; text: string; runs?: { text: string }[] };
-type Stats = {
-  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
-  cost: number; assistantMessages: number;
-  contextUsage?: { percent: number | null; tokens: number | null; contextWindow: number };
-};
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
 type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; status?: string; hint?: string; version?: number };
@@ -109,10 +103,7 @@ async function main(): Promise<void> {
   let modelList: Model[] = [];
   let session: SessionState | undefined;
   let composer: Record<string, unknown> = {};
-  let extensionSpeed: string | undefined;
-  let timings: FooterItem[] = [];
-  let turnStart: number | undefined;
-  let replyFirst: number | undefined;
+  const footer = new RpcPreviewFooter();
   let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
@@ -180,10 +171,9 @@ async function main(): Promise<void> {
         }
         await flush();
         send(socket, { type: "ready", count: snapshot.length, ...state,
-          composer: { ...composer, ...pasteState, busy: state.busy,
+          composer: { ...composer, ...pasteState, ...footer.snapshot(), busy: state.busy,
             workingMessage: state.busy ? describeWork(snapshot) : undefined,
-            writable: writer === socket && !state.failure,
-            footerRight: extensionSpeed ? [{ id: "tps", text: extensionSpeed, runs: [{ text: extensionSpeed }] }] : timings } });
+            writable: writer === socket && !state.failure } });
         listener.sent = snapshot;
       }
     } catch (error) {
@@ -225,18 +215,18 @@ async function main(): Promise<void> {
   }
 
   async function refreshComposer(loadCatalogue = false): Promise<void> {
+    const previous = session;
     session = await rpc("get_state") as SessionState;
-    const [available, stats] = await Promise.all([
+    if (previous && (previous.sessionId !== session.sessionId || previous.model?.id !== session.model?.id ||
+      previous.model?.provider !== session.model?.provider || previous.thinkingLevel !== session.thinkingLevel)) footer.resetTiming();
+    const [available] = await Promise.all([
       rpc("get_available_thinking_levels") as Promise<{ levels: string[] }>,
-      rpc("get_session_stats") as Promise<Stats>,
       ...(loadCatalogue ? [rpc("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
         rpc("get_commands").then(data => {
           writableCommand = (data as { commands: { name: string; source: string }[] }).commands
             .some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
         })] : []),
     ]);
-    const usage = stats.contextUsage;
-    const context = usage && { percent: usage.percent, tokens: usage.tokens, window: usage.contextWindow };
     composer = {
       sessionId: session.sessionId,
       model: session.model ? modelKey(session.model) : undefined,
@@ -244,32 +234,19 @@ async function main(): Promise<void> {
       thinking: session.thinkingLevel,
       levels: available.levels,
       attachments: writableCommand,
-      context,
-      footer: usage ? [{ id: "context", text: usage.percent === null ? "Context —" : `${Math.round(usage.percent)}% context` }] : [],
-      session: { ...stats.tokens, cost: stats.cost, costKnown: true, responses: stats.assistantMessages, source: "session" },
     };
     wake();
   }
 
   function recordTiming(event: RpcEvent): void {
-    // Pi emits turn_start before invoking its provider; assistant message_start follows the first stream event.
-    if (event.type === "turn_start") {
-      turnStart = performance.now();
-      replyFirst = undefined;
-    } else if (event.type === "turn_end" || event.type === "agent_settled") {
-      turnStart = undefined;
-      replyFirst = undefined;
-    } else if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta" &&
-        event.assistantMessageEvent.delta && replyFirst === undefined && turnStart !== undefined) {
-      replyFirst = performance.now();
-    } else if (event.type === "message_end" && event.message?.role === "assistant" && turnStart !== undefined && replyFirst !== undefined) {
-      const elapsed = (performance.now() - replyFirst) / 1000;
-      const tokens = (event.message as { usage?: { output?: number } }).usage?.output;
-      const labels = [
-        tokens && elapsed > 0 ? `eff ${Math.round(tokens / elapsed)} t/s` : "",
-        `ttft ${((replyFirst - turnStart) / 1000).toFixed(1)}s`,
-      ].filter(Boolean);
-      timings = [{ id: "tps", text: labels.join(" "), runs: [{ text: labels.join(" ") }] }];
+    // Pi emits turn_start before invoking its provider. Measure effective rate from that point,
+    // and TTFT from the first text, thinking or tool-call block, as the speed extension does.
+    const now = performance.now();
+    if (event.type === "turn_start") footer.beginTurn(now);
+    else if (event.type === "turn_end" || event.type === "agent_settled") footer.endTurn();
+    else if (event.type === "message_update" && event.assistantMessageEvent) footer.content(event.assistantMessageEvent.type, now);
+    else if (event.type === "message_end" && event.message?.role === "assistant") {
+      footer.reply((event.message as { usage?: { output?: number } }).usage?.output, now);
     }
   }
 
@@ -285,8 +262,12 @@ async function main(): Promise<void> {
           pasteState = state;
           wake();
         } catch { failure = "The paste extension returned invalid composer state"; wake(); }
-      } else if (event.method === "setStatus" && event.statusKey === "tps") {
-        extensionSpeed = event.statusText && stripTerminalSequences(event.statusText);
+      } else if (event.method === "setStatus" && event.statusKey === COMPOSER_FOOTER_STATUS && event.statusText) {
+        try { footer.configure(event.statusText); }
+        catch (error) { console.error("Could not read the Paste Composer footer:", errorMessage(error)); }
+        wake();
+      } else if (event.method === "setStatus" && event.statusKey) {
+        footer.status(event.statusKey, event.statusText);
         wake();
       } else if (event.id && ["select", "confirm", "input", "editor"].includes(event.method ?? "")) {
         // This preview has no extension dialog host. Release Pi instead of leaving the turn blocked.

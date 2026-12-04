@@ -65,7 +65,7 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
   }
   const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(cwd, "agent"),
     PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80",
-    RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0) };
+    RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0), RPC_PREVIEW_FIXTURE_TIMING_FOOTER: options.startDelay ? "1" : "0" };
   const args = ["-ne", "-ns", "-np", "-e", fixture, "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", session];
   const children: ChildProcessWithoutNullStreams[] = [];
   const views: ReturnType<typeof view>[] = [];
@@ -222,7 +222,7 @@ it("includes the wait before Pi receives the provider's first stream event in fa
       text = (composer as { footerRight: { text: string }[] }).footerRight[0]?.text ?? "";
       return true;
     });
-    const ttft = Number(/\bttft ([0-9.]+)s/.exec(text)?.[1]);
+    const ttft = Number(/\b([0-9.]+)s ttft/.exec(text)?.[1]);
     expect(ttft).toBeGreaterThanOrEqual(startDelay / 1000);
   } finally {
     await preview.close();

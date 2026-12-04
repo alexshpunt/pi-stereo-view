@@ -30,9 +30,10 @@ const TOOL_HEIGHT = 26;
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
 const ICON = 14;
-const FADE_HEIGHT = 20;
-const FADE_ANGLE = 180; // Vertical, transparent at the top.
-const TAIL_SPACE = FADE_HEIGHT + PART_GAP;
+const HISTORY_FADE_HEIGHT = 32; // About one and a half body lines; separate from the composer shadow.
+const HISTORY_FADE_ANGLE = 180;
+const HISTORY_FADE_START = 0.125; // Leave the upper edge untouched before approaching the composer.
+const TAIL_SPACE = HISTORY_FADE_HEIGHT + PART_GAP;
 const FADE_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
   .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
@@ -409,9 +410,10 @@ export class RpcPreviewView {
       area.child(v_virtual_list(LIST, rows.length, this.sizes, index => rows[index].id,
         range => rows.slice(range.start, range.end).map(row => this.row(row, t)),
         { content_key: `${this.generation}:${JSON.stringify(t)}` }).w_full().h(this.height).track_scroll(this.scroll));
-      // A painted div without pointer handlers leaves scroll, selection and clicks to the history.
-      area.child(window.paint_path(FADE_SHAPE, Background.linear_gradient(FADE_ANGLE, `${t.background.slice(0, 7)}00`, t.background))
-        .absolute().bottom_0().left_0().w_full().h(FADE_HEIGHT));
+      // A native paint path has no hitbox. The latest row can scroll completely above this layer.
+      area.child(window.paint_path(FADE_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
+        Background.stop(`${t.background.slice(0, 7)}00`, HISTORY_FADE_START), t.background))
+        .absolute().bottom_0().left_0().w_full().h(Math.min(HISTORY_FADE_HEIGHT, this.height)));
       area.child(Scrollbar.vertical(LIST).absolute().inset_0());
       if (!this.follow) area.child(div().absolute().bottom_0().right((this.width - this.bodyWidth()) / 2)
         .child(Button.new("rpc-latest").h(ACTION_HEIGHT).px(CARD_INSET).rounded(TOOL_RADIUS).bg(t.raised ?? t.surface)
