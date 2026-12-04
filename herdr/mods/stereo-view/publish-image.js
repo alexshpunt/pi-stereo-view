@@ -9,7 +9,7 @@ const [input,output,id]=process.argv.slice(1),data=Buffer.from(fs.readFileSync(i
 if(crypto.createHash('sha256').update(data).digest('hex')!==id)process.exit(2);
 const temp=output+'.'+process.pid+'.tmp';
 try{fs.writeFileSync(temp,data);fs.renameSync(temp,output);}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}`;
-const imageCache = createImageCache(() => exec("node", ["-e", IMAGE_CACHE_INIT, `${appHome()}/data/stereo-view/images`], { timeout: 5000 }));
+const imageCache = createImageCache(() => exec("node", ["-e", IMAGE_CACHE_INIT, `${appHome()}/data/stereo-view/images`], { timeout: 5000, host: true }));
 
 /** Chunks are bounded and strictly ordered; the writer then verifies the complete hash. */
 export async function collectImage(readChunk) {
@@ -36,7 +36,7 @@ export async function publishImage(id, mime, encoded) {
   const temporary = `${directory}/${id}-${Math.random().toString(36).slice(2)}.base64`;
   await writeFile(temporary, encoded);
   try {
-    const decoded = await exec("node", ["-e", IMAGE_DECODE, temporary, `${directory}/${id}.${extension}`, id], { timeout: 15000 });
+    const decoded = await exec("node", ["-e", IMAGE_DECODE, temporary, `${directory}/${id}.${extension}`, id], { timeout: 15000, host: true });
     if (decoded.code !== 0) throw new Error(`Image data could not be decoded (code ${decoded.code}, stderr ${String(decoded.stderr ?? "").slice(0, 200)})`);
   } finally { await unlink(temporary); }
   return { path: relative, size: Math.floor(encoded.length * 3 / 4) };
