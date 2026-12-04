@@ -28,6 +28,8 @@ When Advanced rendering is on and the compatible Windows GUI pane is showing, St
 
 GUI v2 is an opt-in tab. It shows the current Pi branch in order, from saved messages through the streamed turn. User messages are plain text. Replies use the rich renderer above without a separate setting. Each message's Copy button copies its source, including line breaks; tool calls open their structured arguments and result separately. The existing GUI and TUI still open the same way.
 
+GUI v2 uses Herdr's UI font and size for chat text. Native Markdown uses the App's code font; standalone tool and source panels take their size from the terminal font setting.
+
 Use a separate Herdr App home, a recent App with `spawnStream`, and a Unix-side Node.js 24 and Pi release with RPC `get_entries`. Install Stereo View and embed the RPC-capable Paste Composer checkout. From the Pi workspace, start the broker with Paste enabled as a Pi extension. Stop any Pi already writing the chosen session file before starting the broker.
 
 ```sh
