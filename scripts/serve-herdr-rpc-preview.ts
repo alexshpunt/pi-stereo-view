@@ -316,7 +316,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     } else if (event.type === "agent_settled") {
       void commit().then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
         .finally(() => { busy = false; wake(); });
-    } else if (history.receive(event)) wake();
+    } else if (history.receive(event)) {
+      const message = event.message;
+      if (event.type === "message_end" && message?.role === "assistant" &&
+          (message.stopReason === "error" || message.stopReason === "aborted" ||
+            !Array.isArray(message.content) || !message.content.some(block => block?.type === "toolCall"))) {
+        // Publish the completed live reply before Pi's saved-history checkpoint.
+        publish();
+      } else wake();
+    }
   }, () => { failure = "Pi RPC response exceeds its size limit"; pi.kill(); });
 
   function notice(message: string): void {

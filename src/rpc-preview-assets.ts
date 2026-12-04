@@ -2,7 +2,7 @@ import { GuiImages } from "./gui-images.ts";
 import { GuiDiagramService, diagramViewport } from "./gui-diagram-service.ts";
 import { replyImageBlocks } from "./gui-reply-images.ts";
 import { replyDiagrams } from "./gui-reply-diagrams.ts";
-import { readReplyLivePage, replyLivePages, withReplyFont } from "./gui-live-pages.ts";
+import { readReplyLivePage, replyLivePages } from "./gui-live-pages.ts";
 import type { HistoryRow } from "./rpc-preview-history.ts";
 
 /** The RPC and TUI-backed views use the same parsers, workspace checks and renderer worker. */
@@ -43,10 +43,8 @@ export class RpcPreviewAssets {
     }
     if (request.op === "livePage" && entryId && !streaming) {
       const page = replyLivePages(text, false).pages.find(({ block }) => matches(block));
-      if (page) {
-        const result = await readReplyLivePage(page, this.cwd);
-        return "html" in result ? { html: withReplyFont(result.html) } : result;
-      }
+      // Herdr supplies the document's default font without overriding authored CSS.
+      if (page) return readReplyLivePage(page, this.cwd);
     }
     return { error: "This reply asset is no longer available" };
   }
