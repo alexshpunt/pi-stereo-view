@@ -16,6 +16,7 @@ const SMALL_SIZE = 12;
 const LINE = 20; // First-frame estimate; the native widget reports measured heights.
 const GAP = 20; // Space between messages; adjacent tool rows have their own compact rhythm.
 const PART_GAP = 6;
+const RICH_PART_GAP = 14;
 const INSET = 20; // Shared side gutter for history and the composer.
 const CARD_INSET = 12;
 const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
@@ -77,6 +78,7 @@ export class RpcPreviewView {
           writable: () => this.composerState?.writable === true && !this.client?.closed,
           draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
           width: MAX_TRANSCRIPT_WIDTH,
+          viewportWidth: () => this.bodyWidth(),
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
           request: async (op, fields) => {
@@ -308,6 +310,7 @@ export class RpcPreviewView {
     return Button.new(`rpc-copy-${row.id}`).size(ACTION_HEIGHT).flex_none()
       .rounded(TOOL_RADIUS).cursor_pointer().text_color(copied ? t.accent : t.muted)
       .hover(button => button.bg(t.hover).text_color(t.foreground))
+      .focus(button => button.border_2().border_color(t.accent))
       .accessibility_label(copied ? "Copied" : `Copy ${row.kind === "user" ? "user message" : "Pi reply"}`)
       .tooltip(copied ? "Copied" : "Copy message")
       .on_click((_event, cx) => cx.spawn(async next => {
@@ -336,7 +339,7 @@ export class RpcPreviewView {
   row(row, t) {
     const zoom = settings().zoom || 1;
     const width = this.bodyWidth();
-    const ctx = { theme: t, scale: zoom, fontSize: BODY_SIZE, width, gap: GAP, partGap: PART_GAP,
+    const ctx = { theme: t, scale: zoom, fontSize: BODY_SIZE, width, gap: GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
       replyImage: (bitmap, w, h, alt) => this.image(bitmap, w, h, alt, t),
       drawDiagram: (path, w, h, label) => div().w(w).h(h).flex_none().role("image").accessibility_label(label).child(image(path).size_full()) };
     const content = v_flex().id(`rpc-row-size-${row.id}`).w_full().flex_none().gap(PART_GAP)
@@ -346,6 +349,7 @@ export class RpcPreviewView {
       const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
       card.child(Button.new(`rpc-tool-${row.id}`).w_full().h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
         .cursor_pointer().hover(style => style.bg(t.hover))
+        .focus(button => button.border_2().border_color(t.accent))
         .accessibility_label(`${open ? "Collapse" : "Expand"} ${row.name}`)
         .tooltip(`${open ? "Collapse" : "Expand"} ${row.name}`)
         .on_click(() => {
@@ -370,9 +374,9 @@ export class RpcPreviewView {
         onSize: () => {},
       })).child(this.copyButton(row, t));
     } else {
-      const text = TextView.html(`rpc-${row.id}`, plainHtml(row.text)).selectable(true).scrollable(false).font_family(FONT).text_size(BODY_SIZE).w_full();
+      const text = TextView.html(`rpc-${row.id}`, plainHtml(row.text)).selectable(true).scrollable(false).font_family(FONT).text_size(BODY_SIZE);
       if (row.kind === "user") {
-        content.items_end().child(div().w(this.bubbleWidth(row)).rounded(BUBBLE_RADIUS).bg(t.raised ?? t.surface)
+        content.items_end().child(div().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS).bg(t.raised ?? t.surface)
           .px(CARD_INSET).py(CARD_INSET).child(text)).child(this.copyButton(row, t));
       } else {
         content.child(div().text_size(SMALL_SIZE).text_color(t.muted).child(row.text));
@@ -409,11 +413,12 @@ export class RpcPreviewView {
       area.child(window.paint_path(FADE_SHAPE, Background.linear_gradient(FADE_ANGLE, `${t.background.slice(0, 7)}00`, t.background))
         .absolute().bottom_0().left_0().w_full().h(FADE_HEIGHT));
       area.child(Scrollbar.vertical(LIST).absolute().inset_0());
-      if (!this.follow) area.child(div().absolute().bottom_0().right(INSET)
+      if (!this.follow) area.child(div().absolute().bottom_0().right((this.width - this.bodyWidth()) / 2)
         .child(Button.new("rpc-latest").h(ACTION_HEIGHT).px(CARD_INSET).rounded(TOOL_RADIUS).bg(t.raised ?? t.surface)
           .text_size(SMALL_SIZE).accessibility_label("Jump to latest")
-          .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
-          .on_click(() => { this.follow = true; this.scrollEnd(); this.wake(); })
+          .cursor_pointer().hover(e => e.bg(t.hover))
+          .focus(button => button.border_2().border_color(t.accent)).tooltip("Jump to latest")
+          .on_click((_event, cx) => { cx.stop_propagation(); this.follow = true; this.scrollEnd(); this.wake(); })
           .child("Jump to latest")));
     } else if (!this.rows.length) {
       const empty = this.failure ? "Start a preview broker and reconnect to its socket." : this.ready ? "No messages yet. Type below to start." : "Loading Pi history…";

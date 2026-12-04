@@ -43,7 +43,7 @@ export class ReplyLivePages {
   }
 
   /** Prepare render data only. Window-scoped native calls belong to update(), not the list renderer. */
-  prepare(id, reply, parts, header) {
+  prepare(id, reply, parts, header, gap = REPLY_PART_GAP) {
     const previous = this.rows.get(id);
     if (previous?.reply === reply) { previous.header = header; return previous; }
     const lastPage = parts.findLastIndex(part => part.livePage);
@@ -61,7 +61,7 @@ export class ReplyLivePages {
       slots.set(i, slot);
       byKey.set(key, slot);
     }
-    const row = { id, reply, identity, header, slots, byKey, lastPage, measured: new Map(), serial: ++this.generation };
+    const row = { id, reply, identity, header, gap, slots, byKey, lastPage, measured: new Map(), serial: ++this.generation };
     this.rows.set(id, row);
     return row;
   }
@@ -166,7 +166,7 @@ export class ReplyLivePages {
           }
         }
         // Use the previous layout for all comparisons until this frame is drawn.
-        top += height + REPLY_PART_GAP;
+        top += height + row.gap;
       }
     }
     // A visible page takes precedence over offscreen residents under load.
