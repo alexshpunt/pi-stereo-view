@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, type SpawnOptions } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
@@ -24,6 +25,10 @@ const TOOL_EXCERPT = 64 * 1024;
 const BATCH_MS = 60;
 const ROW_BATCH = 32;
 const REQUEST_TIMEOUT_MS = 10_000;
+// The Pi reservation lasts 15s from receipt. Leave a margin before its expiry.
+const RETURN_BUDGET_MS = 10_000;
+const RETURN_RESERVE_TIMEOUT_MS = 4_000;
+const RETURN_CANCEL_TIMEOUT_MS = 1_000;
 const ATTACHMENT_ACTIONS = new Set(["stage", "attach-clipboard", "unstage", "open"]);
 type Model = { provider: string; id: string; name?: string };
 type SessionState = {
@@ -390,21 +395,33 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             if (busy || mutation || aborting || dialogs.current || pasteState.staged.length) throw new Error("Finish the current turn, dialog, or attachments before switching.");
             if (writer !== socket || message.draft !== false) throw new Error("Reconnect the GUI v2 composer and send or clear its draft before switching.");
             shuttingDown = true;
+            let reservation: string | undefined;
             try {
               await refreshComposer();
               if (busy || dialogs.current || pasteState.staged.length || session?.isStreaming || session?.isCompacting ||
                 session?.pendingMessageCount !== 0) throw new Error("Pi has pending work. Wait for it before switching.");
-              transitionFence = undefined;
-              await rpc("prompt", { message: "/herdr-rpc-fence" });
-              if (transitionFence !== "reserved") throw new Error("Pi has a pending turn, dialog, or extension operation.");
               if (!session?.model || !session.thinkingLevel) throw new Error("Pi did not report its model and reasoning level.");
+              const beforeExpiry = performance.now() + RETURN_BUDGET_MS;
+              reservation = randomUUID();
+              transitionFence = undefined;
+              await rpc("prompt", { message: `/herdr-rpc-fence reserve ${reservation}` }, RETURN_RESERVE_TIMEOUT_MS);
+              if (transitionFence !== `reserved:${reservation}`) throw new Error("Pi has a pending turn, dialog, or extension operation.");
               await live.stop(message.mode, { model: modelKey(session.model), thinking: session.thinkingLevel });
-              await new Promise<void>(resolve => socket.write(JSON.stringify({
-                type: "response", rq, result: { outcome: "switching" },
-              }) + "\n", () => resolve()));
+              if (performance.now() >= beforeExpiry) throw new Error("The switch took too long. Try again.");
+              // Commit cannot depend on the viewer staying connected or reading its reply.
+              clients.delete(socket);
+              socket.end(JSON.stringify({ type: "response", rq, result: { outcome: "switching" } }) + "\n");
               acknowledged = true;
-              await close();
-            } catch (error) { shuttingDown = false; wake(); throw error; }
+            } catch (error) {
+              if (reservation) {
+                try { await rpc("prompt", { message: `/herdr-rpc-fence cancel ${reservation}` }, RETURN_CANCEL_TIMEOUT_MS); }
+                catch { /* The lease expires even if Pi cannot confirm cancellation. */ }
+              }
+              shuttingDown = false;
+              wake();
+              throw error;
+            }
+            await close();
           }
         } else if (op === "dialog") {
           if (writer !== socket || failure) throw new Error("This view cannot answer the Pi dialog.");

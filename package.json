@@ -30,6 +30,7 @@
   "files": [
     "src",
     "herdr/mods/stereo-view",
+    "scripts/serve-herdr-rpc-preview.ts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

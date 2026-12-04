@@ -127,10 +127,15 @@ async function runBroker(plan: Plan, file: string, mode: string): Promise<void> 
     },
     exit(reason) { reopen(plan, file, desired, reason, resumeArgs); },
     async stop(next, selection) {
+      // Only publish the new mode locally once Core accepted the transition label.
+      try { labels(plan, { "herdr.rpc.transition": "Returning to Pi…" }); }
+      catch (error) {
+        try { labels(plan, { "herdr.rpc.transition": "" }); } catch { /* Core may be unreachable. */ }
+        throw error;
+      }
       desired = next;
       // Model and reasoning can have changed while the RPC pane was active.
       resumeArgs = [...plan.args.slice(0, -4), "--model", selection.model, "--thinking", selection.thinking];
-      labels(plan, { "herdr.rpc.transition": "Returning to Pi…" });
     },
   });
 }
