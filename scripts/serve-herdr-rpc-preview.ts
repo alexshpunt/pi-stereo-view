@@ -73,6 +73,15 @@ function compactToolResponse(value: unknown): unknown {
   return raw.length <= TOOL_EXCERPT ? JSON.parse(raw) : { excerpt: raw.slice(0, TOOL_EXCERPT), truncated: true };
 }
 
+function describeWork(rows: WireRow[]): string {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row.kind === "tool" && row.status === "running") return `Running ${row.name}…`;
+    if (row.kind === "user") break;
+  }
+  return "Pi is working…";
+}
+
 async function main(): Promise<void> {
   const [separator, ...args] = process.argv.slice(2);
   if (separator !== "--" || args.some(arg => arg === "--mode" || arg.startsWith("--mode="))) {
@@ -171,7 +180,9 @@ async function main(): Promise<void> {
         }
         await flush();
         send(socket, { type: "ready", count: snapshot.length, ...state,
-          composer: { ...composer, ...pasteState, busy: state.busy, writable: writer === socket && !state.failure,
+          composer: { ...composer, ...pasteState, busy: state.busy,
+            workingMessage: state.busy ? describeWork(snapshot) : undefined,
+            writable: writer === socket && !state.failure,
             footerRight: extensionSpeed ? [{ id: "tps", text: extensionSpeed, runs: [{ text: extensionSpeed }] }] : timings } });
         listener.sent = snapshot;
       }

@@ -302,7 +302,9 @@ export class RpcPreviewView {
     const copied = this.copies.get(row.id);
     return Button.new(`rpc-copy-${row.id}`).size(ACTION_HEIGHT).flex_none()
       .rounded(TOOL_RADIUS).cursor_pointer().text_color(copied ? t.accent : t.muted)
-      .hover(button => button.bg(t.hover).text_color(t.foreground)).tooltip(copied ? "Copied" : "Copy message")
+      .hover(button => button.bg(t.hover).text_color(t.foreground))
+      .accessibility_label(copied ? "Copied" : `Copy ${row.kind === "user" ? "user message" : "Pi reply"}`)
+      .tooltip(copied ? "Copied" : "Copy message")
       .on_click((_event, cx) => cx.spawn(async next => {
         try {
           const result = await this.client.request("copy", { id: row.id });
@@ -338,7 +340,9 @@ export class RpcPreviewView {
       const open = this.expanded.has(row.id);
       const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
       card.child(Button.new(`rpc-tool-${row.id}`).w_full().h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
-        .cursor_pointer().hover(style => style.bg(t.hover)).tooltip(`${open ? "Collapse" : "Expand"} ${row.name}`)
+        .cursor_pointer().hover(style => style.bg(t.hover))
+        .accessibility_label(`${open ? "Collapse" : "Expand"} ${row.name}`)
+        .tooltip(`${open ? "Collapse" : "Expand"} ${row.name}`)
         .on_click(() => {
           this.follow = false;
           this.pendingScroll = true;
@@ -399,8 +403,9 @@ export class RpcPreviewView {
       area.child(window.paint_path(FADE_SHAPE, Background.linear_gradient(FADE_ANGLE, `${t.background.slice(0, 7)}00`, t.background))
         .absolute().bottom_0().left_0().w_full().h(FADE_HEIGHT));
       area.child(Scrollbar.vertical(LIST).absolute().inset_0());
-      if (!this.follow) area.child(div().absolute().bottom(FADE_HEIGHT).right(INSET * 2)
-        .child(Button.new("rpc-latest").h(TOOL_HEIGHT).px(CARD_INSET).rounded(TOOL_RADIUS).bg(t.surface)
+      if (!this.follow) area.child(div().absolute().bottom_0().right(INSET)
+        .child(Button.new("rpc-latest").h(ACTION_HEIGHT).px(CARD_INSET).rounded(TOOL_RADIUS).bg(t.raised ?? t.surface)
+          .text_size(SMALL_SIZE).accessibility_label("Jump to latest")
           .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
           .on_click(() => { this.follow = true; this.scrollEnd(); this.wake(); })
           .child("Jump to latest")));
