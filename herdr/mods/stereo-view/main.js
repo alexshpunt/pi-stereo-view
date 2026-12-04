@@ -12,7 +12,9 @@ import { createSelection } from "./selection.js";
 import { dialogKey } from "./dialog-keys.js";
 import { composerAlive, composerFieldCommand, composerRoute } from "./composer-route.js";
 import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT } from "./refresh-plan.js";
-import { createBoundedImageStore, createImageCache, IMAGE_CACHE_INIT } from "./image-pruner.js";
+import { createBoundedImageStore } from "./image-pruner.js";
+import { collectImage, publishImage } from "./publish-image.js";
+import { RpcPreviewView } from "./rpc-preview-view.js";
 import * as hostApi from "herdr";
 import { createTreePanels } from "./tree-panel.js";
 import { replaySpawn } from "./replay-stream.js";
@@ -141,14 +143,6 @@ function wheelLines(event) {
 }
 const IMAGE_RETRY_MS = 5_000;
 const DIAGRAM_MAX_STAGE_ATTEMPTS = 3;
-// The shell's binary fs bindings can yield empty files. Decode and verify in a
-// local Node process after writing only ASCII through its text binding.
-const IMAGE_DECODE = `const fs=require('node:fs'),crypto=require('node:crypto');
-const [input,output,id]=process.argv.slice(1),data=Buffer.from(fs.readFileSync(input,'utf8'),'base64');
-if(crypto.createHash('sha256').update(data).digest('hex')!==id)process.exit(2);
-const temp=output+'.'+process.pid+'.tmp';
-try{fs.writeFileSync(temp,data);fs.renameSync(temp,output);}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}`;
-const imageCache = createImageCache(() => exec("node", ["-e", IMAGE_CACHE_INIT, `${appHome()}/data/stereo-view/images`], { timeout: 5000 }));
 // All views in this runtime share the owner directory, so they share eviction and in-flight writes too.
 const imageViews = new Set();
 const imageStore = createBoundedImageStore(128 * 1024 * 1024, path => unlink(`${appHome()}/${path}`), id => {
@@ -308,6 +302,10 @@ function validState(value) {
 export default class StereoView extends View {
   /** @param {any} _props @param {any} cx */
   init(_props, cx) {
+    if (props()?.rpcSocket !== undefined) {
+      this.rpcPreview = new RpcPreviewView(cx, hostApi.spawnStream, imageStore, isShown);
+      return;
+    }
     syncTypography();
     this.viewCx = cx;
     /** The element-tree panels (LPT-1943); null while the switch is off. */
@@ -1393,32 +1391,16 @@ export default class StereoView extends View {
       try {
         await this.imagePaths.load(id, async () => {
           const mime = typeof placement.mime === "string" ? placement.mime : "image/png";
-          let encoded = "", total = -1;
-          while (total < 0 || encoded.length < total) {
-            const request = { v: 1, op: "image", id, offset: encoded.length, length: 524288 };
+          const encoded = await collectImage(async (/** @type {number} */ offset) => {
+            const request = { v: 1, op: "image", id, offset, length: 524288 };
             const result = await exec("node", ["-e", CLIENT, connection.socket, JSON.stringify(request)], { on: connection.machine, timeout: 5000 });
             // The cache checks the bytes against id before publication. A transient foreground PID
             // change does not invalidate content already requested from this captured bridge.
             if (result.code !== 0) throw new Error(`Image unavailable (code ${result.code}, stderr ${String(result.stderr ?? "").slice(0, 200)})`);
             const chunk = JSON.parse(result.stdout);
-            if (chunk.v !== 1 || !Number.isSafeInteger(chunk.total) || chunk.total < 1 || chunk.total > 22369624 ||
-                (total !== -1 && total !== chunk.total) || typeof chunk.data !== "string" || !chunk.data.length ||
-                !/^[A-Za-z0-9+/=]+$/.test(chunk.data) || encoded.length + chunk.data.length > chunk.total) throw new Error("Invalid image response");
-            total = chunk.total;
-            encoded += chunk.data;
-          }
-          const extension = mime === "image/svg+xml" ? "svg"
-            : mime === "image/jpeg" ? "jpg" : mime.slice(6).replace(/[^a-z0-9]/g, "") || "png";
-          const owner = await imageCache();
-          const relative = `data/stereo-view/images/${owner}/${id}.${extension}`;
-          const directory = `${appHome()}/data/stereo-view/images/${owner}`;
-          const temporary = `${directory}/${id}-${Math.random().toString(36).slice(2)}.base64`;
-          await writeFile(temporary, encoded);
-          try {
-            const decoded = await exec("node", ["-e", IMAGE_DECODE, temporary, `${directory}/${id}.${extension}`, id], { timeout: 15000 });
-            if (decoded.code !== 0) throw new Error(`Image data could not be decoded (code ${decoded.code}, stderr ${String(decoded.stderr ?? "").slice(0, 200)})`);
-          } finally { await unlink(temporary); }
-          return { path: relative, size: Math.floor(encoded.length * 3 / 4) };
+            return chunk.v === 1 ? chunk : undefined;
+          });
+          return publishImage(id, mime, encoded);
         });
         this.imageFailures.delete(id);
         this.trees?.imageChanged(id);
@@ -2007,7 +1989,10 @@ export default class StereoView extends View {
     return body;
   }
 
+  close() { this.rpcPreview?.close(); }
+
   render() {
+    if (this.rpcPreview) return this.rpcPreview.render();
     this.visibleHistoryPanels = new Set();
     this.trees?.setVisibleLivePanes(this.visibleHistoryPanels);
     syncTypography();

@@ -1,10 +1,9 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Color, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Color, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { toolHeaderLayout } from "../herdr/mods/stereo-view/tool-header.js";
 import type { ToolSummary } from "./content.ts";
 import { durationLabel, metricRows, usageLabel, type MetricDisplay } from "./recorded-metrics.ts";
-
-const singleLine = (text: string): string => stripTerminalSequences(text).replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim();
+import { singleLine, toolDescription } from "./tool-description.ts";
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const glyphCache = new Map<string, [string, number][]>();
@@ -21,23 +20,6 @@ function headerGlyphs(text: string): [string, number][] {
   return result;
 }
 
-/** Prefer the useful argument, falling back to a bounded preview of custom input. */
-export function toolDescription(args: unknown): string {
-  if (typeof args === "string") return singleLine(args);
-  if (!args || typeof args !== "object") return args == null ? "" : String(args);
-  const record = args as Record<string, unknown>;
-  const values = ["command", "query", "pattern", "url", "path", "file_path", "file", "description", "code"];
-  for (const key of values) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim()) return singleLine(value);
-  }
-  // Streamed args are JSON values; don't stringify a large file body just to label a call.
-  return Object.entries(record).slice(0, 3).map(([key, value]) => {
-    const preview = typeof value === "string" ? value.slice(0, 160) :
-      value === null || typeof value !== "object" ? String(value) : Array.isArray(value) ? "[…]" : "{…}";
-    return `${singleLine(key)}: ${singleLine(preview)}`;
-  }).join(" ");
-}
 
 interface CompactToolOptions {
   alignControl?: boolean;

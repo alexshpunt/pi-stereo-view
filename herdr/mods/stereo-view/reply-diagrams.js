@@ -62,7 +62,8 @@ export class ReplyDiagrams {
 
   /** Each visible or nearby closed block has a stable, bounded cache slot. */
   sync(jobs, available, theme, schedule, stage, now = Date.now()) {
-    if (!this.client.supportsReplyDiagrams) return;
+    if (!this.client.supportsReplyDiagrams) return false;
+    let changed = false;
     const colors = diagramColors(theme);
     const palette = JSON.stringify(colors);
     const width = Math.max(1, Math.min(MAX_SIDE, Math.floor(available)));
@@ -92,10 +93,11 @@ export class ReplyDiagrams {
       if (slot.candidate) {
         const local = stage(slot.candidate);
         if (local?.path) {
+          if (slot.display?.path !== local.path || slot.display?.palette !== palette) changed = true;
           slot.display = { path: local.path, asset: slot.candidate, palette };
           slot.error = undefined;
         } else if (local?.retryAt > now) nextWake = Math.min(nextWake, local.retryAt);
-        else if (local?.failed) slot.error = "Could not load the rendered diagram";
+        else if (local?.failed && !slot.error) { slot.error = "Could not load the rendered diagram"; changed = true; }
       }
       if (slot.requestKey === key) continue;
       const at = Math.max(this.settleAt, slot.retryAt ?? 0);
@@ -123,5 +125,6 @@ export class ReplyDiagrams {
         this.notify();
       });
     }
+    return changed;
   }
 }

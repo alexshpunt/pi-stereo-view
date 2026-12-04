@@ -9,9 +9,10 @@ import { styleMarkdown } from "./md-style.js";
 import { TreeInteraction } from "./tree-interact.js";
 import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
-import { RichReplies, replyMarkdown, replyParts } from "./rich-replies.js";
-import { ReplyDiagrams, diagramBox, diagramColors } from "./reply-diagrams.js";
-import { ReplyLivePages, REPLY_PART_GAP, liveSourceMarkdown } from "./reply-live-pages.js";
+import { RichReplies } from "./rich-replies.js";
+import { createReplyRenderer } from "./reply-renderer.js";
+import { ReplyDiagrams } from "./reply-diagrams.js";
+import { ReplyLivePages } from "./reply-live-pages.js";
 
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
 export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
@@ -29,10 +30,6 @@ export function treeItemCacheKey(generation, contentKey, index, item, win, prefe
 }
 // Keep a small overscan for smooth scrolling without rebuilding dozens of offscreen styled rows per item.
 const ROW_MARGIN = 3;
-// Diagram placeholders align with the native code panel insets.
-const DIAGRAM_RADIUS = 6;
-const DIAGRAM_LABEL_INSET = 12;
-const DIAGRAM_FALLBACK_GAP = 6;
 const DIAGRAM_OVERSCAN = 16; // Rows around the viewport allowed to start background rendering.
 const replyWidth = (layout, ctx) => Math.max(1, (layout.cols - 1) * (ctx.cellWidth ?? 8));
 
@@ -70,6 +67,7 @@ const imageArgs = (im, layout) => { const box = imageBox(im, layout.cols, layout
  */
 export function createTreePanels(gpui, deps) {
   const { div, h_flex, v_flex, v_virtual_list, AnsiRows, TextView } = gpui;
+  const renderReply = createReplyRenderer(gpui, deps);
   let supportsRichMarkdown;
   let visibleLivePanes = new Set();
   const retiredLivePages = new Set();
@@ -343,50 +341,6 @@ export function createTreePanels(gpui, deps) {
     }
   }
 
-  function renderDiagram(entry, item, { diagram, source }, available, ctx) {
-    const id = `stereo-diagram-${item.id}-${diagram.from}`;
-    const nativeSource = () => replyMarkdown(TextView, id, source, ctx.fontSize);
-    if (!entry.diagrams || !ctx.drawDiagram) return nativeSource();
-    const t = ctx.theme;
-    const label = diagram.kind === "mermaid" ? "Mermaid diagram" : "Vega-Lite chart";
-    const current = entry.diagrams.get(item.id, diagram, JSON.stringify(diagramColors(t)));
-    const note = current?.error ?? (!diagram.closed && !item.m?.replyStreaming ? "The diagram fence was not closed" : undefined);
-    if (note) return v_flex().w_full().gap(DIAGRAM_FALLBACK_GAP)
-      .child(div().text_color(t.muted).child(`${note}. Showing source.`)).child(nativeSource());
-    if (current?.path) {
-      const box = diagramBox(diagram, available, current.asset);
-      // Height reserves space while the fence is open or the SVG is loading.
-      // A settled picture only takes its own height (capped by the hint).
-      return ctx.drawDiagram(current.path, box.width, box.height, label);
-    }
-    const box = diagramBox(diagram, available);
-    return h_flex().w(box.width).h(box.height).flex_none().items_center()
-      .px(DIAGRAM_LABEL_INSET).rounded(DIAGRAM_RADIUS).bg(t.raised ?? t.surface).text_color(t.muted)
-      .child(diagram.closed ? `Rendering ${label}…` : `${label} · reply still streaming…`);
-  }
-
-  function renderLivePage(item, part, slot, width, ctx, row) {
-    const { livePage: page, source } = part;
-    const label = `Live page: ${page.id}`;
-    const reason = slot?.error ? "Could not load live page"
-      : !slot ? "Live pages are not supported here"
-      : !item.m?.replyStreaming && !page.closed ? "The live page fence was not closed"
-      : !item.m?.replyStreaming && !row.identity ? "Live page needs a saved reply" : null;
-    if (reason) return renderLiveSource(item, page.id, source, reason, ctx);
-    const t = ctx.theme;
-    const box = div().w(Math.min(width, page.width ?? width)).h(slot.height).flex_none()
-      .overflow_hidden().rounded(DIAGRAM_RADIUS);
-    if (slot.state) return box.child(deps.liveBrowser().LivePage(slot.state));
-    const status = !page.closed ? "reply still streaming" : !row.identity ? "waiting for the reply to finish" : "loading";
-    return box.bg(t.raised ?? t.surface).child(h_flex().size_full().items_center()
-      .px(DIAGRAM_LABEL_INSET).text_color(t.muted).child(`${label} · ${status}…`));
-  }
-  function renderLiveSource(item, key, source, reason, ctx) {
-    return v_flex().w_full().gap(REPLY_PART_GAP)
-      .child(div().text_color(ctx.theme.muted).child(`${reason}. Showing source.`))
-      .child(replyMarkdown(TextView, `stereo-live-source-${item.id}-${key}`, liveSourceMarkdown(source), ctx.fontSize));
-  }
-
   function renderItem(entry, index, ctx, geometry, ansiStyle) {
     const { view } = entry;
     const model = view.model, layout = view.layout;
@@ -478,44 +432,16 @@ export function createTreePanels(gpui, deps) {
       const header = layout.headerRows(item);
       renderMessageHeader(box, header, entry, item, ctx, layer);
       const width = replyWidth(layout, ctx);
-      const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(ctx.cellWidth ?? 8).gap(REPLY_PART_GAP)
-        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-        .on_size_change((size, cx) => {
+      box.child(renderReply(entry, item, reply, width, ctx, {
+        pages: entry.liveEnabled ? entry.livePages : undefined,
+        headerHeight: header.length * ctx.lineHeight,
+        inset: ctx.cellWidth ?? 8,
+        onSize: (size, cx) => {
           if (entry.rich?.get(item.id) !== reply) return;
           const rows = Math.max(1, Math.ceil(size.height / (ctx.scale || 1) / ctx.lineHeight));
           if (layout.setRichRows(item.id, rows)) cx.notify();
-        });
-      const pages = entry.liveEnabled ? entry.livePages : undefined;
-      const parts = replyParts(reply);
-      const liveRow = pages?.prepare(item.id, reply, parts, header.length * ctx.lineHeight);
-      for (const [i, part] of parts.entries()) {
-        const slot = liveRow?.slots.get(i);
-        let element;
-        if (typeof part === "string") {
-          element = replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}`, part, ctx.fontSize);
-        } else if (part.diagram) {
-          element = renderDiagram(entry, item, part, width, ctx);
-        } else if (part.livePage) {
-          element = renderLivePage(item, part, slot, width, ctx, liveRow);
-        } else if (part.liveSource) {
-          element = renderLiveSource(item, `unsupported-${i}`, part.liveSource, "Unsupported live page fence", ctx);
-        } else if (part.bitmap && ctx.replyImage) {
-          const imageWidth = Math.min(width, part.bitmap.w);
-          element = ctx.replyImage(part.bitmap, imageWidth, imageWidth * part.bitmap.h / part.bitmap.w, part.alt);
-        } else {
-          element = div().text_color(t.muted).child(part.alt ? `[Image unavailable: ${part.alt}]` : "[Image unavailable]");
-        }
-        // Measure the actual preceding parts (including fallbacks), not their
-        // ANSI equivalents. One reply can contain pages several screens apart.
-        const needsMeasurement = liveRow && i <= liveRow.lastPage && (!slot || slot.error ||
-          (!item.m?.replyStreaming && (!slot.spec.closed || !liveRow.identity)));
-        if (needsMeasurement) {
-          element = div().id(`stereo-live-measure-${item.id}-${liveRow.serial}-${i}`).w_full().flex_none()
-            .on_size_change(size => pages.measure(liveRow, i, size.height / (ctx.scale || 1))).child(element);
-        }
-        rich.child(element);
-      }
-      box.child(rich);
+        },
+      }));
       if (layout.footer(item) && ctx.svg) box.child(footerRow(entry, item, ctx, messageSurface(item, body, layer, t), showFooter));
       return box;
     }
