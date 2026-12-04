@@ -83,6 +83,11 @@ export class RpcPreviewView {
             const response = await this.client?.request(op, fields);
             if (response?.error) throw new Error(response.error);
             if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
+            if (op === "prompt") {
+              this.follow = true;
+              this.scrollEnd();
+              this.wake();
+            }
             return response;
           },
         }, next);
@@ -392,6 +397,7 @@ export class RpcPreviewView {
       if (this.width === width && this.height === height) return;
       this.width = width;
       this.height = height;
+      if (this.follow) this.scrollEnd();
       this.wake();
     });
     if (this.rows.length && this.height > 0) {
