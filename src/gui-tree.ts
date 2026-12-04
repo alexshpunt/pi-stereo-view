@@ -12,7 +12,7 @@ import { GuiProjection, type GuiProjectionRow } from "./gui-projection.ts";
 import type { NativeProjectionNode } from "./native.ts";
 import type { MessageChromeInput } from "../herdr/mods/stereo-view/message-chrome.js";
 import { durationLabel, usageLabel } from "./recorded-metrics.ts";
-import { toolDescription } from "./compact-tools.ts";
+import { toolDescription } from "./tool-description.ts";
 import { componentText, contentText, type ContentEntry, type NativeContentIndex, type Pane as NativePane } from "./content.ts";
 /** The tree panes: Chat and Activity, and Pi's single history for Combined. */
 export type Pane = NativePane | "combined";

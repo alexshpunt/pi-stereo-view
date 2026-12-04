@@ -9,5 +9,5 @@ export class ReplyDiagrams {
   clear(): void;
   get(id: string, block: ReplyDiagramBlock, palette: string): { path: string; asset: DiagramAsset } | { error: string } | undefined;
   sync(jobs: { id: string; block: ReplyDiagramBlock }[], available: number, theme: Record<string, string>,
-    schedule: (delay: number, notify: () => void) => void, stage: (asset: DiagramAsset) => { path?: string; retryAt?: number; failed?: boolean } | undefined, now?: number): void;
+    schedule: (delay: number, notify: () => void) => void, stage: (asset: DiagramAsset) => { path?: string; retryAt?: number; failed?: boolean } | undefined, now?: number): boolean;
 }

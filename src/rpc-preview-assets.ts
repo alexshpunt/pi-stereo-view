@@ -1,0 +1,53 @@
+import { GuiImages } from "./gui-images.ts";
+import { GuiDiagramService, diagramViewport } from "./gui-diagram-service.ts";
+import { replyImageBlocks } from "./gui-reply-images.ts";
+import { replyDiagrams } from "./gui-reply-diagrams.ts";
+import { readReplyLivePage, replyLivePages, withReplyFont } from "./gui-live-pages.ts";
+import type { HistoryRow } from "./rpc-preview-history.ts";
+
+/** The RPC and TUI-backed views use the same parsers, workspace checks and renderer worker. */
+export class RpcPreviewAssets {
+  private readonly images = new GuiImages();
+  private readonly diagrams = new GuiDiagramService(this.images);
+  private session = "";
+  private readonly cwd: string;
+
+  constructor(cwd: string) { this.cwd = cwd; }
+  setSession(id: string) { this.session = id; }
+  close() { this.diagrams.close(); }
+
+  async request(row: HistoryRow | undefined, request: Record<string, unknown>): Promise<unknown> {
+    if (request.op === "image" && typeof request.id === "string" && typeof request.offset === "number") {
+      return this.images.chunk(request.id, request.offset, 524_288);
+    }
+    if (request.op === "tool" && row?.kind === "tool") {
+      const content = row.result?.content?.map(block => block.type === "image" && typeof block.data === "string"
+        ? { type: "image", bitmap: this.images.register(block.data) }
+        : { type: block.type, text: block.text });
+      return { args: row.args, content, details: row.result?.details };
+    }
+    if (row?.kind !== "assistant") return null;
+    const { text, entryId, streaming } = row;
+    if (request.op === "reply") {
+      const imageBlocks = await replyImageBlocks(text, this.cwd, this.images);
+      const { pages, sources } = replyLivePages(text, streaming === true);
+      return { markdown: text, imageBlocks, livePages: pages.map(({ block }) => block), liveSources: sources,
+        diagramBlocks: replyDiagrams(text).map(({ block }) => block), liveSession: this.session, liveEntry: entryId };
+    }
+    const matches = (block: { from: number; hash: string; closed: boolean }) =>
+      block.from === request.from && block.hash === request.hash && block.closed;
+    if (request.op === "diagram") {
+      const viewport = diagramViewport(request.width, request.theme);
+      const diagram = viewport && replyDiagrams(text).find(({ block }) => matches(block));
+      if (diagram && viewport) return this.diagrams.render(diagram.block, diagram.text, viewport);
+    }
+    if (request.op === "livePage" && entryId && !streaming) {
+      const page = replyLivePages(text, false).pages.find(({ block }) => matches(block));
+      if (page) {
+        const result = await readReplyLivePage(page, this.cwd);
+        return "html" in result ? { html: withReplyFont(result.html) } : result;
+      }
+    }
+    return { error: "This reply asset is no longer available" };
+  }
+}
