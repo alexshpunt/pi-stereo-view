@@ -5,6 +5,7 @@ import { Type } from "typebox";
 
 export const SAVED_PROMPT = "# Review the sample\nKeep **this** and `that` literal.\n<sample> & [labels]";
 export const LIVE_PROMPT = "Run the file, command, and custom tools.";
+export const FOCUS_PROMPT = "Open the keyboard focus fixture.";
 export const RICH_REPLY = [
   "## Release checklist", "**Candidate B** is ready. This is native Markdown with a `fixture` value.",
   "```typescript\nconst candidate = { name: 'B', ready: true };\n```",
@@ -12,6 +13,12 @@ export const RICH_REPLY = [
   "```mermaid width=360 height=106\nflowchart LR\n  Build --> Verify --> Review\n```",
   '```vega-lite width=360 height=130\n{"data":{"values":[{"stage":"Build","count":4},{"stage":"Verify","count":3},{"stage":"Review","count":2}]},"mark":"bar","encoding":{"x":{"field":"stage","type":"nominal"},"y":{"field":"count","type":"quantitative"}}}\n```',
   '```html live id=release-summary width=360 height=70\n<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.<br><button onclick="this.textContent=&quot;Click received&quot;">Click to verify</button>\n```',
+].join("\n\n");
+
+const FOCUS_REPLY = [
+  "## Keyboard focus fixture",
+  "The live text box and the Pi composer should both accept input without hiding this page.",
+  '```html live id=keyboard-focus width=400 height=110\n<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}label,output{display:block;margin-bottom:6px}input{font:inherit}</style><label>Live text <input autocomplete="off" spellcheck="false" aria-label="Live text" oninput="document.querySelector(\'output\').textContent=this.value"></label><output aria-label="Live text value"></output>\n```',
 ].join("\n\n");
 
 const calls: ToolCall[] = [
@@ -41,8 +48,9 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
       const prompt = typeof source === "string" ? source : source?.map(block => block.type === "text" ? block.text : "").join("");
       const stopProbe = prompt?.startsWith("Abort the scripted reply");
       const plain = prompt?.startsWith("History marker ");
-      const plan = last?.role === "user" && prompt !== SAVED_PROMPT && !stopProbe && !plain;
-      const text = prompt === SAVED_PROMPT ? RICH_REPLY : stopProbe
+      const instantFixture = prompt === SAVED_PROMPT || prompt === FOCUS_PROMPT;
+      const plan = last?.role === "user" && !instantFixture && !stopProbe && !plain;
+      const text = prompt === SAVED_PROMPT ? RICH_REPLY : prompt === FOCUS_PROMPT ? FOCUS_REPLY : stopProbe
         ? "The first chunk arrived. The scripted turn stays active until Stop is pressed."
         : plain ? "Use the scroll wheel to continue through the sample history. The reply remains readable as the next message reaches the bottom of the view." : plan
         ? "I’ll inspect the saved file, run a local check, and read the custom inventory."
@@ -58,7 +66,7 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
         output.content.push(block);
         stream.push({ type: "text_start", contentIndex: 0, partial: output });
         for (const delta of text.match(/[\s\S]{1,14}/g) ?? []) {
-          if (prompt !== SAVED_PROMPT && !plain) await sleep(Number(process.env.RPC_PREVIEW_FIXTURE_CHUNK_MS ?? 100), undefined, { signal: options?.signal });
+          if (!instantFixture && !plain) await sleep(Number(process.env.RPC_PREVIEW_FIXTURE_CHUNK_MS ?? 100), undefined, { signal: options?.signal });
           block.text += delta;
           stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
         }
