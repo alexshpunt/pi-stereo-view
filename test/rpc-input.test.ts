@@ -9,6 +9,8 @@ const commands: RpcCommand[] = [
 describe("GUI v2 input", () => {
   it("routes commands without making their text a model prompt", () => {
     expect(routeRpcInput(" /ask details", commands)).toEqual({ type: "prompt", fields: { message: "/ask details" }, command: true });
+    expect(routeRpcInput("/ask\n", commands)).toEqual({ type: "prompt", fields: { message: "/ask" }, command: true });
+    expect(routeRpcInput("/ask\tfirst\nsecond", commands)).toEqual({ type: "prompt", fields: { message: "/ask first\nsecond" }, command: true });
     expect(routeRpcInput("/skill:work this", commands).type).toBe("prompt");
     expect(routeRpcInput("/today", commands).type).toBe("prompt");
     expect(routeRpcInput("/compact shorter", commands)).toEqual({ type: "compact", fields: { customInstructions: "shorter" } });

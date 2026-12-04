@@ -22,7 +22,10 @@ export function routeRpcInput(input: string, commands: readonly RpcCommand[]): I
   if (name === "compact") return { type: "compact", fields: { customInstructions: text.slice(name.length + 1).trim() || undefined } };
   const command = commands.find(entry => entry.name === name);
   if (!command) throw new Error(`/${name} is unavailable in GUI v2. Copy the draft and switch to TUI or GUI v1 to use it.`);
-  return command.source === "extension"
-    ? { type: "prompt", fields: { message: text }, command: true }
-    : { type: "prompt", fields: { message: text } };
+  if (command.source !== "extension") return { type: "prompt", fields: { message: text } };
+  // Pi splits the extension command at a literal space. A pasted newline or
+  // tab after its name would otherwise turn the command into a model prompt.
+  const args = text.slice(name.length + 1).trimStart();
+  const message = args ? `/${name} ${args}` : `/${name}`;
+  return { type: "prompt", fields: { message }, command: true };
 }

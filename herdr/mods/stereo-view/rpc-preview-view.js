@@ -70,6 +70,7 @@ export class RpcPreviewView {
     this.generation = 0;
     this.ready = false;
     this.dialog = new RpcDialogView(cx, () => this.wake(), async (id, answer) => {
+      this.clearNotice();
       const result = await this.client?.request("dialog", { id, answer });
       if (!result || result.error) throw new Error(result?.error ?? "Pi did not confirm the answer.");
     }, () => this.shown() && focused()?.pane === props()?.pane, () => this.composer?.input.focus());
@@ -88,6 +89,7 @@ export class RpcPreviewView {
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
           request: async (op, fields) => {
+            this.clearNotice();
             const response = await this.client?.request(op, fields);
             if (response?.error) throw new Error(response.error);
             if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
@@ -116,6 +118,12 @@ export class RpcPreviewView {
   }
 
   wake() { if (!this.closed) { this.generation++; this.cx.notify(); } }
+
+  clearNotice() {
+    if (!this.notice) return;
+    this.notice = undefined;
+    this.wake();
+  }
 
   connect() {
     this.retryAt = undefined;

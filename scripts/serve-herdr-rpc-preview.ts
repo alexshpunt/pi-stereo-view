@@ -92,7 +92,7 @@ export type LivePane = {
   start(socket: string, pid: number): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
-  stop(mode: "gui" | "tui", selection: { model: string; thinking: string }): Promise<void>;
+  stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number): void;
 };
 
 export async function serveRpcPane(args: string[], live?: LivePane): Promise<void> {
@@ -400,14 +400,21 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
               await refreshComposer();
               if (busy || dialogs.current || pasteState.staged.length || session?.isStreaming || session?.isCompacting ||
                 session?.pendingMessageCount !== 0) throw new Error("Pi has pending work. Wait for it before switching.");
-              if (!session?.model || !session.thinkingLevel) throw new Error("Pi did not report its model and reasoning level.");
               const beforeExpiry = performance.now() + RETURN_BUDGET_MS;
               reservation = randomUUID();
               transitionFence = undefined;
               await rpc("prompt", { message: `/herdr-rpc-fence reserve ${reservation}` }, RETURN_RESERVE_TIMEOUT_MS);
+              if (transitionFence === `branch:${reservation}`) {
+                throw new Error("Pi has not saved this branch position. Continue the branch or switch to its latest saved entry first.");
+              }
               if (transitionFence !== `reserved:${reservation}`) throw new Error("Pi has a pending turn, dialog, or extension operation.");
-              await live.stop(message.mode, { model: modelKey(session.model), thinking: session.thinkingLevel });
+              const current = await rpc("get_state", {}, RETURN_RESERVE_TIMEOUT_MS) as SessionState;
+              if (current.sessionId !== live.identity.sessionId || current.sessionFile !== live.identity.sessionFile) {
+                throw new Error("Pi changed sessions. Return to this pane's original session before switching modes.");
+              }
+              if (!current.model || !current.thinkingLevel) throw new Error("Pi did not report its model and reasoning level.");
               if (performance.now() >= beforeExpiry) throw new Error("The switch took too long. Try again.");
+              live.stop(message.mode, { model: modelKey(current.model), thinking: current.thinkingLevel }, beforeExpiry);
               // Commit cannot depend on the viewer staying connected or reading its reply.
               clients.delete(socket);
               socket.end(JSON.stringify({ type: "response", rq, result: { outcome: "switching" } }) + "\n");

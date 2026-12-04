@@ -126,9 +126,12 @@ async function runBroker(plan: Plan, file: string, mode: string): Promise<void> 
       process.stdout.write(`\x1b]7501;state=${next}:app=pi${kind}\x1b\\`);
     },
     exit(reason) { reopen(plan, file, desired, reason, resumeArgs); },
-    async stop(next, selection) {
-      // Only publish the new mode locally once Core accepted the transition label.
-      try { labels(plan, { "herdr.rpc.transition": "Returning to Pi…" }); }
+    stop(next, selection, deadline) {
+      // An expired or rejected return leaves the running writer's recovery mode alone.
+      try {
+        labels(plan, { "herdr.rpc.transition": "Returning to Pi…" });
+        if (performance.now() >= deadline) throw new Error("The switch took too long. Try again.");
+      }
       catch (error) {
         try { labels(plan, { "herdr.rpc.transition": "" }); } catch { /* Core may be unreachable. */ }
         throw error;
