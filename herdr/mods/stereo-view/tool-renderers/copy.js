@@ -6,9 +6,9 @@ export async function collectToolCopy(readChunk) {
   let total;
   do {
     const result = await readChunk(size);
-    if (!Number.isSafeInteger(result?.total) || result.total < 1 || result.total > MAX_COPY ||
+    if (!Number.isSafeInteger(result?.total) || result.total < 0 || result.total > MAX_COPY ||
         (total !== undefined && result.total !== total) || typeof result.text !== "string" ||
-        !result.text.length || size + result.text.length > result.total) {
+        (!result.text.length && result.total !== 0) || size + result.text.length > result.total) {
       throw new Error(result?.error ?? "Could not copy this call.");
     }
     total = result.total;

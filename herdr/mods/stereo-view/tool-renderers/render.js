@@ -67,19 +67,20 @@ export function paintToolCopy(gpui, row, ctx) {
   if (!client || !svg) return null;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
   const state = copyStates.get(client);
-  const feedback = state?.id === row.id ? state : undefined;
-  const caption = feedback?.caption ?? "Copy original";
+  const copyId = row.id + (ctx.copyField ? "/" + ctx.copyField : "");
+  const feedback = state?.id === copyId ? state : undefined;
+  const caption = feedback?.caption ?? ctx.copyLabel ?? "Copy original";
   const copying = state?.token === COPY_RUNNING;
   const copied = caption === "Copied";
   const failed = caption === "Copy failed";
-  const id = "rpc-tool-copy-" + row.id;
+  const id = "rpc-tool-copy-" + copyId;
   const onClick = (_event, click) => click.spawn(async next => {
     if (copyStates.get(client)?.token === COPY_RUNNING) return;
-    copyStates.set(client, { id: row.id, token: COPY_RUNNING, caption: "Copying…" });
+    copyStates.set(client, { id: copyId, token: COPY_RUNNING, caption: "Copying…" });
     ctx.wake();
     const update = caption => {
       const token = {};
-      copyStates.set(client, { id: row.id, token, caption });
+      copyStates.set(client, { id: copyId, token, caption });
       ctx.wake();
       next.timer.after(COPY_FEEDBACK_MS, () => {
         if (copyStates.get(client)?.token !== token) return;
@@ -88,13 +89,16 @@ export function paintToolCopy(gpui, row, ctx) {
       });
     };
     try {
-      const source = await collectToolCopy(offset => client.request("copy-tool", { id: row.id, offset }));
+      const target = ctx.requestTool ?? { id: row.id };
+      const source = await collectToolCopy(offset => client.request("copy-tool", { ...target, field: ctx.copyField, offset }));
       copyMessageText(next, source, () => update("Copied"));
     } catch { update("Copy failed"); }
   });
   const icon = copied ? "check" : "copy";
   const tint = copied ? t.accent : failed ? t.danger ?? t.error : colors.icon;
-  if (ctx.copyAction) return ctx.copyAction({ id, icon, caption, tint, copying, onClick });
+  if (ctx.copyAction) return ctx.copyAction({
+    id, icon, caption, tint, feedbackTint: copied || failed ? tint : undefined, copying, onClick,
+  });
   return Button.new(id).size(ACTION_HEIGHT).flex_none().rounded(RADIUS)
     .cursor_pointer().text_color(tint).accessibility_label(caption)
     .hover(el => el.bg(t.hover).text_color(colors.iconHover))

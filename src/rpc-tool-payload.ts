@@ -7,13 +7,14 @@ export const MAX_TOOL_BLOCKS = 64;
 
 /** The original call payload, not the projection registered with the renderer. */
 export function originalToolPayload(row: ToolRow): string {
-  const text = JSON.stringify({ args: row.args, content: row.result?.content, details: row.result?.details });
+  const text = JSON.stringify({ args: row.originalArgs ?? row.args, content: row.result?.content, details: row.result?.details });
   if (text.length > MAX_COPY) throw new Error("This call is too large to copy from the preview.");
   return text;
 }
 
 export function toolCopyChunk(text: string, offset: unknown): { text: string; total: number } {
-  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset >= text.length) {
+  if (text.length > MAX_COPY) throw new Error("This call is too large to copy from the preview.");
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || (text.length ? offset >= text.length : offset !== 0)) {
     throw new Error("Invalid tool copy offset.");
   }
   return { text: text.slice(offset, offset + COPY_CHUNK), total: text.length };

@@ -10,6 +10,14 @@ import { changeRange, detailColors, fitImage, imageCloseColors, inertMarkdown, j
 
 const content = (text: string) => [{ type: "text", text }];
 
+test("terminal columns expand tabs by cell width without counting ANSI", () => {
+  const rows = terminalRows({}, "\x1b[32m例\x1b[0m\t✓\tend\r\n\x1b[31mFAIL\x1b[0m\tx", Infinity, true);
+  expect(rows.map(row => row.replace(/\x1b\[[\d;]*m/g, ""))).toEqual([
+    "例      ✓       end",
+    "FAIL    x",
+  ]);
+});
+
 test("tool panels show continuation on each edge that still hides horizontal content", () => {
   let viewport = 0, content = 0, offset = 0, released = 0;
   const scrolls = new ToolOverflowScrolls(() => ({

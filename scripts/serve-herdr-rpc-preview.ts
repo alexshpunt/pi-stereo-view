@@ -21,6 +21,8 @@ import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
+import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
+import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
@@ -88,9 +90,8 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn) return false;
   if (a.kind === "tool" && b.kind === "tool") {
     return a.name === b.name && a.status === b.status && a.args === b.args &&
-      a.startedAt === b.startedAt && a.startSource === b.startSource &&
-      a.ownerTimestamp === b.ownerTimestamp && a.usage === b.usage && a.durationMs === b.durationMs &&
-      a.result?.content === b.result?.content && a.result?.details === b.result?.details;
+      a.result?.content === b.result?.content && a.result?.details === b.result?.details &&
+      a.result?.structuredContent === b.result?.structuredContent && a.durationMs === b.durationMs && a.nested === b.nested;
   }
   if (a.kind === "reasoning" && b.kind === "reasoning") {
     return a.text === b.text && a.streaming === b.streaming &&
@@ -136,6 +137,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let rows: HistoryRow[] = [];
   let wire: WireRow[] = [];
   let byId = new Map<string, HistoryRow>();
+  let versions = new Map<string, number | undefined>();
   let busy = false;
   let writer: Socket | undefined;
   let writableCommand = false;
@@ -255,6 +257,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
     rows = next;
     byId = new Map(next.map(row => [row.id, row]));
+    versions = new Map(wire.filter(row => row.kind === "tool").map(row => [row.id, row.version]));
     if (attached && !shuttingDown) live?.status(failure ? "error" : dialogs.current ? "blocked" : busy ? "working" : "idle");
     for (const socket of listeners.keys()) void sendRows(socket);
   }
@@ -425,7 +428,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         void sendRows(socket);
         return;
       }
-      if (!["prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       void (async () => {
@@ -531,19 +534,26 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           result ??= { ok: true };
         } else if (op === "copy") {
           const row = typeof id === "string" ? byId.get(id) : undefined;
-          if (!row || (row.kind !== "user" && row.kind !== "assistant" && row.kind !== "reasoning")) {
-            throw new Error("This message is no longer available");
-          }
-          result = { text: row.kind === "reasoning" ? row.text : row.copyText ?? row.text };
+          if (!row || (row.kind !== "user" && row.kind !== "assistant")) throw new Error("This message is no longer available");
+          result = { text: row.copyText ?? row.text };
+        } else if (op === "tool-source") {
+          if (typeof id !== "string" || message.version !== versions.get(id)) throw new Error("The script has changed.");
+          const row = requestedTool(byId.get(id), message.nested);
+          const source = row && exactSpecialtyField(row, "source");
+          if (source === undefined) throw new Error("Script source is unavailable.");
+          result = toolCopyChunk(source, message.offset);
         } else if (op === "copy-tool") {
           if (typeof id !== "string") throw new Error("This call is no longer available.");
+          const key = JSON.stringify([id, message.nested, message.field]);
           if (message.offset === 0) {
             clearTransfer();
-            const row = byId.get(id);
-            if (row?.kind !== "tool") throw new Error("This call is no longer available.");
-            transfer = { row: id, text: originalToolPayload(row), next: 0 };
+            const row = requestedTool(byId.get(id), message.nested);
+            if (!row) throw new Error("This call is no longer available.");
+            const text = message.field === undefined ? originalToolPayload(row) : exactSpecialtyField(row, message.field);
+            if (text === undefined) throw new Error("This part of the call was not recorded.");
+            transfer = { row: key, text, next: 0 };
           }
-          if (!transfer || transfer.row !== id || message.offset !== transfer.next) {
+          if (!transfer || transfer.row !== key || message.offset !== transfer.next) {
             throw new Error("The copy expired. Try copying the call again.");
           }
           const chunk = toolCopyChunk(transfer.text, message.offset);
@@ -557,7 +567,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           result = chunk;
         } else {
           const row = typeof id === "string" ? byId.get(id) : undefined;
+          const version = typeof id === "string" ? versions.get(id) : undefined;
           result = await assets.request(row, message);
+          if (op === "tool" && result && typeof result === "object" && "codemode" in result) result = { ...result, sourceVersion: version };
         }
         if (!acknowledged) send(socket, { type: "response", rq, result: result ?? null });
       })().catch(error => {

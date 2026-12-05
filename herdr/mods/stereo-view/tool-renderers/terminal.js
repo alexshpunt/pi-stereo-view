@@ -1,5 +1,5 @@
 import { parseAnsi } from "../ansi.js";
-import { wrapLine, wrapRows } from "../wrap.js";
+import { stringWidth, wrapLine, wrapRows } from "../wrap.js";
 
 const ESC = "\x1b[";
 const withoutControls = text => text.replace(/[\x00-\x08\x0b-\x1a\x1c-\x1f\x7f-\x9f]/g, "");
@@ -24,24 +24,33 @@ const parsed = new WeakMap();
 
 /** Wrap terminal text without losing rendition that spans a wrap or newline.
  * Re-emit SGR only. OSC links and terminal control sequences are never replayed. */
-export function terminalRows(block, source, columns) {
+export function terminalRows(block, source, columns, tabStops = false) {
   let slot = parsed.get(block);
-  if (!slot || slot.source !== source) {
+  if (!slot || slot.source !== source || slot.tabStops !== tabStops) {
     const stripped = source.replace(/\r\n?/g, "\n")
       .replace(/\x9b/g, "\x1b[")
       .replace(/\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/g, sequence =>
         /^\x1b\[[\d;:]*m$/.test(sequence) ? sequence : "")
       .replace(/(?:\x1b[P^X]|\x90|\x98|\x9e)[\s\S]*?(?:\x1b\\|\x9c|$)/g, "");
-    let start = 0;
-    const runs = parseAnsi(stripped).flatMap(run => {
-      const text = withoutControls(run.text).replaceAll("\x1b", "");
+    let start = 0, col = 0;
+    const runs = parseAnsi(stripped, tabStops).flatMap(run => {
+      let text = withoutControls(run.text).replaceAll("\x1b", "");
+      // Tabs in real terminal output advance to the next cell stop, across
+      // style changes. Preserve the old preview behavior for other callers.
+      if (tabStops) text = text.replace(/\t|\n|[^\t\n]+/g, piece => {
+        if (piece === "\n") { col = 0; return piece; }
+        if (piece !== "\t") { col += stringWidth(piece); return piece; }
+        const count = 8 - col % 8;
+        col += count;
+        return " ".repeat(count);
+      });
       if (!text) return [];
       const end = start + text.length;
       const item = { start, end, style: prefix(run) };
       start = end;
       return [{ ...item, text }];
     });
-    slot = { source, runs, plain: runs.map(run => run.text).join("") };
+    slot = { source, tabStops, runs, plain: runs.map(run => run.text).join("") };
     parsed.set(block, slot);
   }
   if (slot.columns === columns) return slot.rows;

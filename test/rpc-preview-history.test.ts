@@ -22,6 +22,69 @@ describe("RPC preview history", () => {
     expect(result[4]).toMatchObject({ status: "no-result" });
   });
 
+  it("uses only the active branch for nested metadata and retained renderer payloads", () => {
+    const history = new RpcPreviewHistory();
+    history.commit({ leafId: "result", entries: [
+      { id: "assistant", parentId: null, type: "message", message: { role: "assistant", content: [call("code", "codemode")] } },
+      { id: "panels", parentId: "assistant", type: "custom", customType: "ide-nested-results", data: {
+        parentToolCallId: "code", calls: [{ id: "code/1", args: { path: "saved" }, result: { content: [t("real body")] } },
+          { id: "code/2", args: {}, groupedResult: true, result: { content: [t("shared diff")] } }],
+      } },
+      { id: "other", parentId: "assistant", type: "custom", customType: "ide-nested-results", data: {
+        parentToolCallId: "code", calls: [{ id: "code/3", result: { content: [t("wrong branch")] } }],
+      } },
+      { id: "result", parentId: "panels", type: "message", message: { role: "toolResult", toolCallId: "code",
+        nestedCalls: { complete: false, calls: [
+          { id: "code/1", name: "read", arguments: { path: "live" }, status: "ok", durationMs: 42 },
+          { id: "code/2", name: "read", status: "error" },
+          { id: "code/2/1", name: "search", status: "ok" },
+          { id: "code/3", name: "write", status: "ok" },
+        ] } } },
+    ] });
+    expect(history.rows()[0]).toMatchObject({ nested: { root: "code", incomplete: true, calls: [
+      { id: "code/1", parent: "code", name: "read", args: { path: "saved" }, status: "completed", durationMs: 42,
+        result: { content: [t("real body")] } },
+      { id: "code/2", parent: "code", status: "failed", groupedResult: true, result: { content: [t("shared diff")] } },
+      { id: "code/2/1", parent: "code/2", name: "search", unavailable: true },
+      { id: "code/3", parent: "code", name: "write", unavailable: true },
+    ] } });
+  });
+
+  it("recovers a legacy summary without turning a pending placeholder into an expandable call", () => {
+    const history = new RpcPreviewHistory();
+    history.commit({ leafId: "empty", entries: [
+      { id: "assistant", parentId: null, type: "message", message: { role: "assistant",
+        content: [call("code", "codemode"), call("trivial", "codemode")] } },
+      { id: "result", parentId: "assistant", type: "message", message: { role: "toolResult", toolCallId: "code",
+        toolName: "codemode", details: { calls: [
+          { id: "code/1", name: "read", args: { path: "stored" }, status: "ok", durationMs: 42 },
+          { id: "code/?", name: "write", status: "cancelled" },
+        ] } } },
+      { id: "empty", parentId: "result", type: "message", message: { role: "toolResult", toolCallId: "trivial",
+        toolName: "codemode", details: { calls: [] } } },
+    ] });
+    expect(history.rows()).toMatchObject([
+      { nested: { root: "code", incomplete: true, calls: [
+        { id: "code/1", parent: "code", name: "read", args: { path: "stored" },
+          durationMs: 42, status: "completed", unavailable: true },
+      ] } },
+      { nested: { root: "trivial", calls: [] } },
+    ]);
+  });
+
+  it("projects live lifecycle changes immutably, without adding child rows to transcript order", () => {
+    const history = new RpcPreviewHistory();
+    history.receive({ type: "message_end", message: { role: "assistant", content: [call("code", "codemode")] } });
+    history.receive({ type: "tool_execution_start", toolCallId: "code/1", toolName: "read", parentToolCallId: "code", args: { path: "fixture" } });
+    const running = history.rows();
+    history.receive({ type: "tool_execution_update", toolCallId: "code/1", toolName: "read", partialResult: { content: [t("partial")] } });
+    expect(history.rows()).toMatchObject([{ nested: { calls: [{ status: "running", result: { content: [t("partial")] } }] } }]);
+    history.receive({ type: "tool_execution_end", toolCallId: "code/1", toolName: "read", parentToolCallId: "code",
+      durationMs: 6, result: { content: [t("finished")] } });
+    expect(history.rows()).toMatchObject([{ nested: { calls: [{ status: "completed", durationMs: 6, result: { content: [t("finished")] } }] } }]);
+    expect(running).toMatchObject([{ nested: { calls: [{ status: "running", args: { path: "fixture" } }] } }]);
+  });
+
   it("accumulates indexed deltas and replaces the provisional tail at settlement without duplicates", () => {
     const history = new RpcPreviewHistory();
     history.commit({ leafId: "seed", entries: [{ type: "message", id: "seed", parentId: null, message: saved }] });

@@ -61,9 +61,9 @@ function applySgr(style, params) {
 
 /**
  * One line of ANSI text as runs. Colour sequences and OSC 8 links are applied; other escape sequences are dropped.
- * Tabs become spaces. Adjacent runs with the same style and link are joined.
+ * By default tabs become four spaces. Adjacent runs with the same style and link are joined.
  */
-export function parseAnsi(line) {
+export function parseAnsi(line, preserveTabs = false) {
   const runs = [];
   let style = { ...FRESH };
   let link;
@@ -79,7 +79,8 @@ export function parseAnsi(line) {
     else runs.push({ text, ...style, link });
     text = "";
   };
-  const input = String(line).replace(/\t/g, "    ");
+  const source = String(line);
+  const input = preserveTabs ? source : source.replaceAll("\t", "    ");
   for (let i = 0; i < input.length; i += 1) {
     const ch = input[i];
     // APC strings include Pi's zero-width cursor markers; their payload is never text.
