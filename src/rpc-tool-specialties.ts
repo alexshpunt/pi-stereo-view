@@ -5,6 +5,7 @@ import { singleLine } from "./tool-description.ts";
 const record = (value: unknown) => value && typeof value === "object" ? value as Record<string, unknown> : {};
 const str = (value: unknown) => typeof value === "string" ? value : undefined;
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+const int = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
 const textOf = (blocks: readonly ContentBlock[] | undefined) => blocks
   ?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
 
@@ -91,15 +92,15 @@ export function nestedHeaders({ root, calls }: ToolTree): NestedHeader[] {
     for (const run of runs) {
       const first = run[0]!;
       const group = run.length > 1 ? "group:" + first.id : undefined;
+      const projected = run.map(call => ({ call, header: toolCallHeader(call) }));
       if (group) {
         const status = (["failed", "running", "queued", "no-result", "completed"] as const)
-          .find(status => run.some(call => call.status === status))!;
+          .find(status => projected.some(({ header }) => header.status === status))!;
         headers.push({ id: group, parent, depth, name: first.name.slice(0, 100), status, count: run.length });
       }
-      for (const call of run) {
+      for (const { call, header } of projected) {
         const level = depth + Number(Boolean(group));
-        headers.push({ id: call.id, parent: group ?? parent, depth: level, name: call.name.slice(0, 100), status: call.status,
-          ...toolCallHeader(call) });
+        headers.push({ id: call.id, parent: group ?? parent, depth: level, name: call.name.slice(0, 100), ...header });
         visit(call.id, call.id, level + 1);
       }
     }
@@ -122,7 +123,8 @@ function shellResult(row: ToolRow) {
   const seconds = num(structured.wall_time_seconds);
   const durationMs = num(details.elapsedMs) ?? row.durationMs ?? (seconds === undefined ? undefined : seconds * 1000);
   const output = str(details.output) ?? str(structured.output);
-  let exitCode = num(details.exitCode) ?? num(structured.exit_code);
+  const explicitExit = int(details.exitCode) ?? int(structured.exit_code);
+  let exitCode = explicitExit;
   if (exitCode === undefined && output === undefined && row.status === "failed") {
     // Match stock Pi's footer without joining or scanning the whole result.
     const blocks = row.result?.content ?? [];
@@ -134,13 +136,15 @@ function shellResult(row: ToolRow) {
     }
     if (last !== undefined) {
       const match = EXIT_FOOTER.exec(last.length > 64 ? last.slice(-64) : last);
-      if (match) exitCode = num(Number(match[1]));
+      if (match) exitCode = int(Number(match[1]));
     }
   }
-  return { details, structured, family, output, durationMs, exitCode };
+  // Older recordings can omit isError even though the runner reports failure.
+  const status: ToolStatus = exitCode !== undefined && exitCode !== 0 ? "failed" : row.status;
+  return { details, structured, family, output, durationMs, exitCode, explicitExit, status };
 }
 
-export type ToolCallHeader = { hint: string; durationMs?: number; exitCode?: number };
+export type ToolCallHeader = { status: ToolStatus; hint: string; durationMs?: number; exitCode?: number };
 
 /** A bounded, single-line projection of the retained arguments. Put supplied
  * options first so a long primary value cannot hide all of them. */
@@ -164,7 +168,7 @@ export function toolCallHeader(row: ToolRow): ToolCallHeader {
     }
     if (primary) parts.push(preview(args[primary] as string, HEADER_BUDGET));
   }
-  return { hint: parts.filter(Boolean).join(" · ").slice(0, HEADER_BUDGET),
+  return { status: terminal?.status ?? row.status, hint: parts.filter(Boolean).join(" · ").slice(0, HEADER_BUDGET),
     durationMs: terminal?.durationMs ?? row.durationMs, exitCode: terminal?.exitCode };
 }
 export type TerminalPayload = {
@@ -177,7 +181,7 @@ export function terminalPayload(row: ToolRow, original = false): TerminalPayload
   const args = record(row.originalArgs ?? row.args);
   const terminal = shellResult(row);
   if (!terminal) return;
-  const { details, structured, family, durationMs, exitCode } = terminal;
+  const { details, structured, family, durationMs, exitCode, explicitExit, status } = terminal;
   const shell = str(details.shell) ?? row.name.replace(/^remote_/, "");
   const prompt = family === "powershell" || /^(powershell|pwsh)$/i.test(shell) ? "PS>" : family === "cmd" || shell === "cmd" ? ">" : "$";
   const location = str(details.cwd) ?? str(args.cwd);
@@ -186,14 +190,13 @@ export function terminalPayload(row: ToolRow, original = false): TerminalPayload
   let output = terminal.output;
   if (output === undefined) {
     output = textOf(row.result?.content);
-    if (!original && row.status === "failed" && exitCode !== undefined && output !== undefined &&
-        num(details.exitCode) === undefined && num(structured.exit_code) === undefined) {
+    if (!original && exitCode !== undefined && explicitExit === undefined && output !== undefined) {
       const footer = EXIT_FOOTER.exec(output);
       if (footer) output = output.slice(0, footer.index);
     }
   }
   return { shell, prompt, command: str(details.command) ?? str(args.command), cwd,
-    target: str(record(details.remote).target) ?? remote?.[1], status: str(details.status) ?? row.status,
+    target: str(record(details.remote).target) ?? remote?.[1], status: status === "failed" ? status : str(details.status) ?? status,
     elapsedMs: durationMs,
     exitCode, output, error: str(details.error),
     truncated: details.truncated ? true : structured.truncated === true || undefined };

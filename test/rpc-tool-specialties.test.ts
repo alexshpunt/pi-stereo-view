@@ -62,7 +62,7 @@ describe("specialized saved tool projections", () => {
     const row = tool({ id: "child", name: "powershell", args: { command: "Get-Location\nGet-Date", cwd: "C:/review", timeoutSeconds: 8 },
       result: { details: { elapsedMs: 182, exitCode: 0 } } });
     const top = toolCallHeader(row);
-    expect(top).toEqual({ durationMs: 182, exitCode: 0, hint: "timeoutSeconds: 8 · Get-Location Get-Date" });
+    expect(top).toEqual({ status: "completed", durationMs: 182, exitCode: 0, hint: "timeoutSeconds: 8 · Get-Location Get-Date" });
     expect(nestedHeaders({ root: "root", calls: [{ ...row, parent: "root" }] })[0]).toMatchObject(top);
     expect(toolCallHeader(tool({ name: "custom", args: { path: "test.ts", limit: 0, recursive: false } })).hint)
       .toBe("limit: 0 · recursive: false · test.ts");

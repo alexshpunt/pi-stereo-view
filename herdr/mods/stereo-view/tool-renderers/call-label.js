@@ -27,38 +27,51 @@ export function callDisclosureLabel(row, open, showDuration = true) {
   return [`${open ? "Collapse" : "Expand"} ${label}`, STATUS[row.status], metrics, row.hint].filter(Boolean).join(" · ");
 }
 
-const NAME_MIN_CELLS = 3;
+const HINT_MIN_CELLS = 3;
+const METRIC_SEPARATOR = " · ";
+const METRIC_LINE_GAP = 4;
+const NEXT_ROW_GAP = 8;
 
 function callLabelFit(row, ctx) {
-  const size = ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize;
-  const advance = size * .62;
+  const monoSize = ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize;
+  const advance = monoSize * .62;
   const label = callName(row);
-  const { metrics } = callMetrics(row, ctx.showDuration);
-  const remaining = ctx.width - DOT_SLOT - DOT_GAP - stringWidth(label) * advance;
-  const metricsWidth = metrics ? stringWidth(metrics) * advance + CALL_LABEL_GAP : 0;
-  const compact = !!metrics && Number.isSafeInteger(row.exitCode) && remaining < metricsWidth;
-  const showMetrics = !!metrics && !compact && (Number.isSafeInteger(row.exitCode) ||
-    remaining >= metricsWidth + (row.hint ? CALL_LABEL_GAP + NAME_MIN_CELLS * advance : 0));
-  const tail = remaining - (showMetrics ? metricsWidth : 0);
-  const showHint = !!row.hint && tail >= CALL_LABEL_GAP + NAME_MIN_CELLS * advance;
-  const status = row.status !== "completed" ? STATUS[row.status] : undefined;
-  const showStatus = !!status && tail >= CALL_LABEL_GAP + 10 * advance;
-  const compactSize = Math.max(11, ctx.fontSize - 2);
-  return { label, metrics, showMetrics, showHint, status, showStatus, compact, compactSize,
-    lineHeight: ctx.callHeight ?? 26, metricHeight: compact ? Math.ceil(compactSize * 1.4) : 0 };
+  const metrics = callMetrics(row, ctx.showDuration);
+  const firstLineEndInset = ctx.firstLineEndInset ?? 0;
+  // Closed Activity rows can use the space beneath hover actions for the hint,
+  // but the name and metrics need a clear lane even when those actions appear.
+  const actionOverlay = ctx.firstLineActionOverlay ?? 0;
+  const span = text => CALL_LABEL_GAP + stringWidth(text) * advance;
+  const remaining = ctx.width - firstLineEndInset - actionOverlay - DOT_SLOT - DOT_GAP - stringWidth(label) * advance;
+  const hintWidth = row.hint ? CALL_LABEL_GAP + Math.min(HINT_MIN_CELLS, stringWidth(row.hint)) * advance : 0;
+  const metricsWidth = metrics.metrics ? span(metrics.metrics) : 0;
+  const wrapped = metricsWidth > 0 && remaining < metricsWidth + hintWidth;
+  const tail = remaining - (wrapped ? 0 : metricsWidth);
+  const status = row.status !== "completed" && !(row.status === "failed" && metrics.exit) ? STATUS[row.status] : undefined;
+  const showStatus = !!status && tail >= span(status) + hintWidth;
+  const showHint = !!row.hint && tail + actionOverlay - (showStatus ? span(status) : 0) >= hintWidth;
+  const lineHeight = ctx.callHeight ?? 26;
+  const nameHeight = Math.min(lineHeight, Math.ceil(monoSize * 1.618));
+  const metricHeight = Math.ceil(monoSize * 1.2);
+  // The name is centered in its fixed-height row; its trailing whitespace
+  // already supplies part of the gap both above and below a wrapped line.
+  const nameInset = (lineHeight - nameHeight) / 2;
+  return { label, metrics, showHint, status, showStatus, wrapped, firstLineEndInset, monoSize, lineHeight, nameHeight, metricHeight,
+    beforeMetric: Math.max(0, METRIC_LINE_GAP - nameInset), afterMetric: Math.max(0, NEXT_ROW_GAP - nameInset) };
 }
 
 export function callLabelHeight(row, ctx) {
-  const { lineHeight, metricHeight } = callLabelFit(row, ctx);
-  return lineHeight + metricHeight;
+  const { lineHeight, wrapped, metricHeight, beforeMetric, afterMetric } = callLabelFit(row, ctx);
+  return lineHeight + (wrapped ? beforeMetric + metricHeight + afterMetric : 0);
 }
 
 /** Shared name, status marker, metrics and argument cell. Time and action
  * columns belong to the outer transcript, not the call label. */
 export function paintCallLabel(gpui, row, ctx) {
   const { div, h_flex, v_flex } = gpui;
-  const { theme: t, width, fontSize, monoFamily = ctx.fontFamily, monoSize = ctx.codeSize ?? fontSize } = ctx;
-  const { label, metrics, showMetrics, showHint, status, showStatus, compact, compactSize, lineHeight, metricHeight } = callLabelFit(row, ctx);
+  const { theme: t, monoFamily = ctx.fontFamily } = ctx;
+  const { label, metrics, showHint, status, showStatus, wrapped, firstLineEndInset, monoSize, lineHeight, nameHeight,
+    metricHeight, beforeMetric, afterMetric } = callLabelFit(row, ctx);
   const waiting = WAITING.has(row.status);
   const queued = row.status === "queued" || row.status === "generating";
   const color = waiting ? t.working ?? t.accent : row.status === "completed" ? t.ansi2 ?? t.done
@@ -70,23 +83,22 @@ export function paintCallLabel(gpui, row, ctx) {
     h_flex().size(DOT_SLOT).flex_none().relative().top(.667).rounded_full()
       .justify_center().items_center().when(waiting && !!ink, el => el.bg(ink.slice(0, 7) + "24"))
       .child(div().size(queued ? 5 : 6).rounded_full().bg(ink));
-  const mono = () => div().font_family(monoFamily).text_size(monoSize);
-  const line = h_flex().w_full().min_w(0).items_center().gap(CALL_LABEL_GAP)
-    .h(lineHeight).flex_none()
+  const mono = (height = nameHeight) => div().font_family(monoFamily).text_size(monoSize).line_height(`${height}px`);
+  const metric = (text, color = tint) => mono(metricHeight).flex_none().whitespace_nowrap().text_color(color).child(text);
+  const metricLine = () => h_flex().h(metricHeight).flex_none().items_center()
+    .when(!!metrics.duration, el => el.child(metric(metrics.duration)))
+    .when(!!metrics.duration && !!metrics.exit, el => el.child(metric(METRIC_SEPARATOR)))
+    .when(!!metrics.exit, el => el.child(metric(metrics.exit, row.exitCode !== 0 ? danger : tint)));
+  const line = h_flex().w_full().min_w(0).items_center().gap(CALL_LABEL_GAP).h(lineHeight).flex_none()
+    .when(firstLineEndInset > 0, el => el.pr(firstLineEndInset))
     .child(h_flex().min_w(0).items_center().gap(DOT_GAP)
       .child(dot)
       .child(mono().min_w(0).truncate().font_semibold().text_color(t.foreground).child(label)))
-    .when(showMetrics, el => el.child(mono().flex_none().whitespace_nowrap()
-      .text_color(row.exitCode ? danger : tint).child(metrics)))
-    .when(showStatus, el => el.child(div().flex_none().font_family(ctx.fontFamily).text_size(fontSize)
-      .whitespace_nowrap().text_color(tint).child(status)))
-    .when(showHint, el => el.child(ctx.paintCallSummary?.(row, width) ??
+    .when(!!metrics.metrics && !wrapped, el => el.child(metricLine()))
+    .when(showStatus, el => el.child(mono().flex_none().whitespace_nowrap().text_color(tint).child(status)))
+    .when(showHint, el => el.child(ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset) ??
       mono().min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
-  // Use only the space remaining beside the clock and disclosure affordance.
-  // A full-width non-shrinking line makes the measured hint overflow that slot.
   return v_flex().flex_1().min_w(0).child(line)
-    // Keep an unabridged tool name at the minimum. Both lines still belong
-    // to the same disclosure.
-    .when(compact, column => column.child(div().w_full().min_w(0).h(metricHeight).truncate().font_family(ctx.fontFamily)
-      .text_size(compactSize).line_height(`${metricHeight}px`).text_color(row.exitCode ? danger : tint).child(metrics)));
+    .when(wrapped, el => el.child(metricLine().w_full().min_w(0).pl(DOT_SLOT + DOT_GAP)
+      .mt(beforeMetric).mb(afterMetric).overflow_hidden()));
 }

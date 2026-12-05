@@ -41,7 +41,7 @@ type SessionState = {
 };
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
-type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; status?: string; version?: number } & Partial<ToolCallHeader>;
+type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; version?: number } & Partial<ToolCallHeader>;
 
 function receiveLines(stream: Readable, max: number, receive: (line: string) => void, invalid: () => void): void {
   let pending = "";
@@ -59,8 +59,7 @@ function receiveLines(stream: Readable, max: number, receive: (line: string) => 
 }
 
 function summarize(row: HistoryRow, version: number): WireRow {
-  if (row.kind === "tool") return { id: row.id, kind: row.kind, name: row.name, status: row.status,
-    ...toolCallHeader(row), version };
+  if (row.kind === "tool") return { id: row.id, kind: row.kind, name: row.name, ...toolCallHeader(row), version };
   const { entryId, copyText: _copyText, ...textRow } = row;
   const clean = stripTerminalSequences(textRow.text);
   return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };

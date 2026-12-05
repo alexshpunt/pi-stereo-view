@@ -1,6 +1,7 @@
 import { stringWidth } from "../wrap.js";
 import { boundedViewport, VIEWPORT_RAIL_GUTTER } from "./bounded-viewport.js";
 import { CALL_LABEL_GAP, callDisclosureLabel, callLabelHeight, paintCallLabel } from "./call-label.js";
+import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
 import { shellPanel } from "./terminal-specialty.js";
 import { ToolDetailsCache } from "./cache.js";
 import { collectToolCopy } from "./copy.js";
@@ -21,7 +22,6 @@ const NARROW_SECTION_STEP = 6; // From the compact card's own fold column.
 const LABEL_INSET = FOLD_ICON + FOLD_GAP;
 const BODY_GAP = 16;
 const SECTION_GAP = 16;
-const DISCLOSURE_GAP = 4;
 const SOURCE_TAIL_GAP = 4;
 const ROW_GAP = 2;
 const PANEL_HEIGHT = 248;
@@ -81,7 +81,7 @@ function singleLine(gpui, ctx, size = ctx.fontSize) {
   return gpui.div().min_w(0).h(height).line_height(`${height}px`).truncate().text_size(size);
 }
 
-function disclosure(gpui, id, label, open, onClick, ctx, state, { call, width }) {
+function disclosure(gpui, id, label, open, onClick, ctx, state, { call, width, firstLineEndInset }) {
   const { Button, h_flex, svg } = gpui;
   const { theme: t, fontFamily } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
@@ -92,7 +92,7 @@ function disclosure(gpui, id, label, open, onClick, ctx, state, { call, width })
     .child(svg(`mods/stereo-view/icons/rpc-fold-${open ? "open" : "closed"}.svg`)
       .w(open ? FOLD_ICON : FOLD_ICON - 1).h(open ? FOLD_ICON - 1 : FOLD_ICON)
       .text_color(hot ? colors.foldHover : colors.foldRest));
-  const callCtx = { ...ctx, width: width - FOLD_OUTSET - FOLD_ICON - CALL_LABEL_GAP };
+  const callCtx = { ...ctx, width: width - FOLD_OUTSET - FOLD_ICON - CALL_LABEL_GAP, firstLineEndInset };
   const height = call ? callLabelHeight(call, callCtx) : TARGET;
   const content = call ? paintCallLabel(gpui, call, callCtx) : singleLine(gpui, ctx).font_family(fontFamily).text_color(colors.metadata).child(label);
   return Button.new(id).flex_1().min_w(0).h(height).ml(-FOLD_OUTSET).justify_start().rounded(RADIUS)
@@ -152,17 +152,15 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   const state = stateFor(client, row.id);
   const body = v_flex().w_full().min_w(0).gap(SECTION_GAP);
   const narrow = ctx.narrowSpecialty ?? ctx.width < 160;
-  const headerInset = depth => (narrow ? NARROW_SECTION_STEP : 0) +
+  const headerInset = depth => (narrow ? NARROW_SECTION_STEP : FOLD_OUTSET) +
     Math.min(depth, narrow ? 2 : 5) * INDENT;
   const bodyInset = depth => narrow ? 0 : headerInset(depth) + LABEL_INSET;
   const hoverInset = depth => headerInset(depth) - (narrow ? NARROW_SECTION_STEP : FOLD_OUTSET);
-  // Typed detail plates paint one inset left of their contents.
-  const typedPlateInset = depth => hoverInset(depth) + INSET;
-  const copyInset = narrow ? 2 * INSET : INSET;
+  const copyInset = ctx.copyEnd;
   const header = (key, label, open, depth, { copy, call, click } = {}) => {
     const inset = headerInset(depth);
     const foldId = id + "/" + key;
-    const line = h_flex().id(foldId + "/row").relative().w_full().min_w(0).pl(inset).items_center()
+    const line = h_flex().id(foldId + "/row").relative().w_full().min_w(0).pl(inset).items_start()
       .on_hover(hovered => {
         if (hovered === (state.hotFold === foldId)) return;
         state.hotFold = hovered ? foldId : undefined;
@@ -172,14 +170,15 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         .left(hoverInset(depth)).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
       .child(disclosure(gpui, foldId, label, open,
         click ?? (() => toggle(state.folds, key, open, ctx)), ctx, state,
-        { call, width: ctx.width - inset - (copy ? copyInset + TARGET : 0) }));
-    if (copy) line.pr(copyInset).child(copy);
+        { call, width: ctx.width - inset, firstLineEndInset: copy ? copyInset + TARGET : 0 }));
+    if (copy) line.child(h_flex().absolute().top_0().right(copyInset)
+      .h(call ? ctx.callHeight ?? 26 : TARGET).items_center().child(copy));
     return line;
   };
   const section = line => v_flex().w_full().min_w(0).child(line);
   // List gaps belong between sections, not between a disclosure and its body.
   const panel = (inset, rendered, after = 0) =>
-    div().min_w(0).pt(DISCLOSURE_GAP).pb(after)
+    div().min_w(0).pt(DETAIL_DISCLOSURE_GAP).pb(after)
       .when(inset < 0, el => el.self_stretch().ml(inset))
       .when(inset >= 0, el => el.w_full().pl(inset)).child(rendered);
   const sectionCopy = (field, label, available) => available ? paintToolCopy(gpui, row, {
@@ -266,7 +265,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   const resultCopy = sectionCopy("result", "Copy script result", data.hasResult);
   const resultSection = section(header("result", "Script result", outputOpen, 0, { copy: resultCopy }));
   if (outputOpen) {
-    const parts = v_flex().w_full().min_w(0).gap(ROW_GAP).pt(DISCLOSURE_GAP);
+    const parts = v_flex().w_full().min_w(0).gap(ROW_GAP).pt(DETAIL_DISCLOSURE_GAP);
     if (!data.parts.length) parts.child(note(gpui, ctx, data.hasResult ? "No output." : "No result recorded."));
     const depth = 1;
     let textIndex = 0;
@@ -283,7 +282,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         : part.kind === "text" ? detectText(part.text ?? "")
         : { kind: "terminal", text: part.text };
       const usesPlate = ["terminal", "code", "json", "diff", "chip"].includes(block.kind);
-      const inset = usesPlate ? typedPlateInset(depth) : narrow ? headerInset(depth) : bodyInset(depth);
+      const inset = usesPlate ? hoverInset(depth) : narrow ? headerInset(depth) : bodyInset(depth);
       const after = index + 1 < data.parts.length || data.truncated ? BODY_GAP : 0;
       parts.child(section(line).child(panel(inset, paintToolDetails(gpui, { ...row, id: id + "/" + key },
         { unfolded: part.unfolded ??= new Set(), model: { arguments: [block], output: [] } },

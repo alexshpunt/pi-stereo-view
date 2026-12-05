@@ -56,13 +56,14 @@ function cwdRow(gpui, id, term, copy, ctx, mono) {
   const path = term.cwd;
   const target = term.target ?? "";
   const full = prefix + (target ? target + " " : "") + path;
-  const room = ctx.width - 2 * PANEL_INSET - (copy ? ACTION_SIZE + 4 : 0);
+  const end = copy ? ctx.copyEnd : PANEL_INSET;
+  const room = ctx.width - PANEL_INSET - end - (copy ? ACTION_SIZE + 4 : 0);
   const cells = Math.max(0, Math.floor(room / (mono * MONO_ADVANCE)) - prefix.length);
   const host = clipCells(target, Math.max(0, cells - Math.min(5, stringWidth(path)) - 1));
   const pathCells = cells - (host ? stringWidth(host) + 1 : 0);
   const value = prefix + (host ? host + " " : "") + clipCells(path, pathCells, true);
   const { metadata } = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
-  return h_flex().w_full().min_w(0).px(PANEL_INSET).gap(4).items_center()
+  return h_flex().w_full().min_w(0).pl(PANEL_INSET).pr(end).gap(4).items_center()
     .h(Math.max(ACTION_SIZE, Math.ceil(mono * LINE_RATIO)))
     .child(div().id(id + "/cwd").flex_1().min_w(0).truncate().text_size(mono)
       .font_family(ctx.monoFamily ?? ctx.fontFamily).text_color(metadata).accessibility_label(full)
@@ -101,6 +102,7 @@ export function shellPanel(gpui, row, data, ctx, boundedViewport) {
   const outputCopy = copy("result", "Copy terminal output", term.output !== undefined, terminalCopy);
   const cwdCopy = copy("cwd", "Copy working directory", !!term.cwd);
   const hasLane = !!(commandCopy || outputCopy);
+  const end = hasLane ? ctx.copyEnd : PANEL_INSET;
   const between = slot.prompt && slot.output ? PROMPT_GAP : 0;
   const groups = [slot.prompt, slot.output].filter(Boolean);
   const content = v_flex().min_w(0).gap(between);
@@ -117,10 +119,10 @@ export function shellPanel(gpui, row, data, ctx, boundedViewport) {
   const contentWidth = Math.ceil(Math.max(1, ...groups.map(group => group.columns)) * mono * MONO_ADVANCE);
   const height = Math.min(PANEL_HEIGHT - 2 * PANEL_INSET - VIEWPORT_RAIL_GUTTER,
     Math.max(lineHeight, contentHeight, (Number(!!commandCopy) + Number(!!outputCopy)) * ACTION_SIZE));
-  const size = { width: Math.max(1, ctx.width - 2 * PANEL_INSET - VIEWPORT_RAIL_GUTTER - (hasLane ? ACTION_SIZE : 0)),
+  const size = { width: Math.max(1, ctx.width - PANEL_INSET - end - VIEWPORT_RAIL_GUTTER - (hasLane ? ACTION_SIZE : 0)),
     height, intrinsic: !!AnsiRows, contentWidth, contentHeight };
   const viewport = boundedViewport(gpui, id + "/viewport", row.id, ctx, size, plate, content);
-  const surface = h_flex().id(id + "/plate").w_full().min_w(0).items_start().p(PANEL_INSET).rounded(RADIUS).bg(plate)
+  const surface = h_flex().id(id + "/plate").w_full().min_w(0).items_start().pl(PANEL_INSET).pr(end).py(PANEL_INSET).rounded(RADIUS).bg(plate)
     .child(div().flex_1().min_w(0).child(viewport));
   // The text box, scrollbar rails and hit targets occupy disjoint rectangles.
   if (hasLane) surface.child(div().relative().flex_none().w(ACTION_SIZE).h(height)

@@ -1,4 +1,5 @@
 import { CALL_LABEL_GAP, callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
+import { DETAIL_DISCLOSURE_GAP, detailActionEnd } from "./tool-renderers/detail-group.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { Button, h_flex, Scrollbar, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import * as gpuiBase from "gpui-base";
@@ -1568,9 +1569,9 @@ export class RpcPreviewView {
       const narrowSpecialty = specialty && width <= NARROW_SPECIALTY_WIDTH;
       const bodyStart = narrowSpecialty ? PANEL_INSET : TOOL_INSET;
       const bodyEnd = narrowSpecialty ? PANEL_INSET : CARD_INSET;
-      const call = tool?.terminal && row.exitCode === undefined && tool.terminal.exitCode !== undefined
-        ? { ...row, exitCode: tool.terminal.exitCode, durationMs: row.durationMs ?? tool.terminal.elapsedMs } : row;
-      const toolCtx = { ...ctx, width: Math.max(1, width - bodyStart - bodyEnd), monoFamily, callHeight: TOOL_HEIGHT, narrowSpecialty,
+      const copyEnd = detailActionEnd(narrowSpecialty);
+      const headerEnd = specialty ? bodyEnd + copyEnd - TOOL_HEADER_HOVER_INSET : 0;
+      const toolCtx = { ...ctx, width: Math.max(1, width - bodyStart - bodyEnd), monoFamily, callHeight: TOOL_HEIGHT, narrowSpecialty, copyEnd,
         toolSurface: t.surface, copyClient: this.client, wake: () => this.wake(),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
@@ -1594,17 +1595,18 @@ export class RpcPreviewView {
         },
       };
       const callCtx = { ...toolCtx,
-        width: width - 2 * PART_GAP - 6 - CALL_LABEL_GAP - (tool?.originalCopy ? ACTION_HEIGHT : 0),
+        width: width - 2 * PART_GAP - 6 - CALL_LABEL_GAP - (specialty ? 2 * TOOL_HEADER_HOVER_INSET : 0),
+        firstLineEndInset: tool?.originalCopy ? ACTION_HEIGHT + headerEnd : 0,
       };
-      const callHeight = callLabelHeight(call, callCtx);
+      const callHeight = callLabelHeight(row, callCtx);
       const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
-      const header = h_flex().w_full().min_w(0).items_center()
+      const header = h_flex().w_full().min_w(0).items_start().relative()
         .when(specialty, el => el.rounded(TOOL_RADIUS).hover(style => style.bg(t.hover)));
       header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(callHeight).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
         .cursor_pointer().when(!specialty, el => el.hover(style => style.bg(t.hover)))
         .focus(button => button.border_2().border_color(t.accent))
-        .accessibility_label(callDisclosureLabel(call, open))
-        .tooltip(callDisclosureLabel(call, open))
+        .accessibility_label(callDisclosureLabel(row, open))
+        .tooltip(callDisclosureLabel(row, open))
         .on_click(() => {
           this.follow = false;
           this.pendingScroll = true;
@@ -1620,14 +1622,13 @@ export class RpcPreviewView {
         }).child(h_flex().w_full().items_start().gap(CALL_LABEL_GAP)
           .child(h_flex().h(TOOL_HEIGHT).flex_none().items_center()
             .child(svg(`mods/stereo-view/icons/rpc-fold-${open ? "open" : "closed"}.svg`).size(6).flex_none().text_color(t.muted)))
-          .child(paintCallLabel({ div, h_flex, v_flex }, call, callCtx))));
+          .child(paintCallLabel({ div, h_flex, v_flex }, row, callCtx))));
       if (tool?.originalCopy === true) {
         const copy = paintToolCopy({ Button, svg }, row, toolCtx);
-        if (copy) header.when(specialty, el => el
-          .pr(bodyEnd + PANEL_INSET * (narrowSpecialty ? 2 : 1) - TOOL_HEADER_HOVER_INSET)).child(copy);
+        if (copy) header.child(h_flex().absolute().top_0().right(headerEnd).h(TOOL_HEIGHT).items_center().child(copy));
       }
       card.child(specialty ? div().w_full().p(TOOL_HEADER_HOVER_INSET).child(header) : header);
-      if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(PART_GAP)
+      if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP)
         .child(renderToolBody({ AnsiRows: gpuiBase.AnsiRows, Scrollbar: gpuiBase.Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, toolCtx)));
       content.child(card);
     } else if (row.kind === "reasoning") {

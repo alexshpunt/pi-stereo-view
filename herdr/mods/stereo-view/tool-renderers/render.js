@@ -117,25 +117,24 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
   const id = "rpc-tool-details-" + row.id;
   const column = gap => v_flex().w_full().min_w(0).gap(gap);
-  const note = value => div().text_size(fontSize).text_color(colors.metadata).child(value);
+  const note = value => div().px(PANEL_INSET).text_size(fontSize).text_color(colors.metadata).child(value);
   const heading = value => note(value).font_medium();
   const body = column(SECTION_GAP);
   const advance = Math.max(1, monoSize * MONO_ADVANCE);
-  const proseColumns = Math.max(1, Math.floor(width / (fontSize * PROSE_ADVANCE)));
-  const paintPanel = (tint = colors.panel) => div().absolute().left(-PANEL_INSET).right_0().top_0().bottom_0()
-    .rounded(RADIUS).bg(tint);
-  const panel = (content, bands, fence) => div().relative().w_full().min_w(0).py(PANEL_Y).pr(PANEL_INSET)
+  const panelWidth = Math.max(1, width - 2 * PANEL_INSET);
+  const proseColumns = Math.max(1, Math.floor(panelWidth / (fontSize * PROSE_ADVANCE)));
+  const panel = (content, bands, fence) => div().relative().w_full().min_w(0).py(PANEL_Y).px(PANEL_INSET)
+    .rounded(RADIUS).bg(colors.panel)
     .when(fence, el => el.pt(FENCE_PANEL_TOP))
-    .child(paintPanel())
     .when(!!bands, el => el.children(bands.map(({ top, height, tint }) =>
-      div().absolute().left(-PANEL_INSET).right_0().top(top).h(height).bg(tint))))
+      div().absolute().left_0().right_0().top(top).h(height).bg(tint))))
     .child(content);
   const scroll = (name, chars, content, { nativeFence = false, bands } = {}) => {
     // Unwrapped rows can expose their actual shaped width. Keep the estimate
     // only for fenced documents, which require an explicit width for layout.
     const intrinsic = chars === null;
     const minWidth = intrinsic ? 0 : Math.ceil(chars * advance);
-    const scrollable = intrinsic || minWidth > width - PANEL_INSET;
+    const scrollable = intrinsic || minWidth > panelWidth;
     const separateRail = scrollable && !!Scrollbar?.horizontal;
     const scrollId = name + "/scroll";
     const tracker = scrollable ? ctx.overflowScrolls : undefined;
@@ -143,6 +142,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
     const viewport = div().id(scrollId).w_full().min_w(0)
       .when(intrinsic, el => el.flex().flex_row())
       .when(scrollable, el => separateRail ? el.overflow_x_scroll() : el.overflow_x_scrollbar().mode("hover"))
+      .when(scrollable, el => typeof el.restrict_scroll_to_axis === "function" ? el.restrict_scroll_to_axis() : el)
       .when(!!state, el => el.track_scroll(state.handle))
       .when(!!tracker && !state, el => el.on_size_change(() => {
         if (tracker.get(row.id, scrollId)) return;
@@ -160,7 +160,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
     const box = panel(viewport, bands, nativeFence || !!bands).pb(bottom);
     const fadeEdge = start => {
       const fade = (tint, top) => ctx.paintOverflowFade(tint, start).absolute()
-        .when(start, el => el.left_0()).when(!start, el => el.right(PANEL_INSET)).w(OVERFLOW_FADE).top(top);
+        .when(start, el => el.left(PANEL_INSET)).when(!start, el => el.right(PANEL_INSET)).w(OVERFLOW_FADE).top(top);
       let y = top;
       // Preserve the diff bands and use their own colour at the clipped edge.
       for (const band of bands ?? []) {
@@ -175,7 +175,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
       if (state?.endClipped ?? !intrinsic) fadeEdge(false);
     }
     return box.when(railVisible, el => el.child(Scrollbar.horizontal(scrollId)
-      .absolute().left_0().right(PANEL_INSET).bottom(RAIL_EDGE).h(NATIVE_THUMB).viewport_from_layout().mode("hover")));
+      .absolute().left(PANEL_INSET).right(PANEL_INSET).bottom(RAIL_EDGE).h(NATIVE_THUMB).viewport_from_layout().mode("hover")));
   };
   const selected = doc => doc.selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
   const codeView = (name, p) => selected(TextView.markdown(name, p.source).raw_html(false).static_code(true, monoSize)
@@ -185,7 +185,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
     .cursor_pointer().text_color(colors.metadata).hover(el => el.bg(t.hover).text_color(t.foreground))
     .focus(el => el.border_2().border_color(t.accent)).accessibility_label(caption).on_click(click);
   const actionText = (key, caption, open, click) => action(key, caption, click)
-    .ml(-PANEL_INSET).px(DISCLOSURE_PAD).max_w(width + PANEL_INSET)
+    .px(DISCLOSURE_PAD).max_w(width)
     .font_family(fontFamily).text_size(fontSize)
     .child(h_flex().items_center().gap(KEY_GAP)
       .child(svg(`mods/stereo-view/icons/rpc-tool-${open ? "less" : "more"}.svg`)
@@ -275,6 +275,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
       case "markdown":
         element = replyMarkdown(TextView, document, inertMarkdown(value), fontSize, fontFamily, false, monoSize, true)
           .cursor_text().on_link_click((_url, click) => click.stop_propagation());
+        element = div().w_full().px(PANEL_INSET).child(element);
         break;
       case "json":
       case "code": {
@@ -291,7 +292,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
         const lines = chip ? value.split("\n") : wrapProseRows(value, proseColumns);
         const text = selected(TextView.html(document, plainHtml(lines.join("\n") || "(empty)")))
           .font_family(chip ? monoFamily : fontFamily).text_size(chip ? monoSize : fontSize).text_color(t.foreground);
-        element = chip ? scroll(document, null, text.w_auto().whitespace_nowrap()) : text;
+        element = chip ? scroll(document, null, text.w_auto().whitespace_nowrap()) : div().w_full().px(PANEL_INSET).child(text);
       }
     }
     parts.child(element);
