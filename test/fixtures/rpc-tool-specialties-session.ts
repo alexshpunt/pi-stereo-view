@@ -26,10 +26,11 @@ export const shellOutput = "\x1b[32mPASS\x1b[0m\t sample 01\tElapsed: 0042 ms  Â
   Array.from({ length: 42 }, (_, i) => "\x1b[36mINFO\x1b[0m\t sample " + String(i + 4).padStart(2, "0") +
     "\tElapsed: 0062 ms  Â·  completed review inventory row").join("\r\n") + "\r\n";
 const windowsCommand = "Get-Location\nGet-ChildItem -Name";
-const shellResult = (name: string, command: string, cwd: string, remote?: string) => ({
+const shellResult = (name: string, command: string, cwd: string, remote?: string, exitCode = 0) => ({
   content: [t("Native shell snapshot metadata, not transcript output.\noutput:\n" + shellOutput.trimEnd())],
+  isError: exitCode !== 0,
   details: { shell: name, shellFamily: name === "PowerShell" ? "powershell" : "posix", command, cwd,
-    ...(remote ? { remote: { target: remote, pid: 128 } } : {}), status: "completed", exitCode: 0, elapsedMs: 182, output: shellOutput },
+    ...(remote ? { remote: { target: remote, pid: 128 } } : {}), status: "completed", exitCode, elapsedMs: 182, output: shellOutput },
 });
 export const scriptResult = [t("Script completed\nWall time 0.6 seconds\nOutput:\n"),
   t("==> text 1/3 <==\nThree preview samples prepared."),
@@ -97,7 +98,7 @@ export function toolSpecialtiesSession(cwd: string, provider = "pierdr-review-of
   ] as const) {
     const id = "fixture-" + name;
     call(id, name, { command, cwd: folder });
-    result(id, name, shellResult(shell, command, folder, target));
+    result(id, name, shellResult(shell, command, folder, target, name === "remote_bash" ? 4 : 0));
   }
   message({ ...assistant, stopReason: "stop", content: [t("No commands ran. These are stored review samples.")] });
   return entries.map(value => JSON.stringify(value)).join("\n") + "\n";

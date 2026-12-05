@@ -1614,8 +1614,8 @@ export class RpcPreviewView {
           });
         },
         overflowScrolls: this.toolScrolls,
-        paintOverflowFade: (color, start) => window.paint_path(RECT_SHAPE,
-          Background.linear_gradient(start ? GRADIENT_LEFT : GRADIENT_RIGHT, color + "00", color)),
+        paintOverflowFade: (color, start, axis = "x") => window.paint_path(RECT_SHAPE,
+          Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? 270 : 90), color + "00", color)),
         imageFocus: this.toolImageFocus,
         openImage: (bitmap, key) => {
           if (!openToolImage(bitmap, this.assets.get(bitmap.id))) return;

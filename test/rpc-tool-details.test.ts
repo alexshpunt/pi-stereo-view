@@ -18,12 +18,12 @@ test("terminal columns expand tabs by cell width without counting ANSI", () => {
   ]);
 });
 
-test("tool panels show continuation on each edge that still hides horizontal content", () => {
-  let viewport = 0, content = 0, offset = 0, released = 0;
+test("tool panels show continuation only at edges that still hide content", () => {
+  let width = 0, height = 0, contentWidth = 0, contentHeight = 0, x = 0, y = 0, released = 0;
   const scrolls = new ToolOverflowScrolls(() => ({
-    viewport_size: () => ({ width: viewport }),
-    content_size: () => ({ width: content }),
-    offset: () => ({ x: offset }),
+    viewport_size: () => ({ width, height }),
+    content_size: () => ({ width: contentWidth, height: contentHeight }),
+    offset: () => ({ x, y }),
     release: () => { released++; },
   }));
 
@@ -32,18 +32,27 @@ test("tool panels show continuation on each edge that still hides horizontal con
   expect(scrolls.attach("call", "command")).toBe(panel);
   expect(scrolls.sync(() => true)).toBe(false);
 
-  viewport = 80;
-  content = 200;
-  offset = 60;
+  width = 80;
+  height = 100;
+  contentWidth = 200;
+  contentHeight = 400;
+  x = 60;
+  y = 60;
   expect(scrolls.sync(() => true)).toBe(true);
-  expect(panel).toMatchObject({ startClipped: true, endClipped: true });
-  offset = 120;
+  expect(panel).toMatchObject({ measured: true, startClipped: true, endClipped: true, topClipped: true, bottomClipped: true });
+  x = 120;
+  y = 300;
   expect(scrolls.sync(() => true)).toBe(true);
-  expect(panel).toMatchObject({ startClipped: true, endClipped: false });
+  expect(panel).toMatchObject({ startClipped: true, endClipped: false, topClipped: true, bottomClipped: false });
   expect(scrolls.sync(() => true)).toBe(false);
-  offset = 0;
+  x = 0;
+  y = 0;
   expect(scrolls.sync(() => true)).toBe(true);
-  expect(panel).toMatchObject({ startClipped: false, endClipped: true });
+  expect(panel).toMatchObject({ startClipped: false, endClipped: true, topClipped: false, bottomClipped: true });
+  height = contentHeight;
+  width = contentWidth;
+  expect(scrolls.sync(() => true)).toBe(true);
+  expect(panel).toMatchObject({ startClipped: false, endClipped: false, topClipped: false, bottomClipped: false });
 
   scrolls.sync(() => false);
   expect(scrolls.get("call", "command")).toBeUndefined();

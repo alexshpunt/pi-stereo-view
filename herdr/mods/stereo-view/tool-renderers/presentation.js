@@ -69,6 +69,7 @@ export function detailColors(t, card) {
   };
   const result = {
     panel, metadata: against(base, ink, 5), panelMetadata: against(patch, ink, 5),
+    dangerText: against(base, rgb(t.danger ?? t.error ?? t.ansi1) ?? ink, 5),
     jsonString: syntax(dark ? t.ansi2 : t.ansi4, dark ? "#a3be8c" : "#183691"),
     jsonScalar: syntax(t.ansi5, dark ? "#c0a3ce" : "#703887"),
     icon: against(base, ink, 3.4), iconHover: against(base, ink, 6), iconPressed: against(base, ink, 7.5),

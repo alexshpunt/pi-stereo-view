@@ -9,7 +9,7 @@ const RADIUS = 6;
 const ACTION_HEIGHT = 24;
 const ICON = 16;
 export const PANEL_INSET = 8;
-const OVERFLOW_FADE = 14;
+export const OVERFLOW_FADE = 14;
 const DISCLOSURE_PAD = PANEL_INSET - 1; // Match the flat hover plate to the first text glyph.
 const DISCLOSURE_ICON = 8;
 const PANEL_Y = 6;
@@ -25,11 +25,11 @@ const PREVIEW_LINES = 12;
 const PREVIEW_CHARS = 1000;
 const COPY_RUNNING = Symbol("copy in progress");
 const copyStates = new WeakMap();
-const LINE_RATIO = 1.45;
+export const LINE_RATIO = 1.45;
 // TextView's static fence retains a 14-DIP top inset and a 1.6-em row box.
-const FENCE_TOP = 14;
-const FENCE_LINE_RATIO = 1.6;
-const MONO_ADVANCE = .62;
+export const FENCE_TOP = 14;
+export const FENCE_LINE_RATIO = 1.6;
+export const MONO_ADVANCE = .62;
 const PROSE_ADVANCE = .48; // Average proportional UI glyph, not a code cell.
 
 const fileBitmap = bitmap => bitmap && Number.isFinite(bitmap.w) && Number.isFinite(bitmap.h) && bitmap.w > 0 && bitmap.h > 0;
@@ -63,9 +63,10 @@ function longestLineWidth(rows) {
 /** A separate button sibling of the disclosure, so it never toggles the row. */
 export function paintToolCopy(gpui, row, ctx) {
   const { Button, svg } = gpui;
-  const { theme: t, copyClient: client } = ctx;
+  const { copyClient: client, copyAppearance } = ctx;
   if (!client || !svg) return null;
-  const colors = detailColors(t, ctx.toolSurface ?? t.surface);
+  const t = copyAppearance?.theme ?? ctx.theme;
+  const colors = detailColors(t, copyAppearance?.surface ?? ctx.toolSurface ?? t.surface);
   const state = copyStates.get(client);
   const copyId = row.id + (ctx.copyField ? "/" + ctx.copyField : "");
   const feedback = state?.id === copyId ? state : undefined;
@@ -98,9 +99,11 @@ export function paintToolCopy(gpui, row, ctx) {
   const tint = copied ? t.accent : failed ? t.danger ?? t.error : colors.icon;
   if (ctx.copyAction) return ctx.copyAction({
     id, icon, caption, tint, feedbackTint: copied || failed ? tint : undefined, copying, onClick,
+    tooltip: ctx.copyTooltip ? caption : undefined, appearance: copyAppearance,
   });
   return Button.new(id).size(ACTION_HEIGHT).flex_none().rounded(RADIUS)
     .cursor_pointer().text_color(tint).accessibility_label(caption)
+    .when(!!ctx.copyTooltip, el => el.tooltip(caption))
     .hover(el => el.bg(t.hover).text_color(colors.iconHover))
     .active(el => el.bg(t.hover).text_color(colors.iconPressed))
     .focus(el => el.border_2().border_color(t.accent)).disabled(copying)
