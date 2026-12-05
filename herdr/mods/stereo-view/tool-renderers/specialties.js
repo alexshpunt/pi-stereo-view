@@ -461,6 +461,8 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   const bodyInset = (depth, status = false) => narrow ? 0
     : headerInset(depth) + (status ? CALL_LABEL_INSET : LABEL_INSET);
   const hoverInset = depth => headerInset(depth) - (narrow ? NARROW_SECTION_STEP : FOLD_OUTSET);
+  // Typed detail plates paint one inset left of their contents.
+  const typedPlateInset = depth => hoverInset(depth) + INSET;
   const copyInset = narrow ? 2 * INSET : INSET;
   const header = (key, label, open, depth, { copy, hint, status, click } = {}) => {
     const inset = headerInset(depth);
@@ -480,7 +482,9 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     return line;
   };
   const panel = (inset, rendered, after = 0) =>
-    div().w_full().min_w(0).pl(inset).pt(BODY_TOP).pb(after).child(rendered);
+    div().min_w(0).pt(BODY_TOP).pb(after)
+      .when(inset < 0, el => el.self_stretch().ml(inset))
+      .when(inset >= 0, el => el.w_full().pl(inset)).child(rendered);
   const sectionCopy = (field, label, available) => available ? paintToolCopy(gpui, row, {
     ...ctx, copyField: field, copyLabel: label,
   }) : null;
@@ -492,7 +496,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   if (sourceOpen) {
     const source = typeof data.source === "string" ? { text: data.source } : data.sourceLength !== undefined && client
       ? requestSource(data, state, ctx) : {};
-    const inset = bodyInset(0);
+    const inset = typeof source.text === "string" ? hoverInset(0) : bodyInset(0);
     const sourceCtx = { ...ctx, width: Math.max(1, ctx.width - inset) };
     sourceSection.child(panel(inset, source.pending ? note(gpui, sourceCtx, "Loading source…") : typeof source.text === "string"
       ? codeViewport(gpui, id, row.id, source.text, sourceCtx) : note(gpui, sourceCtx, source.error ?? "Script source unavailable."), BODY_TOP));
@@ -548,8 +552,9 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         ...childCtx, copyAppearance: { hoverSurface: toolHoverSurface(ctx.theme, ctx.toolSurface) },
       }) : null;
       column.child(header(key, label, open, child.depth, { hint, status: child.status, click, copy }));
-      // Generic typed panels paint one inset left of their contents.
-      const inset = bodyInset(child.depth, true) + (generic ? INSET : 0);
+      const inset = generic
+        ? typedPlateInset(narrow ? 0 : child.depth)
+        : bodyInset(child.depth, true);
       childCtx.width = Math.max(1, ctx.width - inset);
       column.child(panel(inset, childData ? renderChild(gpui, childRow, childData, childCtx)
         : note(gpui, childCtx, "Loading call…"), BODY_GAP));
@@ -582,9 +587,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         : part.kind === "text" ? detectText(part.text ?? "")
         : { kind: "terminal", text: part.text };
       const usesPlate = ["terminal", "code", "json", "diff", "chip"].includes(block.kind);
-      // Typed plates extend left of their contents by INSET. Anchor the
-      // plate itself on the disclosure's hover edge at this depth.
-      const inset = usesPlate ? hoverInset(depth) + INSET : narrow ? headerInset(depth) : bodyInset(depth);
+      const inset = usesPlate ? typedPlateInset(depth) : narrow ? headerInset(depth) : bodyInset(depth);
       const after = index + 1 < data.parts.length || data.truncated ? BODY_GAP : 0;
       parts.child(panel(inset, paintToolDetails(gpui, { ...row, id: id + "/" + key },
         { unfolded: part.unfolded ??= new Set(), model: { arguments: [block], output: [] } },
