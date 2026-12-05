@@ -57,7 +57,7 @@ export class ToolOverflowScrolls {
         if (!terminal) continue;
         const commandFocused = terminal.command?.is_focused() ?? false;
         const outputFocused = terminal.output?.is_focused() ?? false;
-        // Child 0 owns the text; child 1 is the command Copy at its end.
+        // Child 1 marks the natural position after the command, even when its Copy is aligned at the edge.
         if (commandFocused && !terminal.commandFocused) handle.scroll_to_item(1);
         if (terminal.offsetX !== offset.x || terminal.offsetY !== offset.y || terminal.width !== viewport.width ||
             terminal.commandFocused !== commandFocused || terminal.outputFocused !== outputFocused) {

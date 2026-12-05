@@ -20,6 +20,17 @@ function prefix(run) {
     ...(run.underline ? [4] : []), ...(run.inverse ? [7] : []), ansiColor(run.fg, false), ansiColor(run.bg, true)].join(";") + "m";
 }
 
+const COPY_CLEARANCE = 4; // Space from the end of the command to the hit area.
+
+export function terminalCommandAction(commandWidth, viewportWidth, offset, target) {
+  const revealAt = commandWidth + COPY_CLEARANCE;
+  const column = viewportWidth - target;
+  // Only align when the command reaches the visible edge. Before that it stays
+  // off-screen, and on further scrolling it sits at its actual position.
+  const masksText = column >= 0 && commandWidth - offset <= viewportWidth && revealAt - offset > column;
+  return { revealAt, position: masksText ? column + offset : revealAt, masksText };
+}
+
 const parsed = new WeakMap();
 
 /** Wrap terminal text without losing rendition that spans a wrap or newline.

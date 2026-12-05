@@ -73,10 +73,7 @@ const ACTIVITY_DIVIDER_GAP = 8;
 const ACTIVITY_SCROLL_GUTTER = 16; // Thumb up to 8 DIP wide, with 8 DIP clear before content.
 const INSET = 20; // Shared side gutter for history and the composer.
 const CARD_INSET = 12;
-const TOOL_HEADER_RING_GUTTER = 4; // Two-DIP stroke and two-DIP clearance before the time pill.
-const NARROW_TOOL_BODY_END = CARD_INSET - PANEL_INSET;
-const NARROW_ACTIVITY_BODY_MIN = 160; // Use the full card when alignment with its label would crowd the body.
-const TOOL_HEADER_FOCUS_INSET = 2; // Leave room between the focus stroke and header paint.
+const TOOL_HEADER_HOVER_INSET = 2;
 const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
 const BUBBLE_RADIUS = 16;
 const BUBBLE_MAX_FRACTION = 0.78;
@@ -1576,8 +1573,8 @@ export class RpcPreviewView {
           });
         },
         overflowScrolls: this.toolScrolls,
-        paintOverflowFade: (color, start, axis = "x") => window.paint_path(RECT_SHAPE,
-          Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? 270 : 90), color + "00", color)),
+        paintOverflowFade: (color, start, axis = "x", from = color + "00", to = color) => window.paint_path(RECT_SHAPE,
+          Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? 270 : 90), from, to)),
         imageFocus: this.toolImageFocus,
         openImage: (bitmap, key) => {
           if (!openToolImage(bitmap, this.assets.get(bitmap.id))) return;
@@ -1612,9 +1609,9 @@ export class RpcPreviewView {
           .when(row.status !== "completed", el => el.child(div().flex_none().text_size(smallSize).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
       if (tool?.originalCopy === true) {
         const copy = paintToolCopy({ Button, svg }, row, toolCtx);
-        if (copy) header.when(specialty, el => el.pr(PANEL_INSET)).child(copy);
+        if (copy) header.when(specialty, el => el.pr(bodyEnd + PANEL_INSET - TOOL_HEADER_HOVER_INSET)).child(copy);
       }
-      card.child(specialty ? div().w_full().pr(bodyEnd).child(header) : header);
+      card.child(specialty ? div().w_full().p(TOOL_HEADER_HOVER_INSET).child(header) : header);
       if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(PART_GAP)
         .child(renderToolBody({ AnsiRows: gpuiBase.AnsiRows, Scrollbar: gpuiBase.Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, toolCtx)));
       content.child(card);

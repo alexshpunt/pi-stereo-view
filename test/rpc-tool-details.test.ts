@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { describeToolDetails, detailsFor, detectText, toolProfile } from "../herdr/mods/stereo-view/tool-renderers/model.js";
 import { compactToolPreview, originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { collectToolCopy } from "../herdr/mods/stereo-view/tool-renderers/copy.js";
-import { terminalRows } from "../herdr/mods/stereo-view/tool-renderers/terminal.js";
+import { terminalCommandAction, terminalRows } from "../herdr/mods/stereo-view/tool-renderers/terminal.js";
 import { ToolDetailsCache } from "../herdr/mods/stereo-view/tool-renderers/cache.js";
 import { ToolOverflowScrolls } from "../herdr/mods/stereo-view/tool-renderers/overflow-scrolls.js";
 import { ToolImageFocus } from "../herdr/mods/stereo-view/tool-renderers/image-focus.js";
@@ -16,6 +16,12 @@ test("terminal columns expand tabs by cell width without counting ANSI", () => {
     "例      ✓       end",
     "FAIL    x",
   ]);
+});
+
+test("a near-edge command Copy shares the output column without changing its natural reveal position", () => {
+  expect(terminalCommandAction(280, 250, 0, 24)).toEqual({ revealAt: 284, position: 284, masksText: false });
+  expect(terminalCommandAction(280, 250, 45, 24)).toEqual({ revealAt: 284, position: 271, masksText: true });
+  expect(terminalCommandAction(280, 250, 70, 24)).toEqual({ revealAt: 284, position: 284, masksText: false });
 });
 
 test("tool panels show continuation only at edges that still hide content", () => {

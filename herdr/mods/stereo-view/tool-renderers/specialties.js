@@ -5,7 +5,7 @@ import { detectText } from "./model.js";
 import { detailColors, mutedToolStatus, terminalColors } from "./presentation.js";
 import { FENCE_LINE_RATIO, FENCE_TOP, LINE_RATIO, MONO_ADVANCE, OVERFLOW_FADE, PANEL_INSET as INSET,
   paintToolCopy, paintToolDetails } from "./render.js";
-import { terminalRows } from "./terminal.js";
+import { terminalCommandAction, terminalRows } from "./terminal.js";
 
 const RADIUS = 6;
 const TARGET = 24;
@@ -26,11 +26,11 @@ const ROW_GAP = 2;
 const MIN_HINT_GLYPHS = 5; // Allow three characters, a separator and an ellipsis.
 const PANEL_HEIGHT = 248;
 const PROMPT_GAP = 7; // Extra space after the last command line, independent of shell.
-const COPY_GAP = 4; // Space between the last command glyph and its action.
 const ACTION_WELL = 16;
 const WELL_INSET = (TARGET - ACTION_WELL) / 2;
-const VERTICAL_SCROLLBAR_OUTSET = 12; // Base adds 4 DIP of thumb margin and paints up to 8 DIP of thumb.
-const OUTPUT_COPY_SCRIM = 16; // Fade only the text behind the fixed output action.
+const SCROLLBAR_GUTTER = 16; // 8 DIP thumb, 4 DIP clear on each side.
+const COPY_TEXT_GUARD = 14; // Fully subdue text before it can touch the hit area.
+const COPY_TEXT_FADE = 14; // Taper into the protected strip on the command or output line.
 const terminalText = new WeakMap();
 const sessions = new WeakMap();
 const childRequests = new WeakMap();
@@ -98,18 +98,16 @@ function boundedViewport(gpui, name, row, ctx, size, surface, content, actions) 
       .when(!!size.intrinsic, el => el.w_auto().min_w_full())
       .when(!size.intrinsic, el => el.w_full().min_w(Math.max(1, size.contentWidth)))
       .child(content))
-    .when(!!actions?.command, el => el.child(actions.command));
+    .when(!!actions?.reveal, el => el.child(actions.reveal).child(actions.command));
   const box = div().relative().w_full().min_w(0).h(size.height).overflow_hidden().child(viewport);
   if (ctx.paintOverflowFade) {
     const flags = state?.measured ? state : { endClipped: x, bottomClipped: y };
     const width = state?.terminal?.width || size.width;
     box.children(viewportFades(ctx, surface, flags, width, size.height, actions?.commandRect));
   }
-  if (Scrollbar) {
-    const scrollbar = actions ? Scrollbar.horizontal(name) : Scrollbar.new(name);
-    box.child(scrollbar.absolute().inset_0().viewport_from_layout().mode("hover"));
-  }
-  return box.when(!!actions?.output, el => el.child(actions.output));
+  return box
+    .when(!!Scrollbar && !actions, el => el.child(Scrollbar.new(name).absolute().inset_0().viewport_from_layout().mode("hover")))
+    .when(!!actions?.output, el => el.child(actions.output));
 }
 
 function viewportFades(ctx, surface, flags, width, height, command) {
@@ -121,23 +119,23 @@ function viewportFades(ctx, surface, flags, width, height, command) {
   };
   // Split a fade perpendicular to its gradient so both pieces retain the same
   // falloff. Keep the whole moving command action clear, including its ring.
-  const band = (start, axis, cross, extent, before, after, render) => {
+  const band = (start, axis, cross, extent, length, render) => {
     const begin = cross + (start ? 0 : -extent);
     const end = begin + extent;
     const clipped = command && (axis === "x" ? command.x : command.y) < end &&
       (axis === "x" ? command.x : command.y) + TARGET > begin;
     if (!clipped) {
-      draw(start, axis, 0, after, render);
+      draw(start, axis, 0, length, render);
       return;
     }
     const edge = axis === "x" ? command.y : command.x;
-    draw(start, axis, 0, Math.min(after, Math.max(before, edge)), render);
-    draw(start, axis, Math.min(after, Math.max(before, edge + TARGET)), after, render);
+    draw(start, axis, 0, Math.min(length, edge), render);
+    draw(start, axis, Math.max(0, edge + TARGET), length, render);
   };
-  if (flags.startClipped) band(true, "x", 0, horizontal, 0, height, (el, pos, len) => el.left_0().w(horizontal).top(pos).h(len));
-  if (flags.endClipped) band(false, "x", width, horizontal, 0, height, (el, pos, len) => el.right_0().w(horizontal).top(pos).h(len));
-  if (flags.topClipped) band(true, "y", 0, vertical, 0, width, (el, pos, len) => el.top_0().h(vertical).left(pos).w(len));
-  if (flags.bottomClipped) band(false, "y", height, vertical, 0, width, (el, pos, len) => el.bottom_0().h(vertical).left(pos).w(len));
+  if (flags.startClipped) band(true, "x", 0, horizontal, height, (el, pos, len) => el.left_0().w(horizontal).top(pos).h(len));
+  if (flags.endClipped) band(false, "x", width, horizontal, height, (el, pos, len) => el.right_0().w(horizontal).top(pos).h(len));
+  if (flags.topClipped) band(true, "y", 0, vertical, width, (el, pos, len) => el.top_0().h(vertical).left(pos).w(len));
+  if (flags.bottomClipped) band(false, "y", height, vertical, width, (el, pos, len) => el.bottom_0().h(vertical).left(pos).w(len));
   return layers;
 }
 
@@ -325,21 +323,24 @@ function displayPrompt({ command, prompt }) {
   return "\x1b[36m" + prompt + "\x1b[0m " + text;
 }
 
-function terminalCopyWell({ div }, button, plate) {
-  return div().relative().size(TARGET)
-    .child(div().absolute().top(WELL_INSET).left(WELL_INSET).size(ACTION_WELL).rounded(RADIUS).bg(plate))
-    .child(button);
-}
-
-function terminalOutputOverlay(gpui, ctx, button, plate, top, visible) {
-  const box = gpui.div().absolute().right_0().top(top).size(TARGET)
-    .when(!visible, el => el.opacity(0));
-  if (ctx.paintOverflowFade) {
-    box.child(ctx.paintOverflowFade(plate, false).absolute().right(TARGET - WELL_INSET)
-      .top(WELL_INSET).h(ACTION_WELL).w(OUTPUT_COPY_SCRIM));
+function terminalCopyWell(gpui, ctx, button, plate, coverText) {
+  const box = gpui.div().relative().size(TARGET);
+  if (coverText) {
+    // Protect the entire target (not just the smaller painted well) from text.
+    box.child(gpui.div().absolute().inset_0().bg(plate));
+    const guard = plate + "f5";
+    if (ctx.paintOverflowFade) {
+      box.child(ctx.paintOverflowFade(plate, false, "x", guard).absolute()
+        .right(TARGET).top_0().bottom_0().w(COPY_TEXT_GUARD));
+      box.child(ctx.paintOverflowFade(plate, false, "x", plate + "00", guard).absolute()
+        .right(TARGET + COPY_TEXT_GUARD).top_0().bottom_0().w(COPY_TEXT_FADE));
+    } else {
+      box.child(gpui.div().absolute().right(TARGET).top_0().bottom_0().w(COPY_TEXT_GUARD).bg(guard));
+    }
+  } else {
+    box.child(gpui.div().absolute().top(WELL_INSET).left(WELL_INSET).size(ACTION_WELL).rounded(RADIUS).bg(plate));
   }
-  // The target stays in the focus order even when visually hidden at rest.
-  return box.child(terminalCopyWell(gpui, button, plate));
+  return box.child(button);
 }
 
 function shellPanel(gpui, row, data, ctx) {
@@ -381,10 +382,8 @@ function shellPanel(gpui, row, data, ctx) {
   const commandWidth = slot.measuredAt === measuredAt ? slot.commandWidth :
     stringWidth(slot.prompt?.plain.at(-1) ?? "") * mono * MONO_ADVANCE;
   const viewportWidth = state?.width || Math.max(1, ctx.width - 2 * INSET);
-  const outputColumn = viewportWidth - TARGET;
-  // Share the output's column when the inset well still clears the final glyph.
-  const naturalEnd = commandWidth + COPY_GAP;
-  const commandEnd = naturalEnd > outputColumn && commandWidth <= outputColumn + WELL_INSET ? outputColumn : naturalEnd;
+  const offsetX = state?.offsetX ?? 0;
+  const { position: commandEnd, revealAt, masksText } = terminalCommandAction(commandWidth, viewportWidth, offsetX, TARGET);
   for (const [i, group] of groups.entries()) {
     if (!AnsiRows) {
       content.child(TextView.html(id + "/" + i + "/text", ctx.plainHtml(group.plain.join("\n"))).selectable(true).scrollable(false)
@@ -409,33 +408,42 @@ function shellPanel(gpui, row, data, ctx) {
   const contentWidth = Math.ceil(Math.max(1, ...groups.map(group => group.columns)) * mono * MONO_ADVANCE);
   // Reveal the tab stop clear of the viewport's edge fades and scrollbar.
   const commandRevealTop = Math.max(0, commandTop - OVERFLOW_FADE);
-  const actionEnd = commandCopy ? commandEnd + TARGET + OVERFLOW_FADE : 0;
+  const actionEnd = commandCopy ? revealAt + TARGET + OVERFLOW_FADE : 0;
   if (commandCopy) content.min_w(actionEnd).min_h(commandTop + TARGET);
-  const cap = PANEL_HEIGHT - 2 * INSET;
+  const endInset = Scrollbar ? SCROLLBAR_GUTTER : INSET;
+  const cap = PANEL_HEIGHT - INSET - endInset;
   const height = Math.min(cap, Math.max(lineHeight, contentHeight,
     outputCopy ? firstOutputTop + TARGET : commandCopy ? commandTop + TARGET : 0));
   const size = { width: viewportWidth, height, intrinsic: !!AnsiRows,
     contentWidth: Math.max(contentWidth, actionEnd), contentHeight: Math.max(contentHeight, commandCopy ? commandTop + TARGET : 0) };
-  const command = commandCopy && div().absolute().top(commandRevealTop).left(commandEnd)
-    .w(TARGET + OVERFLOW_FADE).h(commandTop - commandRevealTop + TARGET)
-    .child(terminalCopyWell(gpui, commandCopy, plate).mt(commandTop - commandRevealTop));
+  const reveal = commandCopy && div().absolute().top(commandRevealTop).left(revealAt)
+    .w(TARGET + OVERFLOW_FADE).h(commandTop - commandRevealTop + TARGET);
+  const command = commandCopy && div().absolute().top(commandTop).left(commandEnd)
+    .child(terminalCopyWell(gpui, ctx, commandCopy, plate, masksText));
   // Start beside the output, then stay at the top after the prompt scrolls out.
   const outputTop = Math.max(0, Math.min(height - TARGET, firstOutputTop - (state?.offsetY ?? 0)));
   const narrow = ctx.narrowSpecialty ?? ctx.width < 160;
-  const output = outputCopy && terminalOutputOverlay(gpui, ctx, outputCopy, plate, outputTop,
-    !narrow || state?.hovered || state?.commandFocused || state?.outputFocused);
-  const commandRect = command ? { x: commandEnd - (state?.offsetX ?? 0), y: commandTop - (state?.offsetY ?? 0) } : undefined;
-  const surface = div().id(id + "/plate").relative().w_full().min_w(0).p(INSET).rounded(RADIUS).bg(plate)
+  const output = outputCopy && div().absolute().right_0().top(outputTop).size(TARGET)
+    .when(narrow && !(state?.hovered || state?.commandFocused || state?.outputFocused), el => el.opacity(0))
+    .child(terminalCopyWell(gpui, ctx, outputCopy, plate, true));
+  const commandRect = command ? { x: commandEnd - offsetX, y: commandTop - (state?.offsetY ?? 0) } : undefined;
+  const surface = div().id(id + "/plate").relative().self_stretch().min_w(0)
+    // Extend the terminal plate into the card's margin: adding the track
+    // gutter keeps the visible text width and the shared action column.
+    .mr(INSET - endInset).pt(INSET).pl(INSET).pb(endInset).pr(endInset).rounded(RADIUS).bg(plate)
     .when(narrow && !!state, el => el.on_hover(hovered => {
       if (state.hovered === hovered) return;
       state.hovered = hovered;
       ctx.wake();
     }))
-    .child(boundedViewport(gpui, name, row.id, ctx, size, plate, content, { command, commandRect, output }))
-    // The text viewport keeps both insets. Only the vertical bar's right edge
-    // moves, placing its thumb in the empty padding beside the action well.
-    .when(!!Scrollbar, el => el.child(Scrollbar.vertical(name).absolute().top(INSET).bottom(INSET).left(INSET)
-      .right(INSET - VERTICAL_SCROLLBAR_OUTSET).viewport_from_layout().mode("hover")));
+    .child(boundedViewport(gpui, name, row.id, ctx, size, plate, content, { reveal, command, commandRect, output }))
+    // Keep each track's measuring axis the same length as the text viewport.
+    // The other axis extends to the plate edge; base insets each thumb by 4 DIP.
+    .when(!!Scrollbar, el => el
+      .child(Scrollbar.vertical(name).absolute().top(INSET).bottom(endInset).left(INSET)
+        .right_0().viewport_from_layout().mode("hover"))
+      .child(Scrollbar.horizontal(name).absolute().left(INSET).right(endInset).top(INSET)
+        .bottom_0().viewport_from_layout().mode("hover")));
   return v_flex().w_full().min_w(0).gap(FOLD_GAP)
     .child(shellMetadata(gpui, ctx, term)).child(surface)
     .when(term.truncated, el => el.child(note(gpui, ctx, "Some output was omitted from the preview.")));
