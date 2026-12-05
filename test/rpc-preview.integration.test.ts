@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { RpcPreviewClient } from "../herdr/mods/stereo-view/rpc-preview-client.js";
 import { LIVE_PAGE_HTML, LIVE_PROMPT, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
+import { fixtureCalls, fixtureImage, toolDetailsSession } from "./fixtures/rpc-tool-details-session.ts";
+import { collectToolCopy } from "../herdr/mods/stereo-view/tool-renderers/copy.js";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", import.meta.url));
@@ -52,11 +54,13 @@ function view(path: string, writable = true) {
   };
 }
 
-async function previewFixture(options: { startDelay?: number; savedText?: string } = {}) {
+async function previewFixture(options: { startDelay?: number; savedText?: string; toolDetails?: boolean } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
-  if (options.savedText) {
+  if (options.toolDetails) {
+    await writeFile(session, toolDetailsSession(cwd, "rpc-preview-fixture", "fixture"));
+  } else if (options.savedText) {
     const timestamp = new Date().toISOString();
     await writeFile(session, [
       { type: "session", version: 3, id: "00000000-0000-4000-8000-000000000001", timestamp, cwd },
@@ -103,6 +107,48 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
 }
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
+
+it("reopens saved tool details lazily and returns the full original copy independently of the preview", async () => {
+  const preview = await previewFixture({ toolDetails: true });
+  try {
+    const { socket } = await preview.start();
+    const client = preview.open(socket);
+    const rows = await client.until((rows, busy) => !busy && rows.filter(row => row.kind === "tool").length === fixtureCalls.length);
+    const row = (name: string) => rows.find(row => row.name === name)!;
+    let rq = 0;
+    async function request(op: string, id: string, options = {}) {
+      const current = ++rq;
+      client.send({ op, id, rq: current, ...options });
+      return client.result(current);
+    }
+
+    expect(row("bash")).not.toHaveProperty("content");
+    expect(row("bash")).not.toHaveProperty("args");
+    expect(row("fixture_pending_call").status).toBe("no-result");
+    const shell = fixtureCalls.find(call => call.name === "bash")!;
+    expect(await request("tool", row("bash").id)).toEqual({ args: shell.args, content: shell.result?.content, originalCopy: true });
+
+    const imageCall = row("mcp__agent_computer_use__computer_snapshot");
+    const imageReply = await request("tool", imageCall.id) as { content: { bitmap: { id: string } }[] };
+    expect(imageReply.content[0]).toEqual({ type: "image", bitmap: { id: expect.any(String), mime: "image/png", w: 640, h: 340 } });
+    const asset = imageReply.content[0]!.bitmap.id;
+    expect(await request("image", asset, { offset: 0 })).toEqual({ data: fixtureImage.data, total: fixtureImage.data.length });
+
+    const longCall = row("inventory_export");
+    const formatted = await request("tool", longCall.id);
+    expect(formatted).toMatchObject({ truncated: true, content: [{ type: "text", text: expect.stringContaining("0001") }] });
+    expect(JSON.stringify(formatted)).not.toContain("1550 │");
+
+    expect(await request("copy-tool", longCall.id, { offset: 1 })).toMatchObject({ error: expect.any(String) });
+    for (const id of [shell.name, imageCall.name!, longCall.name!]) {
+      const original = fixtureCalls.find(call => call.name === id)!;
+      const copied = await collectToolCopy(offset => request("copy-tool", row(id).id, { offset }));
+      expect(copied).toBe(JSON.stringify({ args: original.args, content: original.result?.content, details: original.result?.details }));
+    }
+  } finally {
+    await preview.close();
+  }
+}, 15_000);
 
 it("reopens a single Pi RPC writer mid-stream and restores the same chronological history from its saved session", async () => {
   const { start, open, stop, close } = await previewFixture();

@@ -15,6 +15,7 @@ import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SET
 import { createBoundedImageStore } from "./image-pruner.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { RpcPreviewView } from "./rpc-preview-view.js";
+import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
 import * as hostApi from "herdr";
 import { createTreePanels } from "./tree-panel.js";
 import { replaySpawn } from "./replay-stream.js";
@@ -302,6 +303,16 @@ function validState(value) {
 export default class StereoView extends View {
   /** @param {any} _props @param {any} cx */
   init(_props, cx) {
+    if (props()?.overlay && props()?.toolImageDialog) {
+      if (!checking()) {
+        const focus = cx.focus_handle();
+        this.toolImageCloseFocus = focus;
+        cx.timer.after(0, () => {
+          if (this.toolImageCloseFocus === focus) focus.focus();
+        });
+      }
+      return;
+    }
     if (props()?.rpcSocket !== undefined) {
       this.rpcPreview = new RpcPreviewView(cx, hostApi.spawnStream, imageStore, isShown);
       if (!checking() && props()?.view === "gui-v2") cx.spawn(async () => {
@@ -1996,9 +2007,15 @@ export default class StereoView extends View {
     return body;
   }
 
-  close() { this.rpcPreview?.close(); }
+  close() {
+    this.toolImageCloseFocus?.release();
+    this.toolImageCloseFocus = undefined;
+    this.rpcPreview?.close();
+  }
 
   render() {
+    const current = props();
+    if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
     if (this.rpcPreview) return this.rpcPreview.render();
     this.visibleHistoryPanels = new Set();
     this.trees?.setVisibleLivePanes(this.visibleHistoryPanels);

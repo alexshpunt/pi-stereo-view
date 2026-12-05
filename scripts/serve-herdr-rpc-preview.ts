@@ -15,6 +15,7 @@ import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from 
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
+import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
@@ -69,12 +70,6 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
       a.result?.content === b.result?.content && a.result?.details === b.result?.details;
   }
   return a.kind !== "tool" && b.kind !== "tool" && a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming && a.entryId === b.entryId;
-}
-
-/** Keep large file/command outputs accessible in Pi without stalling the native preview's JS renderer. */
-function compactToolResponse(value: unknown): unknown {
-  const raw = JSON.stringify(value, (_key, item) => typeof item === "string" ? stripTerminalSequences(item) : item);
-  return raw.length <= TOOL_EXCERPT ? JSON.parse(raw) : { excerpt: raw.slice(0, TOOL_EXCERPT), truncated: true };
 }
 
 function describeWork(rows: WireRow[]): string {
@@ -365,7 +360,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
 
   const server = createServer(socket => {
     clients.add(socket);
+    let transfer: { row: string; text: string; next: number } | undefined;
+    let transferTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearTransfer = () => {
+      clearTimeout(transferTimer);
+      transferTimer = undefined;
+      transfer = undefined;
+    };
     socket.on("close", () => {
+      clearTransfer();
       listeners.delete(socket);
       clients.delete(socket);
       if (writer === socket) { writer = undefined; wake(); }
@@ -387,7 +390,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         void sendRows(socket);
         return;
       }
-      if (!["prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "reply", "diagram", "livePage", "image", "tool"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       void (async () => {
@@ -495,10 +498,29 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const row = typeof id === "string" ? byId.get(id) : undefined;
           if (!row || (row.kind !== "user" && row.kind !== "assistant")) throw new Error("This message is no longer available");
           result = { text: row.copyText ?? row.text };
+        } else if (op === "copy-tool") {
+          if (typeof id !== "string") throw new Error("This call is no longer available.");
+          if (message.offset === 0) {
+            clearTransfer();
+            const row = byId.get(id);
+            if (row?.kind !== "tool") throw new Error("This call is no longer available.");
+            transfer = { row: id, text: originalToolPayload(row), next: 0 };
+          }
+          if (!transfer || transfer.row !== id || message.offset !== transfer.next) {
+            throw new Error("The copy expired. Try copying the call again.");
+          }
+          const chunk = toolCopyChunk(transfer.text, message.offset);
+          transfer.next += chunk.text.length;
+          if (transfer.next === chunk.total) clearTransfer();
+          else {
+            // Retain one immutable snapshot per connection, and only during an explicit copy.
+            clearTimeout(transferTimer);
+            transferTimer = setTimeout(clearTransfer, REQUEST_TIMEOUT_MS).unref();
+          }
+          result = chunk;
         } else {
           const row = typeof id === "string" ? byId.get(id) : undefined;
           result = await assets.request(row, message);
-          if (op === "tool" && result) result = compactToolResponse(result);
         }
         if (!acknowledged) send(socket, { type: "response", rq, result: result ?? null });
       })().catch(error => {
