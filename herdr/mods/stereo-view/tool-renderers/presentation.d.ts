@@ -1,5 +1,6 @@
 type Theme = { background: string; foreground: string; surface: string; danger?: string; error?: string; success?: string; ansi1?: string; ansi2?: string };
-export function detailColors(theme: Theme, card: string): Record<"panel" | "dangerText" | "metadata" | "panelMetadata" | "jsonString" | "jsonScalar" | "icon" | "iconHover" | "iconPressed" | "thumbnailEdge" | "thumbnailHover" | "added" | "removed" | "addedStrong" | "removedStrong", string>;
+export function detailColors(theme: Theme, card: string): Record<"panel" | "foldRest" | "foldHover" | "dangerText" | "metadata" | "panelMetadata" | "jsonString" | "jsonScalar" | "icon" | "iconHover" | "iconPressed" | "thumbnailEdge" | "thumbnailHover" | "added" | "removed" | "addedStrong" | "removedStrong", string>;
+export function mutedToolStatus(theme: Theme & { muted?: string }, hue?: string): string;
 export function terminalColors(theme: Theme & { accent?: string }, card: string): {
   surface: string; foreground: string; palette: readonly string[];
   hover: string; pressed: string; accent: string; danger: string;

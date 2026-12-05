@@ -1,6 +1,6 @@
 import { toolCardSurface } from "./tool-renderers/presentation.js";
 import { openToolImage } from "./tool-renderers/image-dialog.js";
-import { PANEL_INSET } from "./tool-renderers/render.js";
+import { PANEL_INSET, paintToolCopy } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
@@ -81,9 +81,10 @@ const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
 const BUBBLE_RADIUS = 16;
 const BUBBLE_MAX_FRACTION = 0.78;
 const BUBBLE_MIN_WIDTH = 48;
-const AVERAGE_GLYPH_RATIO = 0.56; // Estimate the width of short bubbles; the text view wraps normally.
-const TOOL_INSET = 18;
-const ACTIVITY_ACTION_FADE = 7; // Blend the text into the action wells.
+const AVERAGE_GLYPH_EM = 0.56; // Estimate the width of short bubbles; the text view wraps normally.
+// The tool title starts after the header inset, chevron and following gap.
+const TOOL_INSET = 2 * PART_GAP + 14;
+const NARROW_SPECIALTY_WIDTH = 160;
 const TOOL_RADIUS = 6;
 const TOOL_HEIGHT = 26;
 const TOOL_VERTICAL_ROOM = 3; // Keep action rows in the same rhythm as thought and usage lines.
@@ -1557,51 +1558,11 @@ export class RpcPreviewView {
       const toolSlot = open ? this.tools.get(row.id) : undefined;
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
-      const typed = tool?.originalCopy === true;
-      const base = activityRow ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : t.surface;
-      const expandedSurface = typed ? toolCardSurface(t, base) : base;
-      const headerBase = open ? expandedSurface : fill;
-      const typedHeader = typed && activityRow;
-      const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
-        this.turnHover.highlightsRow(row) || typedHeader && this.turnHover.ownsRow("action", row.id)) : headerBase;
-      const headerHot = headerSurface !== headerBase;
-      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, typed) : undefined;
-      const label = activity?.label ?? `${open ? "Collapse" : "Expand"} ${row.name}`;
-      const card = v_flex().w_full().relative().when(open, el => activityRow
-        ? el.child(this.expandedCardPaint(expandedSurface, typed)) : el.bg(expandedSurface).rounded(TOOL_RADIUS));
-      const header = h_flex().w_full().min_w(0).items_center().relative();
-      if (!typedHeader && headerHot) {
-        header.child(open
-          ? this.activityBand(headerSurface, -ACTIVITY_BAND_RISE, ACTIVITY_BAND_RISE)
-          : this.activityBand(headerSurface));
-      }
-      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(activity?.height ?? this.toolHeight()).justify_start()
-        .when(typedHeader, el => el.ml(-TOOL_HEADER_RING_GUTTER).pl(TOOL_HEADER_RING_GUTTER))
-        .when(!activity, el => el.px(PART_GAP)).rounded(TOOL_RADIUS)
-        .cursor_pointer().hover(style => style.text_color(t.foreground))
-        .when(!activity, button => button.hover(style => style.bg(t.hover).text_color(t.foreground)))
-        .when(!!activity, button => this.toolFocus(button.text_color(t.dim ?? t.muted), row, t))
-        .when(!activity, button => button.focus(style => style.border_2().border_color(t.accent)))
-        .accessibility_label(label)
-        .when(!activity, button => button.tooltip(label))
-        .on_click(() => {
-          this.toggleDisclosure(column, row);
-          if (!open && this.client && !this.client.closed) this.fetch(this.tools, row, "tool");
-          this.syncVisible();
-          this.wake();
-        }).child(activity?.content ?? h_flex().w_full().items_center().gap(PART_GAP)
-          .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
-          .child(div().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).child(row.name))
-          .child(div().min_w(0).flex_1().truncate().text_size(this.metadataSize()).text_color(t.muted).child(row.hint))
-          .when(row.status !== "completed", el => el.child(div().flex_none().text_size(this.metadataSize()).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
-      if (activity?.clock) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
-        .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
-      const compactTypedCard = typedHeader && this.activityTextWidth(width, uiSize, true) < NARROW_ACTIVITY_BODY_MIN;
-      const typedTextWidth = compactTypedCard ? width - NARROW_TOOL_BODY_END
-        : activity ? this.activityTextWidth(width, uiSize, true) : width - TOOL_INSET;
-      const typedCtx = !typed ? undefined : {
-        ...ctx, width: Math.max(1, typedTextWidth - CARD_INSET),
-        monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wake(),
+      const narrowSpecialty = !!(tool?.codemode || tool?.terminal) && width <= NARROW_SPECIALTY_WIDTH;
+      const bodyStart = narrowSpecialty ? PANEL_INSET : TOOL_INSET;
+      const bodyEnd = narrowSpecialty ? PANEL_INSET : CARD_INSET;
+      const toolCtx = { ...ctx, width: Math.max(1, width - bodyStart - bodyEnd), monoFamily, narrowSpecialty,
+        toolSurface: t.surface, copyClient: this.client, wake: () => this.wake(),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
           column.follow = false;
@@ -1653,6 +1614,9 @@ export class RpcPreviewView {
             .child(titleGutter).child(value));
         } else card.child(div().when(!activity, el => el.pl(TOOL_INSET)).pr(CARD_INSET).pb(CARD_INSET).pt(PART_GAP).child(body));
       }
+      card.child(header);
+      if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(PART_GAP)
+        .child(renderToolBody({ AnsiRows: gpuiBase.AnsiRows, Scrollbar: gpuiBase.Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, toolCtx)));
       content.child(card);
     } else if (row.kind === "reasoning") {
       content.child(this.reasoningCard(column, row, t, fill, restingTint));

@@ -73,6 +73,8 @@ export function detailColors(t, card) {
     dangerText: against(base, rgb(t.danger ?? t.error ?? t.ansi1) ?? ink, 5),
     jsonString: syntax(dark ? t.ansi2 : t.ansi4, dark ? "#a3be8c" : "#183691"),
     jsonScalar: syntax(t.ansi5, dark ? "#c0a3ce" : "#703887"),
+    foldRest: against(base, ink, dark ? 3.23 : 1.92),
+    foldHover: against(base, ink, dark ? 8 : 6),
     icon: against(base, ink, 3.4), iconHover: against(base, ink, 6), iconPressed: against(base, ink, 7.5),
     thumbnailEdge: against(base, ink, 1.28), thumbnailHover: against(base, ink, 1.65),
     added: dark ? darkDiffTone(patch, DARK_ADDED, 1.095) : state(t.success ?? t.ansi2, 1.075),
@@ -83,6 +85,12 @@ export function detailColors(t, card) {
   if (cached.size >= 64) cached.clear();
   cached.set(key, result);
   return result;
+}
+
+/** Blend meaning into the same muted ink used by the top-level status dot. */
+export function mutedToolStatus(t, hue) {
+  const muted = rgb(t.muted), ink = rgb(hue);
+  return muted && ink ? hex(mix(muted, ink, .22)) : t.muted ?? t.foreground;
 }
 
 const INK_TERMINAL = {

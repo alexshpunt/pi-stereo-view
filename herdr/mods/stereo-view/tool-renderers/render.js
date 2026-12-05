@@ -99,11 +99,10 @@ export function paintToolCopy(gpui, row, ctx) {
   const tint = copied ? t.accent : failed ? t.danger ?? t.error : colors.icon;
   if (ctx.copyAction) return ctx.copyAction({
     id, icon, caption, tint, feedbackTint: copied || failed ? tint : undefined, copying, onClick,
-    tooltip: ctx.copyTooltip ? caption : undefined, appearance: copyAppearance,
+    appearance: copyAppearance,
   });
   return Button.new(id).size(ACTION_HEIGHT).flex_none().rounded(RADIUS)
     .cursor_pointer().text_color(tint).accessibility_label(caption)
-    .when(!!ctx.copyTooltip, el => el.tooltip(caption))
     .hover(el => el.bg(t.hover).text_color(colors.iconHover))
     .active(el => el.bg(copyAppearance?.pressed ?? t.hover).text_color(colors.iconPressed))
     .focus(el => el.border_2().border_color(t.accent)).disabled(copying)
