@@ -19,7 +19,7 @@ const ITEM_GAP = 12;
 const SECTION_GAP = 22;
 const NATIVE_THUMB = 8;
 const SCROLL_GAP = 2;  // Leave the native thumb clear of the command descenders.
-const THUMB_OUTSET = 1; // The rail can use the 1-DIP gap after the panel at narrow widths.
+const RAIL_EDGE = 1;
 const THUMBNAIL_HEIGHT = 144;
 const PREVIEW_LINES = 12;
 const PREVIEW_CHARS = 1000;
@@ -155,7 +155,9 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
         .when(scrollable && !separateRail, el => el.pb(NATIVE_THUMB + SCROLL_GAP))
         .child(content.when(nativeFence, el => el.mt(-FENCE_TOP))));
     const top = nativeFence || bands ? FENCE_PANEL_TOP : PANEL_Y;
-    const box = panel(viewport, bands, nativeFence || !!bands);
+    const railVisible = separateRail && (!state?.measured || state.startClipped || state.endClipped);
+    const bottom = railVisible ? NATIVE_THUMB + SCROLL_GAP + RAIL_EDGE : PANEL_Y;
+    const box = panel(viewport, bands, nativeFence || !!bands).pb(bottom);
     const fadeEdge = start => {
       const fade = (tint, top) => ctx.paintOverflowFade(tint, start).absolute()
         .when(start, el => el.left_0()).when(!start, el => el.right(PANEL_INSET)).w(OVERFLOW_FADE).top(top);
@@ -166,14 +168,14 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
         box.child(fade(band.tint, band.top).h(band.height));
         y = band.top + band.height;
       }
-      box.child(fade(colors.panel, y).bottom(PANEL_Y));
+      box.child(fade(colors.panel, y).bottom(bottom));
     };
     if (tracker && ctx.paintOverflowFade) {
       if (state?.startClipped) fadeEdge(true);
       if (state?.endClipped ?? !intrinsic) fadeEdge(false);
     }
-    return box.when(separateRail, el => el.child(Scrollbar.horizontal(scrollId)
-      .absolute().left_0().right(PANEL_INSET).bottom(-THUMB_OUTSET).h(NATIVE_THUMB).viewport_from_layout().mode("hover")));
+    return box.when(railVisible, el => el.child(Scrollbar.horizontal(scrollId)
+      .absolute().left_0().right(PANEL_INSET).bottom(RAIL_EDGE).h(NATIVE_THUMB).viewport_from_layout().mode("hover")));
   };
   const selected = doc => doc.selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
   const codeView = (name, p) => selected(TextView.markdown(name, p.source).raw_html(false).static_code(true, monoSize)

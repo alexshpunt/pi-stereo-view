@@ -20,17 +20,6 @@ function prefix(run) {
     ...(run.underline ? [4] : []), ...(run.inverse ? [7] : []), ansiColor(run.fg, false), ansiColor(run.bg, true)].join(";") + "m";
 }
 
-const COPY_CLEARANCE = 4; // Space from the end of the command to the hit area.
-
-export function terminalCommandAction(commandWidth, viewportWidth, offset, target) {
-  const revealAt = commandWidth + COPY_CLEARANCE;
-  const column = viewportWidth - target;
-  // Keep the action reachable while the command overflows. Once the natural
-  // position is visible, the action can follow the text again.
-  const masksText = column >= 0 && revealAt - offset > column;
-  return { revealAt, position: masksText ? column + offset : revealAt, masksText };
-}
-
 const parsed = new WeakMap();
 
 /** Wrap terminal text without losing rendition that spans a wrap or newline.

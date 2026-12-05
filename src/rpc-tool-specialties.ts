@@ -1,6 +1,6 @@
 import type { ContentBlock, ToolRow, ToolStatus } from "./rpc-preview-history.ts";
 import type { NestedRow, ToolTree } from "./rpc-preview-nested.ts";
-import { toolDescription } from "./tool-description.ts";
+import { singleLine } from "./tool-description.ts";
 
 const record = (value: unknown) => value && typeof value === "object" ? value as Record<string, unknown> : {};
 const str = (value: unknown) => typeof value === "string" ? value : undefined;
@@ -69,7 +69,7 @@ export function codemodeOutput(content: readonly ContentBlock[] = []): Specializ
 }
 
 type NestedHeader = { id: string; parent: string; depth: number; name: string; status: ToolStatus;
-  count?: number; hint?: string; durationMs?: number };
+  count?: number } & Partial<ToolCallHeader>;
 
 /** Same contiguous, same-parent runs as NestedTree. RPC gives us recorded names, not a tool catalogue. */
 export function nestedHeaders({ root, calls }: ToolTree): NestedHeader[] {
@@ -99,7 +99,7 @@ export function nestedHeaders({ root, calls }: ToolTree): NestedHeader[] {
       for (const call of run) {
         const level = depth + Number(Boolean(group));
         headers.push({ id: call.id, parent: group ?? parent, depth: level, name: call.name.slice(0, 100), status: call.status,
-          hint: toolDescription(call.args).slice(0, 120), durationMs: call.durationMs });
+          ...toolCallHeader(call) });
         visit(call.id, call.id, level + 1);
       }
     }
@@ -110,6 +110,63 @@ export function nestedHeaders({ root, calls }: ToolTree): NestedHeader[] {
 
 const SHELL_NAMES = new Set(["bash", "remote_bash", "powershell", "remote_powershell", "sh", "zsh", "fish", "shell", "cmd", "pwsh"]);
 const shellFamilies = new Set(["posix", "powershell", "cmd"]);
+const EXIT_FOOTER = /(?:^|\n\n)Command exited with code (-?\d+)$/;
+const MAIN_ARGUMENTS = ["command", "query", "pattern", "url", "path", "file_path", "file", "description", "code"];
+const HEADER_BUDGET = 360;
+
+function shellResult(row: ToolRow) {
+  const details = record(row.result?.details);
+  const family = str(details.shellFamily);
+  if (!SHELL_NAMES.has(row.name) && !(family && shellFamilies.has(family) && typeof details.command === "string")) return;
+  const structured = record(row.result?.structuredContent);
+  const seconds = num(structured.wall_time_seconds);
+  const durationMs = num(details.elapsedMs) ?? row.durationMs ?? (seconds === undefined ? undefined : seconds * 1000);
+  const output = str(details.output) ?? str(structured.output);
+  let exitCode = num(details.exitCode) ?? num(structured.exit_code);
+  if (exitCode === undefined && output === undefined && row.status === "failed") {
+    // Match stock Pi's footer without joining or scanning the whole result.
+    const blocks = row.result?.content ?? [];
+    let last: string | undefined;
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      if (blocks[i]?.type !== "text") continue;
+      last = blocks[i]?.text;
+      break;
+    }
+    if (last !== undefined) {
+      const match = EXIT_FOOTER.exec(last.length > 64 ? last.slice(-64) : last);
+      if (match) exitCode = num(Number(match[1]));
+    }
+  }
+  return { details, structured, family, output, durationMs, exitCode };
+}
+
+export type ToolCallHeader = { hint: string; durationMs?: number; exitCode?: number };
+
+/** A bounded, single-line projection of the retained arguments. Put supplied
+ * options first so a long primary value cannot hide all of them. */
+export function toolCallHeader(row: ToolRow): ToolCallHeader {
+  const terminal = shellResult(row);
+  const input = row.originalArgs ?? row.args;
+  const args = record(input);
+  const preview = (value: string, limit: number) => singleLine(value.slice(0, limit + 1)).slice(0, limit);
+  const primary = MAIN_ARGUMENTS.find(key => typeof args[key] === "string" && args[key]);
+  const parts: string[] = [];
+  if (typeof input === "string") parts.push(preview(input, HEADER_BUDGET));
+  else {
+    for (const [key, value] of Object.entries(args)) {
+      if (value === undefined || key === primary || (terminal && key === "cwd")) continue;
+      const label = preview(key, 40);
+      if (!label) continue;
+      const valueText = typeof value === "string" ? preview(value, 48) :
+        value === null || typeof value !== "object" ? String(value) : Array.isArray(value) ? "[…]" : "{…}";
+      parts.push(label + ": " + (valueText || '""'));
+      if (parts.length >= 3) break;
+    }
+    if (primary) parts.push(preview(args[primary] as string, HEADER_BUDGET));
+  }
+  return { hint: parts.filter(Boolean).join(" · ").slice(0, HEADER_BUDGET),
+    durationMs: terminal?.durationMs ?? row.durationMs, exitCode: terminal?.exitCode };
+}
 export type TerminalPayload = {
   shell: string; prompt: string; status: string; command?: string; output?: string;
   cwd?: string; target?: string; elapsedMs?: number; exitCode?: number; truncated?: boolean;
@@ -118,31 +175,26 @@ export type TerminalPayload = {
 
 export function terminalPayload(row: ToolRow, original = false): TerminalPayload | undefined {
   const args = record(row.originalArgs ?? row.args);
-  const details = record(row.result?.details);
-  const structured = record(row.result?.structuredContent);
-  const family = str(details.shellFamily);
-  if (!SHELL_NAMES.has(row.name) && !(family && shellFamilies.has(family) && typeof details.command === "string")) return;
+  const terminal = shellResult(row);
+  if (!terminal) return;
+  const { details, structured, family, durationMs, exitCode } = terminal;
   const shell = str(details.shell) ?? row.name.replace(/^remote_/, "");
   const prompt = family === "powershell" || /^(powershell|pwsh)$/i.test(shell) ? "PS>" : family === "cmd" || shell === "cmd" ? ">" : "$";
   const location = str(details.cwd) ?? str(args.cwd);
   const remote = location?.match(/^ssh:\/\/([^/]+)(?:\/(.*))?$/s);
-  const cwd = remote ? remote[2] && (/^[A-Za-z]:\//.test(remote[2]) ? remote[2] : "/" + remote[2]) : location;
-  let output = str(details.output) ?? str(structured.output);
-  let exitCode = num(details.exitCode) ?? num(structured.exit_code);
+  const cwd = remote ? remote[2] === undefined ? undefined : /^[A-Za-z]:\//.test(remote[2]) ? remote[2] : "/" + remote[2] : location;
+  let output = terminal.output;
   if (output === undefined) {
     output = textOf(row.result?.content);
-    if (!original && row.status === "failed" && exitCode === undefined && output !== undefined) {
-      const footer = /(?:^|\n\n)Command exited with code (-?\d+)$/.exec(output);
-      if (footer) {
-        exitCode = Number(footer[1]);
-        output = output.slice(0, footer.index);
-      }
+    if (!original && row.status === "failed" && exitCode !== undefined && output !== undefined &&
+        num(details.exitCode) === undefined && num(structured.exit_code) === undefined) {
+      const footer = EXIT_FOOTER.exec(output);
+      if (footer) output = output.slice(0, footer.index);
     }
   }
-  const seconds = num(structured.wall_time_seconds);
   return { shell, prompt, command: str(details.command) ?? str(args.command), cwd,
     target: str(record(details.remote).target) ?? remote?.[1], status: str(details.status) ?? row.status,
-    elapsedMs: num(details.elapsedMs) ?? row.durationMs ?? (seconds === undefined ? undefined : seconds * 1000),
+    elapsedMs: durationMs,
     exitCode, output, error: str(details.error),
     truncated: details.truncated ? true : structured.truncated === true || undefined };
 }

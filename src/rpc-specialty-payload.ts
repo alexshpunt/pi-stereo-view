@@ -16,6 +16,13 @@ function bitmap(block: ContentBlock, register: RegisterImage) {
   return typeof block.data === "string" ? register(block.data) : undefined;
 }
 
+function previewDirectory(path: string | undefined) {
+  if (!path || path.length <= 2048) return path;
+  const start = path.length - 2047;
+  const code = path.charCodeAt(start);
+  return "…" + path.slice(code >= 0xDC00 && code <= 0xDFFF ? start + 1 : start);
+}
+
 export function previewSpecialty(row: ToolRow, register: RegisterImage) {
   const terminal = terminalPayload(row);
   if (terminal) {
@@ -24,7 +31,7 @@ export function previewSpecialty(row: ToolRow, register: RegisterImage) {
       content: [{ type: "text", text: terminal.command }, { type: "text", text: terminal.output }] });
     return { terminal: { ...terminal,
       command: preview.content?.[0]?.text, output: preview.content?.[1]?.text,
-      cwd: terminal.cwd?.slice(0, 2048), target: terminal.target?.slice(0, 200),
+      cwd: previewDirectory(terminal.cwd), target: terminal.target?.slice(0, 200),
       shell: terminal.shell.slice(0, 100), status: terminal.status.slice(0, 100), error: terminal.error?.slice(0, 8192),
       truncated: terminal.truncated || preview.truncated }, originalCopy: true };
   }
@@ -44,6 +51,8 @@ export function previewSpecialty(row: ToolRow, register: RegisterImage) {
 export function exactSpecialtyField(row: ToolRow, field: unknown): string | undefined {
   if (field === "source") return row.name === "codemode" ? scriptSource(row) : undefined;
   if (field === "command") return terminalPayload(row)?.command;
+  // Copy the original directory before preview clipping, without the remote machine label.
+  if (field === "cwd") return terminalPayload(row)?.cwd;
   if (field === "result") {
     if (row.name === "codemode") {
       // Preserve the exact content blocks, including the native header, any images and their order.

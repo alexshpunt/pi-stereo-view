@@ -1,15 +1,8 @@
-function release({ handle, terminal }) {
-  handle.release();
-  terminal?.command?.release();
-  terminal?.output?.release();
-}
-
-// Keep native scroll and action handles only for expanded rows near the viewport.
+// Keep native viewport handles only for expanded rows near the viewport.
 // The viewport reports its layout after render; the view samples it on its own tick.
 export class ToolOverflowScrolls {
-  constructor(createHandle, createFocusHandle) {
+  constructor(createHandle) {
     this.createHandle = createHandle;
-    this.createFocusHandle = createFocusHandle;
     this.rows = new Map();
   }
 
@@ -17,17 +10,13 @@ export class ToolOverflowScrolls {
     return this.rows.get(row)?.get(panel);
   }
 
-  attach(row, panel, terminal = false) {
+  attach(row, panel) {
     let panels = this.rows.get(row);
     if (!panels) this.rows.set(row, panels = new Map());
     let state = panels.get(panel);
     if (!state) panels.set(panel, state = {
       handle: this.createHandle(), measured: false,
       startClipped: false, endClipped: true, topClipped: false, bottomClipped: false,
-      terminal: terminal ? {
-        command: this.createFocusHandle?.(), output: this.createFocusHandle?.(),
-        commandPointerDown: false, commandFocused: false, offsetX: 0, offsetY: 0, width: 0,
-      } : undefined,
     });
     return state;
   }
@@ -36,12 +25,12 @@ export class ToolOverflowScrolls {
     let changed = false;
     for (const [row, panels] of this.rows) {
       if (!active(row)) {
-        for (const state of panels.values()) release(state);
+        for (const state of panels.values()) state.handle.release();
         this.rows.delete(row);
         continue;
       }
       for (const state of panels.values()) {
-        const { handle, terminal } = state;
+        const { handle } = state;
         const viewport = handle.viewport_size();
         if (!viewport.width || !viewport.height) continue;
         const offset = handle.offset();
@@ -52,17 +41,6 @@ export class ToolOverflowScrolls {
         if (!state.measured || state.startClipped !== startClipped || state.endClipped !== endClipped ||
             state.topClipped !== topClipped || state.bottomClipped !== bottomClipped) {
           Object.assign(state, { measured: true, startClipped, endClipped, topClipped, bottomClipped });
-          changed = true;
-        }
-        if (!terminal) continue;
-        const commandFocused = terminal.command?.is_focused() ?? false;
-        // The native button also takes focus on mouse down. Only keyboard
-        // entry should reveal child 1, the marker at the command's natural end.
-        if (commandFocused && !terminal.commandFocused && !terminal.commandPointerDown) handle.scroll_to_item(1);
-        terminal.commandPointerDown = false;
-        if (terminal.offsetX !== offset.x || terminal.offsetY !== offset.y || terminal.width !== viewport.width ||
-            terminal.commandFocused !== commandFocused) {
-          Object.assign(terminal, { offsetX: offset.x, offsetY: offset.y, width: viewport.width, commandFocused });
           changed = true;
         }
       }

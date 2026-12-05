@@ -1,4 +1,13 @@
-import { toolCardSurface } from "./tool-renderers/presentation.js";
+import { CALL_LABEL_GAP, callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
+import { Background, PathBuilder, div, image, svg } from "gpui-kit";
+import { Button, h_flex, Scrollbar, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import * as gpuiBase from "gpui-base";
+import { focused, props, settings, theme } from "herdr";
+import { RpcPreviewClient } from "./rpc-preview-client.js";
+import { reconcilePreviewRows } from "./rpc-preview-rows.js";
+import { RpcDialogView } from "./rpc-dialog-view.js";
+import { renderToolBody, plainHtml } from "./rpc-preview-tools.js";
+import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { openToolImage } from "./tool-renderers/image-dialog.js";
 import { PANEL_INSET, paintToolCopy } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
@@ -187,7 +196,7 @@ export class RpcPreviewView {
     this.copyPending = new Set();
     this.replies = new Map();
     this.tools = new ToolDetailsCache();
-    this.toolScrolls = gpuiBase.ScrollHandle && new ToolOverflowScrolls(() => gpuiBase.ScrollHandle.new(), () => this.cx.focus_handle());
+    this.toolScrolls = gpuiBase.ScrollHandle && new ToolOverflowScrolls(() => gpuiBase.ScrollHandle.new());
     this.toolImageFocus = new ToolImageFocus(() => this.cx.focus_handle());
     this.images = new Map();
     this.height = 0;
@@ -1559,7 +1568,9 @@ export class RpcPreviewView {
       const narrowSpecialty = specialty && width <= NARROW_SPECIALTY_WIDTH;
       const bodyStart = narrowSpecialty ? PANEL_INSET : TOOL_INSET;
       const bodyEnd = narrowSpecialty ? PANEL_INSET : CARD_INSET;
-      const toolCtx = { ...ctx, width: Math.max(1, width - bodyStart - bodyEnd), monoFamily, narrowSpecialty,
+      const call = tool?.terminal && row.exitCode === undefined && tool.terminal.exitCode !== undefined
+        ? { ...row, exitCode: tool.terminal.exitCode, durationMs: row.durationMs ?? tool.terminal.elapsedMs } : row;
+      const toolCtx = { ...ctx, width: Math.max(1, width - bodyStart - bodyEnd), monoFamily, callHeight: TOOL_HEIGHT, narrowSpecialty,
         toolSurface: t.surface, copyClient: this.client, wake: () => this.wake(),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
@@ -1582,14 +1593,18 @@ export class RpcPreviewView {
           this.wake();
         },
       };
+      const callCtx = { ...toolCtx,
+        width: width - 2 * PART_GAP - 6 - CALL_LABEL_GAP - (tool?.originalCopy ? ACTION_HEIGHT : 0),
+      };
+      const callHeight = callLabelHeight(call, callCtx);
       const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
       const header = h_flex().w_full().min_w(0).items_center()
         .when(specialty, el => el.rounded(TOOL_RADIUS).hover(style => style.bg(t.hover)));
-      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
+      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(callHeight).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
         .cursor_pointer().when(!specialty, el => el.hover(style => style.bg(t.hover)))
         .focus(button => button.border_2().border_color(t.accent))
-        .accessibility_label(`${open ? "Collapse" : "Expand"} ${row.name}`)
-        .tooltip(`${open ? "Collapse" : "Expand"} ${row.name}`)
+        .accessibility_label(callDisclosureLabel(call, open))
+        .tooltip(callDisclosureLabel(call, open))
         .on_click(() => {
           this.follow = false;
           this.pendingScroll = true;
@@ -1602,11 +1617,10 @@ export class RpcPreviewView {
           }
           this.syncVisible();
           this.wake();
-        }).child(h_flex().w_full().items_center().gap(PART_GAP)
-          .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
-          .child(div().min_w(0).truncate().text_size(smallSize).text_color(t.muted).child(row.name))
-          .when(!tool?.args, el => el.child(div().min_w(0).flex_1().truncate().text_size(smallSize).text_color(t.muted).child(row.hint)))
-          .when(row.status !== "completed", el => el.child(div().flex_none().text_size(smallSize).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
+        }).child(h_flex().w_full().items_start().gap(CALL_LABEL_GAP)
+          .child(h_flex().h(TOOL_HEIGHT).flex_none().items_center()
+            .child(svg(`mods/stereo-view/icons/rpc-fold-${open ? "open" : "closed"}.svg`).size(6).flex_none().text_color(t.muted)))
+          .child(paintCallLabel({ div, h_flex, v_flex }, call, callCtx))));
       if (tool?.originalCopy === true) {
         const copy = paintToolCopy({ Button, svg }, row, toolCtx);
         if (copy) header.when(specialty, el => el

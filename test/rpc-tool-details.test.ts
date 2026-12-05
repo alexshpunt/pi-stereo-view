@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { describeToolDetails, detailsFor, detectText, toolProfile } from "../herdr/mods/stereo-view/tool-renderers/model.js";
 import { compactToolPreview, originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { collectToolCopy } from "../herdr/mods/stereo-view/tool-renderers/copy.js";
-import { terminalCommandAction, terminalRows } from "../herdr/mods/stereo-view/tool-renderers/terminal.js";
+import { terminalRows } from "../herdr/mods/stereo-view/tool-renderers/terminal.js";
 import { ToolDetailsCache } from "../herdr/mods/stereo-view/tool-renderers/cache.js";
 import { ToolOverflowScrolls } from "../herdr/mods/stereo-view/tool-renderers/overflow-scrolls.js";
 import { ToolImageFocus } from "../herdr/mods/stereo-view/tool-renderers/image-focus.js";
@@ -16,17 +16,6 @@ test("terminal columns expand tabs by cell width without counting ANSI", () => {
     "例      ✓       end",
     "FAIL    x",
   ]);
-});
-
-test("an overflowing command Copy is reachable in the output column, then sits inline once revealed", () => {
-  for (const width of [144, 250]) {
-    expect(terminalCommandAction(280, width, 0, 24)).toEqual({
-      revealAt: 284, position: width - 24, masksText: true,
-    });
-  }
-  expect(terminalCommandAction(280, 250, 45, 24)).toEqual({ revealAt: 284, position: 271, masksText: true });
-  expect(terminalCommandAction(280, 250, 70, 24)).toEqual({ revealAt: 284, position: 284, masksText: false });
-  expect(terminalCommandAction(80, 144, 0, 24)).toEqual({ revealAt: 84, position: 84, masksText: false });
 });
 
 test("tool panels show continuation only at edges that still hide content", () => {
@@ -72,60 +61,6 @@ test("tool panels show continuation only at edges that still hide content", () =
   scrolls.attach("another call", "path");
   scrolls.clear();
   expect(released).toBe(2);
-});
-
-test("terminal action focus reveals the inline command only, preserving output scroll", () => {
-  let focused = -1, nextId = 0, x = 30, y = 40;
-  const revealed: number[] = [];
-  const released: Array<string | number> = [];
-  const scrolls = new ToolOverflowScrolls(() => ({
-    viewport_size: () => ({ width: 100, height: 100 }),
-    content_size: () => ({ width: 320, height: 240 }),
-    offset: () => ({ x, y }),
-    scroll_to_item: (index: number) => { revealed.push(index); },
-    release: () => { released.push("scroll"); },
-  }), () => {
-    const id = nextId++;
-    return {
-      is_focused: () => focused === id,
-      release: () => { released.push(id); },
-    };
-  });
-
-  const panel = scrolls.attach("call", "terminal", true);
-  expect(scrolls.attach("call", "terminal", true)).toBe(panel);
-  const mounted = () => true;
-  expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal).toMatchObject({ offsetX: 30, offsetY: 40, width: 100 });
-  y++;
-  expect(scrolls.sync(mounted)).toBe(true);
-  x++;
-  expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal).toMatchObject({ offsetX: 31, offsetY: 41 });
-
-  focused = 1;
-  // Output's own native focus ring does not need a scroll-driven repaint.
-  expect(scrolls.sync(mounted)).toBe(false);
-  expect(revealed).toEqual([]);
-
-  // A click can give Command Copy native focus without making it focus-visible.
-  panel.terminal!.commandPointerDown = true;
-  focused = 0;
-  expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal).toMatchObject({ commandFocused: true, offsetX: 31, offsetY: 41 });
-  expect(scrolls.sync(mounted)).toBe(false);
-  expect(revealed).toEqual([]);
-
-  focused = -1;
-  expect(scrolls.sync(mounted)).toBe(true);
-  focused = 0;
-  expect(scrolls.sync(mounted)).toBe(true);
-  expect(scrolls.sync(mounted)).toBe(false);
-  expect(revealed).toEqual([1]);
-
-  scrolls.clear();
-  expect(released).toEqual(["scroll", 0, 1]);
-  expect(scrolls.get("call", "terminal")).toBeUndefined();
 });
 
 test("dismissing an image brings its own thumbnail back into focus once", () => {

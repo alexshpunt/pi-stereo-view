@@ -9,12 +9,13 @@ export function reconcilePreviewRows(previous, received, expanded) {
     const old = previous[i];
     if (row === old) return old;
     if (row.id === old?.id && row.kind === old.kind) {
-      const sameDisplay = DISPLAY_FIELDS.every(field => row[field] === old[field]);
-      if (row.kind === "assistant" && !row.rich && !old.rich && row.text === old.text && sameDisplay) return old;
-      if (row.kind === "tool" && !expanded.has(row.id) && sameDisplay &&
-          row.name === old.name && row.status === old.status && row.hint === old.hint) return old;
-      if (row.kind === "assistant" && !row.rich && !row.streaming &&
-          (old.streaming && row.text !== old.text || old.finishedText && row.text === old.text)) {
+      // Only a rich reply needs an entry ID to load its saved assets.
+      if (row.kind === "assistant" && !row.rich && !old.rich && row.text === old.text) return old;
+      // The result version changes at the checkpoint even when the summary is identical.
+      if (row.kind === "tool" && !expanded.has(row.id) &&
+          row.name === old.name && row.status === old.status && row.hint === old.hint &&
+          row.durationMs === old.durationMs && row.exitCode === old.exitCode) return old;
+      if (row.kind === "assistant" && !row.rich && !row.streaming && old.streaming && row.text !== old.text) {
         changed = true;
         // Parse final text separately from queued streaming appends. Keep its
         // new key even when saved usage or timing changes afterward.

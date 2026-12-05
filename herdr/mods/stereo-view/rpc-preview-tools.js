@@ -1,3 +1,4 @@
+import { paintToolDetailGroup } from "./tool-renderers/detail-group.js";
 import { detailsFor } from "./tool-renderers/model.js";
 import { paintToolDetails } from "./tool-renderers/render.js";
 import { paintSpecializedTool } from "./tool-renderers/specialties.js";
@@ -9,6 +10,10 @@ export function plainHtml(text) {
 }
 
 export function renderToolBody(gpui, item, result, ctx) {
+  return paintToolDetailGroup(gpui, ctx, scoped => renderToolDetails(gpui, item, result, scoped));
+}
+
+function renderToolDetails(gpui, item, result, ctx) {
   if (!result || result.error) {
     return gpui.div().w_full().text_color(ctx.theme.muted).child(result?.error ?? "Loading call…");
   }

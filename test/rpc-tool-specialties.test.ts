@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codemodeOutput, nestedHeaders, terminalPayload, type SpecializedPart } from "../src/rpc-tool-specialties.ts";
+import { codemodeOutput, nestedHeaders, terminalPayload, toolCallHeader, type SpecializedPart } from "../src/rpc-tool-specialties.ts";
 import type { ToolRow } from "../src/rpc-preview-history.ts";
 
 const t = (text: string) => ({ type: "text", text });
@@ -56,6 +56,18 @@ describe("specialized saved tool projections", () => {
       { id: "3", depth: 0 },
       { id: "4", depth: 0 },
     ]);
+  });
+
+  it("shows the same call metadata and supplied options at either depth", () => {
+    const row = tool({ id: "child", name: "powershell", args: { command: "Get-Location\nGet-Date", cwd: "C:/review", timeoutSeconds: 8 },
+      result: { details: { elapsedMs: 182, exitCode: 0 } } });
+    const top = toolCallHeader(row);
+    expect(top).toEqual({ durationMs: 182, exitCode: 0, hint: "timeoutSeconds: 8 · Get-Location Get-Date" });
+    expect(nestedHeaders({ root: "root", calls: [{ ...row, parent: "root" }] })[0]).toMatchObject(top);
+    expect(toolCallHeader(tool({ name: "custom", args: { path: "test.ts", limit: 0, recursive: false } })).hint)
+      .toBe("limit: 0 · recursive: false · test.ts");
+    expect(toolCallHeader(tool({ name: "bash", status: "failed", result: { content: [t("x".repeat(16_384) + "\n\nCommand exited with code 7")] } })).exitCode).toBe(7);
+    expect(toolCallHeader(tool({ name: "bash", status: "running" })).exitCode).toBeUndefined();
   });
 
   it("uses real terminal metadata and exact saved output, without inventing a background exit", () => {

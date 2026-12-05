@@ -271,7 +271,7 @@ it("reopens specialized panels and transfers exact source, command and raw resul
         { kind: "text" }, { kind: "console" }],
       nested: { calls: [
         { id: "group:fixture-script/1", count: 2 }, { name: "read" }, { name: "read" },
-        { name: "replace" }, { name: "remote_powershell" }, { name: "web_search" },
+        { name: "replace" }, { name: "remote_powershell", durationMs: 182, exitCode: 0 }, { name: "web_search" },
         { name: "render_chart" }, { name: "search" },
       ] },
     });
@@ -289,13 +289,16 @@ it("reopens specialized panels and transfers exact source, command and raw resul
       terminal: { target: "workbench", cwd: "C:/reports", exitCode: 0, elapsedMs: 182 },
     });
     expect(await copy(code!.id, "result", "fixture-script/4")).toBe(shellOutput);
+    expect(await copy(code!.id, "cwd", "fixture-script/4")).toBe("C:/reports");
     expect(await request("tool", code!.id, { nested: "fixture-script/7" })).toHaveProperty("unavailable", true);
     expect(await request("tool", missing!.id, { nested: "fixture-script/3" })).toBe(null);
 
     for (const name of ["bash", "powershell", "remote_bash", "remote_powershell"]) {
       const row = rows.find(row => row.name === name)!;
+      const exitCode = name === "remote_bash" ? 4 : 0;
+      expect(row).toMatchObject({ exitCode, durationMs: 182 });
       expect(await request("tool", row.id)).toMatchObject({
-        terminal: { exitCode: 0, output: shellOutput, prompt: name.includes("powershell") ? "PS>" : "$" },
+        terminal: { exitCode, output: shellOutput, prompt: name.includes("powershell") ? "PS>" : "$" },
       });
       expect(await copy(row.id, "result")).toBe(shellOutput);
       if (name === "bash") expect(await copy(row.id, "command")).toBe(shellCommand);

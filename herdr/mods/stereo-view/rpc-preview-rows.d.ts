@@ -7,6 +7,8 @@ interface PreviewRow {
   rich?: boolean;
   name?: string;
   hint?: string;
+  durationMs?: number;
+  exitCode?: number;
   status?: string;
   version?: number;
   finishedText?: boolean;

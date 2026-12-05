@@ -10,11 +10,7 @@ import { pathToFileURL } from "node:url";
 import type { Readable } from "node:stream";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
-import { durationLabel } from "../src/recorded-metrics.ts";
-import { loadPreferences, watchPreferences } from "../src/preferences.ts";
-import { timestampLabel } from "../src/timestamp-label.ts";
-import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
-import { toolDescription } from "../src/tool-description.ts";
+import { toolCallHeader, type ToolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
 import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
@@ -45,10 +41,7 @@ type SessionState = {
 };
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
-type WireRow = {
-  id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean; timestamp?: number; clock?: string; usage?: string;
-  name?: string; status?: string; startedAt?: number; startSource?: "recorded" | "observed"; hint?: string; duration?: string; version?: number;
-};
+type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; status?: string; version?: number } & Partial<ToolCallHeader>;
 
 function receiveLines(stream: Readable, max: number, receive: (line: string) => void, invalid: () => void): void {
   let pending = "";
@@ -66,21 +59,8 @@ function receiveLines(stream: Readable, max: number, receive: (line: string) => 
 }
 
 function summarize(row: HistoryRow, version: number): WireRow {
-  if (row.kind === "tool") {
-    const owner = timestampLabel(row.ownerTimestamp);
-    const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
-    return { id: row.id, kind: row.kind, name: row.name, status: row.status, turn: row.turn,
-      startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage,
-      duration: row.status === "running" ? undefined : durationLabel(row.durationMs) || undefined,
-      hint: toolDescription(row.args).slice(0, 360), version };
-  }
-  if (row.kind === "reasoning") {
-    const text = stripTerminalSequences(row.text);
-    return {
-      id: row.id, kind: row.kind, turn: row.turn, text, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
-      streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
-    };
-  }
+  if (row.kind === "tool") return { id: row.id, kind: row.kind, name: row.name, status: row.status,
+    ...toolCallHeader(row), version };
   const { entryId, copyText: _copyText, ...textRow } = row;
   const clean = stripTerminalSequences(textRow.text);
   return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };

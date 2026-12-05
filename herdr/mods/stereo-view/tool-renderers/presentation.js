@@ -69,6 +69,12 @@ export function imageCloseColors(t) {
   return { plate, hover, ink: against(rgb(plate), ink, 3.7), hoverInk: against(rgb(hover), ink, 7), focus: t.accent ?? t.foreground };
 }
 
+/** A soft group fill; individual argument and result plates remain distinct. */
+export function toolDetailGroupSurface(t, card) {
+  const base = rgb(card), ink = rgb(t.foreground);
+  return base && ink ? hex(mix(base, ink, .04)) : card;
+}
+
 const DARK_ADDED = [.66, 1, .83]; // Green, 150 degrees.
 const DARK_REMOVED = [1, .77, .66]; // Red, 19 degrees.
 const cached = new Map();
