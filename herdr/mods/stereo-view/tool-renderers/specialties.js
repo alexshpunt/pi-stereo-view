@@ -21,7 +21,8 @@ const LABEL_INSET = FOLD_ICON + FOLD_GAP;
 const CALL_LABEL_INSET = LABEL_INSET + STATUS_DOT + FOLD_GAP;
 const BODY_GAP = 16;
 const SECTION_GAP = 16;
-const BODY_TOP = 4;
+const DISCLOSURE_GAP = 4;
+const SOURCE_TAIL_GAP = 4;
 const ROW_GAP = 2;
 const MIN_HINT_GLYPHS = 5; // Allow three characters, a separator and an ellipsis.
 const PANEL_HEIGHT = 248;
@@ -481,8 +482,10 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     if (copy) line.pr(copyInset).child(copy);
     return line;
   };
+  const section = line => v_flex().w_full().min_w(0).child(line);
+  // List gaps belong between sections, not between a disclosure and its body.
   const panel = (inset, rendered, after = 0) =>
-    div().min_w(0).pt(BODY_TOP).pb(after)
+    div().min_w(0).pt(DISCLOSURE_GAP).pb(after)
       .when(inset < 0, el => el.self_stretch().ml(inset))
       .when(inset >= 0, el => el.w_full().pl(inset)).child(rendered);
   const sectionCopy = (field, label, available) => available ? paintToolCopy(gpui, row, {
@@ -491,15 +494,14 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
 
   const sourceOpen = state.folds.get("source") ?? true;
   const sourceCopy = sectionCopy("source", "Copy script source", data.sourceLength !== undefined);
-  const sourceSection = v_flex().w_full().min_w(0)
-    .child(header("source", "Script source", sourceOpen, 0, { copy: sourceCopy }));
+  const sourceSection = section(header("source", "Script source", sourceOpen, 0, { copy: sourceCopy }));
   if (sourceOpen) {
     const source = typeof data.source === "string" ? { text: data.source } : data.sourceLength !== undefined && client
       ? requestSource(data, state, ctx) : {};
     const inset = typeof source.text === "string" ? hoverInset(0) : bodyInset(0);
     const sourceCtx = { ...ctx, width: Math.max(1, ctx.width - inset) };
     sourceSection.child(panel(inset, source.pending ? note(gpui, sourceCtx, "Loading source…") : typeof source.text === "string"
-      ? codeViewport(gpui, id, row.id, source.text, sourceCtx) : note(gpui, sourceCtx, source.error ?? "Script source unavailable."), BODY_TOP));
+      ? codeViewport(gpui, id, row.id, source.text, sourceCtx) : note(gpui, sourceCtx, source.error ?? "Script source unavailable."), SOURCE_TAIL_GAP));
   }
   body.child(sourceSection);
 
@@ -551,13 +553,13 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       const copy = generic && childData.originalCopy ? paintToolCopy(gpui, childRow, {
         ...childCtx, copyAppearance: { hoverSurface: toolHoverSurface(ctx.theme, ctx.toolSurface) },
       }) : null;
-      column.child(header(key, label, open, child.depth, { hint, status: child.status, click, copy }));
+      const line = header(key, label, open, child.depth, { hint, status: child.status, click, copy });
       const inset = generic
         ? typedPlateInset(narrow ? 0 : child.depth)
         : bodyInset(child.depth, true);
       childCtx.width = Math.max(1, ctx.width - inset);
-      column.child(panel(inset, childData ? renderChild(gpui, childRow, childData, childCtx)
-        : note(gpui, childCtx, "Loading call…"), BODY_GAP));
+      column.child(section(line).child(panel(inset, childData ? renderChild(gpui, childRow, childData, childCtx)
+        : note(gpui, childCtx, "Loading call…"), BODY_GAP)));
     }
     body.child(column);
   }
@@ -570,10 +572,9 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
 
   const outputOpen = state.folds.get("result") ?? false;
   const resultCopy = sectionCopy("result", "Copy script result", data.hasResult);
-  const resultSection = v_flex().w_full().min_w(0)
-    .child(header("result", "Script result", outputOpen, 0, { copy: resultCopy }));
+  const resultSection = section(header("result", "Script result", outputOpen, 0, { copy: resultCopy }));
   if (outputOpen) {
-    const parts = v_flex().w_full().min_w(0).gap(ROW_GAP).pt(BODY_TOP);
+    const parts = v_flex().w_full().min_w(0).gap(ROW_GAP).pt(DISCLOSURE_GAP);
     if (!data.parts.length) parts.child(note(gpui, ctx, data.hasResult ? "No output." : "No result recorded."));
     const depth = 1;
     let textIndex = 0;
@@ -581,17 +582,20 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       const key = "part/" + index;
       const open = state.folds.get(key) ?? false;
       const label = part.kind === "text" ? `Text ${++textIndex}` : PART_LABELS[part.kind] ?? "Output";
-      parts.child(header(key, label, open, depth));
-      if (!open) continue;
+      const line = header(key, label, open, depth);
+      if (!open) {
+        parts.child(line);
+        continue;
+      }
       const block = part.kind === "image" ? { kind: "image", bitmap: part.bitmap }
         : part.kind === "text" ? detectText(part.text ?? "")
         : { kind: "terminal", text: part.text };
       const usesPlate = ["terminal", "code", "json", "diff", "chip"].includes(block.kind);
       const inset = usesPlate ? typedPlateInset(depth) : narrow ? headerInset(depth) : bodyInset(depth);
       const after = index + 1 < data.parts.length || data.truncated ? BODY_GAP : 0;
-      parts.child(panel(inset, paintToolDetails(gpui, { ...row, id: id + "/" + key },
+      parts.child(section(line).child(panel(inset, paintToolDetails(gpui, { ...row, id: id + "/" + key },
         { unfolded: part.unfolded ??= new Set(), model: { arguments: [block], output: [] } },
-        { ...scopedControls(ctx, row.id, key), width: Math.max(1, ctx.width - inset) }, ctx.plainHtml), after));
+        { ...scopedControls(ctx, row.id, key), width: Math.max(1, ctx.width - inset) }, ctx.plainHtml), after)));
     }
     if (data.truncated) parts.child(note(gpui, ctx, "Preview shortened. Copy includes the full result."));
     resultSection.child(parts);
