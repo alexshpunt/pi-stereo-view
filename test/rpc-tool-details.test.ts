@@ -18,10 +18,15 @@ test("terminal columns expand tabs by cell width without counting ANSI", () => {
   ]);
 });
 
-test("a near-edge command Copy shares the output column without changing its natural reveal position", () => {
-  expect(terminalCommandAction(280, 250, 0, 24)).toEqual({ revealAt: 284, position: 284, masksText: false });
+test("an overflowing command Copy is reachable in the output column, then sits inline once revealed", () => {
+  for (const width of [144, 250]) {
+    expect(terminalCommandAction(280, width, 0, 24)).toEqual({
+      revealAt: 284, position: width - 24, masksText: true,
+    });
+  }
   expect(terminalCommandAction(280, 250, 45, 24)).toEqual({ revealAt: 284, position: 271, masksText: true });
   expect(terminalCommandAction(280, 250, 70, 24)).toEqual({ revealAt: 284, position: 284, masksText: false });
+  expect(terminalCommandAction(80, 144, 0, 24)).toEqual({ revealAt: 84, position: 84, masksText: false });
 });
 
 test("tool panels show continuation only at edges that still hide content", () => {
@@ -103,9 +108,18 @@ test("terminal action focus reveals the inline command only, preserving output s
   expect(panel.terminal?.outputFocused).toBe(true);
   expect(revealed).toEqual([]);
 
+  // A click can give Command Copy native focus without making it focus-visible.
+  panel.terminal!.commandPointerDown = true;
   focused = 0;
   expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal).toMatchObject({ commandFocused: true, outputFocused: false });
+  expect(panel.terminal).toMatchObject({ commandFocused: true, outputFocused: false, offsetX: 31, offsetY: 41 });
+  expect(scrolls.sync(mounted)).toBe(false);
+  expect(revealed).toEqual([]);
+
+  focused = -1;
+  expect(scrolls.sync(mounted)).toBe(true);
+  focused = 0;
+  expect(scrolls.sync(mounted)).toBe(true);
   expect(scrolls.sync(mounted)).toBe(false);
   expect(revealed).toEqual([1]);
 

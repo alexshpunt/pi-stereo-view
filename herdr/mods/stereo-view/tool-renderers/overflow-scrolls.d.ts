@@ -10,6 +10,7 @@ type FocusHandle = {
   release(): void;
 };
 type Terminal = {
+  commandPointerDown: boolean;
   readonly command?: FocusHandle;
   readonly output?: FocusHandle;
   readonly commandFocused: boolean;
@@ -17,7 +18,6 @@ type Terminal = {
   readonly offsetX: number;
   readonly offsetY: number;
   readonly width: number;
-  hovered: boolean;
 };
 type Panel<T> = {
   readonly handle: T;

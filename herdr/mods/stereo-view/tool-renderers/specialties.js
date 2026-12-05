@@ -29,6 +29,7 @@ const PROMPT_GAP = 7; // Extra space after the last command line, independent of
 const ACTION_WELL = 16;
 const WELL_INSET = (TARGET - ACTION_WELL) / 2;
 const SCROLLBAR_GUTTER = 16; // 8 DIP thumb, 4 DIP clear on each side.
+const FOCUS_CLEARANCE = 3; // Keep adjacent terminal lines clear of the focus ring.
 const COPY_TEXT_GUARD = 14; // Fully subdue text before it can touch the hit area.
 const COPY_TEXT_FADE = 14; // Taper into the protected strip on the command or output line.
 const terminalText = new WeakMap();
@@ -159,11 +160,11 @@ function childStatusColor(t, status) {
   }
 }
 
-function disclosure(gpui, id, label, open, onClick, ctx, state, { hint, status, width, title = label }) {
+function disclosure(gpui, id, label, open, onClick, ctx, state, { hint, status, width }) {
   const { Button, div, h_flex, svg } = gpui;
   const { theme: t, fontFamily } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
-  const caption = `${open ? "Collapse" : "Expand"} ${title}${hint ? " — " + hint : ""}`;
+  const caption = `${open ? "Collapse" : "Expand"} ${label}${hint ? " — " + hint : ""}`;
   const nameSize = status ? ctx.codeSize ?? ctx.fontSize : ctx.fontSize;
   const hot = state.hotFold === id;
   const nameWidth = stringWidth(label) * nameSize * (status ? MONO_ADVANCE : .55);
@@ -323,19 +324,20 @@ function displayPrompt({ command, prompt }) {
   return "\x1b[36m" + prompt + "\x1b[0m " + text;
 }
 
-function terminalCopyWell(gpui, ctx, button, plate, coverText) {
+function terminalCopyWell(gpui, ctx, button, plate, coverText, clearance = 0) {
   const box = gpui.div().relative().size(TARGET);
   if (coverText) {
     // Protect the entire target (not just the smaller painted well) from text.
-    box.child(gpui.div().absolute().inset_0().bg(plate));
+    const extend = el => el.absolute().top(-clearance).bottom(-clearance);
+    box.child(extend(gpui.div()).left_0().right_0().bg(plate));
     const guard = plate + "f5";
     if (ctx.paintOverflowFade) {
-      box.child(ctx.paintOverflowFade(plate, false, "x", guard).absolute()
-        .right(TARGET).top_0().bottom_0().w(COPY_TEXT_GUARD));
-      box.child(ctx.paintOverflowFade(plate, false, "x", plate + "00", guard).absolute()
-        .right(TARGET + COPY_TEXT_GUARD).top_0().bottom_0().w(COPY_TEXT_FADE));
+      box.child(extend(ctx.paintOverflowFade(plate, false, "x", guard))
+        .right(TARGET).w(COPY_TEXT_GUARD));
+      box.child(extend(ctx.paintOverflowFade(plate, false, "x", plate + "00", guard))
+        .right(TARGET + COPY_TEXT_GUARD).w(COPY_TEXT_FADE));
     } else {
-      box.child(gpui.div().absolute().right(TARGET).top_0().bottom_0().w(COPY_TEXT_GUARD).bg(guard));
+      box.child(extend(gpui.div()).right(TARGET).w(COPY_TEXT_GUARD).bg(guard));
     }
   } else {
     box.child(gpui.div().absolute().top(WELL_INSET).left(WELL_INSET).size(ACTION_WELL).rounded(RADIUS).bg(plate));
@@ -381,7 +383,10 @@ function shellPanel(gpui, row, data, ctx) {
   const measuredAt = JSON.stringify([opts.fontFamily, mono, ctx.scale]);
   const commandWidth = slot.measuredAt === measuredAt ? slot.commandWidth :
     stringWidth(slot.prompt?.plain.at(-1) ?? "") * mono * MONO_ADVANCE;
-  const viewportWidth = state?.width || Math.max(1, ctx.width - 2 * INSET);
+  const narrow = ctx.narrowSpecialty ?? ctx.width < 160;
+  const endInset = Scrollbar || narrow ? SCROLLBAR_GUTTER : INSET;
+  const extension = narrow ? 0 : endInset - INSET;
+  const viewportWidth = state?.width || Math.max(1, ctx.width + extension - INSET - endInset);
   const offsetX = state?.offsetX ?? 0;
   const { position: commandEnd, revealAt, masksText } = terminalCommandAction(commandWidth, viewportWidth, offsetX, TARGET);
   for (const [i, group] of groups.entries()) {
@@ -410,7 +415,6 @@ function shellPanel(gpui, row, data, ctx) {
   const commandRevealTop = Math.max(0, commandTop - OVERFLOW_FADE);
   const actionEnd = commandCopy ? revealAt + TARGET + OVERFLOW_FADE : 0;
   if (commandCopy) content.min_w(actionEnd).min_h(commandTop + TARGET);
-  const endInset = Scrollbar ? SCROLLBAR_GUTTER : INSET;
   const cap = PANEL_HEIGHT - INSET - endInset;
   const height = Math.min(cap, Math.max(lineHeight, contentHeight,
     outputCopy ? firstOutputTop + TARGET : commandCopy ? commandTop + TARGET : 0));
@@ -419,23 +423,17 @@ function shellPanel(gpui, row, data, ctx) {
   const reveal = commandCopy && div().absolute().top(commandRevealTop).left(revealAt)
     .w(TARGET + OVERFLOW_FADE).h(commandTop - commandRevealTop + TARGET);
   const command = commandCopy && div().absolute().top(commandTop).left(commandEnd)
+    .when(!!state, el => el.on_mouse_down("left", () => { state.commandPointerDown = true; }))
     .child(terminalCopyWell(gpui, ctx, commandCopy, plate, masksText));
   // Start beside the output, then stay at the top after the prompt scrolls out.
   const outputTop = Math.max(0, Math.min(height - TARGET, firstOutputTop - (state?.offsetY ?? 0)));
-  const narrow = ctx.narrowSpecialty ?? ctx.width < 160;
   const output = outputCopy && div().absolute().right_0().top(outputTop).size(TARGET)
-    .when(narrow && !(state?.hovered || state?.commandFocused || state?.outputFocused), el => el.opacity(0))
-    .child(terminalCopyWell(gpui, ctx, outputCopy, plate, true));
+    .child(terminalCopyWell(gpui, ctx, outputCopy, plate, true, state?.outputFocused ? FOCUS_CLEARANCE : 0));
   const commandRect = command ? { x: commandEnd - offsetX, y: commandTop - (state?.offsetY ?? 0) } : undefined;
   const surface = div().id(id + "/plate").relative().self_stretch().min_w(0)
-    // Extend the terminal plate into the card's margin: adding the track
-    // gutter keeps the visible text width and the shared action column.
-    .mr(INSET - endInset).pt(INSET).pl(INSET).pb(endInset).pr(endInset).rounded(RADIUS).bg(plate)
-    .when(narrow && !!state, el => el.on_hover(hovered => {
-      if (state.hovered === hovered) return;
-      state.hovered = hovered;
-      ctx.wake();
-    }))
+    // At wide widths the track gutter extends into the card's margin. At
+    // minimum width the plate keeps equal side insets and Copy moves inward.
+    .mr(-extension).pt(INSET).pl(INSET).pb(endInset).pr(endInset).rounded(RADIUS).bg(plate)
     .child(boundedViewport(gpui, name, row.id, ctx, size, plate, content, { reveal, command, commandRect, output }))
     // Keep each track's measuring axis the same length as the text viewport.
     // The other axis extends to the plate edge; base insets each thumb by 4 DIP.
@@ -463,7 +461,8 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     Math.min(depth, narrow ? 2 : 5) * INDENT;
   const bodyInset = (depth, status = false) => narrow ? 0
     : headerInset(depth) + (status ? CALL_LABEL_INSET : LABEL_INSET);
-  const header = (key, label, open, depth, { copy, hint, status, click, short } = {}) => {
+  const copyInset = narrow ? 2 * INSET : INSET;
+  const header = (key, label, open, depth, { copy, hint, status, click } = {}) => {
     const inset = headerInset(depth);
     const foldId = id + "/" + key;
     const line = h_flex().id(foldId + "/row").relative().w_full().min_w(0).pl(inset).items_center()
@@ -474,10 +473,10 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       })
       .when(state.hotFold === foldId, el => el.child(div().absolute()
         .left(inset - FOLD_OUTSET).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
-      .child(disclosure(gpui, foldId, narrow && short ? short : label, open,
+      .child(disclosure(gpui, foldId, label, open,
         click ?? (() => toggle(state.folds, key, open, ctx)), ctx, state,
-        { title: label, hint, status, width: ctx.width - inset - (copy ? INSET + TARGET : 0) }));
-    if (copy) line.pr(INSET).child(copy);
+        { hint, status, width: ctx.width - inset - (copy ? copyInset + TARGET : 0) }));
+    if (copy) line.pr(copyInset).child(copy);
     return line;
   };
   const panel = (inset, rendered, after = 0) =>
@@ -489,7 +488,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   const sourceOpen = state.folds.get("source") ?? true;
   const sourceCopy = sectionCopy("source", "Copy script source", data.sourceLength !== undefined);
   const sourceSection = v_flex().w_full().min_w(0)
-    .child(header("source", "Script source", sourceOpen, 0, { copy: sourceCopy, short: "Source" }));
+    .child(header("source", "Script source", sourceOpen, 0, { copy: sourceCopy }));
   if (sourceOpen) {
     const source = typeof data.source === "string" ? { text: data.source } : data.sourceLength !== undefined && client
       ? requestSource(data, state, ctx) : {};
@@ -574,13 +573,13 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       const key = "part/" + index;
       const open = state.folds.get(key) ?? false;
       const label = part.kind === "text" ? `Text ${++textIndex}` : PART_LABELS[part.kind] ?? "Output";
-      parts.child(header(key, label, open, 1, { short: part.kind === "console" ? "Console" : undefined }));
+      parts.child(header(key, label, open, 1));
       if (!open) continue;
       const block = part.kind === "image" ? { kind: "image", bitmap: part.bitmap }
         : part.kind === "text" ? detectText(part.text ?? "")
         : { kind: "terminal", text: part.text };
       const usesPlate = ["terminal", "code", "json", "diff", "chip"].includes(block.kind);
-      const inset = bodyInset(1) + (usesPlate ? INSET : 0);
+      const inset = (narrow ? headerInset(1) : bodyInset(1)) + (usesPlate ? INSET : 0);
       const after = index + 1 < data.parts.length || data.truncated ? BODY_GAP : 0;
       parts.child(panel(inset, paintToolDetails(gpui, { ...row, id: id + "/" + key },
         { unfolded: part.unfolded ??= new Set(), model: { arguments: [block], output: [] } },

@@ -25,9 +25,9 @@ const COPY_CLEARANCE = 4; // Space from the end of the command to the hit area.
 export function terminalCommandAction(commandWidth, viewportWidth, offset, target) {
   const revealAt = commandWidth + COPY_CLEARANCE;
   const column = viewportWidth - target;
-  // Only align when the command reaches the visible edge. Before that it stays
-  // off-screen, and on further scrolling it sits at its actual position.
-  const masksText = column >= 0 && commandWidth - offset <= viewportWidth && revealAt - offset > column;
+  // Keep the action reachable while the command overflows. Once the natural
+  // position is visible, the action can follow the text again.
+  const masksText = column >= 0 && revealAt - offset > column;
   return { revealAt, position: masksText ? column + offset : revealAt, masksText };
 }
 

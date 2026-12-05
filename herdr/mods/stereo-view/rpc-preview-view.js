@@ -1609,7 +1609,8 @@ export class RpcPreviewView {
           .when(row.status !== "completed", el => el.child(div().flex_none().text_size(smallSize).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
       if (tool?.originalCopy === true) {
         const copy = paintToolCopy({ Button, svg }, row, toolCtx);
-        if (copy) header.when(specialty, el => el.pr(bodyEnd + PANEL_INSET - TOOL_HEADER_HOVER_INSET)).child(copy);
+        if (copy) header.when(specialty, el => el
+          .pr(bodyEnd + PANEL_INSET * (narrowSpecialty ? 2 : 1) - TOOL_HEADER_HOVER_INSET)).child(copy);
       }
       card.child(specialty ? div().w_full().p(TOOL_HEADER_HOVER_INSET).child(header) : header);
       if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(PART_GAP)

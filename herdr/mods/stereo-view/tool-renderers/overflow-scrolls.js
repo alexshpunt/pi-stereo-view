@@ -26,7 +26,7 @@ export class ToolOverflowScrolls {
       startClipped: false, endClipped: true, topClipped: false, bottomClipped: false,
       terminal: terminal ? {
         command: this.createFocusHandle?.(), output: this.createFocusHandle?.(),
-        commandFocused: false, outputFocused: false, offsetX: 0, offsetY: 0, width: 0, hovered: false,
+        commandPointerDown: false, commandFocused: false, outputFocused: false, offsetX: 0, offsetY: 0, width: 0,
       } : undefined,
     });
     return state;
@@ -57,8 +57,10 @@ export class ToolOverflowScrolls {
         if (!terminal) continue;
         const commandFocused = terminal.command?.is_focused() ?? false;
         const outputFocused = terminal.output?.is_focused() ?? false;
-        // Child 1 marks the natural position after the command, even when its Copy is aligned at the edge.
-        if (commandFocused && !terminal.commandFocused) handle.scroll_to_item(1);
+        // The native button also takes focus on mouse down. Only keyboard
+        // entry should reveal child 1, the marker at the command's natural end.
+        if (commandFocused && !terminal.commandFocused && !terminal.commandPointerDown) handle.scroll_to_item(1);
+        terminal.commandPointerDown = false;
         if (terminal.offsetX !== offset.x || terminal.offsetY !== offset.y || terminal.width !== viewport.width ||
             terminal.commandFocused !== commandFocused || terminal.outputFocused !== outputFocused) {
           Object.assign(terminal, { offsetX: offset.x, offsetY: offset.y, width: viewport.width, commandFocused, outputFocused });
