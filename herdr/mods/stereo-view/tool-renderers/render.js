@@ -124,22 +124,28 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
       div().absolute().left(-PANEL_INSET).right_0().top(top).h(height).bg(tint))))
     .child(content);
   const scroll = (name, chars, content, { nativeFence = false, bands } = {}) => {
-    const minWidth = Math.ceil(chars * advance);
-    const overflows = minWidth > width - PANEL_INSET;
-    const separateRail = overflows && !!Scrollbar?.horizontal;
+    // Unwrapped rows can expose their actual shaped width. Keep the estimate
+    // only for fenced documents, which require an explicit width for layout.
+    const intrinsic = chars === null;
+    const minWidth = intrinsic ? 0 : Math.ceil(chars * advance);
+    const scrollable = intrinsic || minWidth > width - PANEL_INSET;
+    const separateRail = scrollable && !!Scrollbar?.horizontal;
     const scrollId = name + "/scroll";
-    const tracker = overflows ? ctx.overflowScrolls : undefined;
+    const tracker = scrollable ? ctx.overflowScrolls : undefined;
     const state = tracker?.get(row.id, scrollId);
     const viewport = div().id(scrollId).w_full().min_w(0)
-      .when(overflows, el => separateRail ? el.overflow_x_scroll() : el.overflow_x_scrollbar().mode("hover"))
+      .when(intrinsic, el => el.flex().flex_row())
+      .when(scrollable, el => separateRail ? el.overflow_x_scroll() : el.overflow_x_scrollbar().mode("hover"))
       .when(!!state, el => el.track_scroll(state.handle))
       .when(!!tracker && !state, el => el.on_size_change(() => {
         if (tracker.get(row.id, scrollId)) return;
         tracker.attach(row.id, scrollId);
         ctx.wake();
       }))
-      .child(div().w_full().min_w(minWidth).flex_none()
-        .when(overflows && !separateRail, el => el.pb(NATIVE_THUMB + SCROLL_GAP))
+      .child(div().flex_none()
+        .when(intrinsic, el => el.w_auto().min_w_full())
+        .when(!intrinsic, el => el.w_full().min_w(minWidth))
+        .when(scrollable && !separateRail, el => el.pb(NATIVE_THUMB + SCROLL_GAP))
         .child(content.when(nativeFence, el => el.mt(-FENCE_TOP))));
     const top = nativeFence || bands ? FENCE_PANEL_TOP : PANEL_Y;
     const box = panel(viewport, bands, nativeFence || !!bands);
@@ -157,7 +163,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
     };
     if (tracker && ctx.paintOverflowFade) {
       if (state?.startClipped) fadeEdge(true);
-      if (state?.endClipped ?? true) fadeEdge(false);
+      if (state?.endClipped ?? !intrinsic) fadeEdge(false);
     }
     return box.when(separateRail, el => el.child(Scrollbar.horizontal(scrollId)
       .absolute().left_0().right(PANEL_INSET).bottom(-THUMB_OUTSET).h(NATIVE_THUMB).viewport_from_layout().mode("hover")));
@@ -194,10 +200,9 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
 
   function terminal(name, block, value) {
     const rows = terminalRows(block, value, Infinity);
+    if (AnsiRows) return scroll(name, null, ansi(rows));
     const plain = rows.map(line => line.replace(/\x1b\[[\d;]*m/g, ""));
-    const chars = longestLineWidth(plain);
-    return AnsiRows ? scroll(name, chars, ansi(rows))
-      : scroll(name, chars, codeView(name, fenced(plain.join("\n"), "")), { nativeFence: true });
+    return scroll(name, longestLineWidth(plain), codeView(name, fenced(plain.join("\n"), "")), { nativeFence: true });
   }
 
   function diff(name, rows, language, hasGutter) {
@@ -277,7 +282,7 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
         const lines = chip ? value.split("\n") : wrapProseRows(value, proseColumns);
         const text = selected(TextView.html(document, plainHtml(lines.join("\n") || "(empty)")))
           .font_family(chip ? monoFamily : fontFamily).text_size(chip ? monoSize : fontSize).text_color(t.foreground);
-        element = chip ? scroll(document, longestLineWidth(lines), text) : text;
+        element = chip ? scroll(document, null, text.w_auto().whitespace_nowrap()) : text;
       }
     }
     parts.child(element);
