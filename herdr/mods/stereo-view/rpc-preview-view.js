@@ -1583,9 +1583,8 @@ export class RpcPreviewView {
         },
       };
       const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
-      const header = h_flex().min_w(0).items_center()
-        .when(!narrowSpecialty, el => el.w_full())
-        .when(specialty && !narrowSpecialty, el => el.rounded(TOOL_RADIUS).hover(style => style.bg(t.hover)));
+      const header = h_flex().w_full().min_w(0).items_center()
+        .when(specialty, el => el.rounded(TOOL_RADIUS).hover(style => style.bg(t.hover)));
       header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
         .cursor_pointer().when(!specialty, el => el.hover(style => style.bg(t.hover)))
         .focus(button => button.border_2().border_color(t.accent))
@@ -1613,14 +1612,7 @@ export class RpcPreviewView {
         if (copy) header.when(specialty, el => el
           .pr(bodyEnd + PANEL_INSET * (narrowSpecialty ? 2 : 1) - TOOL_HEADER_HOVER_INSET)).child(copy);
       }
-      if (narrowSpecialty) {
-        // Align the paint with the content plates without moving the controls.
-        card.child(v_flex().self_stretch().my(TOOL_HEADER_HOVER_INSET).mx(bodyStart)
-          .rounded(TOOL_RADIUS).hover(style => style.bg(t.hover))
-          .child(header.self_stretch().mx(TOOL_HEADER_HOVER_INSET - bodyStart)));
-      } else {
-        card.child(specialty ? div().w_full().p(TOOL_HEADER_HOVER_INSET).child(header) : header);
-      }
+      card.child(specialty ? div().w_full().p(TOOL_HEADER_HOVER_INSET).child(header) : header);
       if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(PART_GAP)
         .child(renderToolBody({ AnsiRows: gpuiBase.AnsiRows, Scrollbar: gpuiBase.Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, toolCtx)));
       content.child(card);

@@ -460,10 +460,10 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     Math.min(depth, narrow ? 2 : 5) * INDENT;
   const bodyInset = (depth, status = false) => narrow ? 0
     : headerInset(depth) + (status ? CALL_LABEL_INSET : LABEL_INSET);
+  const hoverInset = depth => headerInset(depth) - (narrow ? NARROW_SECTION_STEP : FOLD_OUTSET);
   const copyInset = narrow ? 2 * INSET : INSET;
   const header = (key, label, open, depth, { copy, hint, status, click } = {}) => {
     const inset = headerInset(depth);
-    const hoverInset = narrow ? inset - NARROW_SECTION_STEP : inset - FOLD_OUTSET;
     const foldId = id + "/" + key;
     const line = h_flex().id(foldId + "/row").relative().w_full().min_w(0).pl(inset).items_center()
       .on_hover(hovered => {
@@ -472,7 +472,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         ctx.wake();
       })
       .when(state.hotFold === foldId, el => el.child(div().absolute()
-        .left(hoverInset).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
+        .left(hoverInset(depth)).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
       .child(disclosure(gpui, foldId, label, open,
         click ?? (() => toggle(state.folds, key, open, ctx)), ctx, state,
         { hint, status, width: ctx.width - inset - (copy ? copyInset + TARGET : 0) }));
@@ -570,18 +570,21 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   if (outputOpen) {
     const parts = v_flex().w_full().min_w(0).gap(ROW_GAP).pt(BODY_TOP);
     if (!data.parts.length) parts.child(note(gpui, ctx, data.hasResult ? "No output." : "No result recorded."));
+    const depth = 1;
     let textIndex = 0;
     for (const [index, part] of data.parts.entries()) {
       const key = "part/" + index;
       const open = state.folds.get(key) ?? false;
       const label = part.kind === "text" ? `Text ${++textIndex}` : PART_LABELS[part.kind] ?? "Output";
-      parts.child(header(key, label, open, 1));
+      parts.child(header(key, label, open, depth));
       if (!open) continue;
       const block = part.kind === "image" ? { kind: "image", bitmap: part.bitmap }
         : part.kind === "text" ? detectText(part.text ?? "")
         : { kind: "terminal", text: part.text };
       const usesPlate = ["terminal", "code", "json", "diff", "chip"].includes(block.kind);
-      const inset = (narrow ? headerInset(1) : bodyInset(1)) + (usesPlate ? INSET : 0);
+      // Typed plates extend left of their contents by INSET. Anchor the
+      // plate itself on the disclosure's hover edge at this depth.
+      const inset = usesPlate ? hoverInset(depth) + INSET : narrow ? headerInset(depth) : bodyInset(depth);
       const after = index + 1 < data.parts.length || data.truncated ? BODY_GAP : 0;
       parts.child(panel(inset, paintToolDetails(gpui, { ...row, id: id + "/" + key },
         { unfolded: part.unfolded ??= new Set(), model: { arguments: [block], output: [] } },
