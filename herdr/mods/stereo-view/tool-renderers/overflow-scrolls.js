@@ -26,7 +26,7 @@ export class ToolOverflowScrolls {
       startClipped: false, endClipped: true, topClipped: false, bottomClipped: false,
       terminal: terminal ? {
         command: this.createFocusHandle?.(), output: this.createFocusHandle?.(),
-        commandFocused: false, outputFocused: false, offsetY: 0, hovered: false,
+        commandFocused: false, outputFocused: false, offsetX: 0, offsetY: 0, width: 0, hovered: false,
       } : undefined,
     });
     return state;
@@ -59,8 +59,9 @@ export class ToolOverflowScrolls {
         const outputFocused = terminal.output?.is_focused() ?? false;
         // Child 0 owns the text; child 1 is the command Copy at its end.
         if (commandFocused && !terminal.commandFocused) handle.scroll_to_item(1);
-        if (terminal.offsetY !== offset.y || terminal.commandFocused !== commandFocused || terminal.outputFocused !== outputFocused) {
-          Object.assign(terminal, { offsetY: offset.y, commandFocused, outputFocused });
+        if (terminal.offsetX !== offset.x || terminal.offsetY !== offset.y || terminal.width !== viewport.width ||
+            terminal.commandFocused !== commandFocused || terminal.outputFocused !== outputFocused) {
+          Object.assign(terminal, { offsetX: offset.x, offsetY: offset.y, width: viewport.width, commandFocused, outputFocused });
           changed = true;
         }
       }

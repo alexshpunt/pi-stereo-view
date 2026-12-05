@@ -64,13 +64,13 @@ test("tool panels show continuation only at edges that still hide content", () =
 });
 
 test("terminal action focus reveals the inline command only, preserving output scroll", () => {
-  let focused = -1, nextId = 0, y = 40;
+  let focused = -1, nextId = 0, x = 30, y = 40;
   const revealed: number[] = [];
   const released: Array<string | number> = [];
   const scrolls = new ToolOverflowScrolls(() => ({
     viewport_size: () => ({ width: 100, height: 100 }),
     content_size: () => ({ width: 320, height: 240 }),
-    offset: () => ({ x: 30, y }),
+    offset: () => ({ x, y }),
     scroll_to_item: (index: number) => { revealed.push(index); },
     release: () => { released.push("scroll"); },
   }), () => {
@@ -85,10 +85,12 @@ test("terminal action focus reveals the inline command only, preserving output s
   expect(scrolls.attach("call", "terminal", true)).toBe(panel);
   const mounted = () => true;
   expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal?.offsetY).toBe(40);
+  expect(panel.terminal).toMatchObject({ offsetX: 30, offsetY: 40, width: 100 });
   y++;
   expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal?.offsetY).toBe(41);
+  x++;
+  expect(scrolls.sync(mounted)).toBe(true);
+  expect(panel.terminal).toMatchObject({ offsetX: 31, offsetY: 41 });
 
   focused = 1;
   expect(scrolls.sync(mounted)).toBe(true);

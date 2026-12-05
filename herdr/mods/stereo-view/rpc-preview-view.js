@@ -1586,9 +1586,10 @@ export class RpcPreviewView {
         },
       };
       const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
-      const header = h_flex().w_full().min_w(0).items_center();
+      const header = h_flex().w_full().min_w(0).items_center()
+        .when(specialty, el => el.rounded(TOOL_RADIUS).hover(style => style.bg(t.hover)));
       header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
-        .cursor_pointer().hover(style => style.bg(t.hover))
+        .cursor_pointer().when(!specialty, el => el.hover(style => style.bg(t.hover)))
         .focus(button => button.border_2().border_color(t.accent))
         .accessibility_label(`${open ? "Collapse" : "Expand"} ${row.name}`)
         .tooltip(`${open ? "Collapse" : "Expand"} ${row.name}`)
@@ -1611,9 +1612,9 @@ export class RpcPreviewView {
           .when(row.status !== "completed", el => el.child(div().flex_none().text_size(smallSize).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
       if (tool?.originalCopy === true) {
         const copy = paintToolCopy({ Button, svg }, row, toolCtx);
-        if (copy) header.when(specialty, el => el.pr(bodyEnd + PANEL_INSET)).child(copy);
+        if (copy) header.when(specialty, el => el.pr(PANEL_INSET)).child(copy);
       }
-      card.child(header);
+      card.child(specialty ? div().w_full().pr(bodyEnd).child(header) : header);
       if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(PART_GAP)
         .child(renderToolBody({ AnsiRows: gpuiBase.AnsiRows, Scrollbar: gpuiBase.Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, toolCtx)));
       content.child(card);

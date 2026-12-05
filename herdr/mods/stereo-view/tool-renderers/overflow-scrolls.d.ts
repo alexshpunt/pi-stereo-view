@@ -14,7 +14,9 @@ type Terminal = {
   readonly output?: FocusHandle;
   readonly commandFocused: boolean;
   readonly outputFocused: boolean;
+  readonly offsetX: number;
   readonly offsetY: number;
+  readonly width: number;
   hovered: boolean;
 };
 type Panel<T> = {

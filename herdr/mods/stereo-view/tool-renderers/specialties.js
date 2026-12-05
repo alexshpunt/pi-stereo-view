@@ -27,6 +27,9 @@ const MIN_HINT_GLYPHS = 5; // Allow three characters, a separator and an ellipsi
 const PANEL_HEIGHT = 248;
 const PROMPT_GAP = 7; // Extra space after the last command line, independent of shell.
 const COPY_GAP = 4; // Space between the last command glyph and its action.
+const ACTION_WELL = 16;
+const WELL_INSET = (TARGET - ACTION_WELL) / 2;
+const VERTICAL_SCROLLBAR_OUTSET = 12; // Base adds 4 DIP of thumb margin and paints up to 8 DIP of thumb.
 const OUTPUT_COPY_SCRIM = 16; // Fade only the text behind the fixed output action.
 const terminalText = new WeakMap();
 const sessions = new WeakMap();
@@ -98,18 +101,44 @@ function boundedViewport(gpui, name, row, ctx, size, surface, content, actions) 
     .when(!!actions?.command, el => el.child(actions.command));
   const box = div().relative().w_full().min_w(0).h(size.height).overflow_hidden().child(viewport);
   if (ctx.paintOverflowFade) {
-    const fade = (start, axis) => ctx.paintOverflowFade(surface, start, axis).absolute();
     const flags = state?.measured ? state : { endClipped: x, bottomClipped: y };
-    const horizontal = Math.min(OVERFLOW_FADE, size.width / 2);
-    const vertical = Math.min(OVERFLOW_FADE, size.height / 2);
-    if (flags.startClipped) box.child(fade(true, "x").left_0().top_0().bottom_0().w(horizontal));
-    if (flags.endClipped) box.child(fade(false, "x").right_0().top_0().bottom_0().w(horizontal));
-    if (flags.topClipped) box.child(fade(true, "y").top_0().left_0().right_0().h(vertical));
-    if (flags.bottomClipped) box.child(fade(false, "y").bottom_0().left_0().right_0().h(vertical));
+    const width = state?.terminal?.width || size.width;
+    box.children(viewportFades(ctx, surface, flags, width, size.height, actions?.commandRect));
   }
-  return box
-    .when(!!Scrollbar, el => el.child(Scrollbar.new(name).absolute().inset_0().viewport_from_layout().mode("hover")))
-    .when(!!actions?.output, el => el.child(actions.output));
+  if (Scrollbar) {
+    const scrollbar = actions ? Scrollbar.horizontal(name) : Scrollbar.new(name);
+    box.child(scrollbar.absolute().inset_0().viewport_from_layout().mode("hover"));
+  }
+  return box.when(!!actions?.output, el => el.child(actions.output));
+}
+
+function viewportFades(ctx, surface, flags, width, height, command) {
+  const horizontal = Math.min(OVERFLOW_FADE, width / 2);
+  const vertical = Math.min(OVERFLOW_FADE, height / 2);
+  const layers = [];
+  const draw = (start, axis, from, to, render) => {
+    if (to > from) layers.push(render(ctx.paintOverflowFade(surface, start, axis).absolute(), from, to - from));
+  };
+  // Split a fade perpendicular to its gradient so both pieces retain the same
+  // falloff. Keep the whole moving command action clear, including its ring.
+  const band = (start, axis, cross, extent, before, after, render) => {
+    const begin = cross + (start ? 0 : -extent);
+    const end = begin + extent;
+    const clipped = command && (axis === "x" ? command.x : command.y) < end &&
+      (axis === "x" ? command.x : command.y) + TARGET > begin;
+    if (!clipped) {
+      draw(start, axis, 0, after, render);
+      return;
+    }
+    const edge = axis === "x" ? command.y : command.x;
+    draw(start, axis, 0, Math.min(after, Math.max(before, edge)), render);
+    draw(start, axis, Math.min(after, Math.max(before, edge + TARGET)), after, render);
+  };
+  if (flags.startClipped) band(true, "x", 0, horizontal, 0, height, (el, pos, len) => el.left_0().w(horizontal).top(pos).h(len));
+  if (flags.endClipped) band(false, "x", width, horizontal, 0, height, (el, pos, len) => el.right_0().w(horizontal).top(pos).h(len));
+  if (flags.topClipped) band(true, "y", 0, vertical, 0, width, (el, pos, len) => el.top_0().h(vertical).left(pos).w(len));
+  if (flags.bottomClipped) band(false, "y", height, vertical, 0, width, (el, pos, len) => el.bottom_0().h(vertical).left(pos).w(len));
+  return layers;
 }
 
 function note(gpui, ctx, value, tint) {
@@ -155,12 +184,6 @@ function disclosure(gpui, id, label, open, onClick, ctx, state, { hint, status, 
   return Button.new(id).flex_1().min_w(0).h(TARGET).ml(-FOLD_OUTSET).justify_start().rounded(RADIUS)
     .border_2().border_color("#00000000").px(FOLD_PADDING)
     .cursor_pointer().accessibility_label(caption)
-    .on_hover(hovered => {
-      if (!hovered && state.hotFold !== id || hovered && state.hotFold === id) return;
-      state.hotFold = hovered ? id : undefined;
-      ctx.wake();
-    })
-    .hover(el => el.bg(t.hover))
     .focus_visible(el => el.border_color(t.accent))
     .on_click(onClick).child(h_flex().w_full().min_w(0).items_center().gap(FOLD_GAP)
       .child(fold).when(!!status, el => el.child(dot))
@@ -302,18 +325,25 @@ function displayPrompt({ command, prompt }) {
   return "\x1b[36m" + prompt + "\x1b[0m " + text;
 }
 
+function terminalCopyWell({ div }, button, plate) {
+  return div().relative().size(TARGET)
+    .child(div().absolute().top(WELL_INSET).left(WELL_INSET).size(ACTION_WELL).rounded(RADIUS).bg(plate))
+    .child(button);
+}
+
 function terminalOutputOverlay(gpui, ctx, button, plate, top, visible) {
   const box = gpui.div().absolute().right_0().top(top).size(TARGET)
     .when(!visible, el => el.opacity(0));
   if (ctx.paintOverflowFade) {
-    box.child(ctx.paintOverflowFade(plate, false).absolute().right(TARGET).top_0().bottom_0().w(OUTPUT_COPY_SCRIM));
+    box.child(ctx.paintOverflowFade(plate, false).absolute().right(TARGET - WELL_INSET)
+      .top(WELL_INSET).h(ACTION_WELL).w(OUTPUT_COPY_SCRIM));
   }
   // The target stays in the focus order even when visually hidden at rest.
-  return box.child(gpui.div().size_full().bg(plate).child(button));
+  return box.child(terminalCopyWell(gpui, button, plate));
 }
 
 function shellPanel(gpui, row, data, ctx) {
-  const { div, v_flex, AnsiRows, TextView } = gpui;
+  const { div, v_flex, AnsiRows, Scrollbar, TextView } = gpui;
   const term = data.terminal;
   const id = "rpc-terminal-" + row.id;
   const name = id + "/viewport";
@@ -348,8 +378,13 @@ function shellPanel(gpui, row, data, ctx) {
   const content = v_flex().min_w(0).gap(between);
   // Reserve only the inline action's actual extent, not a column on every row.
   const measuredAt = JSON.stringify([opts.fontFamily, mono, ctx.scale]);
-  const commandEnd = (slot.measuredAt === measuredAt ? slot.commandWidth :
-    stringWidth(slot.prompt?.plain.at(-1) ?? "") * mono * MONO_ADVANCE) + COPY_GAP;
+  const commandWidth = slot.measuredAt === measuredAt ? slot.commandWidth :
+    stringWidth(slot.prompt?.plain.at(-1) ?? "") * mono * MONO_ADVANCE;
+  const viewportWidth = state?.width || Math.max(1, ctx.width - 2 * INSET);
+  const outputColumn = viewportWidth - TARGET;
+  // Share the output's column when the inset well still clears the final glyph.
+  const naturalEnd = commandWidth + COPY_GAP;
+  const commandEnd = naturalEnd > outputColumn && commandWidth <= outputColumn + WELL_INSET ? outputColumn : naturalEnd;
   for (const [i, group] of groups.entries()) {
     if (!AnsiRows) {
       content.child(TextView.html(id + "/" + i + "/text", ctx.plainHtml(group.plain.join("\n"))).selectable(true).scrollable(false)
@@ -379,23 +414,28 @@ function shellPanel(gpui, row, data, ctx) {
   const cap = PANEL_HEIGHT - 2 * INSET;
   const height = Math.min(cap, Math.max(lineHeight, contentHeight,
     outputCopy ? firstOutputTop + TARGET : commandCopy ? commandTop + TARGET : 0));
-  const size = { width: Math.max(1, ctx.width - 2 * INSET), height, intrinsic: !!AnsiRows,
+  const size = { width: viewportWidth, height, intrinsic: !!AnsiRows,
     contentWidth: Math.max(contentWidth, actionEnd), contentHeight: Math.max(contentHeight, commandCopy ? commandTop + TARGET : 0) };
   const command = commandCopy && div().absolute().top(commandRevealTop).left(commandEnd)
     .w(TARGET + OVERFLOW_FADE).h(commandTop - commandRevealTop + TARGET)
-    .child(div().mt(commandTop - commandRevealTop).size(TARGET).bg(plate).child(commandCopy));
+    .child(terminalCopyWell(gpui, commandCopy, plate).mt(commandTop - commandRevealTop));
   // Start beside the output, then stay at the top after the prompt scrolls out.
   const outputTop = Math.max(0, Math.min(height - TARGET, firstOutputTop - (state?.offsetY ?? 0)));
   const narrow = ctx.narrowSpecialty ?? ctx.width < 160;
   const output = outputCopy && terminalOutputOverlay(gpui, ctx, outputCopy, plate, outputTop,
     !narrow || state?.hovered || state?.commandFocused || state?.outputFocused);
-  const surface = div().id(id + "/plate").w_full().min_w(0).p(INSET).rounded(RADIUS).bg(plate)
+  const commandRect = command ? { x: commandEnd - (state?.offsetX ?? 0), y: commandTop - (state?.offsetY ?? 0) } : undefined;
+  const surface = div().id(id + "/plate").relative().w_full().min_w(0).p(INSET).rounded(RADIUS).bg(plate)
     .when(narrow && !!state, el => el.on_hover(hovered => {
       if (state.hovered === hovered) return;
       state.hovered = hovered;
       ctx.wake();
     }))
-    .child(boundedViewport(gpui, name, row.id, ctx, size, plate, content, { command, output }));
+    .child(boundedViewport(gpui, name, row.id, ctx, size, plate, content, { command, commandRect, output }))
+    // The text viewport keeps both insets. Only the vertical bar's right edge
+    // moves, placing its thumb in the empty padding beside the action well.
+    .when(!!Scrollbar, el => el.child(Scrollbar.vertical(name).absolute().top(INSET).bottom(INSET).left(INSET)
+      .right(INSET - VERTICAL_SCROLLBAR_OUTSET).viewport_from_layout().mode("hover")));
   return v_flex().w_full().min_w(0).gap(FOLD_GAP)
     .child(shellMetadata(gpui, ctx, term)).child(surface)
     .when(term.truncated, el => el.child(note(gpui, ctx, "Some output was omitted from the preview.")));
@@ -417,8 +457,16 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     : headerInset(depth) + (status ? CALL_LABEL_INSET : LABEL_INSET);
   const header = (key, label, open, depth, { copy, hint, status, click, short } = {}) => {
     const inset = headerInset(depth);
-    const line = h_flex().w_full().min_w(0).pl(inset).items_center()
-      .child(disclosure(gpui, id + "/" + key, narrow && short ? short : label, open,
+    const foldId = id + "/" + key;
+    const line = h_flex().id(foldId + "/row").relative().w_full().min_w(0).pl(inset).items_center()
+      .on_hover(hovered => {
+        if (hovered === (state.hotFold === foldId)) return;
+        state.hotFold = hovered ? foldId : undefined;
+        ctx.wake();
+      })
+      .when(state.hotFold === foldId, el => el.child(div().absolute()
+        .left(inset - FOLD_OUTSET).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
+      .child(disclosure(gpui, foldId, narrow && short ? short : label, open,
         click ?? (() => toggle(state.folds, key, open, ctx)), ctx, state,
         { title: label, hint, status, width: ctx.width - inset - (copy ? INSET + TARGET : 0) }));
     if (copy) line.pr(INSET).child(copy);
