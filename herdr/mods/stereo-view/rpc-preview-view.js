@@ -190,7 +190,7 @@ export class RpcPreviewView {
     this.copyPending = new Set();
     this.replies = new Map();
     this.tools = new ToolDetailsCache();
-    this.toolScrolls = new ToolOverflowScrolls(() => ScrollHandle.new());
+    this.toolScrolls = gpuiBase.ScrollHandle && new ToolOverflowScrolls(() => gpuiBase.ScrollHandle.new(), () => this.cx.focus_handle());
     this.toolImageFocus = new ToolImageFocus(() => this.cx.focus_handle());
     this.images = new Map();
     this.height = 0;
@@ -1558,7 +1558,8 @@ export class RpcPreviewView {
       const toolSlot = open ? this.tools.get(row.id) : undefined;
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
-      const narrowSpecialty = !!(tool?.codemode || tool?.terminal) && width <= NARROW_SPECIALTY_WIDTH;
+      const specialty = !!(tool?.codemode || tool?.terminal);
+      const narrowSpecialty = specialty && width <= NARROW_SPECIALTY_WIDTH;
       const bodyStart = narrowSpecialty ? PANEL_INSET : TOOL_INSET;
       const bodyEnd = narrowSpecialty ? PANEL_INSET : CARD_INSET;
       const toolCtx = { ...ctx, width: Math.max(1, width - bodyStart - bodyEnd), monoFamily, narrowSpecialty,
@@ -1584,35 +1585,33 @@ export class RpcPreviewView {
           this.wake();
         },
       };
-      const controls = activity ? this.activityActions(row, t, headerSurface, open, true) : null;
-      if (controls) header.child(controls);
-      if (typedHeader) {
-        const strips = v_flex().w_full().min_w(0).relative().py(TOOL_HEADER_FOCUS_INSET);
-        if (headerHot) strips.child(div().absolute()
-          .left(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET).right(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
-          .top_0().bottom_0().rounded(TOOL_RADIUS).bg(headerSurface));
-        strips.child(header);
-        card.child(this.watchTurnPointer(strips, row, "header"));
-      } else {
-        card.child(activity ? this.watchTurnPointer(header, row, "header", row.id, !open) : header);
-      }
-      if (activity && this.visibleUsage(row)) {
-        card.child(this.activityContinuation(this.activityMetric(row, t), t));
-      }
-      if (open && showToolBody) {
-        const body = typed
-          ? renderTypedToolBody({ AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, typedCtx)
-          : renderToolBody({ div, v_flex, TextView }, row, tool, ctx);
-        if (compactTypedCard) {
-          card.child(div().pl(CARD_INSET).pr(NARROW_TOOL_BODY_END).pt(PART_GAP).pb(TOOL_BODY_END_INSET).child(body));
-        } else if (typed && activity) {
-          const value = h_flex().min_w(0).flex_1().gap(TOOL_STATUS_GAP).items_start()
-            .child(div().w(TOOL_LIGHT_SIZE).flex_none())
-            .child(div().min_w(0).flex_1().pr(CARD_INSET).child(body));
-          const titleGutter = this.activityLeading("", undefined, t);
-          card.child(h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap()).pt(PART_GAP).pb(TOOL_BODY_END_INSET)
-            .child(titleGutter).child(value));
-        } else card.child(div().when(!activity, el => el.pl(TOOL_INSET)).pr(CARD_INSET).pb(CARD_INSET).pt(PART_GAP).child(body));
+      const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
+      const header = h_flex().w_full().min_w(0).items_center();
+      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
+        .cursor_pointer().hover(style => style.bg(t.hover))
+        .focus(button => button.border_2().border_color(t.accent))
+        .accessibility_label(`${open ? "Collapse" : "Expand"} ${row.name}`)
+        .tooltip(`${open ? "Collapse" : "Expand"} ${row.name}`)
+        .on_click(() => {
+          this.follow = false;
+          this.pendingScroll = true;
+          if (open) this.expanded.delete(row.id);
+          else {
+            this.expanded.add(row.id);
+            // A clicked disclosure can fetch now, independent of the next virtual-list sync.
+            const source = this.receivedRows[this.index.get(row.id)];
+            if (source && this.client && !this.client.closed) this.fetch(this.tools, source, "tool");
+          }
+          this.syncVisible();
+          this.wake();
+        }).child(h_flex().w_full().items_center().gap(PART_GAP)
+          .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
+          .child(div().min_w(0).truncate().text_size(smallSize).text_color(t.muted).child(row.name))
+          .when(!tool?.args, el => el.child(div().min_w(0).flex_1().truncate().text_size(smallSize).text_color(t.muted).child(row.hint)))
+          .when(row.status !== "completed", el => el.child(div().flex_none().text_size(smallSize).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
+      if (tool?.originalCopy === true) {
+        const copy = paintToolCopy({ Button, svg }, row, toolCtx);
+        if (copy) header.when(specialty, el => el.pr(bodyEnd + PANEL_INSET)).child(copy);
       }
       card.child(header);
       if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(PART_GAP)

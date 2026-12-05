@@ -1,8 +1,15 @@
-// Keep native scroll handles only for expanded rows near the viewport. The
-// viewport reports its layout after render; the view samples it on its own tick.
+function release({ handle, terminal }) {
+  handle.release();
+  terminal?.command?.release();
+  terminal?.output?.release();
+}
+
+// Keep native scroll and action handles only for expanded rows near the viewport.
+// The viewport reports its layout after render; the view samples it on its own tick.
 export class ToolOverflowScrolls {
-  constructor(createHandle) {
+  constructor(createHandle, createFocusHandle) {
     this.createHandle = createHandle;
+    this.createFocusHandle = createFocusHandle;
     this.rows = new Map();
   }
 
@@ -10,13 +17,17 @@ export class ToolOverflowScrolls {
     return this.rows.get(row)?.get(panel);
   }
 
-  attach(row, panel) {
+  attach(row, panel, terminal = false) {
     let panels = this.rows.get(row);
     if (!panels) this.rows.set(row, panels = new Map());
     let state = panels.get(panel);
     if (!state) panels.set(panel, state = {
       handle: this.createHandle(), measured: false,
       startClipped: false, endClipped: true, topClipped: false, bottomClipped: false,
+      terminal: terminal ? {
+        command: this.createFocusHandle?.(), output: this.createFocusHandle?.(),
+        commandFocused: false, outputFocused: false, offsetY: 0, hovered: false,
+      } : undefined,
     });
     return state;
   }
@@ -25,12 +36,12 @@ export class ToolOverflowScrolls {
     let changed = false;
     for (const [row, panels] of this.rows) {
       if (!active(row)) {
-        for (const { handle } of panels.values()) handle.release();
+        for (const state of panels.values()) release(state);
         this.rows.delete(row);
         continue;
       }
       for (const state of panels.values()) {
-        const { handle } = state;
+        const { handle, terminal } = state;
         const viewport = handle.viewport_size();
         if (!viewport.width || !viewport.height) continue;
         const offset = handle.offset();
@@ -41,6 +52,15 @@ export class ToolOverflowScrolls {
         if (!state.measured || state.startClipped !== startClipped || state.endClipped !== endClipped ||
             state.topClipped !== topClipped || state.bottomClipped !== bottomClipped) {
           Object.assign(state, { measured: true, startClipped, endClipped, topClipped, bottomClipped });
+          changed = true;
+        }
+        if (!terminal) continue;
+        const commandFocused = terminal.command?.is_focused() ?? false;
+        const outputFocused = terminal.output?.is_focused() ?? false;
+        // Child 0 owns the text; child 1 is the command Copy at its end.
+        if (commandFocused && !terminal.commandFocused) handle.scroll_to_item(1);
+        if (terminal.offsetY !== offset.y || terminal.commandFocused !== commandFocused || terminal.outputFocused !== outputFocused) {
+          Object.assign(terminal, { offsetY: offset.y, commandFocused, outputFocused });
           changed = true;
         }
       }

@@ -26,6 +26,8 @@ const ROW_GAP = 2;
 const MIN_HINT_GLYPHS = 5; // Allow three characters, a separator and an ellipsis.
 const PANEL_HEIGHT = 248;
 const PROMPT_GAP = 7; // Extra space after the last command line, independent of shell.
+const COPY_GAP = 4; // Space between the last command glyph and its action.
+const OUTPUT_COPY_SCRIM = 16; // Fade only the text behind the fixed output action.
 const terminalText = new WeakMap();
 const sessions = new WeakMap();
 const childRequests = new WeakMap();
@@ -53,7 +55,7 @@ function scopedControls(ctx, owner, key) {
     openImage: ctx.openImage && ((bitmap, name) => ctx.openImage(bitmap, scoped(name))),
     overflowScrolls: overflowScrolls && {
       get: (_row, name) => overflowScrolls.get(owner, scoped(name)),
-      attach: (_row, name) => overflowScrolls.attach(owner, scoped(name)),
+      attach: (_row, name, terminal) => overflowScrolls.attach(owner, scoped(name), terminal),
     },
   };
 }
@@ -73,26 +75,27 @@ function maxColumns(lines) {
 
 // The outer plate owns the inset. Scroll and fade in the same inner rectangle,
 // so glyphs and overlays never reach the rounded edges.
-function boundedViewport(gpui, name, row, ctx, size, surface, content) {
+function boundedViewport(gpui, name, row, ctx, size, surface, content, actions) {
   const { div, Scrollbar } = gpui;
   const tracker = ctx.overflowScrolls;
   const state = tracker?.get(row, name);
   const x = size.contentWidth > size.width;
   const y = size.contentHeight > size.height;
-  const viewport = div().id(name).w_full().min_w(0).h(size.height)
+  const viewport = div().id(name).relative().w_full().min_w(0).h(size.height)
     .when(!!size.intrinsic, el => el.flex().flex_row().items_start())
     .when(!!Scrollbar, el => el.overflow_scroll())
     .when(!Scrollbar, el => el.overflow_scrollbar().mode("hover"))
     .when(!!state, el => el.track_scroll(state.handle))
     .when(!!tracker && !state, el => el.on_size_change(() => {
       if (tracker.get(row, name)) return;
-      tracker.attach(row, name);
+      tracker.attach(row, name, !!actions);
       ctx.wake();
     }))
     .child(div().flex_none()
       .when(!!size.intrinsic, el => el.w_auto().min_w_full())
       .when(!size.intrinsic, el => el.w_full().min_w(Math.max(1, size.contentWidth)))
-      .child(content));
+      .child(content))
+    .when(!!actions?.command, el => el.child(actions.command));
   const box = div().relative().w_full().min_w(0).h(size.height).overflow_hidden().child(viewport);
   if (ctx.paintOverflowFade) {
     const fade = (start, axis) => ctx.paintOverflowFade(surface, start, axis).absolute();
@@ -104,7 +107,9 @@ function boundedViewport(gpui, name, row, ctx, size, surface, content) {
     if (flags.topClipped) box.child(fade(true, "y").top_0().left_0().right_0().h(vertical));
     if (flags.bottomClipped) box.child(fade(false, "y").bottom_0().left_0().right_0().h(vertical));
   }
-  return box.when(!!Scrollbar, el => el.child(Scrollbar.new(name).absolute().inset_0().viewport_from_layout().mode("hover")));
+  return box
+    .when(!!Scrollbar, el => el.child(Scrollbar.new(name).absolute().inset_0().viewport_from_layout().mode("hover")))
+    .when(!!actions?.output, el => el.child(actions.output));
 }
 
 function note(gpui, ctx, value, tint) {
@@ -270,74 +275,127 @@ function shellMetadata(gpui, ctx, term) {
     .when(!!(exit || elapsed || active), el => el.child(status));
 }
 
-function terminalContent(term, value) {
+function terminalContent(term, value, splitTail = false) {
   if (value === undefined) return null;
   const rows = terminalRows(term, value, Infinity, true);
   const plain = rows.map(line => line.replace(/\x1b\[[\d;]*m/g, ""));
+  const tail = splitTail ? rows.at(-1) : undefined;
   // Each native AnsiRows component has a separate row and byte budget.
   const batches = [];
   let batch = [], chars = 0;
-  for (const row of rows) {
+  for (let i = 0; i < rows.length - Number(splitTail); i++) {
+    const row = rows[i];
     if (batch.length && (batch.length >= 512 || chars + row.length > 200_000)) {
       batches.push(batch); batch = []; chars = 0;
     }
     batch.push(row); chars += row.length;
   }
   if (batch.length) batches.push(batch);
-  return { plain, batches, columns: maxColumns(plain) };
+  return { plain, batches, tail, columns: maxColumns(plain) };
+}
+
+function displayPrompt({ command, prompt }) {
+  if (command === undefined) return;
+  const indent = " ".repeat(stringWidth(prompt) + 1);
+  // Only the display is indented. Copy still asks the broker for the raw command.
+  const text = command.replace(/\r\n?|\n/g, "\n" + indent);
+  return "\x1b[36m" + prompt + "\x1b[0m " + text;
+}
+
+function terminalOutputOverlay(gpui, ctx, button, plate, top, visible) {
+  const box = gpui.div().absolute().right_0().top(top).size(TARGET)
+    .when(!visible, el => el.opacity(0));
+  if (ctx.paintOverflowFade) {
+    box.child(ctx.paintOverflowFade(plate, false).absolute().right(TARGET).top_0().bottom_0().w(OUTPUT_COPY_SCRIM));
+  }
+  // The target stays in the focus order even when visually hidden at rest.
+  return box.child(gpui.div().size_full().bg(plate).child(button));
 }
 
 function shellPanel(gpui, row, data, ctx) {
-  const { div, h_flex, v_flex, AnsiRows, TextView } = gpui;
+  const { div, v_flex, AnsiRows, TextView } = gpui;
   const term = data.terminal;
   const id = "rpc-terminal-" + row.id;
+  const name = id + "/viewport";
+  const state = ctx.overflowScrolls?.get(row.id, name)?.terminal;
   const mono = ctx.codeSize ?? ctx.fontSize;
   const lineHeight = Math.ceil(mono * LINE_RATIO);
   let slot = terminalText.get(term);
   if (!slot) {
-    const prompt = term.command === undefined ? undefined : `\x1b[36m${term.prompt}\x1b[0m ${term.command}`;
     const output = term.error && term.error !== term.output
       ? [term.output, term.error].filter(Boolean).join("\n") : term.output;
-    terminalText.set(term, slot = { prompt: terminalContent(term, prompt), output: terminalContent(term, output) });
+    terminalText.set(term, slot = {
+      prompt: terminalContent(term, displayPrompt(term), true), output: terminalContent(term, output),
+    });
   }
   const { surface: plate, foreground, palette, hover, pressed, accent, danger } =
     terminalColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   const opts = { foreground, inverseBackground: plate, palette,
     fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight };
   const copyTheme = { ...ctx.theme, background: plate, surface: plate, foreground, hover, accent, danger };
-  const copy = (field, label, available) => available ? paintToolCopy(gpui, row, {
-    ...ctx, copyField: field, copyLabel: label,
-    copyAppearance: { theme: copyTheme, surface: plate, pressed },
-  }) : null;
-  const commandCopy = copy("command", "Copy command", term.command !== undefined);
-  const outputCopy = copy("result", "Copy terminal output", term.output !== undefined);
-  const railWidth = commandCopy || outputCopy ? TARGET + FOLD_GAP : 0;
+  const copy = (field, label, available, focus) => {
+    if (!available) return null;
+    const button = paintToolCopy(gpui, row, {
+      ...ctx, copyField: field, copyLabel: label,
+      copyAppearance: { theme: copyTheme, surface: plate, pressed },
+    });
+    return focus ? button?.track_focus(focus).tab_stop(true) : button;
+  };
+  const commandCopy = copy("command", "Copy command", term.command !== undefined, state?.command);
+  const outputCopy = copy("result", "Copy terminal output", term.output !== undefined, state?.output);
+  const between = slot.prompt && slot.output ? PROMPT_GAP : 0;
   const groups = [slot.prompt, slot.output].filter(Boolean);
-  const between = groups.length === 2 ? PROMPT_GAP : 0;
   const content = v_flex().min_w(0).gap(between);
+  // Reserve only the inline action's actual extent, not a column on every row.
+  const measuredAt = JSON.stringify([opts.fontFamily, mono, ctx.scale]);
+  const commandEnd = (slot.measuredAt === measuredAt ? slot.commandWidth :
+    stringWidth(slot.prompt?.plain.at(-1) ?? "") * mono * MONO_ADVANCE) + COPY_GAP;
   for (const [i, group] of groups.entries()) {
-    content.child(AnsiRows ? v_flex().children(group.batches.map(lines => AnsiRows(lines, opts)))
-      : TextView.html(id + "/" + i + "/text", ctx.plainHtml(group.plain.join("\n"))).selectable(true).scrollable(false)
-        .font_family(opts.fontFamily).text_size(mono).line_height(`${lineHeight}px`).text_color(foreground));
+    if (!AnsiRows) {
+      content.child(TextView.html(id + "/" + i + "/text", ctx.plainHtml(group.plain.join("\n"))).selectable(true).scrollable(false)
+        .font_family(opts.fontFamily).text_size(mono).line_height(lineHeight + "px").text_color(foreground));
+      continue;
+    }
+    const lines = v_flex().children(group.batches.map(lines => AnsiRows(lines, opts)));
+    if (group.tail !== undefined) {
+      lines.child(AnsiRows([group.tail], opts).id(id + "/command-tail").w_auto().self_start()
+        .on_size_change(size => {
+          const width = size.width / (ctx.scale ?? 1);
+          if (slot.measuredAt === measuredAt && Math.abs(slot.commandWidth - width) < .5) return;
+          Object.assign(slot, { measuredAt, commandWidth: width });
+          ctx.wake();
+        }));
+    }
+    content.child(lines);
   }
-  const cap = PANEL_HEIGHT - 2 * INSET;
-  const promptHeight = (slot.prompt?.plain.length ?? 0) * lineHeight;
+  const commandTop = Math.max(0, ((slot.prompt?.plain.length ?? 0) - 1) * lineHeight);
+  const firstOutputTop = (slot.prompt?.plain.length ?? 0) * lineHeight + between;
   const contentHeight = groups.reduce((height, group) => height + group.plain.length * lineHeight, between);
-  const requestedOutputTop = Math.max(commandCopy ? TARGET : 0, promptHeight + between);
-  const outputTop = Math.min(requestedOutputTop, cap - TARGET);
+  const contentWidth = Math.ceil(Math.max(1, ...groups.map(group => group.columns)) * mono * MONO_ADVANCE);
+  // Reveal the tab stop clear of the viewport's edge fades and scrollbar.
+  const commandRevealTop = Math.max(0, commandTop - OVERFLOW_FADE);
+  const actionEnd = commandCopy ? commandEnd + TARGET + OVERFLOW_FADE : 0;
+  if (commandCopy) content.min_w(actionEnd).min_h(commandTop + TARGET);
+  const cap = PANEL_HEIGHT - 2 * INSET;
   const height = Math.min(cap, Math.max(lineHeight, contentHeight,
-    outputCopy ? outputTop + TARGET : commandCopy ? TARGET : 0));
-  const size = { width: Math.max(1, ctx.width - 2 * INSET - railWidth), height, intrinsic: !!AnsiRows,
-    contentWidth: Math.ceil(Math.max(1, ...groups.map(group => group.columns)) * mono * MONO_ADVANCE),
-    contentHeight };
-  const surface = h_flex().w_full().min_w(0).p(INSET).gap(FOLD_GAP).items_start().rounded(RADIUS).bg(plate)
-    .child(div().min_w(0).flex_1().child(boundedViewport(gpui, id + "/viewport", row.id, ctx, size, plate, content)));
-  if (railWidth) {
-    const controls = div().relative().flex_none().w(TARGET).h(height);
-    if (commandCopy) controls.child(div().absolute().top_0().right_0().child(commandCopy));
-    if (outputCopy) controls.child(div().absolute().top(outputTop).right_0().child(outputCopy));
-    surface.child(controls);
-  }
+    outputCopy ? firstOutputTop + TARGET : commandCopy ? commandTop + TARGET : 0));
+  const size = { width: Math.max(1, ctx.width - 2 * INSET), height, intrinsic: !!AnsiRows,
+    contentWidth: Math.max(contentWidth, actionEnd), contentHeight: Math.max(contentHeight, commandCopy ? commandTop + TARGET : 0) };
+  const command = commandCopy && div().absolute().top(commandRevealTop).left(commandEnd)
+    .w(TARGET + OVERFLOW_FADE).h(commandTop - commandRevealTop + TARGET)
+    .child(div().mt(commandTop - commandRevealTop).size(TARGET).bg(plate).child(commandCopy));
+  // Start beside the output, then stay at the top after the prompt scrolls out.
+  const outputTop = Math.max(0, Math.min(height - TARGET, firstOutputTop - (state?.offsetY ?? 0)));
+  const narrow = ctx.narrowSpecialty ?? ctx.width < 160;
+  const output = outputCopy && terminalOutputOverlay(gpui, ctx, outputCopy, plate, outputTop,
+    !narrow || state?.hovered || state?.commandFocused || state?.outputFocused);
+  const surface = div().id(id + "/plate").w_full().min_w(0).p(INSET).rounded(RADIUS).bg(plate)
+    .when(narrow && !!state, el => el.on_hover(hovered => {
+      if (state.hovered === hovered) return;
+      state.hovered = hovered;
+      ctx.wake();
+    }))
+    .child(boundedViewport(gpui, name, row.id, ctx, size, plate, content, { command, output }));
   return v_flex().w_full().min_w(0).gap(FOLD_GAP)
     .child(shellMetadata(gpui, ctx, term)).child(surface)
     .when(term.truncated, el => el.child(note(gpui, ctx, "Some output was omitted from the preview.")));
@@ -362,8 +420,8 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     const line = h_flex().w_full().min_w(0).pl(inset).items_center()
       .child(disclosure(gpui, id + "/" + key, narrow && short ? short : label, open,
         click ?? (() => toggle(state.folds, key, open, ctx)), ctx, state,
-        { title: label, hint, status, width: ctx.width - inset - (copy ? TARGET : 0) }));
-    if (copy) line.child(copy);
+        { title: label, hint, status, width: ctx.width - inset - (copy ? INSET + TARGET : 0) }));
+    if (copy) line.pr(INSET).child(copy);
     return line;
   };
   const panel = (inset, rendered, after = 0) =>
@@ -382,7 +440,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     const inset = bodyInset(0);
     const sourceCtx = { ...ctx, width: Math.max(1, ctx.width - inset) };
     sourceSection.child(panel(inset, source.pending ? note(gpui, sourceCtx, "Loading source…") : typeof source.text === "string"
-      ? codeViewport(gpui, id, row.id, source.text, sourceCtx) : note(gpui, sourceCtx, source.error ?? "Script source unavailable.")));
+      ? codeViewport(gpui, id, row.id, source.text, sourceCtx) : note(gpui, sourceCtx, source.error ?? "Script source unavailable."), BODY_TOP));
   }
   body.child(sourceSection);
 
@@ -451,7 +509,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   const outputOpen = state.folds.get("result") ?? false;
   const resultCopy = sectionCopy("result", "Copy script result", data.hasResult);
   const resultSection = v_flex().w_full().min_w(0)
-    .child(header("result", "Script result", outputOpen, 0, { copy: resultCopy, short: "Result" }));
+    .child(header("result", "Script result", outputOpen, 0, { copy: resultCopy }));
   if (outputOpen) {
     const parts = v_flex().w_full().min_w(0).gap(ROW_GAP).pt(BODY_TOP);
     if (!data.parts.length) parts.child(note(gpui, ctx, data.hasResult ? "No output." : "No result recorded."));
@@ -467,9 +525,10 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         : { kind: "terminal", text: part.text };
       const usesPlate = ["terminal", "code", "json", "diff", "chip"].includes(block.kind);
       const inset = bodyInset(1) + (usesPlate ? INSET : 0);
+      const after = index + 1 < data.parts.length || data.truncated ? BODY_GAP : 0;
       parts.child(panel(inset, paintToolDetails(gpui, { ...row, id: id + "/" + key },
         { unfolded: part.unfolded ??= new Set(), model: { arguments: [block], output: [] } },
-        { ...scopedControls(ctx, row.id, key), width: Math.max(1, ctx.width - inset) }, ctx.plainHtml), BODY_GAP));
+        { ...scopedControls(ctx, row.id, key), width: Math.max(1, ctx.width - inset) }, ctx.plainHtml), after));
     }
     if (data.truncated) parts.child(note(gpui, ctx, "Preview shortened. Copy includes the full result."));
     resultSection.child(parts);

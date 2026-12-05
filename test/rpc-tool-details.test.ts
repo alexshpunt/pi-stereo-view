@@ -24,6 +24,7 @@ test("tool panels show continuation only at edges that still hide content", () =
     viewport_size: () => ({ width, height }),
     content_size: () => ({ width: contentWidth, height: contentHeight }),
     offset: () => ({ x, y }),
+    scroll_to_item: () => { throw new Error("Unfocused panel tried to reveal an item"); },
     release: () => { released++; },
   }));
 
@@ -60,6 +61,49 @@ test("tool panels show continuation only at edges that still hide content", () =
   scrolls.attach("another call", "path");
   scrolls.clear();
   expect(released).toBe(2);
+});
+
+test("terminal action focus reveals the inline command only, preserving output scroll", () => {
+  let focused = -1, nextId = 0, y = 40;
+  const revealed: number[] = [];
+  const released: Array<string | number> = [];
+  const scrolls = new ToolOverflowScrolls(() => ({
+    viewport_size: () => ({ width: 100, height: 100 }),
+    content_size: () => ({ width: 320, height: 240 }),
+    offset: () => ({ x: 30, y }),
+    scroll_to_item: (index: number) => { revealed.push(index); },
+    release: () => { released.push("scroll"); },
+  }), () => {
+    const id = nextId++;
+    return {
+      is_focused: () => focused === id,
+      release: () => { released.push(id); },
+    };
+  });
+
+  const panel = scrolls.attach("call", "terminal", true);
+  expect(scrolls.attach("call", "terminal", true)).toBe(panel);
+  const mounted = () => true;
+  expect(scrolls.sync(mounted)).toBe(true);
+  expect(panel.terminal?.offsetY).toBe(40);
+  y++;
+  expect(scrolls.sync(mounted)).toBe(true);
+  expect(panel.terminal?.offsetY).toBe(41);
+
+  focused = 1;
+  expect(scrolls.sync(mounted)).toBe(true);
+  expect(panel.terminal?.outputFocused).toBe(true);
+  expect(revealed).toEqual([]);
+
+  focused = 0;
+  expect(scrolls.sync(mounted)).toBe(true);
+  expect(panel.terminal).toMatchObject({ commandFocused: true, outputFocused: false });
+  expect(scrolls.sync(mounted)).toBe(false);
+  expect(revealed).toEqual([1]);
+
+  scrolls.clear();
+  expect(released).toEqual(["scroll", 0, 1]);
+  expect(scrolls.get("call", "terminal")).toBeUndefined();
 });
 
 test("dismissing an image brings its own thumbnail back into focus once", () => {
