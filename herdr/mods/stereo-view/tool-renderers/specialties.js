@@ -2,7 +2,7 @@ import { cellWidth, stringWidth } from "../wrap.js";
 import { ToolDetailsCache } from "./cache.js";
 import { collectToolCopy } from "./copy.js";
 import { detectText } from "./model.js";
-import { detailColors } from "./presentation.js";
+import { detailColors, terminalColors } from "./presentation.js";
 import { FENCE_LINE_RATIO, FENCE_TOP, LINE_RATIO, MONO_ADVANCE, OVERFLOW_FADE, PANEL_INSET as INSET,
   paintToolCopy, paintToolDetails } from "./render.js";
 import { terminalRows } from "./terminal.js";
@@ -16,10 +16,6 @@ const INDENT = FOLD_ICON + FOLD_GAP;
 const CALL_LABEL_INSET = INDENT + STATUS_DOT + FOLD_GAP;
 const BODY_GAP = 12;
 const PANEL_HEIGHT = 248;
-const TERMINAL_BG = "#171b20";
-const TERMINAL_INK = "#e7ebef";
-const ANSI = ["#89949f", "#ff8e88", "#9bd5a7", "#ebca83", "#9ebff5", "#d4ade6", "#92d4dd", "#d8dfe6",
-  "#aeb9c4", "#ffa79f", "#b3e8b8", "#f7daa1", "#b2cbff", "#e7c2f5", "#aceaf0", "#f4f6f7"];
 const terminalText = new WeakMap();
 const sessions = new WeakMap();
 const childRequests = new WeakMap();
@@ -270,7 +266,9 @@ function shellPanel(gpui, row, data, ctx) {
       ? [term.output, term.error].filter(Boolean).join("\n") : term.output;
     terminalText.set(term, slot = { prompt: terminalContent(term, prompt), output: terminalContent(term, output) });
   }
-  const opts = { foreground: TERMINAL_INK, inverseBackground: TERMINAL_BG, palette: ANSI,
+  const { surface: plate, foreground, palette, hover, pressed, accent, danger } =
+    terminalColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
+  const opts = { foreground, inverseBackground: plate, palette,
     fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight };
   const stackCopy = key => ctx.width < 2 * INSET + TARGET + FOLD_GAP +
     (key === "output" ? 8 : 5) * mono * MONO_ADVANCE;
@@ -278,19 +276,19 @@ function shellPanel(gpui, row, data, ctx) {
   const paint = (key, text, copy, height) => {
     const content = AnsiRows ? div().children(text.batches.map(lines => AnsiRows(lines, opts)))
       : TextView.html(id + "/" + key + "/text", ctx.plainHtml(text.plain.join("\n"))).selectable(true).scrollable(false)
-        .font_family(opts.fontFamily).text_size(mono).line_height(`${lineHeight}px`).text_color(TERMINAL_INK);
+        .font_family(opts.fontFamily).text_size(mono).line_height(`${lineHeight}px`).text_color(foreground);
     const size = { width: Math.max(1, ctx.width - 2 * INSET - copySpace(key, copy)), height: Math.max(1, height),
       contentWidth: Math.ceil(text.columns * mono * MONO_ADVANCE), contentHeight: text.plain.length * lineHeight };
-    const viewport = boundedViewport(gpui, id + "/" + key, row.id, ctx, size, TERMINAL_BG, content);
+    const viewport = boundedViewport(gpui, id + "/" + key, row.id, ctx, size, plate, content);
     if (copy && stackCopy(key)) return v_flex().w_full().min_w(0)
       .child(h_flex().w_full().justify_end().child(copy)).child(viewport);
     return h_flex().w_full().min_w(0).gap(FOLD_GAP).items_start()
       .child(div().flex_1().min_w(0).child(viewport)).when(!!copy, el => el.child(copy));
   };
-  const copyTheme = { ...ctx.theme, foreground: TERMINAL_INK, hover: "#303840", accent: ANSI[12], danger: ANSI[9] };
+  const copyTheme = { ...ctx.theme, background: plate, surface: plate, foreground, hover, accent, danger };
   const copy = (field, label, available) => available ? paintToolCopy(gpui, row, {
     ...ctx, copyField: field, copyLabel: label, copyTooltip: true,
-    copyAppearance: { theme: copyTheme, surface: TERMINAL_BG },
+    copyAppearance: { theme: copyTheme, surface: plate, pressed },
   }) : null;
   const commandCopy = copy("command", "Copy command", term.command !== undefined);
   const outputCopy = copy("result", "Copy terminal output", term.output !== undefined);
@@ -300,7 +298,7 @@ function shellPanel(gpui, row, data, ctx) {
     Math.min(Math.floor(height / 2), 3 * lineHeight, slot.prompt.plain.length * lineHeight)) : 0;
   const outputHeight = slot.output ? Math.max(copySpace("output", outputCopy) ? TARGET : 0,
     Math.min(height - promptHeight, slot.output.plain.length * lineHeight)) : 0;
-  const surface = v_flex().w_full().min_w(0).p(INSET).rounded(RADIUS).bg(TERMINAL_BG)
+  const surface = v_flex().w_full().min_w(0).p(INSET).rounded(RADIUS).bg(plate)
     .when(!!slot.prompt, el => el.child(paint("command", slot.prompt, commandCopy, promptHeight)))
     .when(!!slot.output, el => el.child(paint("output", slot.output, outputCopy, outputHeight)));
   return v_flex().w_full().min_w(0).gap(FOLD_GAP)

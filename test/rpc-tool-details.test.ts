@@ -6,7 +6,7 @@ import { terminalRows } from "../herdr/mods/stereo-view/tool-renderers/terminal.
 import { ToolDetailsCache } from "../herdr/mods/stereo-view/tool-renderers/cache.js";
 import { ToolOverflowScrolls } from "../herdr/mods/stereo-view/tool-renderers/overflow-scrolls.js";
 import { ToolImageFocus } from "../herdr/mods/stereo-view/tool-renderers/image-focus.js";
-import { changeRange, detailColors, fitImage, imageCloseColors, inertMarkdown, jsonRows, toolCardSurface, wrapProseRows } from "../herdr/mods/stereo-view/tool-renderers/presentation.js";
+import { changeRange, detailColors, fitImage, imageCloseColors, inertMarkdown, jsonRows, terminalColors, toolCardSurface, wrapProseRows } from "../herdr/mods/stereo-view/tool-renderers/presentation.js";
 
 const content = (text: string) => [{ type: "text", text }];
 
@@ -298,6 +298,29 @@ test("the detail surface and both diff tones are distinct on light and dark card
     expect(contrastRatio(colors.jsonString, colors.panel)).toBeGreaterThanOrEqual(4.5);
     expect(colors.jsonString).not.toBe(foreground);
   }
+});
+
+test("terminal follows the card appearance and all ANSI inks stay legible on its plate", () => {
+  const paper = { background: "#ffffff", foreground: "#1b1b1e", surface: "#f6f6f6" };
+  const soft = terminalColors(paper, paper.surface);
+  for (const card of [paper.surface, "#f2f0ed", "#f0f3f6"]) {
+    const colors = terminalColors(paper, card);
+    const step = contrastRatio(colors.surface, card);
+    expect(step).toBeGreaterThanOrEqual(1.03);
+    expect(step).toBeLessThanOrEqual(1.10);
+    expect(contrastRatio(colors.foreground, colors.surface)).toBeGreaterThanOrEqual(12);
+    expect(colors.palette).toHaveLength(16);
+    for (const ink of colors.palette) expect(contrastRatio(ink, colors.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colors.accent, colors.pressed)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colors.danger, colors.pressed)).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(contrastRatio(soft.pressed, soft.surface)).toBeGreaterThan(contrastRatio(soft.hover, soft.surface));
+
+  const dark = { background: "#111720", foreground: "#eeeeef", surface: "#1d232b" };
+  const ink = terminalColors(dark, dark.surface);
+  expect(ink).toMatchObject({ surface: "#171b20", foreground: "#e7ebef" });
+  expect(ink.palette).toHaveLength(16);
+  for (const color of ink.palette) expect(contrastRatio(color, ink.surface)).toBeGreaterThanOrEqual(4.5);
 });
 
 test("Ink diff keeps a red and green hue at the same contrast step", () => {

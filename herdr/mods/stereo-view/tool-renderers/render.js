@@ -105,7 +105,7 @@ export function paintToolCopy(gpui, row, ctx) {
     .cursor_pointer().text_color(tint).accessibility_label(caption)
     .when(!!ctx.copyTooltip, el => el.tooltip(caption))
     .hover(el => el.bg(t.hover).text_color(colors.iconHover))
-    .active(el => el.bg(t.hover).text_color(colors.iconPressed))
+    .active(el => el.bg(copyAppearance?.pressed ?? t.hover).text_color(colors.iconPressed))
     .focus(el => el.border_2().border_color(t.accent)).disabled(copying)
     .on_click(onClick).child(svg(`mods/stereo-view/icons/${icon}.svg`).text_color(tint).size(ICON));
 }
