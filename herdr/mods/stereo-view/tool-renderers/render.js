@@ -1,7 +1,7 @@
 import { replyMarkdown } from "../rich-replies.js";
 import { collectToolCopy } from "./copy.js";
 import { terminalRows } from "./terminal.js";
-import { changeRange, detailColors, fitImage, inertMarkdown, jsonRows, wrapProseRows } from "./presentation.js";
+import { changeRange, detailColors, fitImage, inertMarkdown, jsonRows, nestedCopyLayers, wrapProseRows } from "./presentation.js";
 import { stringWidth } from "../wrap.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "../copy-message.js";
 
@@ -101,10 +101,11 @@ export function paintToolCopy(gpui, row, ctx) {
     id, icon, caption, tint, feedbackTint: copied || failed ? tint : undefined, copying, onClick,
     appearance: copyAppearance,
   });
+  const layers = copyAppearance?.hoverSurface && nestedCopyLayers(t, copyAppearance.hoverSurface);
   return Button.new(id).size(ACTION_HEIGHT).flex_none().rounded(RADIUS)
     .cursor_pointer().text_color(tint).accessibility_label(caption)
-    .hover(el => el.bg(t.hover).text_color(colors.iconHover))
-    .active(el => el.bg(copyAppearance?.pressed ?? t.hover).text_color(colors.iconPressed))
+    .hover(el => el.bg(layers?.hover ?? t.hover).text_color(colors.iconHover))
+    .active(el => el.bg(layers?.pressed ?? copyAppearance?.pressed ?? t.hover).text_color(colors.iconPressed))
     .focus(el => el.border_2().border_color(t.accent)).disabled(copying)
     .on_click(onClick).child(svg(`mods/stereo-view/icons/${icon}.svg`).text_color(tint).size(ICON));
 }

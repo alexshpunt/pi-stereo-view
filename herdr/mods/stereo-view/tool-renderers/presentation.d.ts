@@ -6,6 +6,8 @@ export function terminalColors(theme: Theme & { accent?: string }, card: string)
   hover: string; pressed: string; accent: string; danger: string;
 };
 export function toolCardSurface(theme: Theme, surface: string): string;
+export function toolHoverSurface(theme: Pick<Theme, "background" | "surface"> & { hover: string }, card: string): string;
+export function nestedCopyLayers(theme: Pick<Theme, "background" | "foreground"> & { hover: string }, rowHover: string): { hover: string; pressed: string };
 export function imageCloseColors(theme: Theme & { hover: string; accent?: string }): { plate: string; hover: string; ink: string; hoverInk: string; focus: string };
 export function wrapProseRows(source: string, columns: number): string[];
 export function inertMarkdown(source: string): string;

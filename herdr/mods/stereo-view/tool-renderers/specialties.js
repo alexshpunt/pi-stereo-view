@@ -2,7 +2,7 @@ import { cellWidth, stringWidth } from "../wrap.js";
 import { ToolDetailsCache } from "./cache.js";
 import { collectToolCopy } from "./copy.js";
 import { detectText } from "./model.js";
-import { detailColors, mutedToolStatus, terminalColors } from "./presentation.js";
+import { detailColors, mutedToolStatus, terminalColors, toolHoverSurface } from "./presentation.js";
 import { FENCE_LINE_RATIO, FENCE_TOP, LINE_RATIO, MONO_ADVANCE, OVERFLOW_FADE, PANEL_INSET as INSET,
   paintToolCopy, paintToolDetails } from "./render.js";
 import { terminalCommandAction, terminalRows } from "./terminal.js";
@@ -29,7 +29,6 @@ const PROMPT_GAP = 7; // Extra space after the last command line, independent of
 const ACTION_WELL = 16;
 const WELL_INSET = (TARGET - ACTION_WELL) / 2;
 const SCROLLBAR_GUTTER = 16; // 8 DIP thumb, 4 DIP clear on each side.
-const FOCUS_CLEARANCE = 3; // Keep adjacent terminal lines clear of the focus ring.
 const COPY_TEXT_GUARD = 14; // Fully subdue text before it can touch the hit area.
 const COPY_TEXT_FADE = 14; // Taper into the protected strip on the command or output line.
 const terminalText = new WeakMap();
@@ -324,11 +323,11 @@ function displayPrompt({ command, prompt }) {
   return "\x1b[36m" + prompt + "\x1b[0m " + text;
 }
 
-function terminalCopyWell(gpui, ctx, button, plate, coverText, clearance = 0) {
+function terminalCopyWell(gpui, ctx, button, plate, coverText) {
   const box = gpui.div().relative().size(TARGET);
   if (coverText) {
-    // Protect the entire target (not just the smaller painted well) from text.
-    const extend = el => el.absolute().top(-clearance).bottom(-clearance);
+    // Protect the hit area without masking adjacent terminal lines on focus.
+    const extend = el => el.absolute().top_0().bottom_0();
     box.child(extend(gpui.div()).left_0().right_0().bg(plate));
     const guard = plate + "f5";
     if (ctx.paintOverflowFade) {
@@ -428,7 +427,7 @@ function shellPanel(gpui, row, data, ctx) {
   // Start beside the output, then stay at the top after the prompt scrolls out.
   const outputTop = Math.max(0, Math.min(height - TARGET, firstOutputTop - (state?.offsetY ?? 0)));
   const output = outputCopy && div().absolute().right_0().top(outputTop).size(TARGET)
-    .child(terminalCopyWell(gpui, ctx, outputCopy, plate, true, state?.outputFocused ? FOCUS_CLEARANCE : 0));
+    .child(terminalCopyWell(gpui, ctx, outputCopy, plate, true));
   const commandRect = command ? { x: commandEnd - offsetX, y: commandTop - (state?.offsetY ?? 0) } : undefined;
   const surface = div().id(id + "/plate").relative().self_stretch().min_w(0)
     // At wide widths the track gutter extends into the card's margin. At
@@ -464,6 +463,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   const copyInset = narrow ? 2 * INSET : INSET;
   const header = (key, label, open, depth, { copy, hint, status, click } = {}) => {
     const inset = headerInset(depth);
+    const hoverInset = narrow ? inset - NARROW_SECTION_STEP : inset - FOLD_OUTSET;
     const foldId = id + "/" + key;
     const line = h_flex().id(foldId + "/row").relative().w_full().min_w(0).pl(inset).items_center()
       .on_hover(hovered => {
@@ -472,7 +472,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         ctx.wake();
       })
       .when(state.hotFold === foldId, el => el.child(div().absolute()
-        .left(inset - FOLD_OUTSET).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
+        .left(hoverInset).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
       .child(disclosure(gpui, foldId, label, open,
         click ?? (() => toggle(state.folds, key, open, ctx)), ctx, state,
         { hint, status, width: ctx.width - inset - (copy ? copyInset + TARGET : 0) }));
@@ -544,7 +544,9 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       }
       const childData = slot?.data;
       const generic = childData && !childData.terminal && !childData.codemode;
-      const copy = generic && childData.originalCopy ? paintToolCopy(gpui, childRow, childCtx) : null;
+      const copy = generic && childData.originalCopy ? paintToolCopy(gpui, childRow, {
+        ...childCtx, copyAppearance: { hoverSurface: toolHoverSurface(ctx.theme, ctx.toolSurface) },
+      }) : null;
       column.child(header(key, label, open, child.depth, { hint, status: child.status, click, copy }));
       // Generic typed panels paint one inset left of their contents.
       const inset = bodyInset(child.depth, true) + (generic ? INSET : 0);

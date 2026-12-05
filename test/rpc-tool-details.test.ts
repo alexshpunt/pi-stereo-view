@@ -6,7 +6,7 @@ import { terminalCommandAction, terminalRows } from "../herdr/mods/stereo-view/t
 import { ToolDetailsCache } from "../herdr/mods/stereo-view/tool-renderers/cache.js";
 import { ToolOverflowScrolls } from "../herdr/mods/stereo-view/tool-renderers/overflow-scrolls.js";
 import { ToolImageFocus } from "../herdr/mods/stereo-view/tool-renderers/image-focus.js";
-import { changeRange, detailColors, fitImage, imageCloseColors, inertMarkdown, jsonRows, terminalColors, toolCardSurface, wrapProseRows } from "../herdr/mods/stereo-view/tool-renderers/presentation.js";
+import { changeRange, detailColors, fitImage, imageCloseColors, inertMarkdown, jsonRows, nestedCopyLayers, terminalColors, toolCardSurface, toolHoverSurface, wrapProseRows } from "../herdr/mods/stereo-view/tool-renderers/presentation.js";
 
 const content = (text: string) => [{ type: "text", text }];
 
@@ -104,15 +104,15 @@ test("terminal action focus reveals the inline command only, preserving output s
   expect(panel.terminal).toMatchObject({ offsetX: 31, offsetY: 41 });
 
   focused = 1;
-  expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal?.outputFocused).toBe(true);
+  // Output's own native focus ring does not need a scroll-driven repaint.
+  expect(scrolls.sync(mounted)).toBe(false);
   expect(revealed).toEqual([]);
 
   // A click can give Command Copy native focus without making it focus-visible.
   panel.terminal!.commandPointerDown = true;
   focused = 0;
   expect(scrolls.sync(mounted)).toBe(true);
-  expect(panel.terminal).toMatchObject({ commandFocused: true, outputFocused: false, offsetX: 31, offsetY: 41 });
+  expect(panel.terminal).toMatchObject({ commandFocused: true, offsetX: 31, offsetY: 41 });
   expect(scrolls.sync(mounted)).toBe(false);
   expect(revealed).toEqual([]);
 
@@ -387,6 +387,29 @@ test("terminal follows the card appearance and all ANSI inks stay legible on its
   expect(ink).toMatchObject({ surface: "#171b20", foreground: "#e7ebef" });
   expect(ink.palette).toHaveLength(16);
   for (const color of ink.palette) expect(contrastRatio(color, ink.surface)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("nested hover alpha is composited over the expanded card before layering Copy", () => {
+  const paper = { background: "#ffffff", surface: "#f6f6f6", hover: "#0000000c" };
+  const ink = { background: "#101419", surface: "#1d232b", hover: "#e9ebef0f" };
+  expect(toolHoverSurface(paper, paper.surface)).toBe("#eaeaea");
+  expect(toolHoverSurface(ink, ink.surface)).toBe("#292f37");
+  expect(toolHoverSurface(paper, "#c8d0d6")).toBe("#bfc6cc");
+  expect(toolHoverSurface({ ...paper, hover: "#e5e6e7" }, paper.surface)).toBe("#e5e6e7");
+});
+
+test("nested Copy hover steps from the visible row, not the card behind it", () => {
+  const cases = [
+    { background: "#ffffff", foreground: "#1b1b1e", hover: "#eaeaea", min: 1.08, max: 1.12 },
+    { background: "#101419", foreground: "#e4e9ef", hover: "#292f37", min: 1.15, max: 1.25 },
+  ];
+  for (const theme of cases) {
+    const { hover, pressed } = nestedCopyLayers(theme, theme.hover);
+    const step = contrastRatio(theme.hover, hover);
+    expect(step).toBeGreaterThanOrEqual(theme.min);
+    expect(step).toBeLessThanOrEqual(theme.max);
+    expect(contrastRatio(theme.hover, pressed)).toBeGreaterThan(step);
+  }
 });
 
 test("Ink diff keeps a red and green hue at the same contrast step", () => {

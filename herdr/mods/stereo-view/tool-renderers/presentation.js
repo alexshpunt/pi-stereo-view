@@ -36,6 +36,28 @@ function darkDiffTone(panel, hue, ratio) {
   return hex(target - light(darker) < light(lighter) - target ? darker : lighter);
 }
 
+/** Resolve a translucent hover token on the actual card before layering controls. */
+export function toolHoverSurface(t, card) {
+  const match = RGB.exec(t.hover ?? "");
+  if (!match || t.hover.length !== 9) return t.hover;
+  const base = rgb(card) ?? rgb(t.surface) ?? rgb(t.background);
+  if (!base) return t.hover;
+  const alpha = parseInt(t.hover.slice(7), 16) / 255;
+  return hex(mix(base, rgb(t.hover), alpha));
+}
+
+/** Treat the nested row's hover fill as the parent of its Copy well. */
+export function nestedCopyLayers(t, rowHover) {
+  const parent = rgb(rowHover);
+  const ink = rgb(t.foreground);
+  if (!parent || !ink) return { hover: t.hover, pressed: t.hover };
+  const page = rgb(t.background);
+  const dark = light(page ?? parent) < light(ink);
+  const hover = against(parent, ink, dark ? 1.19 : 1.105);
+  const pressed = dark ? against(parent, ink, 1.40) : against(rgb(hover), ink, 1.132);
+  return { hover, pressed };
+}
+
 export function imageCloseColors(t) {
   const surface = rgb(t.surface), ink = rgb(t.foreground);
   if (!surface || !ink || light(surface) >= light(ink)) {
