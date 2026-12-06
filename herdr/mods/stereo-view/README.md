@@ -28,7 +28,13 @@ When Advanced rendering is on and the compatible Windows GUI pane is showing, St
 
 GUI v2 is an opt-in tab. It shows the current Pi branch in order, from saved messages through the streamed turn. User messages are plain text. Replies use the rich renderer above without a separate setting. Each message's Copy button copies its source, including line breaks; tool calls open their structured arguments and result separately. The existing GUI and TUI still open the same way.
 
-GUI v2 uses Herdr's UI font and size for chat text. Native Markdown uses the App's code font; standalone tool and source panels take their size from the terminal font setting.
+Chat shows user messages and replies. Activity shows tools, model thoughts, and text deliveries from Herdr as Message rows. Turn colors and clock actions link the two columns. Chat uses Herdr's UI font at the sidebar's text size; fixed-width text uses the App's code font, optically matched to the UI text when the host exposes font metrics.
+
+The divider stops at 360 device-independent pixels (DIP) on the Chat side. Drag past the 280 DIP Activity minimum or click the arrow at the top of the divider to hide Activity. Click the arrow at the top right of Chat to restore Activity to its last width. Each pane remembers its own width and open state.
+
+Activity keeps the `HH:MM:SS` time column at every width when timestamps are on. Approximate tool start times are marked with `~`. Hover, focus and disclosure do not move the clock or fold icon. Collapsed thoughts give the title priority; when usage is recorded, the price takes precedence over token counts in the remaining space.
+
+The GUI v2 block stripe defaults to 7 DIP. In the existing Stereo View GUI, open **Settings → Turns → Block stripe width (GUI v2)**, or set `turnStripeWidth` in the shared `transcript.json` to a whole number from 2 to 8. This does not change the Line mode or the stripe in the TUI.
 
 Use a separate Herdr App home, a recent App with `spawnStream`, and a Unix-side Node.js 24 and Pi release with RPC `get_entries`. Install Stereo View and embed the RPC-capable Paste Composer checkout. From the Pi workspace, start the broker with Paste enabled as a Pi extension. Stop any Pi already writing the chosen session file before starting the broker.
 

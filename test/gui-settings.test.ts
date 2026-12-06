@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS } from "../herdr/mods/stereo-view/rpc-turn-stripe.js";
 
 // Native GPUI modules are available only inside Herdr. The setting model is independent of them.
 function settingsModule() {
   const source = readFileSync(new URL("../herdr/mods/stereo-view/settings.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "")
     .replace(/^export /gm, "") + "\nreturn { settingGroups, nextSetting, parseSettingInput };";
-  return new Function(source)();
+  return new Function("DEFAULT_TURN_STRIPE_WIDTH", "TURN_STRIPE_WIDTHS", source)(DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS);
 }
 
 test("offers all saved display settings with their current values", () => {
@@ -15,12 +16,13 @@ test("offers all saved display settings with their current values", () => {
     compactTools: true, groupTools: true, nestedTree: true, streamTools: true, streamDelay: 5,
     showToolDurations: false, chatHeight: null, showToolbar: true, showPaneHeaders: "auto",
     autoPaneHeaderRows: 32, piWindows: "combined", turns: true, turnClock: true, turnClockMix: 10,
-    turnStripe: "block", turnStripeMix: 20, turnBackground: false, turnBackgroundMix: 8,
+    turnStripe: "block", turnStripeWidth: 7, turnStripeMix: 20, turnBackground: false, turnBackgroundMix: 8,
     turnSeparator: true, turnHover: true, turnHoverMix: 10, turnHoverColor: "#123456", goTo: "both" };
   const rows = settingGroups(values).flatMap((group: any) => group.rows);
   const keys = rows.map((row: any) => row.key);
   for (const key of Object.keys(values)) expect(keys).toContain(key);
   expect(rows.find((row: any) => row.key === "turnHoverColor").values).toContain("#123456");
+  expect(rows.find((row: any) => row.key === "turnStripeWidth")).toMatchObject({ value: 7, values: [2, 3, 4, 5, 6, 7, 8] });
 });
 
 test("cycles choices in both directions including existing custom strengths", () => {
@@ -65,9 +67,9 @@ test("settings controls send typed changes and close without mutating preference
   const source = readFileSync(new URL("../herdr/mods/stereo-view/settings.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nreturn { createSettingsPanel };";
   const element = () => new Element();
-  const { createSettingsPanel } = new Function("div", "h_flex", "v_flex", "Input", "InputState", source)
-    (element, element, element, { new: element }, InputState);
-  const preferences = { showTimestamps: true, autoPaneHeaderRows: 32, turnHoverColor: "#808080" };
+  const { createSettingsPanel } = new Function("div", "h_flex", "v_flex", "Input", "InputState", "DEFAULT_TURN_STRIPE_WIDTH", "TURN_STRIPE_WIDTHS", source)
+    (element, element, element, { new: element }, InputState, DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS);
+  const preferences = { showTimestamps: true, autoPaneHeaderRows: 32, turnHoverColor: "#808080", turnStripeWidth: 7 };
   const changes: any[] = [];
   let closed = 0;
   const cx = { notify() {} };
@@ -77,11 +79,13 @@ test("settings controls send typed changes and close without mutating preference
   find(root, "stereo-setting-showTimestamps-next")!.click!({}, cx);
   expect(changes).toEqual([["showTimestamps", false]]);
   expect(preferences.showTimestamps).toBe(true);
+  find(root, "stereo-setting-turnStripeWidth-next")!.click!({}, cx);
+  expect(preferences.turnStripeWidth).toBe(7);
   inputs[0].current = "15";
   find(root, "stereo-setting-autoPaneHeaderRows-apply")!.click!({}, cx);
   inputs[0].current = "0";
   find(root, "stereo-setting-autoPaneHeaderRows-apply")!.click!({}, cx);
-  expect(changes).toEqual([["showTimestamps", false], ["autoPaneHeaderRows", 15]]);
+  expect(changes).toEqual([["showTimestamps", false], ["turnStripeWidth", 8], ["autoPaneHeaderRows", 15]]);
   find(root, "stereo-settings-close")!.click!({}, cx);
   expect(closed).toBe(1);
   expect(inputs.map(input => input.released)).toEqual([1, 1]);

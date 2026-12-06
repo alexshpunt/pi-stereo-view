@@ -119,8 +119,13 @@ export function replyParts({ markdown, imageBlocks, diagramBlocks, livePages, li
   return parts;
 }
 
-/** Selectable native Markdown; GUI v1 keeps the original font unless its caller supplies one. */
-export function replyMarkdown(TextView, id, source, fontSize, fontFamily = REPLY_FONT) {
-  return TextView.markdown(id, source).raw_html(false).static_code("panel")
-    .selectable(true).scrollable(false).font_family(fontFamily).text_size(fontSize).w_full();
+/** Port the stand's selectable, proportional native TextView with static code. */
+export function replyMarkdown(TextView, id, source, fontSize, fontFamily, inheritSize = false, opticalCodeSize, codeStyle = "panel") {
+  // Retained documents can keep the previous shaping after a font change.
+  const key = fontFamily ? `${id}/${fontFamily}/${fontSize}/${opticalCodeSize ?? ""}` : id;
+  const view = TextView.markdown(key, source).raw_html(false);
+  const unified = opticalCodeSize !== undefined && typeof view.unified_typography === "function";
+  const document = unified ? view.unified_typography(true).static_code(codeStyle, opticalCodeSize) : view.static_code(codeStyle);
+  const content = document.selectable(true).scrollable(false).font_family(fontFamily ?? REPLY_FONT);
+  return (inheritSize ? content : content.text_size(fontSize)).w_full();
 }

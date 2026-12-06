@@ -90,6 +90,13 @@ test("accepts only known GUI controls", () => {
   expect(parseGuiRequest({ v: 1, op: "setting", key: "compactTools", value: false })).toEqual({ v: 1, op: "setting", key: "compactTools", value: false });
   expect(parseGuiRequest({ v: 1, op: "setting", key: "showPaneHeaders", value: "auto" })).toEqual({ v: 1, op: "setting", key: "showPaneHeaders", value: "auto" });
   expect(parseGuiRequest({ v: 1, op: "setting", key: "turnHoverMix", value: 999 })).toBeUndefined();
+  for (const value of [2, 8]) {
+    const stripe = { v: 1, op: "setting", key: "turnStripeWidth", value };
+    expect(parseGuiRequest(stripe)).toEqual(stripe);
+  }
+  for (const value of [1, 9, 6.5, "7", null]) {
+    expect(parseGuiRequest({ v: 1, op: "setting", key: "turnStripeWidth", value })).toBeUndefined();
+  }
   expect(parseGuiRequest({ v: 1, op: "setting", key: "chatWidth", value: 45 })).toEqual({ v: 1, op: "setting", key: "chatWidth", value: 45 });
   expect(parseGuiRequest({ v: 1, op: "setting", key: "chatWidth", value: 2 })).toBeUndefined();
   expect(parseGuiRequest({ v: 1, op: "search", pane: "chat", action: "query", query: "hello" })).toEqual({ v: 1, op: "search", pane: "chat", action: "query", query: "hello" });

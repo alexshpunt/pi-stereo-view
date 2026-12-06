@@ -1,17 +1,47 @@
 import { replyMarkdown, replyParts } from "./rich-replies.js";
 import { diagramBox, diagramColors } from "./reply-diagrams.js";
 import { REPLY_PART_GAP, liveSourceMarkdown } from "./reply-live-pages.js";
+import { rpcMarkdownCodeSurface } from "./rpc-turn-colors.js";
 
 // Diagram placeholders align with the native code panel insets.
 const DIAGRAM_RADIUS = 6;
 const DIAGRAM_LABEL_INSET = 12;
 const DIAGRAM_FALLBACK_GAP = 6;
+const INLINE_CODE_PADDING_EM = 0.175; // Each side, inside the chip; the native default is 4 px.
+const BODY_WEIGHT = 400;
+function renderMarkdown(TextView, id, source, ctx, inheritSize = !!ctx.fontFamily) {
+  const opticalSize = ctx.unifiedTypography ? ctx.monoSize : undefined;
+  const view = replyMarkdown(TextView, id, source, ctx.fontSize, ctx.fontFamily, inheritSize, opticalSize);
+  if (!ctx.inlineCode || typeof view.inline_code_style !== "function") return view;
+  const { foreground, raised, surface } = ctx.theme;
+  const background = ctx.markdownParent === undefined
+    ? raised ?? surface
+    : rpcMarkdownCodeSurface(ctx.theme, ctx.markdownParent);
+  // Unmarked inline code inherits the document weight; Markdown emphasis
+  // remains its own native text mark.
+  const regular = view.font_weight(BODY_WEIGHT);
+  return opticalSize !== undefined && typeof regular.unified_typography === "function"
+    ? regular.inline_code_style(background, INLINE_CODE_PADDING_EM, foreground, opticalSize)
+    : regular.inline_code_style(background, INLINE_CODE_PADDING_EM, foreground);
+}
+
+function renderSource(TextView, id, source, ctx) {
+  return ctx.unifiedTypography ? renderMarkdown(TextView, id, source, ctx)
+    : renderMarkdown(TextView, id, source, { ...ctx, fontSize: ctx.codeSize ?? ctx.fontSize }, false);
+}
+
+/** Selectable delivery text, without Chat's rich reply expansion or link navigation. */
+export function renderInertMarkdown(TextView, id, source, ctx) {
+  // The host gates Markdown images on a network GET grant, which Stereo does not have.
+  // Keep the source intact for native selection; no link labels or code are rewritten.
+  return renderMarkdown(TextView, id, source, ctx, false).min_w(0).on_link_click(() => {});
+}
 
 /** Native reply content shared by both history surfaces. Callers own layout and data fetching. */
 export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
   function renderDiagram(entry, item, { diagram, source }, available, ctx) {
     const id = `stereo-diagram-${item.id}-${diagram.from}`;
-    const nativeSource = () => replyMarkdown(TextView, id, source, ctx.codeSize ?? ctx.fontSize, ctx.fontFamily);
+    const nativeSource = () => renderSource(TextView, id, source, ctx);
     if (!entry.diagrams || !ctx.drawDiagram) return nativeSource();
     const t = ctx.theme;
     const label = diagram.kind === "mermaid" ? "Mermaid diagram" : "Vega-Lite chart";
@@ -50,12 +80,13 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
   function renderLiveSource(item, key, source, reason, ctx) {
     return v_flex().w_full().gap(REPLY_PART_GAP)
       .child(div().text_color(ctx.theme.muted).child(`${reason}. Showing source.`))
-      .child(replyMarkdown(TextView, `stereo-live-source-${item.id}-${key}`, liveSourceMarkdown(source), ctx.codeSize ?? ctx.fontSize, ctx.fontFamily));
+      .child(renderSource(TextView, `stereo-live-source-${item.id}-${key}`, liveSourceMarkdown(source), ctx));
   }
 
   return function renderReply(entry, item, reply, width, ctx, { pages, headerHeight = 0, inset = 0, textKey, onSize }) {
     const partGap = ctx.richPartGap ?? REPLY_PART_GAP;
     const rich = v_flex().id(`stereo-rich-body-${item.id}`).w_full().flex_none().px(inset).gap(partGap)
+      .when(!!ctx.fontFamily, body => body.text_size(ctx.fontSize))
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
       .on_size_change(onSize);
     const parts = replyParts(reply);
@@ -64,7 +95,7 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
       const slot = liveRow?.slots.get(i);
       let element;
       if (typeof part === "string") {
-        element = replyMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}${textKey ? `-${textKey}` : ""}`, part, ctx.fontSize, ctx.fontFamily);
+        element = renderMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}${textKey ? `-${textKey}` : ""}`, part, ctx);
       } else if (part.diagram) {
         element = renderDiagram(entry, item, part, width, ctx);
       } else if (part.livePage) {

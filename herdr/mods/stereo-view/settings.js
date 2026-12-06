@@ -1,5 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
+import { DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS } from "./rpc-turn-stripe.js";
 
 const MIXES = [2, 5, 8, 10, 15, 20, 30, 50, 75, 100];
 const COLORS = ["turn", "#808080", "#3b82f6", "#14b8a6", "#22c55e", "#eab308", "#f97316", "#ef4444", "#a855f7"];
@@ -38,6 +39,7 @@ export function settingGroups(p) {
       row("turnClock", "Tint clocks", bool),
       row("turnClockMix", "Clock tint strength", mix(p.turnClockMix)),
       row("turnStripe", "Left stripe", ["block", "line", "off"]),
+      { ...row("turnStripeWidth", "Block stripe width (GUI v2)", TURN_STRIPE_WIDTHS), value: p.turnStripeWidth ?? DEFAULT_TURN_STRIPE_WIDTH },
       row("turnStripeMix", "Stripe strength", mix(p.turnStripeMix)),
       row("turnBackground", "Tint blocks", bool),
       row("turnBackgroundMix", "Block tint strength", mix(p.turnBackgroundMix)),
@@ -72,6 +74,7 @@ function display(row) {
   if (row.value === true) return "on";
   if (row.value === false) return "off";
   if (row.key === "streamDelay") return `${row.value}s`;
+  if (row.key === "turnStripeWidth") return `${row.value} DIP`;
   if (row.key.endsWith("Mix")) return `${row.value}%`;
   if (row.key === "turnHoverColor" && row.value === "turn") return "turn color";
   return String(row.value ?? "");

@@ -1,6 +1,14 @@
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { includesNestedUsage, usageLabel, type RecordedUsage } from "./recorded-metrics.ts";
+import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
+import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnState } from "./transcript-turn.ts";
+
 export type ContentBlock = {
   type: string;
   text?: string;
+  thinking?: string;
+  thinkingSignature?: string;
+  redacted?: boolean;
   id?: string;
   name?: string;
   arguments?: unknown;
@@ -17,70 +25,170 @@ export type Message = {
   details?: unknown;
   errorMessage?: string;
   stopReason?: string;
+  timestamp?: number;
+  durationMs?: number;
+  usage?: RecordedUsage;
+  nestedCalls?: { calls: readonly unknown[]; complete: boolean };
 };
 
-export type Entry = { id: string; parentId: string | null; type: string; message?: Message };
+export type Entry = { id: string; parentId: string | null; type: string; timestamp?: string; message?: Message;
+  customType?: string; data?: unknown; display?: boolean; details?: unknown };
 export type Entries = { entries: Entry[]; leafId: string | null };
 export type RpcEvent = {
   type: string;
   message?: Message;
-  assistantMessageEvent?: { type: string; contentIndex?: number; delta?: string; content?: string; toolCall?: ContentBlock; id?: string; toolName?: string };
+  usage?: RecordedUsage;
+  assistantMessageEvent?: { type: string; contentIndex?: number; delta?: string; content?: string; toolCall?: ContentBlock; id?: string; toolName?: string; partial?: Message };
   toolCallId?: string;
   toolName?: string;
   args?: unknown;
   result?: ToolResult;
   partialResult?: ToolResult;
+  durationMs?: number;
   isError?: boolean;
 };
 
-type ToolStatus = "queued" | "running" | "completed" | "failed" | "no-result";
-type ToolResult = { content?: ContentBlock[]; details?: unknown };
-export type ToolRow = { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; result?: ToolResult };
-export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean };
-export type HistoryRow = TextRow | ToolRow;
+type ToolStatus = "generating" | "queued" | "running" | "completed" | "failed" | "no-result";
+type ToolResult = { content?: ContentBlock[]; details?: unknown; usage?: RecordedUsage };
+type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
+export type ToolRow = ToolTiming & { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number };
+export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string };
+export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
+export type HistoryRow = (TextRow | ToolRow | ReasoningRow) & { turn?: number };
 
-type EventMessage = { message: Message; streaming?: boolean; entryId?: string };
-type Execution = { status: ToolStatus; args?: unknown; result?: ToolResult };
+type EventMessage = { message: Message; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "input" | "work" };
+type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
 const LATEST_RESULTS = 128;
+type SavedStart = { messageCount: number; time: number | undefined };
 
-function project(messages: readonly EventMessage[], executions: ReadonlyMap<string, Execution>, settled: boolean, start = 0): HistoryRow[] {
+const measuredDuration = (value: number | undefined) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+function finalStatus(isError: boolean | undefined): ToolStatus {
+  return isError === true ? "failed" : isError === false ? "completed" : "no-result";
+}
+
+function messageTime(timestamp: number | undefined, savedAt: string | undefined): number | undefined {
+  if (typeof timestamp === "number" && Number.isFinite(new Date(timestamp).getTime())) return timestamp;
+  const time = savedAt ? Date.parse(savedAt) : NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+
+function project(messages: readonly EventMessage[], executions: ReadonlyMap<string, Execution>,
+  options: { start: number; savedStarts?: ReadonlyMap<string, SavedStart | null>; initialTurn: TranscriptTurnState }) {
   const rows: HistoryRow[] = [];
+  const { start, savedStarts } = options;
+  let turn = options.initialTurn;
   const calls = new Map<string, ToolRow>();
-  for (const [index, { message, streaming, entryId }] of messages.entries()) {
+  const callIds = new Set<string>();
+  const ambiguous = new Set<string>();
+  const resultIds = new Set<string>();
+  const ambiguousResults = new Set<string>();
+  for (const { message } of messages) {
+    if (message.role === "toolResult" && message.toolCallId) {
+      if (resultIds.has(message.toolCallId)) ambiguousResults.add(message.toolCallId);
+      resultIds.add(message.toolCallId);
+    } else if (message.role === "assistant" && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (block?.type !== "toolCall" || !block.id) continue;
+        if (callIds.has(block.id)) ambiguous.add(block.id);
+        callIds.add(block.id);
+      }
+    }
+  }
+  let messageIndex = 0;
+  for (const { message, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly } of messages) {
+    if (boundaryOnly) {
+      turn = advanceTranscriptTurn(turn, boundaryOnly);
+      continue;
+    }
+    const index = messageIndex++;
     const id = `m${start + index}`;
     if (message.role === "toolResult") {
-      const call = calls.get(message.toolCallId ?? "");
+      const key = message.toolCallId ?? "";
+      const call = calls.get(key);
       if (call) {
-        call.status = message.isError ? "failed" : "completed";
-        call.result = { content: Array.isArray(message.content) ? message.content : [], details: message.details };
+        if (ambiguousResults.has(key)) {
+          call.status = "no-result";
+          call.usage = undefined;
+          call.durationMs = undefined;
+        } else {
+          call.status = finalStatus(message.isError);
+          call.result = { content: Array.isArray(message.content) ? message.content : [], details: message.details };
+          // Pi derives this from the tool's own monotonic execution. Its starting
+          // wall clock and the result delivery time are different boundaries.
+          call.durationMs = measuredDuration(message.durationMs) ?? call.durationMs;
+          const usage = message.usage ?? executions.get(key)?.result?.usage;
+          call.usage = usageLabel(usage, includesNestedUsage(message.nestedCalls) ? "inclusive" : "tool") || undefined;
+        }
+        const recorded = savedStarts?.get(key);
+        if (recorded && recorded.messageCount > index) {
+          call.startedAt = undefined;
+          call.startSource = undefined;
+        }
       }
       continue;
     }
+    const timestamp = messageTime(message.timestamp, savedAt);
     if (message.role === "user") {
       const content = message.content ?? "";
       const copyText = typeof content === "string" ? content : content.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
       const text = typeof content === "string" ? content : content.map(block =>
         block.type === "text" ? block.text ?? "" : block.type === "image" ? "[Image attached]" : "").filter(Boolean).join("\n");
-      if (text) rows.push({ id, kind: "user", text, copyText });
+      if (text) {
+        turn = advanceTranscriptTurn(turn, "input");
+        rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn });
+      }
       continue;
     }
     if (message.role !== "assistant") continue;
     const content = Array.isArray(message.content) ? message.content : [];
+    const stop = message.stopReason;
+    const diagnostic = stop === "length" || (["aborted", "error"].includes(stop ?? "") && !content.some(block => block?.type === "toolCall"));
+    const hasChat = diagnostic || content.some(block => block?.type === "text" && block.text?.trim());
+    const responseUsage = stop === "pending" ? "" : usageLabel(message.usage, "response");
+    let usageInActivity = !hasChat && responseUsage ? `Model usage: ${responseUsage}` : undefined;
+    const startOfMessage = rows.length;
+    let firstText = true;
     for (const [part, block] of content.entries()) {
       if (!block) continue;
       const rowId = `${id}.${part}`;
-      if (block.type === "text" && block.text) rows.push({ id: rowId, kind: "assistant", text: block.text, entryId, streaming });
+      if (block.type === "text" && block.text?.trim()) {
+        const header = firstText ? { timestamp, usage: responseUsage || undefined } : {};
+        rows.push({ id: rowId, kind: "assistant", text: block.text, entryId, streaming, ...header });
+        firstText = false;
+      }
+      if (block.type === "thinking" && block.redacted !== true && typeof block.thinking === "string" && stripTerminalSequences(block.thinking).trim()) {
+        const growing = !!streaming && part === content.length - 1 && !finishedThinking?.has(part);
+        rows.push({ id: rowId, kind: "reasoning", text: block.thinking, entryId, timestamp, streaming: growing, usage: usageInActivity });
+        usageInActivity = undefined;
+      }
       if (block.type !== "toolCall" || !block.id || !block.name) continue;
-      const execution = executions.get(block.id);
-      const call: ToolRow = { id: rowId, kind: "tool", name: block.name,
-        status: execution?.status ?? (settled ? "no-result" : "queued"), args: execution?.args ?? block.arguments ?? {}, result: execution?.result };
-      calls.set(block.id, call);
+      const unique = !ambiguous.has(block.id);
+      const execution = unique ? executions.get(block.id) : undefined;
+      const recorded = unique ? savedStarts?.get(block.id) : undefined;
+      const recordedTime = recorded && recorded.messageCount > index ? recorded.time : undefined;
+      const timing = recordedTime !== undefined
+        ? { startedAt: recordedTime, startSource: "recorded" as const }
+        : { startedAt: execution?.startedAt, startSource: execution?.startSource };
+      const status = execution?.status ?? (savedStarts ? "no-result" : generating?.has(part) ? "generating" : "queued");
+      const call: ToolRow = { id: rowId, kind: "tool", name: block.name, status,
+        args: execution?.args ?? block.arguments ?? {}, result: execution?.result, ...timing,
+        ownerTimestamp: savedStarts ? timestamp : undefined, durationMs: execution?.durationMs,
+        usage: status === "completed" || status === "failed" ? usageLabel(execution?.result?.usage, "tool") || undefined : undefined };
+      if (unique) calls.set(block.id, call);
       rows.push(call);
     }
-    if (["error", "aborted"].includes(message.stopReason ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
-      text: message.errorMessage || (message.stopReason === "aborted" ? "Turn stopped." : "The reply failed.") });
+    if (diagnostic || ["error", "aborted"].includes(stop ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
+      text: stop === "length" ? "Response was truncated before completion."
+        : message.errorMessage || (stop === "aborted" ? "Turn stopped." : "The reply failed."),
+      usage: diagnostic && firstText ? responseUsage || undefined : undefined });
+    if (rows.length > startOfMessage || responseUsage) {
+      turn = advanceTranscriptTurn(turn, "work");
+      for (let i = startOfMessage; i < rows.length; i++) rows[i]!.turn = turn.turn;
+    }
   }
-  return rows;
+  return { rows, turn, messageCount: messageIndex };
 }
 
 /** Keeps the active saved branch and a provisional RPC suffix. Only Pi assigns persisted entry IDs. */
@@ -91,24 +199,55 @@ export class RpcPreviewHistory {
   private executions = new Map<string, Execution>();
   private savedRows: HistoryRow[] = [];
   private savedMessageCount = 0;
+  private savedTurn = INITIAL_TRANSCRIPT_TURN;
   cursor?: string;
+
+  private readonly now: () => number;
+
+  constructor(now: () => number = Date.now) {
+    this.now = now;
+  }
 
   /** A transaction boundary: replace the complete provisional suffix with Pi's saved truth. */
   commit({ entries, leafId }: Entries): void {
     for (const entry of entries) this.entries.set(entry.id, entry);
     this.cursor = entries.at(-1)?.id ?? this.cursor;
-    const messages: EventMessage[] = [];
+    const branch: Entry[] = [];
     const seen = new Set<string>();
     let id = leafId;
     while (id && !seen.has(id)) {
       seen.add(id);
       const entry = this.entries.get(id);
       if (!entry) break;
-      if (entry.type === "message" && entry.message) messages.push({ message: entry.message, entryId: id });
+      branch.push(entry);
       id = entry.parentId;
     }
-    this.savedMessageCount = messages.length;
-    this.savedRows = project(messages.reverse(), new Map(), true);
+    const messages: EventMessage[] = [];
+    const savedStarts = new Map<string, SavedStart | null>();
+    branch.reverse();
+    const toolIds = new Set(branch.flatMap(({ message }) => message?.role === "assistant" && Array.isArray(message.content)
+      ? message.content.flatMap(block => block?.type === "toolCall" && block.id ? [block.id] : []) : []));
+    let messageCount = 0;
+    for (const entry of branch) {
+      if (entry.type === "message" && entry.message) {
+        messages.push({ message: entry.message, entryId: entry.id, savedAt: entry.timestamp });
+        messageCount++;
+      } else if (entry.type === "custom_message" && entry.display === true) {
+        const parent = (entry.details as { parentToolCallId?: string } | undefined)?.parentToolCallId;
+        if (!parent || !toolIds.has(parent)) messages.push({ message: { role: "custom" }, boundaryOnly: "input" });
+      } else if (entry.type === "branch_summary" || entry.type === "compaction") {
+        messages.push({ message: { role: entry.type }, boundaryOnly: "work" });
+      } else if (entry.type === "custom" && entry.customType === TOOL_START_ENTRY && entry.data && typeof entry.data === "object") {
+        const { toolCallId, time } = entry.data as { toolCallId?: unknown; time?: unknown };
+        if (typeof toolCallId !== "string" || !toolCallId) continue;
+        const value = typeof time === "number" ? messageTime(time, undefined) : undefined;
+        savedStarts.set(toolCallId, savedStarts.has(toolCallId) ? null : { messageCount, time: value });
+      }
+    }
+    const saved = project(messages, new Map(), { start: 0, savedStarts, initialTurn: INITIAL_TRANSCRIPT_TURN });
+    this.savedMessageCount = saved.messageCount;
+    this.savedRows = saved.rows;
+    this.savedTurn = saved.turn;
     this.live = [];
     this.partial = undefined;
     this.executions.clear();
@@ -117,25 +256,44 @@ export class RpcPreviewHistory {
   receive(event: RpcEvent): boolean {
     const { message, type, toolCallId, toolName } = event;
     if (type === "message_start" && message && message.role !== "toolResult") {
-      this.partial = { message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content }, streaming: message.role === "assistant" };
+      this.partial = { message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content },
+        streaming: message.role === "assistant", generating: new Set(), finishedThinking: new Set() };
       return true;
     }
     if (type === "message_update" && this.partial) {
       const update = event.assistantMessageEvent;
-      // Some Pi versions sent the entire cumulative message. Use it when present; don't append its delta again.
-      if (message) {
-        this.partial.message = { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content };
+      const i = update?.contentIndex;
+      const validIndex = i !== undefined && Number.isSafeInteger(i) && i >= 0;
+      if (validIndex && update?.type === "thinking_end") this.partial.finishedThinking?.add(i);
+      // Pi can send the cumulative message and its delta together. Never add that delta twice.
+      const cumulative = message ?? update?.partial;
+      if (cumulative) {
+        this.partial.message = { ...cumulative, content: Array.isArray(cumulative.content) ? [...cumulative.content] : cumulative.content };
         return true;
       }
+      const usageChanged = event.usage !== undefined && this.partial.message.usage !== event.usage;
+      if (usageChanged) this.partial.message.usage = event.usage;
       const blocks = this.partial.message.content;
-      const i = update?.contentIndex;
-      if (!update || i === undefined || !Number.isSafeInteger(i) || i < 0 || !Array.isArray(blocks)) return false;
+      if (!update || !validIndex || !Array.isArray(blocks)) return usageChanged;
+      const block = blocks[i];
       if (update.type === "text_start") blocks[i] = { type: "text", text: "" };
-      else if (update.type === "text_delta") blocks[i] = { type: "text", text: (blocks[i]?.text ?? "") + update.delta };
-      else if (update.type === "text_end") blocks[i] = { type: "text", text: update.content ?? blocks[i]?.text };
-      else if (update.type === "toolcall_start" && update.id && update.toolName) blocks[i] = { type: "toolCall", id: update.id, name: update.toolName };
-      else if (update.type === "toolcall_end" && update.toolCall) blocks[i] = update.toolCall;
-      else return false;
+      else if (update.type === "text_delta") blocks[i] = { type: "text", text: (block?.text ?? "") + update.delta };
+      else if (update.type === "text_end") blocks[i] = { type: "text", text: update.content ?? block?.text };
+      else if (update.type === "thinking_start") blocks[i] = { type: "thinking", thinking: "" };
+      else if (update.type === "thinking_delta" || update.type === "thinking_end") {
+        // Leave an explicitly redacted block redacted even when its end event has a placeholder.
+        if (block?.redacted || block?.type === "redacted_thinking") return usageChanged;
+        const previous = block?.type === "thinking" ? block : { type: "thinking" };
+        const thinking = update.type === "thinking_delta" ? (previous.thinking ?? "") + (update.delta ?? "")
+          : update.content ?? previous.thinking;
+        blocks[i] = { ...previous, thinking };
+      } else if (update.type === "toolcall_start" && update.id && update.toolName) {
+        blocks[i] = { type: "toolCall", id: update.id, name: update.toolName };
+        this.partial.generating?.add(i);
+      } else if (update.type === "toolcall_end" && update.toolCall) {
+        blocks[i] = update.toolCall;
+        this.partial.generating?.delete(i);
+      } else return usageChanged;
       return true;
     }
     if (type === "message_end" && message) {
@@ -145,8 +303,11 @@ export class RpcPreviewHistory {
     }
     if (toolCallId && toolName && ["tool_execution_start", "tool_execution_update", "tool_execution_end"].includes(type)) {
       const previous = this.executions.get(toolCallId);
-      const status = type === "tool_execution_end" ? event.isError ? "failed" : "completed" : "running";
-      this.executions.set(toolCallId, { status, args: event.args ?? previous?.args, result: event.result ?? event.partialResult ?? previous?.result });
+      const status = type === "tool_execution_end" ? finalStatus(event.isError) : "running";
+      const startedAt = previous?.startedAt ?? (type === "tool_execution_start" ? this.now() : undefined);
+      this.executions.set(toolCallId, { status, startedAt, startSource: startedAt === undefined ? undefined : "observed",
+        args: event.args ?? previous?.args, result: event.result ?? event.partialResult ?? previous?.result,
+        durationMs: type === "tool_execution_end" ? measuredDuration(event.durationMs) : undefined });
       // Completed result messages own their contents from here. Keep only a bounded overlay for in-flight results.
       if (this.executions.size > LATEST_RESULTS) this.executions.delete(this.executions.keys().next().value!);
       return true;
@@ -156,6 +317,8 @@ export class RpcPreviewHistory {
 
   rows(): HistoryRow[] {
     const liveMessages = this.partial ? [...this.live, this.partial] : this.live;
-    return [...this.savedRows, ...project(liveMessages, this.executions, false, this.savedMessageCount)];
+    return [...this.savedRows, ...project(liveMessages, this.executions, {
+      start: this.savedMessageCount, initialTurn: this.savedTurn,
+    }).rows];
   }
 }
