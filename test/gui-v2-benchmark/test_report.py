@@ -1,7 +1,11 @@
 """Verify aggregation joins frame intervals without mistaking discarded work for a present."""
 
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from report import native_metrics, process_samples, repeatability, summary
+
+from report import analyze_case, native_metrics, process_samples, repeat_table, repeatability, summary
 
 
 def frame(number: int, start: float, end: float, status: str) -> dict:
@@ -19,7 +23,8 @@ class ReportTest(unittest.TestCase):
         empty = dict(list="rpc-preview-activity", itemCount=100, first=20, end=24, placed=0,
                      viewportStartPx=140, viewportEndPx=320)
         spans = [span(1, "draw", 19, 18), span(1, "list_prepaint", 16, 8, empty),
-                 span(1, "present", 20, 1), span(2, "present", 21, 1), span(3, "draw", 30, 5)]
+                 span(1, "present", 20, 1), span(2, "present", 21, 1), span(3, "draw", 30, 5),
+                 span(3, "list_prepaint", 29, 1, empty)]
         spans += [dict(span(3, "list_render_range", 27, 1, {"measuring": True}), id=5),
                   dict(span(3, "list_materialize", 27, 0.1, {"roots": 1}), parent=5),
                   dict(span(3, "list_render_range", 29, 1, {"measuring": False}), id=6),
@@ -50,7 +55,20 @@ class ReportTest(unittest.TestCase):
             return dict(fixture="real", revision="tip", scenarios=[
                 dict(id="wheel-up", status=status, native={"drawWallMs": {"p95": p95, "count": 75}})])
         self.assertEqual(repeatability([case(5, "ok")], [case(7, "attempted")]), [])
-        self.assertEqual(repeatability([case(5, "ok")], [case(7, "ok")])[0]["observedHalfBandMs"], 1.0)
+        paired = repeatability([case(5, "ok")], [case(7, "ok")])
+        self.assertEqual(paired[0]["observedHalfBandMs"], 1.0)
+        self.assertIn("| real | tip | wheel-up | 5 | 7 | 1.0 |", repeat_table(paired))
+
+    def test_provider_done_does_not_override_driver_failure(self):
+        with TemporaryDirectory() as directory:
+            case = Path(directory)
+            driver = {"view": "tui", "scenarios": [{"id": "streaming", "status": "failed", "startMs": 0, "endMs": 10}]}
+            (case / "scenarios.json").write_text(json.dumps(driver))
+            (case / "history.json").write_text("{}")
+            (case / "guest.jsonl").write_text('{"role":"provider","event":"providerDone","epochMs":5}\n')
+            result = analyze_case(case)["scenarios"][0]
+            self.assertEqual(result["offlineReply"], ["providerDone"])
+            self.assertEqual(result["status"], "failed")
 
 
 if __name__ == "__main__":

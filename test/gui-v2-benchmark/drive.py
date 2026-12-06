@@ -390,27 +390,38 @@ class Driver:
             else:
                 body_width = min(760, viewport["width"] - 40)
                 target = (round((viewport["width"] + body_width) * SCALE / 2 - 45 * SCALE),
-                          bottom - round(16 * SCALE))
+                          bottom - round(12 * SCALE))
             self.window.move(target)
             time.sleep(0.10)
             self.window.click(target)
             time.sleep(0.42)
             return {"input": "jump-to-latest", "point": target, "boundary": "end"}
-        if self.args.revision == "before-2170":
-            # Make the legacy scrolling-mode thumb visible at the tail.
-            self.window.wheel(self.wheel_point(lane), -120)
-            time.sleep(0.16)
+        # Wake the scrolling-mode scrollbar and re-read geometry, as the
+        # first native draw can replace estimated heights at the tail.
+        self.window.wheel(self.wheel_point(lane), -120)
+        time.sleep(0.16)
+        viewport, x, top, bottom = self.scroll_geometry(lane)
         start = (x, self.thumb_center(viewport, top, bottom))
         destination = (x, max(0, top - 22))
         self.window.move(start)
-        time.sleep(0.22)
+        time.sleep(0.16)
         self.window.jump_thumb(start, destination)
-        time.sleep(0.42)
+        time.sleep(0.35)
+        after = self.viewport(lane)
+        if after and offset(after) > 2:
+            # At the head, the track click centers the thumb past its clamp.
+            point = (x, top + 8)
+            self.window.move(point)
+            time.sleep(0.08)
+            self.window.click(point)
+            time.sleep(0.35)
+            return {"input": "scrollbar-thumb-jump-and-track", "from": start, "to": destination,
+                    "trackPoint": point, "boundary": "start"}
         return {"input": "scrollbar-thumb-jump", "from": start, "to": destination, "boundary": "start"}
 
     def settle_tail(self):
-        # Establish the source boundary even if the measured jump input failed.
-        # This setup is outside the wheel scenario and cannot turn a failed jump into a pass.
+        # Warm the tail before timing a full traversal. Do not mix setup wheel
+        # events into the measured sweep.
         for _attempt in range(10):
             viewport = self.viewport()
             if viewport is None or offset(viewport) >= scroll_extent(viewport) - 2:
@@ -648,15 +659,20 @@ class Driver:
                 time.sleep(0.18)
             self.window.move((3, 3))
         self.scenario("idle", lambda: (time.sleep(5), {"input": "none"})[1])
-        self.scenario("jump-start", lambda: self.jump(False))
-        self.scenario("jump-end", lambda: self.jump(True))
         if self.args.view == "gui-v2":
             self.settle_tail()
+        else:
+            self.scenario("jump-start", lambda: self.jump(False))
+            self.scenario("jump-end", lambda: self.jump(True))
         self.scenario("wheel-up", lambda: self.wheel(1))
         self.scenario("wheel-down", lambda: self.wheel(-1))
         if self.args.view == "tui":
             self.jump(True)
         self.scenario("thumb-drag", self.drag)
+        if self.args.view == "gui-v2":
+            # Jump from the manually detached viewport left by the drag.
+            self.scenario("jump-start", lambda: self.jump(False))
+            self.scenario("jump-end", lambda: self.jump(True))
         if self.args.view == "gui-v2":
             try:
                 self.jump(False, "activity" if self.split else self.lane)

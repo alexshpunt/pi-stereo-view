@@ -137,9 +137,6 @@ def analyze_case(case: Path) -> dict:
         frame_ids = {item["frame"] for item in frames}
         spans = [item for item in host_spans if item["frame"] in frame_ids]
         provider = in_window([item for item in guest if item["role"] == "provider"], start, end)
-        if scenario["id"] == "streaming" and any(item["event"] == "providerDone" for item in provider):
-            scenario["status"] = "ok"
-            scenario["evidence"]["providerDeltas"] = sum(item["event"] == "providerDelta" for item in provider)
         broker = in_window([item for item in guest if item["role"] == "broker" and "ms" in item], start, end)
         scenario.update({
             "native": native_metrics(frames, spans, js_built, gui) if host else None,
@@ -190,6 +187,16 @@ def repeatability(first: list[dict], second: list[dict]) -> list[dict]:
             for key in sorted(a.keys() & b.keys())]
 
 
+def repeat_table(rows: list[dict]) -> str:
+    lines = ["", "## Repeatability", "",
+             "Observed p95 half-spread across two runs, not a confidence interval. Unverified actions are excluded.", "",
+             "| Fixture | Build | Scenario | Run 1 p95 | Run 2 p95 | Half-spread |",
+             "|---|---|---|---:|---:|---:|"]
+    for row in rows:
+        lines.append("| {fixture} | {revision} | {scenario} | {repeat1P95Ms} | {repeat2P95Ms} | {observedHalfBandMs} |".format(**row))
+    return "\n".join(lines) + "\n"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -216,6 +223,8 @@ def main() -> None:
         result["repeatability"] = repeatability(other["cases"], cases)
     (args.output / "results.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     report = table(cases)
+    if args.compare:
+        report += repeat_table(result["repeatability"])
     if failures:
         report += "\nDriver failures: " + ", ".join(item["case"] for item in failures) + ".\n"
     (args.output / "results.md").write_text(report, encoding="utf-8")
