@@ -110,7 +110,7 @@ export function shellPanel(gpui, row, data, ctx) {
   const { surface: plate, foreground, palette, hover, pressed, accent, danger } =
     terminalColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   const opts = { foreground, inverseBackground: plate, palette,
-    fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight };
+    fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight, clipRows: true };
   const theme = { ...ctx.theme, background: plate, surface: plate, foreground, hover, accent, danger };
   const terminalCopy = { theme, surface: plate, pressed };
   const copy = (field, label, appearance) => {

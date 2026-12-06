@@ -61,7 +61,12 @@ test.each([
   const panelWidth = 160;
   const div = () => new NativeElement();
   const nativeText = () => new NativeElement(shapedWidth);
-  const gpui = { div, v_flex: div, TextView: { html: nativeText, markdown: nativeText }, AnsiRows: nativeText,
+  const ansiOptions: { clipRows?: boolean }[] = [];
+  const gpui = { div, v_flex: div, TextView: { html: nativeText, markdown: nativeText },
+    AnsiRows: (_rows: string[], options: { clipRows?: boolean }) => {
+      ansiOptions.push(options);
+      return nativeText();
+    },
     Scrollbar: { horizontal: div } };
   const ctx = { theme: { surface: "#ffffff", foreground: "#1b1b1b" }, width: panelWidth,
     fontSize: 13, monoSize: 11.5 };
@@ -77,6 +82,7 @@ test.each([
   const extent = content.renderWidth(viewportWidth) - viewportWidth;
 
   expect(viewport.styles.has("overflow_x_scroll")).toBe(true);
+  if (kind === "terminal") expect(ansiOptions).toMatchObject([{ clipRows: true }]);
   expect(content.styles.has("w_auto")).toBe(true);
   expect(content.styles.has("min_w_full")).toBe(true);
   expect(inset).toBe(8);
