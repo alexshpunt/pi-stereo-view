@@ -41,6 +41,19 @@ test.each([false, true])("directory preview and Copy remove only the IDE envelop
   expect(tool.result?.content).toEqual([raw, second, t(envelope)]);
 });
 
+test("standalone and Code mode child directory results show and copy the same listing", async () => {
+  // Read emits the folder heading first; its one blank line belongs below the heading.
+  const listing = "📁 /review/fixtures/\n\n  📄 first.ts\n  📁 nested/";
+  const tool = row("read", [t(envelope + "\n" + listing)], { args: { path: "/review/fixtures/" } });
+  const standalone = await preview(tool, false);
+  const nested = await preview(tool, true);
+  expect(standalone.projection).toMatchObject({ content: [t(listing)] });
+  expect(nested.projection).toMatchObject({ content: [t(listing)] });
+  const expected = JSON.stringify({ args: { path: "/review/fixtures/" }, content: [t(listing)] });
+  expect(originalToolPayload(standalone.copy)).toBe(expected);
+  expect(originalToolPayload(nested.copy)).toBe(expected);
+});
+
 test("literal XML that does not occupy a valid envelope position is retained", async () => {
   const content = [
     t(`${envelope}\rnot a protocol line separator`),

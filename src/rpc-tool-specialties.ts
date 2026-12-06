@@ -6,14 +6,22 @@ const record = (value: unknown) => value && typeof value === "object" ? value as
 const str = (value: unknown) => typeof value === "string" ? value : undefined;
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const int = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
-// Match only the IDE's exact metadata line. In a Code mode text part,
-// earlier output can precede a returned tool result and its envelope.
+// Pi IDE prepends the exact envelope and one LF. Remove that separator with
+// the envelope, retaining any subsequent whitespace from the tool's output.
+// A Code mode text part can contain the envelope after earlier output.
 const envelopeLine = /<system-result note="Internal reference; not part of the file\. Do not edit\."><uuid>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}<\/uuid><\/system-result>(?:\r?\n|(?![\s\S]))/;
 const resultEnvelope = new RegExp("^" + envelopeLine.source);
 const codeModeEnvelope = new RegExp("(?<![^\\n])" + envelopeLine.source, "g");
 
-export function stripResultEnvelope(text: string): string {
+function stripResultEnvelope(text: string): string {
   return text.replace(resultEnvelope, "");
+}
+
+/** Project a standalone result block for GUI display and Copy. */
+export function resultBlockForGui(block: ContentBlock): ContentBlock {
+  if (block.type !== "text" || !block.text) return block;
+  const text = stripResultEnvelope(block.text);
+  return text === block.text ? block : { ...block, text };
 }
 
 const textOf = (blocks: readonly ContentBlock[] | undefined) => blocks
@@ -106,13 +114,7 @@ export function codemodeOutput(content: readonly ContentBlock[] = []): Specializ
 export function resultContentForGui(row: ToolRow): ContentBlock[] | undefined {
   const content = row.result?.content;
   if (!content) return;
-  if (row.name !== "codemode") {
-    return content.map(block => {
-      if (block.type !== "text" || !block.text) return block;
-      const text = stripResultEnvelope(block.text);
-      return text === block.text ? block : { ...block, text };
-    });
-  }
+  if (row.name !== "codemode") return content.map(resultBlockForGui);
 
   const { offset, blocks, numbered } = codemodeFraming(content);
   return content.map((block, index) => {

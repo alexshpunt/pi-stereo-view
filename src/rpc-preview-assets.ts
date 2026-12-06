@@ -6,7 +6,7 @@ import { readReplyLivePage, replyLivePages } from "./gui-live-pages.ts";
 import type { HistoryRow } from "./rpc-preview-history.ts";
 import { compactToolPreview, MAX_TOOL_BLOCKS } from "./rpc-tool-payload.ts";
 import { previewSpecialty, requestedTool } from "./rpc-specialty-payload.ts";
-import { stripResultEnvelope } from "./rpc-tool-specialties.ts";
+import { resultBlockForGui } from "./rpc-tool-specialties.ts";
 import type { NestedRow } from "./rpc-preview-nested.ts";
 
 /** The RPC and TUI-backed views use the same parsers, workspace checks and renderer worker. */
@@ -34,9 +34,12 @@ export class RpcPreviewAssets {
       const specialty = previewSpecialty(tool, encoded => this.images.register(encoded));
       if (specialty) return { ...specialty, ...presentation };
       const blocks = tool.result?.content;
-      const content = blocks?.slice(0, MAX_TOOL_BLOCKS).map(block => block.type === "image" && typeof block.data === "string"
-        ? { type: "image", bitmap: this.images.register(block.data) }
-        : { type: block.type, text: block.type === "text" && block.text ? stripResultEnvelope(block.text) : block.text });
+      const content = blocks?.slice(0, MAX_TOOL_BLOCKS).map(raw => {
+        const { type, text, data } = resultBlockForGui(raw);
+        return type === "image" && typeof data === "string"
+          ? { type: "image", bitmap: this.images.register(data) }
+          : { type, text };
+      });
       return { ...compactToolPreview({ args: tool.args, content, details: tool.result?.details,
         truncated: (blocks?.length ?? 0) > MAX_TOOL_BLOCKS }), ...presentation, originalCopy: true };
     }

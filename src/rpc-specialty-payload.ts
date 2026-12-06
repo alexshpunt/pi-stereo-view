@@ -58,6 +58,10 @@ export function previewSpecialty(row: ToolRow, register: RegisterImage) {
 }
 
 export function exactSpecialtyField(row: ToolRow, field: unknown): string | undefined {
+  if (field === "details") {
+    const details = row.result?.details;
+    return details === undefined || details === null ? undefined : JSON.stringify(details, null, 2);
+  }
   if (field === "source") return row.name === "codemode" ? scriptSource(row) : undefined;
   if (field === "command") return terminalPayload(row)?.command;
   // Copy the original directory before preview clipping, without the remote machine label.

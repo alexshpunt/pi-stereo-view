@@ -165,7 +165,7 @@ export function describeToolDetails(name, result, failed = false) {
   return {
     arguments: argumentBlocks(result.args, profile, name, language),
     output,
-    details: result.details === undefined ? undefined : { kind: "json", text: displayJson(result.details) },
+    details: result.details == null ? undefined : { kind: "json", text: displayJson(result.details) },
     hasResult: result.content !== undefined || result.details !== undefined,
     truncated: result.truncated === true,
   };

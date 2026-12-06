@@ -10,7 +10,7 @@ import { collectToolCopy } from "./copy.js";
 import { describeToolDetails, detectText } from "./model.js";
 import { detailColors, toolHoverSurface } from "./presentation.js";
 import { FENCE_LINE_RATIO, FENCE_TOP, LINE_RATIO, MONO_ADVANCE, PANEL_INSET as INSET,
-  paintToolArguments, paintToolBlock, paintToolCopy } from "./render.js";
+  paintResultDetailsSection, paintToolArguments, paintToolBlock, paintToolCopy } from "./render.js";
 
 const RADIUS = 6;
 const INDENT = 12;
@@ -160,7 +160,6 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     ...ctx, copyField: field, copyLabel: label,
   }) : null;
 
-  const sourceCopy = sectionCopy("source", "Copy script source", data.sourceLength !== undefined);
   body.child(paintDetailSection(gpui, row, ctx, "arguments", "Script source", true, () => {
     const source = typeof data.source === "string" ? { text: data.source } : data.sourceLength !== undefined && client
       ? requestSource(data, state, ctx) : {};
@@ -170,7 +169,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     return argumentsBody.child(source.pending ? note(gpui, ctx, "Loading source…") : typeof source.text === "string"
       ? codeViewport(gpui, id, row.id, source.text, state, ctx)
       : note(gpui, ctx, source.error ?? "Script source unavailable."));
-  }, { copy: sourceCopy }));
+  }, { copy: () => sectionCopy("source", "Copy script source", data.sourceLength !== undefined) }));
 
   const nested = data.nested;
   if (nested?.calls.length) {
@@ -235,7 +234,6 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   else if (nested?.incomplete) body.child(note(gpui, ctx, "Nested call record is incomplete."));
   else if (nested && !nested.calls.length && row.status !== "running") body.child(note(gpui, ctx, "No nested calls."));
 
-  const resultCopy = sectionCopy("result", "Copy script result", data.hasResult);
   body.child(paintDetailSection(gpui, row, ctx, "result", "Script result", true, () => {
     const parts = v_flex().w_full().min_w(0).gap(ROW_GAP);
     if (!data.parts.length) {
@@ -270,10 +268,9 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     }
     if (data.truncated) parts.child(note(gpui, ctx, "Preview shortened. Copy includes the full result."));
     return parts;
-  }, { copy: resultCopy }));
-  if (data.details != null) body.child(paintDetailSection(gpui, row, ctx, "details", "Result details", false,
-    () => paintToolBlock(gpui, row, { kind: "json", text: JSON.stringify(data.details, null, 2) },
-      "metadata", ctx, ctx.plainHtml)));
+  }, { copy: () => sectionCopy("result", "Copy script result", data.hasResult) }));
+  if (data.details != null) body.child(paintResultDetailsSection(gpui, row, ctx,
+    { kind: "json", text: JSON.stringify(data.details, null, 2) }));
   return body;
 }
 

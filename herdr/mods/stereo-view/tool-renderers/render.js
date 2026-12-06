@@ -140,9 +140,29 @@ function measuredDocument(gpui, name, ctx, source, kind, width, estimate, view) 
   };
 }
 
+const inlineHtml = text => text.replace(/[&<> ]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", " ": "&nbsp;" })[ch]);
+
+function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoSize, monoFamily }) {
+  const { div, h_flex, TextView } = gpui;
+  const { theme, fontSize, fontFamily } = ctx;
+  const view = TextView.html(name + "/inline", `<p>${inlineHtml(caption)}&nbsp;<code>${inlineHtml(value)}</code></p>`);
+  const line = div().w_full().min_w(0).px(PANEL_INSET)
+    .when(!!tooltip, el => el.tooltip(tooltip));
+  // One native inline flow uses the same alphabetic baseline for both fonts.
+  if (typeof view.inline_code_style === "function") {
+    return line.child(view.w_full().min_w(0).scrollable(false).selectable(false)
+      .font_family(fontFamily).text_size(fontSize).text_color(color)
+      .inline_code_style("#00000000", 0, theme.foreground, monoSize));
+  }
+  return line.child(h_flex().w_full().min_w(0).items_center().gap(KEY_GAP)
+    .child(div().flex_none().text_size(fontSize).text_color(color).child(caption))
+    .child(div().min_w(0).truncate().text_size(monoSize).font_family(monoFamily)
+      .text_color(theme.foreground).child(value)));
+}
+
 /** Draw a single bounded document without imposing a fold on its caller. */
-export function paintToolBlock(gpui, row, block, key, ctx, plainHtml) {
-  const { div, h_flex, v_flex, Button, TextView, AnsiRows } = gpui;
+export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument = false } = {}) {
+  const { div, v_flex, Button, TextView, AnsiRows } = gpui;
   const { theme: t, width, fontFamily, fontSize, monoFamily = fontFamily, monoSize = ctx.codeSize ?? fontSize } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
   const name = "rpc-tool-details-" + row.id + "/" + key;
@@ -278,21 +298,19 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml) {
     return panel(box, { contentWidth: documentWidth, contentHeight: height, lineHeight });
   }
 
-  if (block.label && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
-    const caption = block.label + ":";
+  const caption = block.label && argument ? block.label + ":" : block.label;
+  if (caption && argument && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
     const free = panelWidth - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
     const cells = Math.floor(free / advance);
     if (cells > 0 && (block.path || stringWidth(value || "(empty)") <= cells)) {
-      const fitted = block.path ? fitPath(value, cells) : value;
-      const inline = div().min_w(0).truncate().text_size(monoSize).font_family(monoFamily)
-        .text_color(t.foreground).child(fitted || "(empty)");
-      return h_flex().w_full().min_w(0).items_center().gap(KEY_GAP).px(PANEL_INSET)
-        .child(div().flex_none().text_size(fontSize).text_color(colors.metadata).child(caption))
-        .child(inline.when(!!block.path && !!value, el => el.tooltip(value)));
+      return inlineArgument(gpui, name, ctx, {
+        caption, value: (block.path ? fitPath(value, cells) : value) || "(empty)",
+        tooltip: block.path ? value : undefined, color: colors.metadata, monoSize, monoFamily,
+      });
     }
   }
 
-  if (block.label) parts.child(label(block.label));
+  if (caption) parts.child(label(caption));
   switch (block.kind) {
     case "image": return parts.child(image(block.bitmap));
     case "diff": return parts.child(diff(block.rows, block.language, block.numbered));
@@ -322,7 +340,18 @@ function paintBlocks(gpui, row, items, prefix, ctx, plainHtml) {
 
 export function paintToolArguments(gpui, row, blocks, ctx, plainHtml) {
   return gpui.v_flex().w_full().min_w(0).gap(ARGUMENT_ROW_GAP)
-    .children(blocks.map((block, i) => paintToolBlock(gpui, row, block, "argument-" + i, ctx, plainHtml)));
+    .children(blocks.map((block, i) => paintToolBlock(gpui, row, block, "argument-" + i, ctx, plainHtml, { argument: true })));
+}
+
+export function paintResultDetailsSection(gpui, row, ctx, block, plainHtml = ctx.plainHtml) {
+  return paintDetailSection(gpui, row, ctx, "details", "Result details", false,
+    () => paintToolBlock(gpui, row, block, "metadata", ctx, plainHtml), {
+      copy: open => {
+        if (!open) return null;
+        const button = paintToolCopy(gpui, row, { ...ctx, copyField: "details", copyLabel: "Copy result details" });
+        return ctx.copyAction ? button : button?.tab_stop(true);
+      },
+    });
 }
 
 export function paintToolDetails(gpui, row, { model }, ctx, plainHtml) {
@@ -334,9 +363,8 @@ export function paintToolDetails(gpui, row, { model }, ctx, plainHtml) {
     () => paintToolArguments(gpui, row, model.arguments, ctx, plainHtml)));
   if (model.hasResult || model.output.length) body.child(paintDetailSection(gpui, row, ctx, "result", "Result", true,
     () => model.output.length ? paintBlocks(gpui, row, model.output, "output-", ctx, plainHtml)
-      : paintToolBlock(gpui, row, { kind: "plain", text: "No output" }, "empty-result", ctx, plainHtml)));
-  if (model.details) body.child(paintDetailSection(gpui, row, ctx, "details", "Result details", false,
-    () => paintToolBlock(gpui, row, model.details, "metadata", ctx, plainHtml)));
+      : paintToolBlock(gpui, row, { kind: "plain", text: "No output." }, "empty-result", ctx, plainHtml)));
+  if (model.details) body.child(paintResultDetailsSection(gpui, row, ctx, model.details, plainHtml));
   if (model.truncated) body.child(note(ctx.copyClient
     ? "Preview shortened. Copy includes the full call." : "Preview shortened. Pi keeps the full call."));
   return body;

@@ -188,8 +188,12 @@ test("mutation metadata stays available without displaying its diff twice in the
     { kind: "plain", text: "Receipt\n+4 │ retained identifier" },
   ]);
   expect(view.details).toEqual({ kind: "json", text: JSON.stringify(details, null, 2) });
-  expect(describeToolDetails("read", { details: null }).details).toEqual({ kind: "json", text: "null" });
+  expect(describeToolDetails("read", { details: null }).details).toBeUndefined();
   expect(describeToolDetails("read", {}).details).toBeUndefined();
+  for (const details of [false, 0, "", {}]) {
+    expect(describeToolDetails("read", { details }).details)
+      .toEqual({ kind: "json", text: JSON.stringify(details, null, 2) });
+  }
 });
 
 test("result blocks retain their full text and literal listing glyphs", () => {
@@ -198,6 +202,16 @@ test("result blocks retain their full text and literal listing glyphs", () => {
   expect(describeToolDetails("ls", { content: content(listing) }).output[0])
     .toMatchObject({ kind: "plain", text: listing, verbatim: true });
   expect(describeToolDetails("unknown_tool", { content: content(long) }).output[0]?.text).toBe(long);
+});
+
+test("an empty result remains available and a single line stays a single block", () => {
+  expect(describeToolDetails("fixture", {}).hasResult).toBe(false);
+  for (const content of [[], [{ type: "text", text: "" }]]) {
+    expect(describeToolDetails("fixture", { content })).toMatchObject({ hasResult: true, output: [] });
+  }
+  expect(describeToolDetails("fixture", { content: content("Done ✓") })).toMatchObject({
+    hasResult: true, output: [{ kind: "plain", text: "Done ✓" }],
+  });
 });
 
 test("numbered Pi edits still identify the gutter when no context rows exist", () => {

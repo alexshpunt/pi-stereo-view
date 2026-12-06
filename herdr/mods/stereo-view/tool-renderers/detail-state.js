@@ -17,6 +17,13 @@ export class ToolDetailState {
     this.folds = new Map();
     this.heights = new Map();
     this.drag = undefined;
+    this.hotBlock = undefined;
+  }
+
+  setBlockHovered(name, hovered) {
+    if (hovered === (this.hotBlock === name)) return false;
+    this.hotBlock = hovered ? name : undefined;
+    return true;
   }
 
   isOpen(row, section, initial) {

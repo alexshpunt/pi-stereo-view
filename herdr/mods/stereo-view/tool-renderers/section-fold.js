@@ -47,6 +47,8 @@ export function paintDetailSection(gpui, row, ctx, key, label, initial, renderCo
   const { detailState, theme, copyEnd = 0 } = ctx;
   const id = "rpc-tool-section-" + row.id + "/" + key;
   const open = detailState?.isOpen(row.id, key, initial) ?? initial;
+  const action = copy?.(open);
+  const actionWidth = copyEnd + DETAIL_FOLD_TARGET;
   const inset = ctx.narrowSpecialty ? DETAIL_FOLD_NARROW_INSET : DETAIL_FOLD_OUTSET;
   const header = h_flex().id(id + "/row").relative().w_full().min_w(0).pl(inset).items_start()
     .when(!!detailState, el => el.on_hover(hovered => {
@@ -61,8 +63,11 @@ export function paintDetailSection(gpui, row, ctx, key, label, initial, renderCo
       if (!open) ctx.revealToolSection?.();
       detailState.setOpen(row.id, key, !open);
       ctx.wake();
-    }, ctx, detailState, { width: ctx.width - inset, firstLineEndInset: copy ? copyEnd + DETAIL_FOLD_TARGET : 0 }));
-  if (copy) header.child(div().flex_none().pr(copyEnd).child(copy));
+    }, ctx, detailState, { width: ctx.width - inset }));
+  // Reserve the same trailing column in every section. Copy cannot move the
+  // label or overlap its fold target when opening Result details reveals it.
+  header.child(div().w(actionWidth).flex_none()
+    .when(!!action, el => el.child(action)));
   const section = v_flex().w_full().min_w(0).child(header);
   if (open) section.child(div().w_full().min_w(0).pt(DETAIL_DISCLOSURE_GAP).child(renderContent()));
   return section;
