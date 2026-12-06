@@ -7,6 +7,8 @@ import { scrollOverflow } from "../herdr/mods/stereo-view/tool-renderers/scroll-
 import { boundedViewport } from "../herdr/mods/stereo-view/tool-renderers/bounded-viewport.js";
 // @ts-expect-error The Herdr mod is plain JavaScript.
 import { paintSpecializedTool } from "../herdr/mods/stereo-view/tool-renderers/specialties.js";
+// @ts-expect-error The Herdr mod is plain JavaScript.
+import { paintActivityToolBody, renderToolBody } from "../herdr/mods/stereo-view/rpc-preview-tools.js";
 
 test("the cwd keeps whole path segments with a single ellipsis", () => {
   expect(fitWorkingDirectory("/workspace/reports", "", 10)).toBe("…/reports");
@@ -58,6 +60,26 @@ class LayoutNode {
     return this.children.filter(node => node instanceof LayoutNode).map(node => node.find(kind)).find(Boolean);
   }
 }
+
+test.each([
+  { mode: "narrow", width: 250, endInset: -4 },
+  { mode: "wide", width: 480, endInset: 12 },
+])("starts the $mode Activity tool detail under the clock", ({ width, endInset }) => {
+  const gpui = { div: () => new LayoutNode() };
+  const ctx = { theme: { surface: "#ffffff", foreground: "#111111", muted: "#555555" } };
+  let detailWidth = 0;
+  const frame: LayoutNode = paintActivityToolBody(gpui, width, endInset, 10, (available: number) => {
+    detailWidth = available;
+    return renderToolBody(gpui, { id: "call" }, undefined, { ...ctx, width: available });
+  });
+  const start = Number(frame.styles.get("pl"));
+  const end = Number(frame.styles.get("mr"));
+  const groupIndent = Number(frame.children[0]?.styles.get("ml"));
+  // The clock ink begins at 2 DIP. The detail surface begins about two digits later.
+  expect(start + groupIndent - 2).toBe(12);
+  expect(end).toBe(endInset);
+  expect(start + detailWidth + end).toBe(width);
+});
 
 test.each([1, 14])("horizontal overflow adds no height to a %i-line plate", lines => {
   const gpui = { div: () => new LayoutNode(), Scrollbar: { horizontal: () => new LayoutNode("rail") } };

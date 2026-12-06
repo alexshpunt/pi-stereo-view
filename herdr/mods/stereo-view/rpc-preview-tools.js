@@ -1,4 +1,4 @@
-import { paintToolDetailGroup } from "./tool-renderers/detail-group.js";
+import { DETAIL_DISCLOSURE_GAP, paintToolDetailGroup } from "./tool-renderers/detail-group.js";
 import { detailsFor } from "./tool-renderers/model.js";
 import { paintToolDetails } from "./tool-renderers/render.js";
 import { paintSpecializedTool } from "./tool-renderers/specialties.js";
@@ -7,6 +7,15 @@ export const toolStatus = { queued: "Queued", running: "Running", completed: "Do
 
 export function plainHtml(text) {
   return `<p>${text.replace(/[&<>\r\n]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\n": "<br>", "\r": "" })[char])}</p>`;
+}
+
+// The detail group adds its own indent, putting its edge about two digits into the clock.
+const ACTIVITY_TOOL_BODY_START = 8;
+
+export function paintActivityToolBody({ div }, width, endInset, bottomInset, paintBody) {
+  return div().min_w(0).pl(ACTIVITY_TOOL_BODY_START).mr(endInset)
+    .pt(DETAIL_DISCLOSURE_GAP).pb(bottomInset)
+    .child(paintBody(width - ACTIVITY_TOOL_BODY_START - endInset));
 }
 
 export function renderToolBody(gpui, item, result, ctx) {

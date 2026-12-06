@@ -11,7 +11,7 @@ import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextView, v_flex, v_
 import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
-import { plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
+import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { createReplyRenderer, renderInertMarkdown } from "./reply-renderer.js";
@@ -1558,7 +1558,8 @@ export class RpcPreviewView {
       const typedHeader = typed && activityRow;
       const compactToolCard = activityRow && this.activityTextWidth(width, uiSize, true) < NARROW_ACTIVITY_BODY_MIN;
       const copyEnd = detailActionEnd(compactToolCard);
-      const actionInset = (compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET) + copyEnd;
+      const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
+      const actionInset = bodyEndInset + copyEnd;
       // Only a control in the actual header may keep that header lit.
       const headerActionHot = typedHeader && (this.turnHover.owns("action", `rpc-jump-${row.id}`) ||
         this.turnHover.owns("action", `rpc-copy-${row.id}`));
@@ -1596,11 +1597,8 @@ export class RpcPreviewView {
           .child(paintCallLabel({ div, h_flex, v_flex }, row, legacyLabel))));
       if (activity?.clock) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
         .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
-      const detailWidth = compactToolCard ? width + 2 * (BLOCK_INSET - PANEL_INSET)
-        : activity ? this.activityTextWidth(width, uiSize, true) - CARD_INSET : width - TOOL_INSET - CARD_INSET;
       const typedCtx = {
         ...ctx, ...this.callLabelContext(t, expandedSurface, width), narrowSpecialty: compactToolCard, copyEnd,
-        width: Math.max(1, detailWidth),
         paintSpecialtyFold: (expanded, hot, surface) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1)
           .items_center().justify_center()
           .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)
@@ -1661,19 +1659,15 @@ export class RpcPreviewView {
         card.child(this.activityContinuation(this.activityMetric(row, t), t));
       }
       if (open && showToolBody) {
-        const body = renderTypedToolBody({ AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg },
-          row, tool, typedCtx);
-        if (compactToolCard) {
-          card.child(div().pt(DETAIL_DISCLOSURE_GAP).pb(TOOL_BODY_END_INSET)
-            .mx(-BLOCK_INSET).px(PANEL_INSET).child(body));
-        } else if (activity) {
-          const value = h_flex().min_w(0).flex_1().gap(TOOL_STATUS_GAP).items_start()
-            .child(div().w(TOOL_LIGHT_SIZE).flex_none())
-            .child(div().min_w(0).flex_1().pr(CARD_INSET).child(body));
-          const titleGutter = this.activityLeading("", undefined, t);
-          card.child(h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap()).pt(DETAIL_DISCLOSURE_GAP).pb(TOOL_BODY_END_INSET)
-            .child(titleGutter).child(value));
-        } else card.child(div().when(!activity, el => el.pl(TOOL_INSET)).pr(CARD_INSET).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP).child(body));
+        const paintBody = detailWidth => renderTypedToolBody(
+          { AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool,
+          { ...typedCtx, width: Math.max(1, detailWidth) });
+        if (activity) {
+          card.child(paintActivityToolBody({ div }, width, bodyEndInset, TOOL_BODY_END_INSET, paintBody));
+        } else {
+          card.child(div().pl(TOOL_INSET).pr(CARD_INSET).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP)
+            .child(paintBody(width - TOOL_INSET - CARD_INSET)));
+        }
       }
       content.child(card);
     } else if (row.kind === "reasoning") {
