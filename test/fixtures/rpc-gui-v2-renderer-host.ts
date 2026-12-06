@@ -1,6 +1,12 @@
 type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
+let nativeSummaryFit = false;
+
+export function setNativeSummaryFit(supported: boolean) {
+  nativeSummaryFit = supported;
+}
+
 // A recorder for the native builder boundary. It retains layout, paint, text and
 // interactive nodes, but does not estimate native font shaping or rasterization.
 export class Element {
@@ -10,6 +16,9 @@ export class Element {
 
   constructor(readonly kind: string, readonly args: unknown[] = []) {
     return new Proxy(this, {
+      has(node, property) {
+        return (nativeSummaryFit && property === "text_ellipsis_fit") || Reflect.has(node, property);
+      },
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
         if (property === "then" || property === "toJSON") return undefined;

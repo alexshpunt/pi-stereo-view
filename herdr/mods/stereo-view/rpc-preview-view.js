@@ -1197,13 +1197,13 @@ export class RpcPreviewView {
   /** @param {{id: string, hint: string}} row @param {string} family @param {number} size @param {string} tint @param {number} width */
   activitySummary(row, family, size, tint, width) {
     const zoom = settings().zoom || 1;
-    const line = h_flex().relative().min_w(0).flex_1().overflow_hidden().items_center()
+    const cell = (line = h_flex()) => line.relative().min_w(0).flex_1().overflow_hidden().items_center()
       .font_family(family).text_size(size).text_color(tint);
     const label = /** @type {ReturnType<typeof div> & {text_ellipsis_fit?: (reserve: number) => ReturnType<typeof div>}} */
       (div().min_w(0).flex_1());
-    if (typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
+    if ("text_ellipsis_fit" in label && typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
       // Numeric lengths are zoomed by the bridge; retain the old 2 logical px guard.
-      return line.child(label.text_ellipsis_fit(2 / zoom).child(row.hint));
+      return cell().child(label.text_ellipsis_fit(2 / zoom).child(row.hint));
     }
 
     const variant = `${family}/${size}/${zoom}/${width}`;
@@ -1218,7 +1218,7 @@ export class RpcPreviewView {
     const { fit } = saved;
     const { text, probe } = fit.layout({ allowBareEllipsis: false });
     const id = `rpc-summary-${row.id}/${saved.key}`;
-    return line.id(id)
+    return cell(h_flex().id(id))
       .on_size_change(({ width }) => {
         if (width === fit.available) return;
         fit.available = width;
