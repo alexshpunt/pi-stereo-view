@@ -1627,7 +1627,7 @@ export class RpcPreviewView {
         const copy = paintToolCopy({ Button, svg }, row, toolCtx);
         if (copy) header.child(h_flex().absolute().top_0().right(headerEnd).h(TOOL_HEIGHT).items_center().child(copy));
       }
-      card.child(specialty ? div().w_full().p(TOOL_HEADER_HOVER_INSET).child(header) : header);
+      card.child(specialty ? div().w_full().px(TOOL_HEADER_HOVER_INSET).pb(TOOL_HEADER_HOVER_INSET).child(header) : header);
       if (open && showToolBody) card.child(div().pl(bodyStart).pr(bodyEnd).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP)
         .child(renderToolBody({ AnsiRows: gpuiBase.AnsiRows, Scrollbar: gpuiBase.Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, toolCtx)));
       content.child(card);

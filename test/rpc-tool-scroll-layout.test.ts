@@ -4,11 +4,12 @@ import { fitWorkingDirectory } from "../herdr/mods/stereo-view/tool-renderers/wo
 // @ts-expect-error The Herdr mod is plain JavaScript.
 import { SCROLL_RAIL_LANE, scrollOverflow, scrollPlateBottom } from "../herdr/mods/stereo-view/tool-renderers/scroll-layout.js";
 
-test("the cwd uses whole path segments and shortens the host before the last segment", () => {
+test("the cwd keeps whole path segments with a single ellipsis", () => {
   expect(fitWorkingDirectory("/workspace/reports", "", 10)).toBe("…/reports");
   expect(fitWorkingDirectory("/home/demo/reports", "workbench", 30)).toBe("workbench /home/demo/reports");
   expect(fitWorkingDirectory("/home/demo/reports", "workbench", 19)).toBe("workbench …/reports");
-  expect(fitWorkingDirectory("/home/demo/reports", "workbench", 14)).toBe("wor… …/reports");
+  expect(fitWorkingDirectory("/home/demo/reports", "workbench", 17)).toBe("…/reports");
+  expect(fitWorkingDirectory("/home/demo/reports", "workbench", 8)).toBe("…");
   expect(fitWorkingDirectory("C:\\work\\報告\\", "box", 8)).toBe("…\\報告\\");
   expect(fitWorkingDirectory("/reports", "host", 9)).toBe("/reports");
   expect(fitWorkingDirectory("/home/report-too-long", "", 8)).toBe("…");

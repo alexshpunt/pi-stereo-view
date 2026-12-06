@@ -321,7 +321,8 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
 
   if (model.arguments.length) body.child(column(ITEM_GAP)
     .children(model.arguments.map((block, i) => draw(block, "argument-" + i))));
-  if (model.hasResult || model.output.length) body.child(column(KEY_GAP).child(heading(model.title))
+  if (model.hasResult || model.output.length) body.child(column(KEY_GAP)
+    .child(model.title === "Result" ? note(model.title) : heading(model.title))
     .child(column(ITEM_GAP).children(model.output.length ? model.output.map((block, i) => draw(block, "output-" + i)) : [note("No output")])));
   if (model.details) body.child(column(KEY_GAP).child(heading("Result details")).child(draw(model.details, "metadata")));
   if (model.truncated) body.child(note(ctx.copyClient
