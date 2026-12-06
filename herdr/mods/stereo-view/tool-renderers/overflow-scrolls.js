@@ -1,5 +1,5 @@
-// Keep native scroll handles only for expanded rows near the viewport. The
-// viewport reports its layout after render; the view samples it on its own tick.
+// Keep native viewport handles only for expanded rows near the viewport.
+// The viewport reports its layout after render; the view samples it on its own tick.
 export class ToolOverflowScrolls {
   constructor(createHandle) {
     this.createHandle = createHandle;
@@ -14,7 +14,10 @@ export class ToolOverflowScrolls {
     let panels = this.rows.get(row);
     if (!panels) this.rows.set(row, panels = new Map());
     let state = panels.get(panel);
-    if (!state) panels.set(panel, state = { handle: this.createHandle(), startClipped: false, endClipped: true });
+    if (!state) panels.set(panel, state = {
+      handle: this.createHandle(), measured: false,
+      startClipped: false, endClipped: true, topClipped: false, bottomClipped: false,
+    });
     return state;
   }
 
@@ -22,20 +25,22 @@ export class ToolOverflowScrolls {
     let changed = false;
     for (const [row, panels] of this.rows) {
       if (!active(row)) {
-        for (const { handle } of panels.values()) handle.release();
+        for (const state of panels.values()) state.handle.release();
         this.rows.delete(row);
         continue;
       }
       for (const state of panels.values()) {
         const { handle } = state;
-        const viewport = handle.viewport_size().width;
-        if (!viewport) continue;
-        const offset = handle.offset().x;
-        const startClipped = offset > 1;
-        const endClipped = handle.content_size().width - viewport - offset > 1;
-        if (state.startClipped !== startClipped || state.endClipped !== endClipped) {
-          state.startClipped = startClipped;
-          state.endClipped = endClipped;
+        const viewport = handle.viewport_size();
+        if (!viewport.width || !viewport.height) continue;
+        const offset = handle.offset();
+        const content = handle.content_size();
+        const startClipped = offset.x > 1, topClipped = offset.y > 1;
+        const endClipped = content.width - viewport.width - offset.x > 1;
+        const bottomClipped = content.height - viewport.height - offset.y > 1;
+        if (!state.measured || state.startClipped !== startClipped || state.endClipped !== endClipped ||
+            state.topClipped !== topClipped || state.bottomClipped !== bottomClipped) {
+          Object.assign(state, { measured: true, startClipped, endClipped, topClipped, bottomClipped });
           changed = true;
         }
       }

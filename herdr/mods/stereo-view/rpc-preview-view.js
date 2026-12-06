@@ -1,15 +1,17 @@
+import { callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
+import { DETAIL_DISCLOSURE_GAP, detailActionEnd } from "./tool-renderers/detail-group.js";
 import { toolCardSurface } from "./tool-renderers/presentation.js";
 import { openToolImage } from "./tool-renderers/image-dialog.js";
 import { PANEL_INSET } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
+import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
-import { renderToolBody, plainHtml, toolStatus } from "./rpc-legacy-tool-details.js";
-import { renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
+import { plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { createReplyRenderer, renderInertMarkdown } from "./reply-renderer.js";
@@ -18,7 +20,7 @@ import { ReplyLivePages } from "./reply-live-pages.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-text.js";
-import { DEFAULT_ACTIVITY_GAP, fitActivityGap, fitsToolDuration } from "./activity-preferences.js";
+import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
 import { guiTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
 import { thoughtMarkdown, thoughtPreviewParts } from "./rpc-thought-markdown.js";
@@ -74,7 +76,6 @@ const ACTIVITY_SCROLL_GUTTER = 16; // Thumb up to 8 DIP wide, with 8 DIP clear b
 const INSET = 20; // Shared side gutter for history and the composer.
 const CARD_INSET = 12;
 const TOOL_HEADER_RING_GUTTER = 4; // Two-DIP stroke and two-DIP clearance before the time pill.
-const NARROW_TOOL_BODY_END = CARD_INSET - PANEL_INSET;
 const NARROW_ACTIVITY_BODY_MIN = 160; // Use the full card when alignment with its label would crowd the body.
 const TOOL_HEADER_FOCUS_INSET = 2; // Leave room between the focus stroke and header paint.
 const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
@@ -92,11 +93,8 @@ const TOOL_SECTION_GAP = 12; // Separate payload sections more tightly than mess
 const TOOL_STATUS_GAP = 4; // Join the state marker to its tool name.
 const TOOL_LABEL_GAP = 8; // Between the fold and body, and between tool labels.
 const TOOL_LIGHT_SIZE = 10; // Status halo; the solid centre remains smaller.
-const TOOL_DOT_SIZE = 6;
-const TOOL_WAITING_DOT_SIZE = 5;
 const TOOL_FOLD_MAJOR = 6; // Tight triangle bounds; the open icon rotates the dimensions.
 const TOOL_FOLD_MINOR = 5;
-const TOOL_STATUS_MIN_WIDTH = 255; // Below this width the dot and accessible label carry the status.
 const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
@@ -190,6 +188,7 @@ export class RpcPreviewView {
     this.replies = new Map();
     this.tools = new ToolDetailsCache();
     this.toolScrolls = new ToolOverflowScrolls(() => ScrollHandle.new());
+    this.detailState = new ToolDetailState();
     this.toolImageFocus = new ToolImageFocus(() => this.cx.focus_handle());
     this.images = new Map();
     this.height = 0;
@@ -464,9 +463,9 @@ export class RpcPreviewView {
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
       if (column !== this.activity) return CHAT_INSIDE_TURN;
-      // Measure the extra space with the disclosure, not with pointer state.
+      // A tool grows below its header, so opening the first row does not move it.
       const paddedBoundary = this.display?.turns && row.turn !== next.turn;
-      return !paddedBoundary && (this.activityExpanded(row) || this.activityExpanded(next))
+      return !paddedBoundary && (this.activityExpanded(row) || (next.kind !== "tool" && this.activityExpanded(next)))
         ? ACTIVITY_CARD_GAP : ACTIVITY_INSIDE_TURN;
     }
     if (row.kind === "tool" && next.kind === "tool") return 0;
@@ -542,10 +541,15 @@ export class RpcPreviewView {
       if (this.retryAt && Date.now() >= this.retryAt) this.connect();
       this.composer?.tickUi(this.cx);
       for (const column of this.visibleColumns()) {
+        const offset = column.scroll.offset().y;
+        // A wheel packet consumed by an inner viewport never reaches this
+        // list. Retire the hover only when the list itself actually moves.
+        if (this.activity && column.hoverOffset !== undefined && column.hoverOffset !== offset) this.clearTurnHover();
+        column.hoverOffset = offset;
         if (column.anchor && !column.pendingScroll &&
-          Math.abs(column.scroll.offset().y - column.anchor.offset) > END_SLOP) column.anchor = undefined;
+          Math.abs(offset - column.anchor.offset) > END_SLOP) column.anchor = undefined;
         const atEnd = nearEnd(column.scroll);
-        const pastTop = column.scroll.offset().y > 0;
+        const pastTop = offset > 0;
         if (this.activity && (column.atEnd !== atEnd || column.pastTop !== pastTop)) {
           column.atEnd = atEnd;
           column.pastTop = pastTop;
@@ -976,7 +980,9 @@ export class RpcPreviewView {
   }
 
   activityActionWidth(row) {
-    return ACTION_HEIGHT * (Number(this.display?.showCopyButtons !== false) + Number(this.canGoTo(row, "button")));
+    const go = this.canGoTo(row, "button");
+    const copySlot = this.display?.showCopyButtons !== false || (row.kind === "tool" && go);
+    return ACTION_HEIGHT * (Number(copySlot) + Number(go));
   }
 
   activityActions(row, t, surface, open, coverText = false) {
@@ -988,7 +994,8 @@ export class RpcPreviewView {
     const visible = open || this.activityControlsVisible(row);
     const actions = h_flex().flex_none().h(this.toolHeight()).items_center()
       .when(go, el => el.child(this.goToButton(row, t, surface, false, visible)))
-      .when(copy, el => el.child(this.copyButton(row, t, surface, visible)));
+      .when(copy, el => el.child(this.copyButton(row, t, surface, visible)))
+      .when(!copy && go && row.kind === "tool", el => el.pr(ACTION_HEIGHT));
     if (!coverText || open) return actions;
 
     // Keep the entire overlay's layout stable across pointer entry. Only the
@@ -1470,53 +1477,40 @@ export class RpcPreviewView {
     return hovered ? rpcActivityBandSurface(t, parent, this.activityExpanded(row)) : parent;
   }
 
-  toolDuration(row) { return this.display?.showToolDurations === false ? undefined : row.duration; }
+  callLabelContext(t, surface, width) {
+    const { ui, uiSize, mono, monoSize } = this.typography();
+    return { theme: t, toolSurface: surface, width, fontFamily: ui, fontSize: uiSize, monoFamily: mono, monoSize,
+      showDuration: this.display?.showToolDurations !== false,
+      callHeight: this.toolHeight(),
+      paintCallStatus: (color, size, active) => this.activityStatusDot(rpcStatusColor(t, color), size, active),
+      paintCallSummary: (row, width) => this.activitySummary(row, mono, monoSize, t.muted, width),
+    };
+  }
 
-  activityHeader(row, open, width, t, surface, hideSummary = false) {
-    const showStatus = width >= TOOL_STATUS_MIN_WIDTH && row.status !== "completed";
-    const active = ["generating", "queued", "running"].includes(row.status);
-    const color = rpcStatusColor(t, active ? t.working ?? t.accent : row.status === "completed" ? t.ansi2 ?? t.done
-      : row.status === "failed" ? t.danger ?? t.ansi1 : t.unknown ?? t.muted);
+  activityHeader(row, open, width, t, surface, endInset = 0) {
     const clock = this.visibleClock(row);
-    const status = toolStatus[row.status] ?? toolStatus["no-result"];
-    const duration = this.toolDuration(row);
+    const jump = this.canGoTo(row, "clock");
+    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
+    // The controls live beside the name, not beside the full disclosure.
+    const actionWidth = this.activityActionWidth(row);
+    const showActions = open || this.activityControlsVisible(row);
+    const reserved = actionWidth ? actionWidth + endInset : 0;
+    // Keep metric wrapping stable. At rest only the argument can use the
+    // action lane; on hover or focus it is measured with the lane removed.
+    const firstLineEndInset = showActions ? reserved : 0;
+    const firstLineActionOverlay = showActions ? 0 : reserved;
+    const available = this.activityTextWidth(width, this.typography().uiSize, false);
+    const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay };
+    const height = callLabelHeight(row, ctx);
+    const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
+      .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
+      .child(paintCallLabel({ div, h_flex, v_flex }, row, ctx));
+    const active = ["generating", "queued", "running"].includes(row.status);
     const start = clock?.startsWith("~") ? `Approximate call time ${clock.slice(1)}`
       : clock ? `${row.startSource === "observed" ? "Start observed live" : "Started"} at ${clock}`
       : active && row.status !== "running" ? "Not started" : "Start time unknown";
-    const { uiSize, mono, monoSize } = this.typography();
-    const monoText = () => div().font_family(mono).text_size(monoSize);
-    const jump = this.canGoTo(row, "clock");
-    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
-    const dotSize = row.status === "queued" || row.status === "generating" ? TOOL_WAITING_DOT_SIZE : TOOL_DOT_SIZE;
-    const name = h_flex().min_w(0).items_center().gap(TOOL_STATUS_GAP)
-      .child(this.activityStatusDot(color, dotSize, active))
-      .child(monoText().min_w(0).truncate().font_semibold().text_color(t.foreground).child(row.name));
-    const textWidth = this.activityTextWidth(width, uiSize, true);
-    const available = textWidth - this.activityActionWidth(row);
-    const advance = monoSize * 0.62;
-    const fullName = [...row.name].length * advance;
-    // At the minimum, prefer the tool name and a few argument cells to duration.
-    const hasSummary = !hideSummary && !!row.hint?.trim();
-    const summaryBudget = TOOL_LABEL_GAP + 3 * advance;
-    const statusBudget = showStatus ? (status.length * uiSize * AVERAGE_GLYPH_RATIO) + 2 * TOOL_LABEL_GAP + CARD_INSET : 0;
-    const canShowSummary = hasSummary && (open ? available : textWidth) - statusBudget >= fullName + summaryBudget;
-    const durationWidth = duration ? duration.length * advance + TOOL_LABEL_GAP : 0;
-    const showDuration = canShowSummary
-      ? !!duration && available - statusBudget >= fullName + durationWidth + summaryBudget
-      : fitsToolDuration(available - statusBudget, monoSize, row.name, duration, TOOL_LABEL_GAP);
-    const content = h_flex().w_full().min_w(0).h(this.toolHeight()).flex_none().items_center()
-      .gap(this.activityColumnGap()).text_size(uiSize).child(leading)
-      .child(name)
-      .when(showDuration, el => el.child(monoText().flex_none().whitespace_nowrap().text_color(t.muted).child(duration)))
-      .when(showStatus && !open, el => el.child(div().flex_none().whitespace_nowrap().text_color(t.muted).child(status)))
-      .when(canShowSummary, el => el.child(this.activitySummary(row, mono, monoSize, t.muted, width)))
-      .when(showStatus && open, el => el.child(div().ml_auto().pr(CARD_INSET).flex_none().whitespace_nowrap().text_color(t.muted).child(status)));
-    return {
-      label: [`${open ? "Collapse" : "Expand"} ${row.name}`, status, duration, start].filter(Boolean).join(" · "),
-      clock: jump ? clock : "",
-      height: this.toolHeight(),
-      content,
-    };
+    return { label: callDisclosureLabel(row, open, ctx.showDuration) + " · " + start,
+      clock: jump ? clock : "", height, content };
   }
 
   row(column, row, t) {
@@ -1562,20 +1556,27 @@ export class RpcPreviewView {
       const expandedSurface = typed ? toolCardSurface(t, base) : base;
       const headerBase = open ? expandedSurface : fill;
       const typedHeader = typed && activityRow;
+      const compactToolCard = activityRow && this.activityTextWidth(width, uiSize, true) < NARROW_ACTIVITY_BODY_MIN;
+      const copyEnd = detailActionEnd(compactToolCard);
+      const actionInset = (compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET) + copyEnd;
+      // Only a control in the actual header may keep that header lit.
+      const headerActionHot = typedHeader && (this.turnHover.owns("action", `rpc-jump-${row.id}`) ||
+        this.turnHover.owns("action", `rpc-copy-${row.id}`));
       const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
-        this.turnHover.highlightsRow(row) || typedHeader && this.turnHover.ownsRow("action", row.id)) : headerBase;
+        this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
-      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, typed) : undefined;
-      const label = activity?.label ?? `${open ? "Collapse" : "Expand"} ${row.name}`;
+      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset) : undefined;
+      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface, width - ICON - TOOL_LABEL_GAP);
+      const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().relative().when(open, el => activityRow
         ? el.child(this.expandedCardPaint(expandedSurface, typed)) : el.bg(expandedSurface).rounded(TOOL_RADIUS));
-      const header = h_flex().w_full().min_w(0).items_center().relative();
+      const header = h_flex().w_full().min_w(0).items_start().relative();
       if (!typedHeader && headerHot) {
         header.child(open
           ? this.activityBand(headerSurface, -ACTIVITY_BAND_RISE, ACTIVITY_BAND_RISE)
           : this.activityBand(headerSurface));
       }
-      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(activity?.height ?? this.toolHeight()).justify_start()
+      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(activity?.height ?? callLabelHeight(row, legacyLabel)).justify_start()
         .when(typedHeader, el => el.ml(-TOOL_HEADER_RING_GUTTER).pl(TOOL_HEADER_RING_GUTTER))
         .when(!activity, el => el.px(PART_GAP)).rounded(TOOL_RADIUS)
         .cursor_pointer().hover(style => style.text_color(t.foreground))
@@ -1589,18 +1590,22 @@ export class RpcPreviewView {
           if (!open && this.client && !this.client.closed) this.fetch(this.tools, row, "tool");
           this.syncVisible();
           this.wake();
-        }).child(activity?.content ?? h_flex().w_full().items_center().gap(PART_GAP)
-          .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
-          .child(div().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).child(row.name))
-          .child(div().min_w(0).flex_1().truncate().text_size(this.metadataSize()).text_color(t.muted).child(row.hint))
-          .when(row.status !== "completed", el => el.child(div().flex_none().text_size(this.metadataSize()).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
+        }).child(activity?.content ?? h_flex().w_full().items_start().gap(this.activityColumnGap())
+          .child(h_flex().h(this.toolHeight()).flex_none().items_center()
+            .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted)))
+          .child(paintCallLabel({ div, h_flex, v_flex }, row, legacyLabel))));
       if (activity?.clock) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
         .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
-      const compactTypedCard = typedHeader && this.activityTextWidth(width, uiSize, true) < NARROW_ACTIVITY_BODY_MIN;
-      const typedTextWidth = compactTypedCard ? width - NARROW_TOOL_BODY_END
-        : activity ? this.activityTextWidth(width, uiSize, true) : width - TOOL_INSET;
-      const typedCtx = !typed ? undefined : {
-        ...ctx, width: Math.max(1, typedTextWidth - CARD_INSET),
+      const detailWidth = compactToolCard ? width + 2 * (BLOCK_INSET - PANEL_INSET)
+        : activity ? this.activityTextWidth(width, uiSize, true) - CARD_INSET : width - TOOL_INSET - CARD_INSET;
+      const typedCtx = {
+        ...ctx, ...this.callLabelContext(t, expandedSurface, width), narrowSpecialty: compactToolCard, copyEnd,
+        width: Math.max(1, detailWidth),
+        paintSpecialtyFold: (expanded, hot, surface) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1)
+          .items_center().justify_center()
+          .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)
+            .w(expanded ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(expanded ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR)
+            .text_color(rpcFoldChevronColor(t, surface, hot))),
         monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wake(),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
@@ -1614,19 +1619,36 @@ export class RpcPreviewView {
           });
         },
         overflowScrolls: this.toolScrolls,
-        paintOverflowFade: (color, start) => window.paint_path(RECT_SHAPE,
-          Background.linear_gradient(start ? GRADIENT_LEFT : GRADIENT_RIGHT, color + "00", color)),
+        detailState: this.detailState,
+        detailGripAppearance: (surface, phase) => {
+          if (phase === "rest") return { ink: rpcActionColor(t) };
+          if (phase === "block") return; // The middle step is relative to the particular content plate.
+          const { hot, down } = rpcActionLayers(t, surface, true);
+          return { ink: rpcPlatedActionColor(t, hot, false, true), fill: phase === "drag" ? down : hot };
+        },
+        beforeDetailResize: () => { column.follow = false; column.pendingScroll = true; },
+        focusDetailGrip: (grip, id, ring) => this.trackActivityControl(this.keyboardFocus(grip, id, ring), id),
+        paintOverflowFade: (color, start, axis = "x", from = color + "00", to = color) => window.paint_path(RECT_SHAPE,
+          Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? GRADIENT_LEFT : GRADIENT_RIGHT), from, to)),
         imageFocus: this.toolImageFocus,
         openImage: (bitmap, key) => {
           if (!openToolImage(bitmap, this.assets.get(bitmap.id))) return;
           this.toolImageFocus.open(row.id, key);
           this.wake();
         },
+        copyAction: ({ id, icon, caption, feedbackTint, copying, onClick, appearance }) => {
+          const actionTheme = appearance?.theme ?? t;
+          const actionSurface = appearance?.hoverSurface ?? appearance?.surface ?? headerSurface ?? headerBase;
+          const button = Button.new(id).size(ACTION_HEIGHT).flex_none().rounded(TOOL_RADIUS)
+            .cursor_pointer().accessibility_label(caption).disabled(copying).on_click(onClick)
+            .child(this.actionWell(icon, actionTheme, id, actionSurface, feedbackTint, typedHeader));
+          return this.pressAction(this.keyboardFocus(button, id, style => style.border_2().border_color(actionTheme.accent)), id, row);
+        },
       };
-      const controls = activity ? this.activityActions(row, t, headerSurface, open, true) : null;
-      if (controls) header.child(controls);
+      const controls = activity ? this.activityActions(row, t, headerSurface, open) : null;
+      if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
       if (typedHeader) {
-        const strips = v_flex().w_full().min_w(0).relative().py(TOOL_HEADER_FOCUS_INSET);
+        const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
         if (headerHot) strips.child(div().absolute()
           .left(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET).right(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
           .top_0().bottom_0().rounded(TOOL_RADIUS).bg(headerSurface));
@@ -1639,19 +1661,19 @@ export class RpcPreviewView {
         card.child(this.activityContinuation(this.activityMetric(row, t), t));
       }
       if (open && showToolBody) {
-        const body = typed
-          ? renderTypedToolBody({ AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, typedCtx)
-          : renderToolBody({ div, v_flex, TextView }, row, tool, ctx);
-        if (compactTypedCard) {
-          card.child(div().pl(CARD_INSET).pr(NARROW_TOOL_BODY_END).pt(PART_GAP).pb(TOOL_BODY_END_INSET).child(body));
-        } else if (typed && activity) {
+        const body = renderTypedToolBody({ AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg },
+          row, tool, typedCtx);
+        if (compactToolCard) {
+          card.child(div().pt(DETAIL_DISCLOSURE_GAP).pb(TOOL_BODY_END_INSET)
+            .mx(-BLOCK_INSET).px(PANEL_INSET).child(body));
+        } else if (activity) {
           const value = h_flex().min_w(0).flex_1().gap(TOOL_STATUS_GAP).items_start()
             .child(div().w(TOOL_LIGHT_SIZE).flex_none())
             .child(div().min_w(0).flex_1().pr(CARD_INSET).child(body));
           const titleGutter = this.activityLeading("", undefined, t);
-          card.child(h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap()).pt(PART_GAP).pb(TOOL_BODY_END_INSET)
+          card.child(h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap()).pt(DETAIL_DISCLOSURE_GAP).pb(TOOL_BODY_END_INSET)
             .child(titleGutter).child(value));
-        } else card.child(div().when(!activity, el => el.pl(TOOL_INSET)).pr(CARD_INSET).pb(CARD_INSET).pt(PART_GAP).child(body));
+        } else card.child(div().when(!activity, el => el.pl(TOOL_INSET)).pr(CARD_INSET).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP).child(body));
       }
       content.child(card);
     } else if (row.kind === "reasoning") {
@@ -1917,12 +1939,6 @@ export class RpcPreviewView {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
     const area = div().id(`${id}-viewport`).relative().size_full().min_w(0).min_h(0)
-      .when(!!this.activity, el => el.on_scroll_wheel(event => {
-        if (event.delta.y || event.delta_lines?.y) {
-          column.anchor = undefined;
-          this.clearTurnHover();
-        }
-      }))
       .on_size_change(size => {
         const width = size.width / (settings().zoom || 1);
         if (column.width === width) return;
@@ -1983,6 +1999,7 @@ export class RpcPreviewView {
           this.pointerFocusedTool = null;
           this.wake();
         }));
+    this.detailState.listen(app, () => settings().zoom || 1, () => this.wake());
     const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))

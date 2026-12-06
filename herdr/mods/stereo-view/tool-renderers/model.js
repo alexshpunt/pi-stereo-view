@@ -53,7 +53,7 @@ const diffRowKinds = new Set(["added", "removed", "modified", "context", "omitte
 const rowKind = row => /^(?:\+\+\+ |--- |diff --git |index |@@)/.test(row) ? "omitted"
   : row.startsWith("+") ? "added" : row.startsWith("-") ? "removed" : "context";
 function diffText(text, label) {
-  return { kind: "diff", label, rows: text.trimEnd().split(/\r?\n/).map(line => ({ kind: rowKind(line), text: line })) };
+  return { kind: "diff", label, rows: text.replace(/\r?\n$/, "").split(/\r?\n/).map(line => ({ kind: rowKind(line), text: line })) };
 }
 
 function typedDiff(details) {
@@ -87,7 +87,7 @@ function hasUnifiedDiff(text) {
 
 export function detectText(text, { mode, language } = {}) {
   if (mode === "terminal" || terminalControls.test(text)) return { kind: "terminal", text };
-  if (mode === "plain") return { kind: "plain", text };
+  if (mode === "plain") return { kind: "plain", text, verbatim: true };
   if (language && !["json", "diff", "markdown"].includes(language)) return { kind: "code", language, text };
   if (hasUnifiedDiff(text) || language === "diff") return diffText(text);
   const trimmed = text.trim();
@@ -108,25 +108,23 @@ export function detectText(text, { mode, language } = {}) {
 
 const PATH_KEY = /(?:^|\W)(?:path|file|folder|directory|cwd|target|source|url)(?:$|\W)/i;
 const CODE_KEYS = /^(?:contents?|(?:old|new)?text|replacement|code|diff)$/i;
-const DIFF_INPUT_KEYS = /^(?:edits|contents?|(?:old|new)[_-]?text|text|replacement)$/i;
 
-function argumentBlocks(args, profile, name, language, hasDiff) {
+function argumentBlocks(args, profile, name, language) {
   if (args === undefined) return [];
   const entries = isObject(args) ? Object.entries(args) : [["Input", args]];
-  return entries.flatMap(([key, value]) => {
-    if (hasDiff && profile === "mutation" && DIFF_INPUT_KEYS.test(key)) return [];
+  return entries.map(([key, value]) => {
     let label = labelFor(key, profile);
     if (profile === "mutation" && name === "write" && key === "content") label = "Written content";
     if (typeof value !== "string") {
-      return [{ label, kind: value !== null && typeof value === "object" ? "json" : "chip", text: displayJson(value) }];
+      return { label, kind: value !== null && typeof value === "object" ? "json" : "chip", text: displayJson(value) };
     }
-    if (key === "command") return [{ label, kind: "code", text: value, command: true, language: name === "remote_powershell" ? "powershell" : "bash" }];
+    if (key === "command") return { label, kind: "code", text: value, command: true, language: name === "remote_powershell" ? "powershell" : "bash" };
     if (CODE_KEYS.test(key) && (language || key === "code" || profile === "mutation")) {
-      return [{ label, kind: "code", text: value, language }];
+      return { label, kind: "code", text: value, language };
     }
     const path = PATH_KEY.test(label);
-    if (!value.includes("\n") && (path || value.length <= 120)) return [{ label, kind: "chip", text: value, ...(path ? { path } : {}) }];
-    return [{ label, kind: "plain", text: value }];
+    if (!/[\r\n]/.test(value)) return { label, kind: "chip", text: value, ...(path ? { path } : {}) };
+    return { label, kind: "plain", text: value };
   });
 }
 
@@ -145,41 +143,42 @@ export function describeToolDetails(name, result, failed = false) {
   // A standalone App mod may connect to an older broker after it is hot-reloaded.
   if (typeof result.excerpt === "string") {
     return { arguments: [], output: [{ kind: "plain", text: result.excerpt }],
-      title: "Call and result excerpt", hasResult: true, truncated: true };
+      hasResult: true, truncated: true };
   }
   const profile = toolProfile(name);
   const language = fileLanguage(pathOf(result.args));
   const options = approach(profile, name, language, failed);
   const changes = typedDiff(result.details).map(block => ({ ...block, language: fileLanguage(block.label) ?? language }));
+  const normalizeDiff = text => text.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  const renderedDiffs = changes.map(change => change.rows.map(row => row.text).join("\n"));
+  const duplicateDiffs = new Set([...renderedDiffs, renderedDiffs.join("\n")].map(normalizeDiff));
   const report = [];
   for (const block of result.content ?? []) {
     if (block?.type === "image") report.push({ kind: "image", bitmap: block.bitmap });
     else if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) {
       // The exact same diff can be returned both as a typed detail and text.
-      if (changes.length && (block.text === result.details?.diff ||
-        (profile === "mutation" && /\n[ +~-]\s*\d+\s*[|│]/.test(block.text)))) continue;
+      if (changes.length && duplicateDiffs.has(normalizeDiff(block.text))) continue;
       report.push(detectText(block.text, options));
     } else if (block?.type !== "text") report.push({ kind: "plain", text: "Unsupported result content" });
   }
   const output = [...changes, ...report];
   return {
-    arguments: argumentBlocks(result.args, profile, name, language, output.some(block => block.kind === "diff")),
+    arguments: argumentBlocks(result.args, profile, name, language),
     output,
-    title: profile === "shell" ? "Output" : profile === "file" && !failed ? "File contents" : "Result",
-    details: result.details != null && !changes.length ? { kind: "json", text: displayJson(result.details) } : undefined,
-    hasResult: Boolean(result.content || result.details != null),
+    details: result.details == null ? undefined : { kind: "json", text: displayJson(result.details) },
+    hasResult: result.content !== undefined || result.details !== undefined,
     truncated: result.truncated === true,
   };
 }
 
 const models = new WeakMap();
 
-/** The response object changes on a live revision. Row identity scopes the
- * memo and retained view state; evicted responses can be garbage-collected. */
+/** The response object changes on a live revision. Scope classification to
+ * the row and allow evicted responses to be garbage-collected. */
 export function detailsFor(row, result) {
   let slot = models.get(result);
   if (!slot || slot.id !== row.id) {
-    slot = { id: row.id, model: describeToolDetails(row.name, result, row.status === "failed"), unfolded: new Set() };
+    slot = { id: row.id, model: describeToolDetails(row.name, result, row.status === "failed") };
     models.set(result, slot);
   }
   return slot;

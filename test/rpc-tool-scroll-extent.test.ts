@@ -50,35 +50,36 @@ class NativeElement {
 }
 
 const rendererModule = "../herdr/mods/stereo-view/tool-renderers/render.js";
-const { paintToolDetails }: {
-  paintToolDetails(...args: unknown[]): NativeElement;
+const { paintToolBlock }: {
+  paintToolBlock(...args: unknown[]): NativeElement;
 } = await import(rendererModule);
 
 test.each([
   { kind: "chip", text: "/home/user/offline-fixture/workspace", shapedWidth: 234.5 },
   { kind: "terminal", text: "\x1b[31mFAIL\x1b[0m  report threshold requires a second sample\n保留色彩", shapedWidth: 308.2 },
-])("scrolling a $kind to the end preserves the 8 DIP inset", ({ kind, text, shapedWidth }) => {
+])("scrolling a $kind to the end preserves the shaped extent and 8 DIP plate inset", ({ kind, text, shapedWidth }) => {
   const panelWidth = 160;
   const div = () => new NativeElement();
   const nativeText = () => new NativeElement(shapedWidth);
-  const gpui = { div, v_flex: div, TextView: { html: nativeText }, AnsiRows: nativeText,
+  const gpui = { div, v_flex: div, TextView: { html: nativeText, markdown: nativeText }, AnsiRows: nativeText,
     Scrollbar: { horizontal: div } };
-  const ctx = { theme: { surface: "#ffffff", foreground: "#1b1b1b" }, width: panelWidth - 8,
+  const ctx = { theme: { surface: "#ffffff", foreground: "#1b1b1b" }, width: panelWidth,
     fontSize: 13, monoSize: 11.5 };
-  const block = { kind, text };
-  const model = kind === "chip" ? { arguments: [block], output: [] } :
-    { arguments: [], output: [block], title: "Command output" };
-  const tree = paintToolDetails(gpui, { id: "call" }, { model, unfolded: new Set() }, ctx, String);
-  const key = kind === "chip" ? "argument-0" : "output-0";
-  const viewport = tree.findById(`rpc-tool-details-call/${key}/excerpt/scroll`)!;
-  const panel = tree.findParentOf(viewport)!;
-  const leftInset = -Number(panel.nodes[0]!.styles.get("left"));
-  const rightPadding = Number(panel.styles.get("pr"));
-  const viewportWidth = panelWidth - leftInset - rightPadding;
-  const extent = viewport.nodes[0]!.renderWidth(viewportWidth) - viewportWidth;
+  const tree = paintToolBlock(gpui, { id: "call" }, { kind, text }, "result", ctx, String);
+  const viewport = tree.findById("rpc-tool-details-call/result")!;
+  const clip = tree.findParentOf(viewport)!;
+  const rails = tree.findParentOf(clip)!;
+  const panel = tree.findParentOf(rails)!;
+  const inset = Number(panel.styles.get("px"));
+  const lane = Number(rails.styles.get("pr"));
+  const viewportWidth = panelWidth - 2 * inset - lane;
+  const content = viewport.nodes[0]!;
+  const extent = content.renderWidth(viewportWidth) - viewportWidth;
 
   expect(viewport.styles.has("overflow_x_scroll")).toBe(true);
-  expect(leftInset).toBe(8);
+  expect(content.styles.has("w_auto")).toBe(true);
+  expect(content.styles.has("min_w_full")).toBe(true);
+  expect(inset).toBe(8);
   expect(extent).toBeCloseTo(shapedWidth - viewportWidth);
-  expect(panelWidth - (leftInset + shapedWidth - extent)).toBeCloseTo(leftInset);
+  expect(panelWidth - lane - (inset + shapedWidth - extent)).toBeCloseTo(inset);
 });

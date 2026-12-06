@@ -45,3 +45,8 @@ test("keeps a final reply's text key while accepting saved usage and clock", () 
   expect(withMetadata[0]).toEqual({ ...saved, finishedText: true });
   expect(reconcilePreviewRows(withMetadata, [{ ...saved }], collapsed)).toBe(withMetadata);
 });
+
+test("a collapsed tool refreshes when its result metrics become available", () => {
+  const finished = { ...tool, durationMs: 182, exitCode: 0 };
+  expect(reconcilePreviewRows([tool], [finished], collapsed)[0]).toBe(finished);
+});

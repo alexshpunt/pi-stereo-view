@@ -1,6 +1,6 @@
 // Timing and usage can arrive at the checkpoint that persists a row.
 // Only retain the old object when its presentation is unchanged.
-const DISPLAY_FIELDS = ["turn", "clock", "timestamp", "startedAt", "startSource", "duration", "usage"];
+const DISPLAY_FIELDS = ["turn", "clock", "timestamp", "startedAt", "startSource", "duration", "durationMs", "exitCode", "usage"];
 
 /** Keep the same visible rows when only the broker's persistence state changes. */
 export function reconcilePreviewRows(previous, received, expanded) {

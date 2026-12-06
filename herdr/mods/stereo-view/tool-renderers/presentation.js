@@ -9,16 +9,17 @@ const contrast = (a, b) => Math.max(light(a), light(b)) / Math.min(light(a), lig
 const mix = (a, b, weight) => a.map((v, i) => Math.round(v + weight * (b[i] - v)));
 const hex = values => "#" + values.map(value => value.toString(16).padStart(2, "0")).join("");
 
-function against(base, ink, ratio) {
+function against(base, ink, ratio, start = base) {
+  if (start !== base && contrast(base, start) >= ratio) return hex(start);
   let low = 0;
   let high = 1;
   if (contrast(base, ink) < ratio) return hex(ink);
   for (let i = 0; i < 10; i++) {
     const middle = (low + high) / 2;
-    if (contrast(base, mix(base, ink, middle)) < ratio) low = middle;
+    if (contrast(base, mix(start, ink, middle)) < ratio) low = middle;
     else high = middle;
   }
-  return hex(mix(base, ink, high));
+  return hex(mix(start, ink, high));
 }
 
 // Vary brightness, not chroma relative to the (often blue) panel. A low
@@ -35,6 +36,28 @@ function darkDiffTone(panel, hue, ratio) {
   return hex(target - light(darker) < light(lighter) - target ? darker : lighter);
 }
 
+/** Resolve a translucent hover token on the actual card before layering controls. */
+export function toolHoverSurface(t, card) {
+  const match = RGB.exec(t.hover ?? "");
+  if (!match || t.hover.length !== 9) return t.hover;
+  const base = rgb(card) ?? rgb(t.surface) ?? rgb(t.background);
+  if (!base) return t.hover;
+  const alpha = parseInt(t.hover.slice(7), 16) / 255;
+  return hex(mix(base, rgb(t.hover), alpha));
+}
+
+/** Treat the nested row's hover fill as the parent of its Copy well. */
+export function nestedCopyLayers(t, rowHover) {
+  const parent = rgb(rowHover);
+  const ink = rgb(t.foreground);
+  if (!parent || !ink) return { hover: t.hover, pressed: t.hover };
+  const page = rgb(t.background);
+  const dark = light(page ?? parent) < light(ink);
+  const hover = against(parent, ink, dark ? 1.19 : 1.105);
+  const pressed = dark ? against(parent, ink, 1.40) : against(rgb(hover), ink, 1.132);
+  return { hover, pressed };
+}
+
 export function imageCloseColors(t) {
   const surface = rgb(t.surface), ink = rgb(t.foreground);
   if (!surface || !ink || light(surface) >= light(ink)) {
@@ -44,6 +67,12 @@ export function imageCloseColors(t) {
   const plate = against(surface, ink, 1.35);
   const hover = against(rgb(plate), ink, 1.23);
   return { plate, hover, ink: against(rgb(plate), ink, 3.7), hoverInk: against(rgb(hover), ink, 7), focus: t.accent ?? t.foreground };
+}
+
+/** A soft group fill; individual argument and result plates remain distinct. */
+export function toolDetailGroupSurface(t, card) {
+  const base = rgb(card), ink = rgb(t.foreground);
+  return base && ink ? hex(mix(base, ink, .04)) : card;
 }
 
 const DARK_ADDED = [.66, 1, .83]; // Green, 150 degrees.
@@ -69,8 +98,12 @@ export function detailColors(t, card) {
   };
   const result = {
     panel, metadata: against(base, ink, 5), panelMetadata: against(patch, ink, 5),
+    dangerText: against(base, rgb(t.danger ?? t.error ?? t.ansi1) ?? ink, 5),
     jsonString: syntax(dark ? t.ansi2 : t.ansi4, dark ? "#a3be8c" : "#183691"),
     jsonScalar: syntax(t.ansi5, dark ? "#c0a3ce" : "#703887"),
+    foldRest: against(base, ink, dark ? 3.23 : 1.92),
+    foldHover: against(base, ink, dark ? 8 : 6),
+    gripBlock: against(base, ink, dark ? 4.3 : 2.7),
     icon: against(base, ink, 3.4), iconHover: against(base, ink, 6), iconPressed: against(base, ink, 7.5),
     thumbnailEdge: against(base, ink, 1.28), thumbnailHover: against(base, ink, 1.65),
     added: dark ? darkDiffTone(patch, DARK_ADDED, 1.095) : state(t.success ?? t.ansi2, 1.075),
@@ -80,6 +113,47 @@ export function detailColors(t, card) {
   };
   if (cached.size >= 64) cached.clear();
   cached.set(key, result);
+  return result;
+}
+
+/** Blend meaning into the same muted ink used by the top-level status dot. */
+export function mutedToolStatus(t, hue) {
+  const muted = rgb(t.muted), ink = rgb(hue);
+  return muted && ink ? hex(mix(muted, ink, .22)) : t.muted ?? t.foreground;
+}
+
+const INK_TERMINAL = {
+  surface: "#171b20", foreground: "#e7ebef", hover: "#303840", pressed: "#39434d", accent: "#b2cbff", danger: "#ffa79f",
+  palette: ["#89949f", "#ff8e88", "#9bd5a7", "#ebca83", "#9ebff5", "#d4ade6", "#92d4dd", "#d8dfe6",
+    "#aeb9c4", "#ffa79f", "#b3e8b8", "#f7daa1", "#b2cbff", "#e7c2f5", "#aceaf0", "#f4f6f7"],
+};
+// Standard then bright ANSI indices. Keep the warm warning distinct from red,
+// and teal distinct from both blue and green at small monospace sizes.
+const PAPER_ANSI = ["#383a3f", "#a13339", "#2d6948", "#7d521d", "#345d9b", "#784b88", "#266a73", "#595d66",
+  "#686a73", "#b02b37", "#267446", "#8d5c17", "#3c61b2", "#864a9b", "#18717a", "#434852"];
+const terminalPalettes = new Map();
+
+export function terminalColors(t, card) {
+  const page = rgb(t.background) ?? rgb(card) ?? [255, 255, 255];
+  if (light(page) < .20) return INK_TERMINAL;
+
+  const ink = rgb(t.foreground) ?? [27, 27, 30];
+  const surface = detailColors(t, card).panel;
+  const plate = rgb(surface);
+  const themeAccent = t.accent ?? PAPER_ANSI[12], themeDanger = t.danger ?? t.error ?? PAPER_ANSI[9];
+  const key = [surface, t.foreground, themeAccent, themeDanger].join("/");
+  if (terminalPalettes.has(key)) return terminalPalettes.get(key);
+  const hover = against(plate, ink, 1.105);
+  const pressed = against(rgb(hover), ink, 1.132);
+  const pressedPlate = rgb(pressed);
+  const result = {
+    surface, foreground: t.foreground, hover, pressed,
+    accent: against(pressedPlate, ink, 4.7, rgb(themeAccent) ?? ink),
+    danger: against(pressedPlate, ink, 4.7, rgb(themeDanger) ?? ink),
+    palette: PAPER_ANSI.map(color => against(plate, ink, 4.7, rgb(color))),
+  };
+  if (terminalPalettes.size >= 32) terminalPalettes.clear();
+  terminalPalettes.set(key, result);
   return result;
 }
 

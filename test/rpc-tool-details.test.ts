@@ -6,16 +6,25 @@ import { terminalRows } from "../herdr/mods/stereo-view/tool-renderers/terminal.
 import { ToolDetailsCache } from "../herdr/mods/stereo-view/tool-renderers/cache.js";
 import { ToolOverflowScrolls } from "../herdr/mods/stereo-view/tool-renderers/overflow-scrolls.js";
 import { ToolImageFocus } from "../herdr/mods/stereo-view/tool-renderers/image-focus.js";
-import { changeRange, detailColors, fitImage, imageCloseColors, inertMarkdown, jsonRows, toolCardSurface, wrapProseRows } from "../herdr/mods/stereo-view/tool-renderers/presentation.js";
+import { changeRange, detailColors, fitImage, imageCloseColors, inertMarkdown, jsonRows, nestedCopyLayers, terminalColors, toolCardSurface, toolHoverSurface, wrapProseRows } from "../herdr/mods/stereo-view/tool-renderers/presentation.js";
 
 const content = (text: string) => [{ type: "text", text }];
 
-test("tool panels show continuation on each edge that still hides horizontal content", () => {
-  let viewport = 0, content = 0, offset = 0, released = 0;
+test("terminal columns expand tabs by cell width without counting ANSI", () => {
+  const rows = terminalRows({}, "\x1b[32m例\x1b[0m\t✓\tend\r\n\x1b[31mFAIL\x1b[0m\tx", Infinity, true);
+  expect(rows.map(row => row.replace(/\x1b\[[\d;]*m/g, ""))).toEqual([
+    "例      ✓       end",
+    "FAIL    x",
+  ]);
+});
+
+test("tool panels show continuation only at edges that still hide content", () => {
+  let width = 0, height = 0, contentWidth = 0, contentHeight = 0, x = 0, y = 0, released = 0;
   const scrolls = new ToolOverflowScrolls(() => ({
-    viewport_size: () => ({ width: viewport }),
-    content_size: () => ({ width: content }),
-    offset: () => ({ x: offset }),
+    viewport_size: () => ({ width, height }),
+    content_size: () => ({ width: contentWidth, height: contentHeight }),
+    offset: () => ({ x, y }),
+    scroll_to_item: () => { throw new Error("Unfocused panel tried to reveal an item"); },
     release: () => { released++; },
   }));
 
@@ -24,18 +33,27 @@ test("tool panels show continuation on each edge that still hides horizontal con
   expect(scrolls.attach("call", "command")).toBe(panel);
   expect(scrolls.sync(() => true)).toBe(false);
 
-  viewport = 80;
-  content = 200;
-  offset = 60;
+  width = 80;
+  height = 100;
+  contentWidth = 200;
+  contentHeight = 400;
+  x = 60;
+  y = 60;
   expect(scrolls.sync(() => true)).toBe(true);
-  expect(panel).toMatchObject({ startClipped: true, endClipped: true });
-  offset = 120;
+  expect(panel).toMatchObject({ measured: true, startClipped: true, endClipped: true, topClipped: true, bottomClipped: true });
+  x = 120;
+  y = 300;
   expect(scrolls.sync(() => true)).toBe(true);
-  expect(panel).toMatchObject({ startClipped: true, endClipped: false });
+  expect(panel).toMatchObject({ startClipped: true, endClipped: false, topClipped: true, bottomClipped: false });
   expect(scrolls.sync(() => true)).toBe(false);
-  offset = 0;
+  x = 0;
+  y = 0;
   expect(scrolls.sync(() => true)).toBe(true);
-  expect(panel).toMatchObject({ startClipped: false, endClipped: true });
+  expect(panel).toMatchObject({ startClipped: false, endClipped: true, topClipped: false, bottomClipped: true });
+  height = contentHeight;
+  width = contentWidth;
+  expect(scrolls.sync(() => true)).toBe(true);
+  expect(panel).toMatchObject({ startClipped: false, endClipped: false, topClipped: false, bottomClipped: false });
 
   scrolls.sync(() => false);
   expect(scrolls.get("call", "command")).toBeUndefined();
@@ -127,12 +145,15 @@ test("typed results win over name conventions and unknown text has cheap fallbac
   expect(detectText("word\n-add\n+subtract").kind).toBe("plain");
 });
 
-test("trusted edit receipts become compact line diffs without duplicating old/new arguments", () => {
+test("trusted edit receipts become line diffs and retain original mutation arguments", () => {
   const direct = describeToolDetails("edit", {
     args: { path: "test.ts", edits: [{ oldText: "old", newText: "new" }] },
     content: content("Successfully replaced text"), details: { diff: "  5 before\n- 6 old\n+ 6 new\n  7 after", firstChangedLine: 6 },
   });
-  expect(direct.arguments).toMatchObject([{ label: "Path", kind: "chip" }]);
+  expect(direct.arguments).toMatchObject([
+    { label: "Path", kind: "chip" },
+    { label: "Edits", kind: "json", text: JSON.stringify([{ oldText: "old", newText: "new" }], null, 2) },
+  ]);
   expect(direct.output).toMatchObject([{ kind: "diff", rows: [
     { kind: "context", text: "  5 before" }, { kind: "removed", text: "- 6 old" },
     { kind: "added", text: "+ 6 new" }, { kind: "context", text: "  7 after" },
@@ -152,6 +173,52 @@ test("trusted edit receipts become compact line diffs without duplicating old/ne
   ] });
   expect(describeToolDetails("write", { args: { path: "file.py", content: "x = 3" }, content: content("Written") }).arguments)
     .toMatchObject([{ label: "Path" }, { kind: "code", label: "Written content", language: "python", text: "x = 3" }]);
+});
+
+test("mutation metadata stays available without displaying its diff twice in the result", () => {
+  const diff = "- 1 before\n+ 1 after  ";
+  const details = { diff, firstChangedLine: 1, applied: true };
+  const view = describeToolDetails("replace", {
+    args: { path: "test.ts", text: "after" },
+    content: [...content(diff + "\r\n"), ...content("Receipt\n+4 │ retained identifier")],
+    details,
+  });
+  expect(view.output).toMatchObject([
+    { kind: "diff", rows: [{ text: "- 1 before" }, { text: "+ 1 after  " }] },
+    { kind: "plain", text: "Receipt\n+4 │ retained identifier" },
+  ]);
+  expect(view.details).toEqual({ kind: "json", text: JSON.stringify(details, null, 2) });
+  expect(describeToolDetails("read", { details: null }).details).toBeUndefined();
+  expect(describeToolDetails("read", {}).details).toBeUndefined();
+  for (const details of [false, 0, "", {}]) {
+    expect(describeToolDetails("read", { details }).details)
+      .toEqual({ kind: "json", text: JSON.stringify(details, null, 2) });
+  }
+});
+
+test("result blocks retain their full text and literal listing glyphs", () => {
+  const listing = "src/\n├── app.ts\n└── assets/📁\n";
+  const long = Array.from({ length: 60 }, (_, i) => `Entry ${i + 1}: marker at the end of the received text`).join("\n");
+  expect(describeToolDetails("ls", { content: content(listing) }).output[0])
+    .toMatchObject({ kind: "plain", text: listing, verbatim: true });
+  expect(describeToolDetails("unknown_tool", { content: content(long) }).output[0]?.text).toBe(long);
+});
+
+test("an empty result remains available and a single line stays a single block", () => {
+  expect(describeToolDetails("fixture", {}).hasResult).toBe(false);
+  for (const content of [[], [{ type: "text", text: "" }]]) {
+    expect(describeToolDetails("fixture", { content })).toMatchObject({ hasResult: true, output: [] });
+  }
+  expect(describeToolDetails("fixture", { content: content("Done ✓") })).toMatchObject({
+    hasResult: true, output: [{ kind: "plain", text: "Done ✓" }],
+  });
+});
+
+test("tool-authored empty-state wording remains ordinary output", () => {
+  const text = "No output.";
+  expect(describeToolDetails("fixture", { content: content(text) })).toMatchObject({
+    hasResult: true, output: [{ kind: "plain", text }],
+  });
 });
 
 test("numbered Pi edits still identify the gutter when no context rows exist", () => {
@@ -207,7 +274,6 @@ test("hot calls keep one classified model across redraws and refresh for new pay
   calls.set("m1", old).set("m2", old);
   const row = { id: "m1", name: "fixture" };
   const initially = detailsFor(row, calls.get(row.id)!.data);
-  initially.unfolded.add("output-0");
   expect(detailsFor(row, calls.get(row.id)!.data)).toBe(initially);
   calls.set("m3", old);
   expect([...calls.keys()]).toEqual(["m1", "m3"]);
@@ -216,7 +282,6 @@ test("hot calls keep one classified model across redraws and refresh for new pay
   const updated = detailsFor(row, calls.get(row.id)!.data);
   expect(updated).not.toBe(initially);
   expect(updated.model.output[0]?.kind).toBe("json");
-  expect(updated.unfolded.size).toBe(0);
 });
 
 test("known labels and path and command layout retain their meaning", () => {
@@ -280,6 +345,52 @@ test("the detail surface and both diff tones are distinct on light and dark card
     expect(contrastRatio(colors.iconPressed, surface!)).toBeGreaterThanOrEqual(7.5);
     expect(contrastRatio(colors.jsonString, colors.panel)).toBeGreaterThanOrEqual(4.5);
     expect(colors.jsonString).not.toBe(foreground);
+  }
+});
+
+test("terminal follows the card appearance and all ANSI inks stay legible on its plate", () => {
+  const paper = { background: "#ffffff", foreground: "#1b1b1e", surface: "#f6f6f6" };
+  const soft = terminalColors(paper, paper.surface);
+  for (const card of [paper.surface, "#f2f0ed", "#f0f3f6"]) {
+    const colors = terminalColors(paper, card);
+    const step = contrastRatio(colors.surface, card);
+    expect(step).toBeGreaterThanOrEqual(1.03);
+    expect(step).toBeLessThanOrEqual(1.10);
+    expect(contrastRatio(colors.foreground, colors.surface)).toBeGreaterThanOrEqual(12);
+    expect(colors.palette).toHaveLength(16);
+    for (const ink of colors.palette) expect(contrastRatio(ink, colors.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colors.accent, colors.pressed)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colors.danger, colors.pressed)).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(contrastRatio(soft.pressed, soft.surface)).toBeGreaterThan(contrastRatio(soft.hover, soft.surface));
+
+  const dark = { background: "#111720", foreground: "#eeeeef", surface: "#1d232b" };
+  const ink = terminalColors(dark, dark.surface);
+  expect(ink).toMatchObject({ surface: "#171b20", foreground: "#e7ebef" });
+  expect(ink.palette).toHaveLength(16);
+  for (const color of ink.palette) expect(contrastRatio(color, ink.surface)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("nested hover alpha is composited over the expanded card before layering Copy", () => {
+  const paper = { background: "#ffffff", surface: "#f6f6f6", hover: "#0000000c" };
+  const ink = { background: "#101419", surface: "#1d232b", hover: "#e9ebef0f" };
+  expect(toolHoverSurface(paper, paper.surface)).toBe("#eaeaea");
+  expect(toolHoverSurface(ink, ink.surface)).toBe("#292f37");
+  expect(toolHoverSurface(paper, "#c8d0d6")).toBe("#bfc6cc");
+  expect(toolHoverSurface({ ...paper, hover: "#e5e6e7" }, paper.surface)).toBe("#e5e6e7");
+});
+
+test("nested Copy hover steps from the visible row, not the card behind it", () => {
+  const cases = [
+    { background: "#ffffff", foreground: "#1b1b1e", hover: "#eaeaea", min: 1.08, max: 1.12 },
+    { background: "#101419", foreground: "#e4e9ef", hover: "#292f37", min: 1.15, max: 1.25 },
+  ];
+  for (const theme of cases) {
+    const { hover, pressed } = nestedCopyLayers(theme, theme.hover);
+    const step = contrastRatio(theme.hover, hover);
+    expect(step).toBeGreaterThanOrEqual(theme.min);
+    expect(step).toBeLessThanOrEqual(theme.max);
+    expect(contrastRatio(theme.hover, pressed)).toBeGreaterThan(step);
   }
 });
 

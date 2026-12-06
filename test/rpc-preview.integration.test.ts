@@ -11,12 +11,16 @@ import { RpcPreviewClient } from "../herdr/mods/stereo-view/rpc-preview-client.j
 import { LIVE_PAGE_HTML, LIVE_PROMPT, REASONING_PROMPT, REASONING_SOURCE, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 import { fixtureCalls, fixtureImage, toolDetailsSession } from "./fixtures/rpc-tool-details-session.ts";
 import { collectToolCopy } from "../herdr/mods/stereo-view/tool-renderers/copy.js";
+import { scriptResult, scriptSource, shellCommand, shellOutput, specialtiesDelivery, specialtiesStart,
+  toolSpecialtiesSession } from "./fixtures/rpc-tool-specialties-session.ts";
+import { RpcGuiHistory, type RpcPreviewRow } from "../herdr/mods/stereo-view/rpc-gui-history.js";
+import { timestampLabel } from "../src/timestamp-label.ts";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", import.meta.url));
 
 type Row = {
-  id: string; kind: string; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number;
+  id: string; kind: RpcPreviewRow["kind"]; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number;
   hidden?: boolean; assistantId?: string; timestamp?: number;
 };
 
@@ -58,11 +62,13 @@ function view(path: string, writable = true, inspectLine?: (line: string) => voi
   };
 }
 
-async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean } = {}) {
+async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
-  if (options.toolDetails) {
+  if (options.specialties) {
+    await writeFile(session, toolSpecialtiesSession(cwd, "rpc-preview-fixture", "fixture", true));
+  } else if (options.toolDetails) {
     await writeFile(session, toolDetailsSession(cwd, "rpc-preview-fixture", "fixture"));
   } else if (options.savedText || options.savedMessages) {
     const timestamp = new Date().toISOString();
@@ -221,7 +227,9 @@ it("reopens saved tool details lazily and returns the full original copy indepen
     expect(row("bash")).not.toHaveProperty("args");
     expect(row("fixture_pending_call").status).toBe("no-result");
     const shell = fixtureCalls.find(call => call.name === "bash")!;
-    expect(await request("tool", row("bash").id)).toEqual({ args: shell.args, content: shell.result?.content, originalCopy: true });
+    expect(await request("tool", row("bash").id)).toMatchObject({
+      terminal: { command: shell.args.command, output: (shell.result?.content[0] as { text: string }).text }, originalCopy: true,
+    });
 
     const imageCall = row("mcp__agent_computer_use__computer_snapshot");
     const imageReply = await request("tool", imageCall.id) as { content: { bitmap: { id: string } }[] };
@@ -243,6 +251,77 @@ it("reopens saved tool details lazily and returns the full original copy indepen
   } finally {
     await preview.close();
   }
+}, 15_000);
+
+it("reopens specialized panels and transfers exact source, command and raw result independently", async () => {
+  const preview = await previewFixture({ specialties: true });
+  try {
+    const { socket } = await preview.start();
+    const client = preview.open(socket);
+    const rows = await client.until((rows, busy) => !busy && rows.filter(row => row.kind === "tool").length === 6);
+    const [code, missing] = rows.filter(row => row.name === "codemode");
+    const knownStart = specialtiesStart + 2000;
+    expect(rows[0]).toMatchObject({ kind: "user", timestamp: specialtiesStart });
+    expect(code).toMatchObject({ startedAt: knownStart, startSource: "recorded", clock: timestampLabel(knownStart) });
+    expect(missing).toMatchObject({ clock: "~" + timestampLabel(specialtiesStart + 5000) });
+    expect(missing).not.toHaveProperty("startedAt");
+    expect(rows.filter(row => row.kind === "reasoning")).toMatchObject([{
+      timestamp: specialtiesStart + 1000, usage: expect.stringContaining("↑20 ↓7"),
+      thoughtHtml: expect.stringContaining("<strong>Plan the report</strong>"), saved: true,
+    }]);
+    expect(rows.find(row => row.text === "The script records above are ready.")).toMatchObject({
+      kind: "assistant", timestamp: specialtiesStart + 7000,
+    });
+    const delivery = new RpcGuiHistory().project(rows).find(row => row.text === specialtiesDelivery);
+    expect(delivery).toMatchObject({ kind: "delivery", timestamp: specialtiesStart + 9000,
+      delivery: { body: "The sample is ready." } });
+    let rq = 0;
+    const request = async (op: string, id: string, fields: object = {}) => {
+      const current = ++rq;
+      client.send({ op, id, rq: current, ...fields });
+      return client.result(current);
+    };
+    const copy = (id: string, field: string, nested?: string) =>
+      collectToolCopy(offset => request("copy-tool", id, { nested, field, offset }));
+    const script = await request("tool", code!.id);
+    expect(script).toMatchObject({ codemode: true, sourceLength: scriptSource.length, sourceVersion: code!.version,
+      parts: [{ kind: "text" }, { kind: "image", bitmap: { w: 640, h: 340 } }, { kind: "text" },
+        { kind: "text" }, { kind: "console" }],
+      nested: { calls: [
+        { id: "group:fixture-script/1", count: 2 }, { name: "read" }, { name: "read" },
+        { name: "replace" }, { name: "remote_powershell", durationMs: 182, exitCode: 0 }, { name: "web_search" },
+        { name: "render_chart" }, { name: "search" },
+      ] },
+    });
+    expect(script).not.toHaveProperty("source");
+    expect(await collectToolCopy(offset => request("tool-source", code!.id, { offset, version: code!.version }))).toBe(scriptSource);
+    expect(await request("tool-source", code!.id, { offset: 0, version: -1 })).toHaveProperty("error");
+    expect(await copy(code!.id, "source")).toBe(scriptSource);
+    expect(await copy(code!.id, "result")).toBe(JSON.stringify(scriptResult));
+    expect(await request("tool", missing!.id)).not.toHaveProperty("nested");
+
+    expect(await request("tool", code!.id, { nested: "fixture-script/3" })).toMatchObject({
+      details: { diff: expect.stringContaining("count = 8") },
+    });
+    expect(await request("tool", code!.id, { nested: "fixture-script/4" })).toMatchObject({
+      terminal: { target: "workbench", cwd: "C:/reports", exitCode: 0, elapsedMs: 182 },
+    });
+    expect(await copy(code!.id, "result", "fixture-script/4")).toBe(shellOutput);
+    expect(await copy(code!.id, "cwd", "fixture-script/4")).toBe("C:/reports");
+    expect(await request("tool", code!.id, { nested: "fixture-script/7" })).toHaveProperty("unavailable", true);
+    expect(await request("tool", missing!.id, { nested: "fixture-script/3" })).toBe(null);
+
+    for (const name of ["bash", "powershell", "remote_bash", "remote_powershell"]) {
+      const row = rows.find(row => row.name === name)!;
+      const exitCode = name === "remote_bash" ? 4 : 0;
+      expect(row).toMatchObject({ exitCode, durationMs: 182 });
+      expect(await request("tool", row.id)).toMatchObject({
+        terminal: { exitCode, output: shellOutput, prompt: name.includes("powershell") ? "PS>" : "$" },
+      });
+      expect(await copy(row.id, "result")).toBe(shellOutput);
+      if (name === "bash") expect(await copy(row.id, "command")).toBe(shellCommand);
+    }
+  } finally { await preview.close(); }
 }, 15_000);
 
 it("reopens a single Pi RPC writer mid-stream and restores the same chronological history from its saved session", async () => {

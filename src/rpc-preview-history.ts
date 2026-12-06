@@ -1,5 +1,6 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { includesNestedUsage, usageLabel, type RecordedUsage } from "./recorded-metrics.ts";
+import { LiveNested, savedNested, type ToolTree } from "./rpc-preview-nested.ts";
 import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
 import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnState } from "./transcript-turn.ts";
 
@@ -23,6 +24,7 @@ export type Message = {
   toolName?: string;
   isError?: boolean;
   details?: unknown;
+  structuredContent?: unknown;
   errorMessage?: string;
   stopReason?: string;
   timestamp?: number;
@@ -41,6 +43,7 @@ export type RpcEvent = {
   assistantMessageEvent?: { type: string; contentIndex?: number; delta?: string; content?: string; toolCall?: ContentBlock; id?: string; toolName?: string; partial?: Message };
   toolCallId?: string;
   toolName?: string;
+  parentToolCallId?: string;
   args?: unknown;
   result?: ToolResult;
   partialResult?: ToolResult;
@@ -48,10 +51,11 @@ export type RpcEvent = {
   isError?: boolean;
 };
 
-type ToolStatus = "generating" | "queued" | "running" | "completed" | "failed" | "no-result";
-type ToolResult = { content?: ContentBlock[]; details?: unknown; usage?: RecordedUsage };
+export type ToolStatus = "generating" | "queued" | "running" | "completed" | "failed" | "no-result";
+export type ToolResult = { content?: ContentBlock[]; details?: unknown; structuredContent?: unknown; usage?: RecordedUsage };
 type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
-export type ToolRow = ToolTiming & { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number };
+export type ToolRow = ToolTiming & { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown;
+  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree };
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
 export type HistoryRow = (TextRow | ToolRow | ReasoningRow) & { turn?: number };
@@ -75,9 +79,10 @@ function messageTime(timestamp: number | undefined, savedAt: string | undefined)
 }
 
 function project(messages: readonly EventMessage[], executions: ReadonlyMap<string, Execution>,
-  options: { start: number; savedStarts?: ReadonlyMap<string, SavedStart | null>; initialTurn: TranscriptTurnState }) {
+  options: { start: number; savedStarts?: ReadonlyMap<string, SavedStart | null>; initialTurn: TranscriptTurnState;
+    nested: ReadonlyMap<string, ToolTree> }) {
   const rows: HistoryRow[] = [];
-  const { start, savedStarts } = options;
+  const { start, savedStarts, nested } = options;
   let turn = options.initialTurn;
   const calls = new Map<string, ToolRow>();
   const callIds = new Set<string>();
@@ -114,7 +119,8 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
           call.durationMs = undefined;
         } else {
           call.status = finalStatus(message.isError);
-          call.result = { content: Array.isArray(message.content) ? message.content : [], details: message.details };
+          call.result = { content: Array.isArray(message.content) ? message.content : [], details: message.details,
+            structuredContent: message.structuredContent !== undefined ? message.structuredContent : call.result?.structuredContent };
           // Pi derives this from the tool's own monotonic execution. Its starting
           // wall clock and the result delivery time are different boundaries.
           call.durationMs = measuredDuration(message.durationMs) ?? call.durationMs;
@@ -175,6 +181,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       const call: ToolRow = { id: rowId, kind: "tool", name: block.name, status,
         args: execution?.args ?? block.arguments ?? {}, result: execution?.result, ...timing,
         ownerTimestamp: savedStarts ? timestamp : undefined, durationMs: execution?.durationMs,
+        nested: unique && !ambiguousResults.has(block.id) ? nested.get(block.id) : undefined,
         usage: status === "completed" || status === "failed" ? usageLabel(execution?.result?.usage, "tool") || undefined : undefined };
       if (unique) calls.set(block.id, call);
       rows.push(call);
@@ -197,6 +204,7 @@ export class RpcPreviewHistory {
   private live: EventMessage[] = [];
   private partial?: EventMessage;
   private executions = new Map<string, Execution>();
+  private nested = new LiveNested();
   private savedRows: HistoryRow[] = [];
   private savedMessageCount = 0;
   private savedTurn = INITIAL_TRANSCRIPT_TURN;
@@ -244,13 +252,16 @@ export class RpcPreviewHistory {
         savedStarts.set(toolCallId, savedStarts.has(toolCallId) ? null : { messageCount, time: value });
       }
     }
-    const saved = project(messages, new Map(), { start: 0, savedStarts, initialTurn: INITIAL_TRANSCRIPT_TURN });
+    const saved = project(messages, new Map(), {
+      start: 0, savedStarts, initialTurn: INITIAL_TRANSCRIPT_TURN, nested: savedNested(branch),
+    });
     this.savedMessageCount = saved.messageCount;
     this.savedRows = saved.rows;
     this.savedTurn = saved.turn;
     this.live = [];
     this.partial = undefined;
     this.executions.clear();
+    this.nested = new LiveNested();
   }
 
   receive(event: RpcEvent): boolean {
@@ -302,6 +313,7 @@ export class RpcPreviewHistory {
       return true;
     }
     if (toolCallId && toolName && ["tool_execution_start", "tool_execution_update", "tool_execution_end"].includes(type)) {
+      if (this.nested.receive({ ...event, toolCallId, toolName })) return true;
       const previous = this.executions.get(toolCallId);
       const status = type === "tool_execution_end" ? finalStatus(event.isError) : "running";
       const startedAt = previous?.startedAt ?? (type === "tool_execution_start" ? this.now() : undefined);
@@ -318,7 +330,7 @@ export class RpcPreviewHistory {
   rows(): HistoryRow[] {
     const liveMessages = this.partial ? [...this.live, this.partial] : this.live;
     return [...this.savedRows, ...project(liveMessages, this.executions, {
-      start: this.savedMessageCount, initialTurn: this.savedTurn,
+      start: this.savedMessageCount, initialTurn: this.savedTurn, nested: this.nested.treesByRoot,
     }).rows];
   }
 }
