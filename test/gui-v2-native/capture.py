@@ -253,7 +253,7 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
     $element = $node.Current
     $bounds = $element.BoundingRectangle
     if ($element.IsOffscreen -or $bounds.IsEmpty -or $element.Name -notlike '{action} {tool} ·*') {{ continue }}
-    Write-Output ('{{0}} {{1}}' -f [int]($bounds.Left + $bounds.Width / 4), [int]($bounds.Top + $bounds.Height / 2))
+    Write-Output ('{{0}} {{1}}' -f [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + [Math]::Min($bounds.Height / 2, 20)))
 }}
 """
         powershell = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -319,6 +319,9 @@ def capture_settled(app: NativeApp, window: OwnedWindow, target: Path, distro: s
     if state["offset"] > 0.5:
         window.wheel_to_top(activity_point)
         await_visual(app, lambda state: state["offset"] <= 0.5)
+    # Enter the lane before parking, so a stale native hitbox gets a real leave.
+    window.post(0x0200, 0, *activity_point)
+    time.sleep(0.25)
     parked = time.time_ns() // 1_000_000
     window.park_pointer()
     time.sleep(SCROLLBAR_SETTLE_SECONDS)
@@ -369,7 +372,9 @@ def run_case(args: argparse.Namespace, theme: str, appearance: str, size: str, w
                         f"{args.guest_output}/native/{collapsed}", activity_point, set())
         # Open the lower row first so Code mode cannot move the Bash header.
         for tool in TOOL_NAMES:
-            window.click(window.disclosure(tool, False))
+            point = window.disclosure(tool, False)
+            print(f"{name}: click {tool} disclosure at {point}", flush=True)
+            window.click(point)
             await_visual(app, lambda state: any(row["name"] == tool and row["open"] for row in state["tools"]))
         expanded = f"{name}-expanded.png"
         capture_settled(app, window, originals / expanded, args.distro,
