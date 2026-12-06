@@ -32,11 +32,14 @@ it("installs a Review revision only after the native matrix passes for both exac
     write(join(paste, "herdr/mods/paste-composer/main.js"), "export function createRpcComposer() {}");
     const stereoCommit = commitFixture(stereo);
     const pasteCommit = commitFixture(paste);
-    const receipt = { kind: "gui-v2-native-goldens-v1", stereoCommit, pasteCommit, stereoDirty: false, pasteDirty: false,
-      frames: Array.from({ length: 8 }, (_, i) => `frame-${i + 1}.png`) };
+    const frames = ["paper-wide-collapsed.png", "paper-wide-expanded.png", "paper-280-collapsed.png", "paper-280-expanded.png",
+      "ink-wide-collapsed.png", "ink-wide-expanded.png", "ink-280-collapsed.png", "ink-280-expanded.png"];
+    const receipt = { kind: "gui-v2-native-goldens-v1", stereoCommit, pasteCommit, stereoDirty: false, pasteDirty: false, frames };
 
     expect(install().status).not.toBe(0);
     write(proof, JSON.stringify({ ...receipt, frames: receipt.frames.slice(0, 7) }));
+    expect(install().stderr).toContain("passing GUI v2 native golden matrix is required");
+    write(proof, JSON.stringify({ ...receipt, frames: [...frames.slice(0, 7), "spare.png"] }));
     expect(install().stderr).toContain("passing GUI v2 native golden matrix is required");
     write(proof, JSON.stringify({ ...receipt, stereoDirty: true }));
     expect(install().stderr).toContain("passing GUI v2 native golden matrix is required");

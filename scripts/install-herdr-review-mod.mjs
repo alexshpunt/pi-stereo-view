@@ -20,11 +20,13 @@ const commitOf = (checkout, mod) => {
   return git("rev-parse", "HEAD");
 };
 
+const requiredFrames = ["paper-wide", "paper-280", "ink-wide", "ink-280"].flatMap(
+  name => ["collapsed", "expanded"].map(state => `${name}-${state}.png`),
+);
 const proof = JSON.parse(readFileSync(proofFile, "utf8"));
 if (proof?.kind !== "gui-v2-native-goldens-v1" || proof.stereoDirty !== false || proof.pasteDirty !== false ||
-    !Array.isArray(proof.frames) ||
-    proof.frames.length < 8 || new Set(proof.frames).size !== proof.frames.length ||
-    !proof.frames.every(name => typeof name === "string" && name.endsWith(".png"))) {
+    !Array.isArray(proof.frames) || proof.frames.length !== requiredFrames.length ||
+    !requiredFrames.every(name => proof.frames.includes(name))) {
   throw new Error("A passing GUI v2 native golden matrix is required for a Review install.");
 }
 if (proof.stereoCommit !== commitOf(stereo, "herdr/mods/stereo-view") ||
