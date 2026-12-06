@@ -1,19 +1,24 @@
-import { cellWidth, stringWidth } from "../wrap.js";
-import { VIEWPORT_RAIL_GUTTER } from "./bounded-viewport.js";
+import { stringWidth } from "../wrap.js";
+import { fitWorkingDirectory } from "./working-directory.js";
+import { SCROLL_PLATE_TOP, SCROLL_RAIL_LANE, SCROLL_SIDE_LANE } from "./scroll-layout.js";
 import { detailColors, terminalColors } from "./presentation.js";
 import { LINE_RATIO, MONO_ADVANCE, PANEL_INSET, paintToolCopy } from "./render.js";
 import { terminalRows } from "./terminal.js";
 
 const PANEL_HEIGHT = 248;
 const ACTION_SIZE = 24;
+// Match the first line's ink center, not the action box's taller line box.
+const COMMAND_COPY_RISE = 3;
 const PROMPT_GAP = 7;
 const RADIUS = 6;
 const terminalText = new WeakMap();
 const sgr = /\x1b\[[\d;]*m/g;
 
-function terminalContent(term, value) {
+function terminalContent(term, value, output = false) {
   if (value === undefined) return null;
-  const rows = terminalRows(term, value, Infinity, true);
+  const parsed = terminalRows(term, value, Infinity, true);
+  // A line terminator ends the last row; only additional newlines are blank rows.
+  const rows = output && parsed.length > 1 && parsed.at(-1) === "" ? parsed.slice(0, -1) : parsed;
   const plain = rows.map(line => line.replace(sgr, ""));
   // Each native AnsiRows component has a separate row and byte budget.
   const batches = [];
@@ -36,20 +41,6 @@ function displayPrompt({ command, prompt }) {
   return "\x1b[36m" + prompt + "\x1b[0m " + command.replace(/\r\n?|\n/g, "\n" + indent);
 }
 
-function clipCells(value, cells, fromEnd = false) {
-  if (stringWidth(value) <= cells) return value;
-  if (cells <= 1) return cells === 1 ? "…" : "";
-  let result = "", used = 1;
-  const chars = Array.from(value);
-  if (fromEnd) chars.reverse();
-  for (const char of chars) {
-    used += cellWidth(char.codePointAt(0));
-    if (used > cells) break;
-    result = fromEnd ? char + result : result + char;
-  }
-  return fromEnd ? "…" + result : result + "…";
-}
-
 function cwdRow(gpui, id, term, copy, ctx, mono) {
   const { div, h_flex } = gpui;
   const prefix = "cwd: ";
@@ -59,9 +50,7 @@ function cwdRow(gpui, id, term, copy, ctx, mono) {
   const end = copy ? ctx.copyEnd : PANEL_INSET;
   const room = ctx.width - PANEL_INSET - end - (copy ? ACTION_SIZE + 4 : 0);
   const cells = Math.max(0, Math.floor(room / (mono * MONO_ADVANCE)) - prefix.length);
-  const host = clipCells(target, Math.max(0, cells - Math.min(5, stringWidth(path)) - 1));
-  const pathCells = cells - (host ? stringWidth(host) + 1 : 0);
-  const value = prefix + (host ? host + " " : "") + clipCells(path, pathCells, true);
+  const value = prefix + fitWorkingDirectory(path, target, cells);
   const { metadata } = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   return h_flex().w_full().min_w(0).pl(PANEL_INSET).pr(end).gap(4).items_center()
     .h(Math.max(ACTION_SIZE, Math.ceil(mono * LINE_RATIO)))
@@ -82,7 +71,7 @@ export function shellPanel(gpui, row, data, ctx, boundedViewport) {
     const output = term.error && term.error !== term.output
       ? [term.output, term.error].filter(Boolean).join("\n") : term.output;
     terminalText.set(term, slot = {
-      prompt: terminalContent(term, displayPrompt(term)), output: terminalContent(term, output),
+      prompt: terminalContent(term, displayPrompt(term)), output: terminalContent(term, output, true),
     });
   }
   const { surface: plate, foreground, palette, hover, pressed, accent, danger } =
@@ -117,16 +106,16 @@ export function shellPanel(gpui, row, data, ctx, boundedViewport) {
   }
   const contentHeight = groups.reduce((height, group) => height + group.plain.length * lineHeight, between);
   const contentWidth = Math.ceil(Math.max(1, ...groups.map(group => group.columns)) * mono * MONO_ADVANCE);
-  const height = Math.min(PANEL_HEIGHT - 2 * PANEL_INSET - VIEWPORT_RAIL_GUTTER,
+  const height = Math.min(PANEL_HEIGHT - SCROLL_PLATE_TOP - SCROLL_RAIL_LANE,
     Math.max(lineHeight, contentHeight, (Number(!!commandCopy) + Number(!!outputCopy)) * ACTION_SIZE));
-  const size = { width: Math.max(1, ctx.width - PANEL_INSET - end - VIEWPORT_RAIL_GUTTER - (hasLane ? ACTION_SIZE : 0)),
+  const size = { width: Math.max(1, ctx.width - PANEL_INSET - end - SCROLL_SIDE_LANE - (hasLane ? ACTION_SIZE : 0)),
     height, intrinsic: !!AnsiRows, contentWidth, contentHeight };
   const viewport = boundedViewport(gpui, id + "/viewport", row.id, ctx, size, plate, content);
-  const surface = h_flex().id(id + "/plate").w_full().min_w(0).items_start().pl(PANEL_INSET).pr(end).py(PANEL_INSET).rounded(RADIUS).bg(plate)
+  const surface = h_flex().id(id + "/plate").w_full().min_w(0).items_start().pl(PANEL_INSET).pr(end).pt(SCROLL_PLATE_TOP).rounded(RADIUS).bg(plate)
     .child(div().flex_1().min_w(0).child(viewport));
   // The text box, scrollbar rails and hit targets occupy disjoint rectangles.
   if (hasLane) surface.child(div().relative().flex_none().w(ACTION_SIZE).h(height)
-    .when(!!commandCopy, el => el.child(div().absolute().top_0().right_0().child(commandCopy)))
+    .when(!!commandCopy, el => el.child(div().absolute().top(-COMMAND_COPY_RISE).right_0().child(commandCopy)))
     .when(!!outputCopy, el => el.child(div().absolute().bottom_0().right_0().child(outputCopy))));
   return v_flex().w_full().min_w(0).gap(4)
     .when(!!term.cwd, el => el.child(cwdRow(gpui, id, term, cwdCopy, ctx, mono))).child(surface)

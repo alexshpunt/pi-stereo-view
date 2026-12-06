@@ -1566,11 +1566,11 @@ export class RpcPreviewView {
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
       const specialty = !!(tool?.codemode || tool?.terminal);
-      const narrowSpecialty = specialty && width <= NARROW_SPECIALTY_WIDTH;
+      const narrowSpecialty = width <= NARROW_SPECIALTY_WIDTH;
       const bodyStart = narrowSpecialty ? PANEL_INSET : TOOL_INSET;
       const bodyEnd = narrowSpecialty ? PANEL_INSET : CARD_INSET;
       const copyEnd = detailActionEnd(narrowSpecialty);
-      const headerEnd = specialty ? bodyEnd + copyEnd - TOOL_HEADER_HOVER_INSET : 0;
+      const headerEnd = bodyEnd + copyEnd - (specialty ? TOOL_HEADER_HOVER_INSET : 0);
       const toolCtx = { ...ctx, width: Math.max(1, width - bodyStart - bodyEnd), monoFamily, callHeight: TOOL_HEIGHT, narrowSpecialty, copyEnd,
         toolSurface: t.surface, copyClient: this.client, wake: () => this.wake(),
         revealToolSection: () => {

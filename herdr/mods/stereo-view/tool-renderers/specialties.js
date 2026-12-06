@@ -1,5 +1,6 @@
 import { stringWidth } from "../wrap.js";
-import { boundedViewport, VIEWPORT_RAIL_GUTTER } from "./bounded-viewport.js";
+import { boundedViewport } from "./bounded-viewport.js";
+import { SCROLL_PLATE_TOP, SCROLL_RAIL_LANE, SCROLL_SIDE_LANE } from "./scroll-layout.js";
 import { CALL_LABEL_GAP, callDisclosureLabel, callLabelHeight, paintCallLabel } from "./call-label.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
 import { shellPanel } from "./terminal-specialty.js";
@@ -110,26 +111,38 @@ function toggle(folds, key, open, ctx) {
   ctx.wake();
 }
 
-function codeViewport(gpui, id, row, source, ctx) {
+function codeViewport(gpui, id, row, source, state, ctx) {
   const lineHeight = Math.ceil((ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize) * LINE_RATIO);
   const mono = lineHeight / FENCE_LINE_RATIO;
   const panel = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface).panel;
   const lines = source.split("\n");
   const contentWidth = Math.ceil(maxColumns(lines.map(line => line.replaceAll("\t", "    "))) * mono * MONO_ADVANCE) + 2;
-  const contentHeight = lines.length * lineHeight + 1;
   // A static fence keeps highlighting and selection native. Compensate for
   // its fixed line-height ratio and remove the native header inset and border.
   const text = gpui.TextView.markdown(id + "/code", sourceFence(source)).raw_html(false).static_code(true, mono)
     .font_family(ctx.monoFamily ?? ctx.fontFamily).text_size(mono).text_color(ctx.theme.foreground)
-    .selectable(true).scrollable(false).cursor_text().w_full().min_w(0).mt(-FENCE_TOP - 1);
-  const size = { width: Math.max(1, ctx.width - 2 * INSET - VIEWPORT_RAIL_GUTTER),
-    height: Math.min(PANEL_HEIGHT - 2 * INSET - VIEWPORT_RAIL_GUTTER, contentHeight),
+    .selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
+  // Measure the native fence after shaping. Shifting it up hides the fence
+  // chrome but a negative margin alone leaves that height in scroll extent.
+  const inset = FENCE_TOP + 1;
+  const slot = state.sourceLayout?.source === source ? state.sourceLayout : (state.sourceLayout = { source });
+  const measured = gpui.div().id(id + "/source-size").w_full().min_w(0).child(text)
+    .on_size_change(({ height }) => {
+      const visualHeight = Math.max(1, height - inset);
+      if (slot.height === visualHeight) return;
+      slot.height = visualHeight;
+      ctx.wake();
+    });
+  const content = gpui.div().relative().w_full().min_w(0)
+    .when(slot.height === undefined, el => el.child(measured.mt(-inset)))
+    .when(slot.height !== undefined, el => el.h(slot.height).overflow_hidden()
+      .child(measured.absolute().top(-inset).left_0()));
+  const contentHeight = slot.height ?? lines.length * lineHeight + 1;
+  const size = { width: Math.max(1, ctx.width - 2 * INSET - SCROLL_SIDE_LANE),
+    height: Math.min(PANEL_HEIGHT - SCROLL_PLATE_TOP - SCROLL_RAIL_LANE, contentHeight),
     contentWidth, contentHeight };
-  // Let the native fence determine its natural content height. Rounding a
-  // line metric to a whole DIP and multiplying by hundreds of lines creates
-  // a blank tail and delays handoff at the real end of the source.
-  return gpui.div().w_full().min_w(0).p(INSET).rounded(RADIUS).bg(panel)
-    .child(boundedViewport(gpui, id + "/viewport", row, ctx, size, panel, text));
+  return gpui.div().w_full().min_w(0).px(INSET).pt(SCROLL_PLATE_TOP).rounded(RADIUS).bg(panel)
+    .child(boundedViewport(gpui, id + "/viewport", row, ctx, size, panel, content));
 }
 
 function requestSource(data, state, ctx) {
@@ -194,7 +207,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     const inset = typeof source.text === "string" ? hoverInset(0) : bodyInset(0);
     const sourceCtx = { ...ctx, width: Math.max(1, ctx.width - inset) };
     sourceSection.child(panel(inset, source.pending ? note(gpui, sourceCtx, "Loading source…") : typeof source.text === "string"
-      ? codeViewport(gpui, id, row.id, source.text, sourceCtx) : note(gpui, sourceCtx, source.error ?? "Script source unavailable."), SOURCE_TAIL_GAP));
+      ? codeViewport(gpui, id, row.id, source.text, state, sourceCtx) : note(gpui, sourceCtx, source.error ?? "Script source unavailable."), SOURCE_TAIL_GAP));
   }
   body.child(sourceSection);
 

@@ -1,6 +1,7 @@
 import { replyMarkdown } from "../rich-replies.js";
 import { collectToolCopy } from "./copy.js";
 import { terminalRows } from "./terminal.js";
+import { SCROLL_RAIL_LANE, scrollOverflow, scrollPlateBottom } from "./scroll-layout.js";
 import { changeRange, detailColors, fitImage, inertMarkdown, jsonRows, nestedCopyLayers, wrapProseRows } from "./presentation.js";
 import { stringWidth } from "../wrap.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "../copy-message.js";
@@ -17,9 +18,6 @@ const FENCE_PANEL_TOP = 4;
 const KEY_GAP = 4;
 const ITEM_GAP = 12;
 const SECTION_GAP = 22;
-const NATIVE_THUMB = 8;
-const SCROLL_GAP = 2;  // Leave the native thumb clear of the command descenders.
-const RAIL_EDGE = 1;
 const THUMBNAIL_HEIGHT = 144;
 const PREVIEW_LINES = 12;
 const PREVIEW_CHARS = 1000;
@@ -129,17 +127,21 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
     .when(!!bands, el => el.children(bands.map(({ top, height, tint }) =>
       div().absolute().left_0().right_0().top(top).h(height).bg(tint))))
     .child(content);
-  const scroll = (name, chars, content, { nativeFence = false, bands } = {}) => {
+  const scroll = (name, chars, content, { nativeFence = false, bands, gutter } = {}) => {
+    const gutterWidth = gutter?.width ?? 0;
+    const viewportWidth = Math.max(1, panelWidth - gutterWidth);
     // Unwrapped rows can expose their actual shaped width. Keep the estimate
     // only for fenced documents, which require an explicit width for layout.
     const intrinsic = chars === null;
     const minWidth = intrinsic ? 0 : Math.ceil(chars * advance);
-    const scrollable = intrinsic || minWidth > panelWidth;
+    const scrollable = intrinsic || minWidth > viewportWidth;
     const separateRail = scrollable && !!Scrollbar?.horizontal;
     const scrollId = name + "/scroll";
     const tracker = scrollable ? ctx.overflowScrolls : undefined;
     const state = tracker?.get(row.id, scrollId);
-    const viewport = div().id(scrollId).w_full().min_w(0)
+    const viewport = div().id(scrollId).min_w(0)
+      .when(!gutter, el => el.w_full())
+      .when(!!gutter, el => el.flex_1())
       .when(intrinsic, el => el.flex().flex_row())
       .when(scrollable, el => separateRail ? el.overflow_x_scroll() : el.overflow_x_scrollbar().mode("hover"))
       .when(scrollable, el => typeof el.restrict_scroll_to_axis === "function" ? el.restrict_scroll_to_axis() : el)
@@ -152,15 +154,17 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
       .child(div().flex_none()
         .when(intrinsic, el => el.w_auto().min_w_full())
         .when(!intrinsic, el => el.w_full().min_w(minWidth))
-        .when(scrollable && !separateRail, el => el.pb(NATIVE_THUMB + SCROLL_GAP))
+        .when(scrollable && !separateRail, el => el.pb(SCROLL_RAIL_LANE))
         .child(content.when(nativeFence, el => el.mt(-FENCE_TOP))));
     const top = nativeFence || bands ? FENCE_PANEL_TOP : PANEL_Y;
-    const railVisible = separateRail && (!state?.measured || state.startClipped || state.endClipped);
-    const bottom = railVisible ? NATIVE_THUMB + SCROLL_GAP + RAIL_EDGE : PANEL_Y;
-    const box = panel(viewport, bands, nativeFence || !!bands).pb(bottom);
+    const flags = scrollOverflow(state, { width: viewportWidth, contentWidth: minWidth });
+    const railVisible = separateRail && (flags.startClipped || flags.endClipped);
+    const bottom = scrollPlateBottom(railVisible);
+    const rowContent = gutter ? h_flex().w_full().min_w(0).items_start().child(gutter.element).child(viewport) : viewport;
+    const box = panel(rowContent, bands, nativeFence || !!bands).pb(bottom);
     const fadeEdge = start => {
       const fade = (tint, top) => ctx.paintOverflowFade(tint, start).absolute()
-        .when(start, el => el.left(PANEL_INSET)).when(!start, el => el.right(PANEL_INSET)).w(OVERFLOW_FADE).top(top);
+        .when(start, el => el.left(PANEL_INSET + gutterWidth)).when(!start, el => el.right(PANEL_INSET)).w(OVERFLOW_FADE).top(top);
       let y = top;
       // Preserve the diff bands and use their own colour at the clipped edge.
       for (const band of bands ?? []) {
@@ -171,11 +175,12 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
       box.child(fade(colors.panel, y).bottom(bottom));
     };
     if (tracker && ctx.paintOverflowFade) {
-      if (state?.startClipped) fadeEdge(true);
-      if (state?.endClipped ?? !intrinsic) fadeEdge(false);
+      if (flags.startClipped) fadeEdge(true);
+      if (flags.endClipped) fadeEdge(false);
     }
     return box.when(railVisible, el => el.child(Scrollbar.horizontal(scrollId)
-      .absolute().left(PANEL_INSET).right(PANEL_INSET).bottom(RAIL_EDGE).h(NATIVE_THUMB).viewport_from_layout().mode("hover")));
+      .absolute().left(PANEL_INSET + gutterWidth).right(PANEL_INSET).bottom_0().h(bottom)
+      .viewport_from_layout().mode("hover")));
   };
   const selected = doc => doc.selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
   const codeView = (name, p) => selected(TextView.markdown(name, p.source).raw_html(false).static_code(true, monoSize)
@@ -245,15 +250,19 @@ export function paintToolDetails(gpui, row, slot, ctx, plainHtml) {
     }
     const lineHeight = monoSize * FENCE_LINE_RATIO;
     const gutters = parts.map(part => part.gutter);
-    const gutter = longestLineWidth(gutters);
+    const gutterWidth = gutters.some(Boolean)
+      ? Math.min(Math.ceil(longestLineWidth(gutters) * advance), Math.max(0, panelWidth - 1)) : 0;
     const strip = AnsiRows ? ansi(gutters, colors.panelMetadata, lineHeight) :
       div().child(codeView(name + "/gutter", fenced(gutters.join("\n"), "")).text_color(colors.panelMetadata).mt(-FENCE_TOP));
-    const body = h_flex().w_full().items_start()
-      .child(strip.w(Math.ceil(gutter * advance)).flex_none())
-      .child(div().min_w(0).flex_1().child(view.mt(-FENCE_TOP)));
-    return scroll(name, gutter + longestLineWidth(text), body, { bands: bands.map(({ kind, start, end }) => ({
-      top: FENCE_PANEL_TOP + start * lineHeight, height: (end - start) * lineHeight, tint: colors[kind],
-    })) });
+    // The gutter is not part of the scroll extent. Keep it painted while the
+    // clipped code, fades and horizontal scrollbar stay in the code column.
+    return scroll(name, longestLineWidth(text), view, {
+      nativeFence: true,
+      gutter: gutterWidth ? { width: gutterWidth, element: strip.w(gutterWidth).flex_none().overflow_hidden() } : undefined,
+      bands: bands.map(({ kind, start, end }) => ({
+        top: FENCE_PANEL_TOP + start * lineHeight, height: (end - start) * lineHeight, tint: colors[kind],
+      })),
+    });
   }
 
   function draw(block, key) {

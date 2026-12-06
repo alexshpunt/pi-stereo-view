@@ -37,7 +37,7 @@ const theme = { background: "#ffffff", foreground: "#17171a", surface: "#f6f6f6"
 const wide = { theme, width: 440, fontFamily: "UI", fontSize: 14, monoFamily: "Mono", monoSize: 13, callHeight: 26 };
 // Available label widths after the clock and fold have been allocated, not pane widths.
 const narrow = { ...wide, width: 146 };
-type LabelContext = typeof wide & { showDuration?: boolean; firstLineEndInset?: number };
+type LabelContext = typeof wide & { showDuration?: boolean; firstLineEndInset?: number; firstLineActionOverlay?: number };
 const render = (row: object, ctx: LabelContext = wide) => paintCallLabel({ div: el, h_flex: el, v_flex: el }, row, {
   ...ctx, paintCallStatus: (color: string) => el().child(color),
 }) as Element;
@@ -124,4 +124,15 @@ test("first-line action space does not eat the metric line, and exit zero is neu
   expect(first.styles.pr).toBe(reserved);
   expect(second.styles.pr).toBeUndefined();
   expect(second.find("exit 0")?.styles).toMatchObject(metricStyle(theme.muted));
+});
+test("hover reserves real argument space without moving the wrapped metrics", () => {
+  const row = header(replayRemoteBash(true, 4));
+  const resting = { ...narrow, width: 218, firstLineActionOverlay: 58 };
+  const hovered = { ...narrow, width: 218, firstLineEndInset: 58 };
+  expect(callLabelHeight(row, resting)).toBe(callLabelHeight(row, hovered));
+  const [rest, restMetrics] = render(row, resting).children as Element[];
+  const [hot, hoverMetrics] = render(row, hovered).children as Element[];
+  expect(rest.styles.pr).toBeUndefined();
+  expect(hot.styles.pr).toBe(58);
+  expect(hoverMetrics.text()).toBe(restMetrics.text());
 });
