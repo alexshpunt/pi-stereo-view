@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { base, kit, type Element } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 // @ts-expect-error The Herdr mod is plain JavaScript.
 import { fitWorkingDirectory } from "../herdr/mods/stereo-view/tool-renderers/working-directory.js";
 // @ts-expect-error The Herdr mod is plain JavaScript.
@@ -117,4 +118,86 @@ test("nested Copy reserves space beside the fold rather than covering its hit ta
   expect(action?.find("nested-copy")).toBeDefined();
   expect(action?.styles.has("absolute")).toBe(false);
   expect(action?.styles.get("w")).toBe(32);
+});
+
+function scriptRenderer() {
+  const id = "rpc-codemode-script";
+  const gpui = { ...base, ...kit };
+  let wakes = 0;
+  const ctx = {
+    width: 280, scale: 1, fontSize: 14, fontFamily: "UI", monoSize: 14, monoFamily: "Mono",
+    requestTool: { id: "script" }, copyClient: {},
+    theme: { surface: "#ffffff", foreground: "#111111", muted: "#555555", accent: "#2266aa" },
+    wake() { wakes++; },
+    plainHtml: (text: string) => `<p>${text}</p>`,
+  };
+  const render = (data: { source: string; sourceVersion?: number; parts: { kind: string; text: string }[] },
+    metrics: Partial<typeof ctx> = {}): Element =>
+    paintSpecializedTool(gpui, { id: "script", name: "codemode" }, { codemode: true, sourceVersion: 1, ...data },
+      { ...ctx, ...metrics }, null);
+  return { id, render, wakeCount: () => wakes };
+}
+
+function sourceProbe(tree: Element, id: string) {
+  const wrapper = tree.byId(id + "/source-size");
+  const probe = [...wrapper.walk()].find(el => el.handlers.has("on_size_change"));
+  if (!probe) throw new Error("GPUI did not render the script source measurement");
+  return probe;
+}
+
+test.each([
+  { name: "font size", metrics: { monoSize: 17 } },
+  { name: "font family", metrics: { monoFamily: "Other Mono" } },
+  { name: "zoom", metrics: { scale: 1.25 } },
+])("Code mode remeasures the source plate after changing $name", ({ metrics }) => {
+  const { id, render, wakeCount } = scriptRenderer();
+  const data = { source: "const template = `\n```\n`;", parts: [] };
+  const viewport = id + "/viewport";
+  const sourceDocument = (tree: Element) => [...tree.byId(id + "/source-size").walk()]
+    .find(el => el.args[0] === id + "/code");
+
+  const initial = render(data);
+  const initialHeight = initial.byId(viewport).styles.get("h");
+  const source = sourceDocument(initial);
+  expect(source?.args).toEqual([id + "/code", "````javascript\nconst template = `\n```\n`;\n````"]);
+  expect(source?.styles.get("selectable")).toEqual([true]);
+  expect(source?.styles.get("scrollable")).toEqual([false]);
+
+  sourceProbe(initial, id).fire("on_size_change", { height: 90 });
+  expect(wakeCount()).toBe(1);
+  const measured = render(data, { width: 240 });
+  const measuredHeight = measured.byId(viewport).styles.get("h");
+  expect(measuredHeight).not.toEqual(initialHeight);
+  expect(sourceProbe(measured, id).identifier).toBe(sourceProbe(initial, id).identifier);
+  sourceProbe(measured, id).fire("on_size_change", { height: 90 });
+  expect(wakeCount()).toBe(1);
+
+  const changed = render(data, metrics);
+  expect(sourceDocument(changed)?.args[0]).toBe(source?.args[0]);
+  expect(sourceProbe(changed, id).identifier).not.toBe(sourceProbe(measured, id).identifier);
+  expect(changed.byId(viewport).styles.get("h")).not.toEqual(measuredHeight);
+  sourceProbe(measured, id).fire("on_size_change", { height: 180 });
+  expect(wakeCount()).toBe(1);
+  sourceProbe(changed, id).fire("on_size_change", { height: 90 });
+  expect(wakeCount()).toBe(2);
+  expect(render(data, metrics).byId(viewport).styles.get("h")).toEqual(measuredHeight);
+});
+
+test("a new Code mode response replaces the displayed source and classified result", () => {
+  const { id, render, wakeCount } = scriptRenderer();
+  const old = { source: "text(1)", parts: [{ kind: "text", text: "# Old note" }] };
+  const next = { source: "text(2)\ntext(3)", sourceVersion: 2, parts: [{ kind: "text", text: "New result" }] };
+  const previous = render(old);
+  const view = (tree: Element, document: string) => [...tree.walk()].find(el =>
+    typeof el.args[0] === "string" && (el.args[0] === document || el.args[0].startsWith(document + "/")));
+  expect(view(previous, "rpc-tool-details-script/part/0/document")?.kind).toBe("TextView.markdown");
+  sourceProbe(previous, id).fire("on_size_change", { height: 90 });
+
+  const replacement = render(next);
+  expect(sourceProbe(replacement, id).identifier).not.toBe(sourceProbe(previous, id).identifier);
+  sourceProbe(previous, id).fire("on_size_change", { height: 180 });
+  expect(wakeCount()).toBe(1);
+  expect(view(replacement, id + "/code")?.args[1]).toContain("text(2)\ntext(3)");
+  expect(view(replacement, "rpc-tool-details-script/part/0/document")?.kind).toBe("TextView.html");
+  expect(view(replacement, "rpc-tool-details-script/part/0/document")?.args[1]).toEqual("<p>New result</p>");
 });

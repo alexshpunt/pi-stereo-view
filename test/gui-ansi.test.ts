@@ -25,6 +25,15 @@ test("does not display other OSC payloads or incomplete control strings", () => 
   expect(plainAnsi(input)).toBe("onetwothree");
 });
 
+test("preserves styled multiline output around C1 control strings and tabs", () => {
+  const opening = "\x1b[32m";
+  const closed = "\x1b[0m";
+  const initial = " ok.\n".repeat(420);
+  const runs = parseAnsi(opening + initial + "\x9fprivate\x9c例\t" + closed + "done", true);
+  expect(runs.map(({ text, fg }: { text: string; fg?: { ansi: number } }) => [text, fg]))
+    .toEqual([[initial + "例\t", { ansi: 2 }], ["done", undefined]]);
+});
+
 test("does not join adjacent runs with different link destinations", () => {
   const input = "\x1b]8;;https://example.com/one\x07one\x1b]8;;https://example.com/two\x07two\x1b]8;;\x07end";
   expect(parseAnsi(input).map((run: { text: string; link?: string }) => [run.text, run.link])).toEqual([

@@ -504,6 +504,26 @@ class Driver:
         return {"input": "WM_MOUSEMOVE", "moves": len(positions),
                 "target": "activity" if self.split else self.args.view}
 
+    def locate_tool_header(self, point, row, top, bottom):
+        # Probe the staged native button, not its estimated virtual row. All
+        # pointer discovery stays outside the timed click window.
+        x, estimate = point
+        for delta in (0, -6, 6, -12, 12, -20, 20, -32, 32, -48, 48, -64, 64):
+            y = estimate + round(delta * SCALE)
+            if not top <= y < bottom:
+                continue
+            self.probe.update()
+            first = len(self.probe.records)
+            self.window.move((x, y))
+            time.sleep(0.055)
+            self.probe.update()
+            if any(event.get("event") == "toolHeader" and event.get("index") == row["index"]
+                   and event.get("name") == row["name"] and event.get("open") == row["open"]
+                   and abs(event["x"] * SCALE - x) <= 1 and abs(event["y"] * SCALE - y) <= 1
+                   for event in self.probe.records[first:]):
+                return x, y
+        return None
+
     def target(self, tool, should_open, match_index=None, accessibility=True):
         verb = "Expand" if should_open else "Collapse"
         if self.args.view == "tui":
@@ -512,6 +532,9 @@ class Driver:
         name = "codemode" if tool == "code" else "bash"
         tools = self.probe.tools(lane)
         viewport = self.viewport(lane)
+        origin = self.probe.origin(lane)
+        if self.split and origin is None:
+            raise SkipScenario("Activity did not report its native origin")
         for row in tools.get("tools", []):
             # The virtual range can stay unchanged through small scroll movements.
             shift = tools["offset"] - viewport["offset"] if viewport is not None else 0
@@ -522,10 +545,15 @@ class Driver:
                     or (match_index is not None and row["index"] != match_index)):
                 continue
             x = self.window.width - self.activity_width() // 2 if self.split else self.window.width // 2
-            origin = self.probe.origin(lane)
             top = round(origin["y"] * SCALE) if origin else HISTORY_TOP
-            return (x, top + round(header_y * SCALE)), "mod-row-geometry", row["index"]
-        if not accessibility:
+            point = (x, top + round(header_y * SCALE))
+            if self.split:
+                hit = self.locate_tool_header(point, row, top, min(self.window.height, top + round(tools["viewport"] * SCALE)))
+                if hit is None:
+                    continue
+                return hit, "native-tool-header", row["index"]
+            return point, "mod-row-geometry", row["index"]
+        if self.split or not accessibility:
             raise SkipScenario(f"No visible {tool} row found for {verb.lower()}")
         tool_pattern = "(?:codemode|code mode)" if tool == "code" else "(?:remote_)?bash"
         try:
@@ -537,7 +565,7 @@ class Driver:
         raise SkipScenario(f"No visible {tool} row found for {verb.lower()}")
 
     def seek_disclosure(self, tool, should_open, match_index):
-        if self.args.view != "gui-v2" or self.args.fixture != "real":
+        if not self.split and (self.args.view != "gui-v2" or self.args.fixture != "real"):
             return self.target(tool, should_open, match_index)
 
         lane = "activity" if self.split else self.lane
@@ -570,6 +598,20 @@ class Driver:
         time.sleep(1.05)
         return {"input": "click", "point": target, "resolvedBy": resolved_by, "rowIndex": row_index}
 
+    def scroll_expanded(self, row_index: int):
+        lane = "activity"
+        viewport, x, top, bottom = self.scroll_geometry(lane)
+        point = (x - round(4 * SCALE), (top + bottom) // 2)
+        notches = max(1, int(viewport["viewport"] / (5 * NOMINAL_WHEEL_NOTCH_PX)))
+        # Cross the open card in both directions. Use the outer scrollbar lane
+        # so the wheel cannot be consumed by an inner result viewport.
+        for direction in (-1, 1):
+            for _ in range(8):
+                self.window.wheel(point, direction * notches * 120)
+                time.sleep(1 / 30)
+            time.sleep(0.25)
+        return {"input": "WM_MOUSEWHEEL", "rowIndex": row_index}
+
     def stream(self):
         # Resolve the current pane identity after any GUI v2 handoff replacement.
         reply = self.app.do("agent.send", terminal=self.terminal, pid=self.identity["pid"],
@@ -580,7 +622,8 @@ class Driver:
     def scenario(self, identifier: str, action: Callable[[], dict[str, Any]] | None = None,
                  skip: str | None = None) -> None:
         evidence: dict[str, Any] = {}
-        before = self.viewport()
+        lane = "activity" if self.split and identifier.startswith(("expand-", "collapse-", "scroll-expanded-")) else self.lane
+        before = self.viewport(lane)
         status = "attempted"
         with AppSample(self.counters) as sample:
             try:
@@ -592,7 +635,7 @@ class Driver:
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 # External command failures may include private fixture content.
                 status, evidence = "failed", {"reason": "Native benchmark input or command failed"}
-        after = self.viewport()
+        after = self.viewport(lane)
         if before and after:
             evidence.update(offsetBefore=before["offset"], offsetAfter=after["offset"], maxOffset=scroll_extent(after))
         if status == "attempted":
@@ -629,22 +672,46 @@ class Driver:
                 evidence["viewportMoves"] = delivered
                 if delivered > 1:
                     status = "ok"
+            elif identifier.startswith("scroll-expanded-") and before:
+                self.probe.update()
+                offsets = {event["offset"] for event in self.probe.records
+                           if event.get("event") == "viewport" and event.get("list") == lane
+                           and sample.start <= event["epochMs"] <= sample.end}
+                ranges = [event for event in self.probe.records
+                          if event.get("event") == "rangeRows" and event.get("list") == lane
+                          and sample.start <= event["epochMs"] <= sample.end]
+                index = evidence["rowIndex"]
+                evidence["distinctOffsets"] = len(offsets)
+                evidence["visitedOpenRow"] = any(
+                    row["index"] == index and row["open"]
+                    for event in ranges for row in event["tools"]
+                )
+                evidence["passedOpenRow"] = any(
+                    not event["first"] <= index < event["end"] for event in ranges
+                )
+                if len(offsets) >= 2 and evidence["visitedOpenRow"] and evidence["passedOpenRow"]:
+                    status = "ok"
             elif identifier.startswith(("expand-", "collapse-")):
-                probe = self.probe
-                probe.update()
-                events = sum(r.get("event") == "disclosure" and sample.start <= r["epochMs"] <= sample.end
-                             for r in probe.records)
-                evidence["disclosureEvents"] = events
+                self.probe.update()
+                events = [r for r in self.probe.records if r.get("event") == "disclosure"
+                          and sample.start <= r["epochMs"] <= sample.end]
+                evidence["disclosureEvents"] = len(events)
                 index = evidence.get("rowIndex")
-                if index is not None:
-                    lane = "activity" if self.split else self.lane
-                    name = "codemode" if identifier.endswith("-code") else "bash"
-                    should_open = identifier.startswith("expand-")
-                    evidence["rowStateVerified"] = any(
+                name = "codemode" if identifier.endswith("-code") else "bash"
+                should_open = identifier.startswith("expand-")
+                matching = [event for event in events if event.get("name") == name
+                            and event.get("open") == should_open]
+                if index is not None and self.split:
+                    matching = [event for event in matching if event.get("index") == index]
+                if self.split:
+                    evidence["rowStateVerified"] = len(events) == len(matching) == 1
+                else:
+                    # Historical GUI has no separate disclosure method to probe.
+                    evidence["rowStateVerified"] = index is not None and any(
                         row["name"] == name and row["index"] == index and row["open"] == should_open
-                        for row in probe.tools(lane).get("tools", [])
+                        for row in self.probe.tools(self.lane).get("tools", [])
                     )
-                if evidence.get("rowStateVerified") or (events and evidence.get("resolvedBy") == "owned-window-accessibility"):
+                if evidence["rowStateVerified"]:
                     status = "ok"
             elif identifier == "streaming":
                 evidence.update(stream_evidence(self.args, sample.start, sample.end))
@@ -685,18 +752,24 @@ class Driver:
             except SkipScenario:
                 pass
         self.scenario("hover-sweep", self.hover)
-        # Open the lower row first, and restore the upper row first, so Code mode
-        # cannot move the bash anchor offscreen between disclosure tests.
+        if self.split:
+            # The actual origin depends on host chrome. Wake the Activity
+            # pointer observer before calculating any native click coordinate.
+            self.window.move(self.wheel_point("activity"))
+            time.sleep(0.18)
         opened = {}
-        for verb, tool in (("expand", "bash"), ("expand", "code"), ("collapse", "code"), ("collapse", "bash")):
+        actions = (("expand", "bash"), ("expand", "code"), ("collapse", "code"), ("collapse", "bash"))
+        for verb, tool in actions:
             try:
                 target = self.seek_disclosure(tool, verb == "expand", opened.get(tool))
             except SkipScenario as error:
                 self.scenario(f"{verb}-{tool}", skip=str(error))
             else:
                 self.scenario(f"{verb}-{tool}", lambda: self.disclosure(*target))
-                if verb == "expand":
+                if verb == "expand" and self.scenarios[-1]["status"] == "ok":
                     opened[tool] = target[2]
+                    if self.split and target[2] is not None:
+                        self.scenario(f"scroll-expanded-{tool}", lambda: self.scroll_expanded(target[2]))
         self.scenario("streaming", self.stream)
         labels = guest_labels(self.args.distro, self.args.runtime, self.terminal)
         identity = json.loads(labels.get("herdr.pi", "{}"))

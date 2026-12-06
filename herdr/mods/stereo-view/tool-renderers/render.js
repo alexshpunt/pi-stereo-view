@@ -199,7 +199,8 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
 
   function ansi(rows, foreground, lineHeight, intrinsic = false) {
     const options = { foreground, inverseBackground: colors.panel, fontFamily: monoFamily,
-      fontSize: monoSize, lineHeight, palette: Array.from({ length: 16 }, (_, i) => t["ansi" + i] ?? foreground),
+      fontSize: monoSize, lineHeight, clipRows: intrinsic,
+      palette: Array.from({ length: 16 }, (_, i) => t["ansi" + i] ?? foreground),
     };
     const col = v_flex().when(!intrinsic, el => el.w_full());
     let batch = [], chars = 0;

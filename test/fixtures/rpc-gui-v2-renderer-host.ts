@@ -90,7 +90,14 @@ export class Element {
     const childIndent = visible ? indent + "  " : indent;
     const body = this.nodes.flatMap(node => node instanceof Element ? node.snapshotLines(childIndent) : []);
     if (!visible) return body;
-    const args = this.args.map(format);
+    // Native row clipping changes layout cost, not the visual contract.
+    const args = this.args.map((arg, index) => {
+      if (this.kind === "AnsiRows" && index === 1) {
+        const { clipRows: _, ...appearance } = arg as Record<string, unknown>;
+        return format(appearance);
+      }
+      return format(arg);
+    });
     const styles = [...this.styles]
       .filter(([key]) => snapshotStyles.has(key))
       .map(([key, values]) => values.length ? `${key}=${values.map(format).join(",")}` : key);

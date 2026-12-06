@@ -81,6 +81,7 @@ export function parseAnsi(line, preserveTabs = false) {
   };
   const source = String(line);
   const input = preserveTabs ? source : source.replaceAll("\t", "    ");
+  const control = /[\x1b\x9d\x9f]/g;
   for (let i = 0; i < input.length; i += 1) {
     const ch = input[i];
     // APC strings include Pi's zero-width cursor markers; their payload is never text.
@@ -111,7 +112,11 @@ export function parseAnsi(line, preserveTabs = false) {
       continue;
     }
     if (ch !== "\u001b") {
-      text += ch;
+      // Copy printable runs as slices instead of growing them one code unit at a time.
+      control.lastIndex = i + 1;
+      const end = control.exec(input)?.index ?? input.length;
+      text += input.slice(i, end);
+      i = end - 1;
       continue;
     }
     if (input[i + 1] === "[") {

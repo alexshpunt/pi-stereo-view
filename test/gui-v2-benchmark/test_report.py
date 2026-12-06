@@ -81,7 +81,8 @@ class ReportTest(unittest.TestCase):
             (case / "driver-exit.txt").write_text("0\n")
             (case / "history.json").write_text('{"payloadSha256":"fixture"}')
             actions = ("idle", "wheel-up", "wheel-down", "thumb-drag", "jump-start", "jump-end", "hover-sweep",
-                       "expand-bash", "collapse-bash", "expand-code", "collapse-code", "streaming")
+                       "expand-bash", "collapse-bash", "expand-code", "collapse-code", "streaming",
+                       "scroll-expanded-bash", "scroll-expanded-code")
 
             def run(bash_status: str) -> int:
                 scenarios = [dict(id=action, status=bash_status if action == "collapse-bash" else "ok", startMs=0, endMs=10)

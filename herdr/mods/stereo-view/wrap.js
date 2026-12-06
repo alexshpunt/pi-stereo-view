@@ -11,8 +11,11 @@ export function cellWidth(code) {
   return 1;
 }
 
+const NON_PRINTABLE_ASCII = /[^\x20-\x7e]/;
+
 /** Width in cells of a string. ASCII fast path first. */
 export function stringWidth(text) {
+  if (!NON_PRINTABLE_ASCII.test(text)) return text.length;
   let width = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);

@@ -32,12 +32,13 @@ export function terminalRows(block, source, columns, tabStops = false) {
       .replace(/\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/g, sequence =>
         /^\x1b\[[\d;:]*m$/.test(sequence) ? sequence : "")
       .replace(/(?:\x1b[P^X]|\x90|\x98|\x9e)[\s\S]*?(?:\x1b\\|\x9c|$)/g, "");
+    const expandTabs = tabStops && stripped.includes("\t");
     let start = 0, col = 0;
     const runs = parseAnsi(stripped, tabStops).flatMap(run => {
       let text = withoutControls(run.text).replaceAll("\x1b", "");
       // Tabs in real terminal output advance to the next cell stop, across
       // style changes. Preserve the old preview behavior for other callers.
-      if (tabStops) text = text.replace(/\t|\n|[^\t\n]+/g, piece => {
+      if (expandTabs) text = text.replace(/\t|\n|[^\t\n]+/g, piece => {
         if (piece === "\n") { col = 0; return piece; }
         if (piece !== "\t") { col += stringWidth(piece); return piece; }
         const count = 8 - col % 8;
