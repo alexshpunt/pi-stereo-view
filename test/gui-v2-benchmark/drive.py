@@ -25,6 +25,7 @@ SCALE = DPI / 96
 SAMPLE_PERIOD = 0.05
 PROMPT = "Benchmark reply"
 HISTORY_TOP = 64  # Physical client pixels in the shared native regression layout.
+NOMINAL_WHEEL_NOTCH_PX = 42
 MOUSE_MOVE, LEFT_DOWN, LEFT_UP, MOUSE_WHEEL = 0x0200, 0x0201, 0x0202, 0x020A
 LEFT_HELD = 1
 
@@ -437,7 +438,6 @@ class Driver:
         stalled = 0
         # Keep the cadence and signed wheel delta fixed between repeats.
         # The observed range bounds determine when the sweep is complete.
-        nominal_notch_px = 42
         if viewport is not None:
             budget = max(60, ceil(scroll_extent(viewport) / viewport["viewport"]) * 6)
         else:
@@ -451,7 +451,7 @@ class Driver:
                 remaining = offset(viewport) if direction > 0 else scroll_extent(viewport) - offset(viewport)
                 if remaining <= 2:
                     break
-                notches = max(1, min(273, round(viewport["viewport"] / (2 * nominal_notch_px))))
+                notches = max(1, min(273, round(viewport["viewport"] / (2 * NOMINAL_WHEEL_NOTCH_PX))))
             for _ in range(burst):
                 self.window.wheel(point, direction * notches * 120)
                 total_notches += notches
@@ -542,7 +542,7 @@ class Driver:
 
         lane = "activity" if self.split else self.lane
         # Find a real tool off-screen before entering the timed click window.
-        for _attempt in range(20):
+        for _attempt in range(40):
             try:
                 return self.target(tool, should_open, match_index, accessibility=False)
             except SkipScenario:
@@ -550,12 +550,18 @@ class Driver:
                 if viewport is None:
                     break
                 candidates = self.probe.tools(lane)
-                backward = match_index is not None and match_index < candidates.get("first", match_index)
+                row = next((row for row in candidates.get("tools", []) if row["index"] == match_index), None)
+                if row is not None:
+                    # An expanded row can intersect the viewport while its header is above it.
+                    backward = row["headerY"] + candidates["offset"] - viewport["offset"] < 1
+                else:
+                    backward = match_index is not None and match_index < candidates.get("first", match_index)
                 remaining = offset(viewport) if backward else scroll_extent(viewport) - offset(viewport)
                 if remaining <= 2:
                     break
-                direction = 1 if backward else -1
-                self.window.wheel(self.wheel_point(lane), 12 * 120 * direction)
+                # Take overlapping steps even when Windows scales the wheel delta.
+                notches = max(1, int(viewport["viewport"] / (3 * NOMINAL_WHEEL_NOTCH_PX)))
+                self.window.wheel(self.wheel_point(lane), (1 if backward else -1) * notches * 120)
                 time.sleep(0.17)
         return self.target(tool, should_open, match_index)
 
@@ -590,7 +596,7 @@ class Driver:
         if before and after:
             evidence.update(offsetBefore=before["offset"], offsetAfter=after["offset"], maxOffset=scroll_extent(after))
         if status == "attempted":
-            if identifier == "idle" or evidence.get("input") == "terminal.scroll":
+            if identifier == "idle":
                 status = "ok"
             elif identifier in ("wheel-up", "wheel-down", "thumb-drag", "jump-start", "jump-end") and before and after:
                 start, end = offset(before), offset(after)

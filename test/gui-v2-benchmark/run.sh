@@ -149,7 +149,9 @@ main() {
   done
   digest=$(sha256sum -- "$real")
   [[ ${digest%% *} == "$real_hash" ]] || fail 'The read-only source changed during the benchmark.'
-  python3 "$here/report.py" "$output"
+  local report_flags=()
+  if [[ ${HERDR_BENCH_HOST:-r13} == instrumented-r13 ]]; then report_flags+=(--require-native); fi
+  python3 "$here/report.py" "$output" "${report_flags[@]}"
   return "$driver_failed"
 }
 

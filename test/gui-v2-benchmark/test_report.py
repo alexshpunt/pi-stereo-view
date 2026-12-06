@@ -70,6 +70,26 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(result["offlineReply"], ["providerDone"])
             self.assertEqual(result["status"], "failed")
 
+    def test_instrumented_case_requires_a_native_draw(self):
+        with TemporaryDirectory() as directory:
+            case = Path(directory)
+            (case / "scenarios.json").write_text(json.dumps({"view": "tui", "scenarios": []}))
+            (case / "history.json").write_text("{}")
+            self.assertEqual(analyze_case(case)["sources"]["nativeRecords"], 0)
+            with self.assertRaises(ValueError):
+                analyze_case(case, require_native=True)
+
+            def trace(*items):
+                (case / "host.jsonl").write_text("".join(json.dumps(item) + "\n" for item in items))
+
+            trace(dict(frame(1, 0, 1, "present_only"), type="frame"),
+                  dict(span(1, "present", 1, 1), type="span"))
+            with self.assertRaises(ValueError):
+                analyze_case(case, require_native=True)
+
+            trace(dict(frame(2, 1, 2, "draw"), type="frame"), dict(span(2, "draw", 2, 1), type="span"))
+            self.assertEqual(analyze_case(case, require_native=True)["sources"]["nativeRecords"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

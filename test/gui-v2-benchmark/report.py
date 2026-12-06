@@ -120,7 +120,7 @@ def native_metrics(frames: list[dict], spans: list[dict], build_rows: list[dict]
             "unmatchedBuildBatches": unmatched if gui else None}
 
 
-def analyze_case(case: Path) -> dict:
+def analyze_case(case: Path, *, require_native: bool = False) -> dict:
     driver = json.loads((case / "scenarios.json").read_text())
     history = json.loads((case / "history.json").read_text())
     mod = records(case / "app.log", MOD_TAG)
@@ -129,6 +129,10 @@ def analyze_case(case: Path) -> dict:
     gui = driver["view"] == "gui-v2"
     host_frames = sorted((item for item in host if item["type"] == "frame"), key=lambda item: item["endMs"])
     host_spans = [item for item in host if item["type"] == "span"]
+    if require_native:
+        draw_ids = {item["frame"] for item in host_frames if item["status"] == "draw"}
+        if not any(item["name"] == "draw" and item["frame"] in draw_ids for item in host_spans):
+            raise ValueError(f"No native draw samples for instrumented case {case.name}")
     for scenario in driver["scenarios"]:
         start, end = scenario["startMs"], scenario["endMs"]
         js = in_window(mod, start, end)
@@ -201,8 +205,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--compare", type=Path, help="results.json from another run at the same pins")
+    parser.add_argument("--require-native", action="store_true", help="reject cases without a native draw trace")
     args = parser.parse_args()
-    cases = [analyze_case(path.parent) for path in sorted(args.output.glob("*/scenarios.json"))]
+    cases = [analyze_case(path.parent, require_native=args.require_native)
+             for path in sorted(args.output.glob("*/scenarios.json"))]
     exits = {path.parent.name: int(path.read_text().strip()) for path in sorted(args.output.glob("*/driver-exit.txt"))}
     failures = [{"case": name, "driverExit": code} for name, code in exits.items() if code != 0]
     if not cases and not failures:

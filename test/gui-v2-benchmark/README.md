@@ -4,7 +4,7 @@ Run this on the reserved native Windows/WSL test host at 150% display scaling. I
 
 ## Run the matrix
 
-Install locked dependencies in this checkout and in a separate checkout at `a6ee8451416627670b74b938097946991c7262dd`. That revision is the last experiment merge before PR 196. It renders a single history lane, so it is a historical reference, not an isolated tool-card comparison. The TUI reference uses this checkout.
+Install locked dependencies in this checkout and in a separate checkout at `a6ee8451416627670b74b938097946991c7262dd`. That revision is the last experiment merge before PR 196. It renders a single history lane, so it is a historical reference, not an isolated tool-card comparison. The TUI reference uses the current (tip) checkout, not the historical one.
 
 Use the Core, Pi 1.8.0, orchestration extension and Paste inputs from the [native screenshot runner](../gui-v2-native/run.sh). The benchmark copies the orchestration extension into its scratch agent home. Use a read-only copy of private saved history. The runner creates a writable copy per case and never sends it to a model service. Do not put that file, raw App logs or captures in Git.
 It remaps only the replay header's working directory because the saved machine's directory may not exist on this host. The original file stays read-only and the payload digest excludes the header.
