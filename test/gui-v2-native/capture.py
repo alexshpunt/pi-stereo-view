@@ -18,6 +18,8 @@ WINDOW_DIPS = (1280, 996)
 SIZES = {"wide": 520, "280": 280}
 TOOL_NAMES = ("bash", "codemode")
 SCROLLBAR_SETTLE_SECONDS = 3  # Two seconds visible, then a 500 ms fade.
+CHAT_GUTTER_X = 220
+COMPOSER_GUTTER_BOTTOM = 114
 # Native (uncropped) pixels: inside the blinking caret and in the empty
 # composer background immediately to its left. The composer is centered on
 # the whole pane and these points are the same at both Activity widths.
@@ -204,6 +206,10 @@ class OwnedWindow:
         self.user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         self.user.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
         self.user.ScreenToClient.argtypes = self.user.ClientToScreen.argtypes
+        self.user.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        self.user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        self.user.WindowFromPoint.argtypes = [wintypes.POINT]
+        self.user.WindowFromPoint.restype = wintypes.HWND
         self.user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         self.user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self.user.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -288,7 +294,23 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
         rect = wintypes.RECT()
         if not self.user.GetClientRect(self.hwnd, ctypes.byref(rect)):
             raise ctypes.WinError(ctypes.get_last_error())
-        self.post(0x0200, 0, 220, rect.bottom - 114)
+        x, y = CHAT_GUTTER_X, rect.bottom - COMPOSER_GUTTER_BOTTOM
+        current = wintypes.POINT()
+        if not self.user.GetCursorPos(ctypes.byref(current)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # Windows can send a real-position move after repainting under the
+        # cursor. Reposition it only if it is already over this fixture HWND.
+        if self.user.WindowFromPoint(current) == self.hwnd:
+            target = wintypes.POINT(x, y)
+            if (self.owner(self.hwnd) != self.pid
+                    or not self.user.ClientToScreen(self.hwnd, ctypes.byref(target))
+                    or self.user.WindowFromPoint(target) != self.hwnd):
+                raise RuntimeError("The fixture pointer gutter is not unobstructed.")
+            if (current.x, current.y) != (target.x, target.y):
+                if not self.user.SetCursorPos(target.x, target.y):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                print("Parked the desktop pointer within the fixture window.", flush=True)
+        self.post(0x0200, 0, x, y)
 
 
 def await_visual(app: NativeApp, predicate: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
@@ -324,7 +346,7 @@ def capture_settled(app: NativeApp, window: OwnedWindow, target: Path, distro: s
     point = window.disclosure("codemode", "codemode" in expanded) if expanded else activity_point
     window.post(0x0200, 0, *point)
     time.sleep(0.25)
-    window.post(0x0200, 0, 220, point[1])
+    window.post(0x0200, 0, CHAT_GUTTER_X, point[1])
     time.sleep(0.25)
     parked = time.time_ns() // 1_000_000
     window.park_pointer()
