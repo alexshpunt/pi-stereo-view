@@ -48,9 +48,9 @@ prepare() {
   elif [[ $HERDR_BENCH_HOST != instrumented-r13 ]]; then
     fail 'Unknown HERDR_BENCH_HOST selection.'
   fi
-  mkdir -- "$output" || fail 'Use a new output directory for each run.'
   exec 9>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/stereo-native-regression.lock"
-  flock --nonblock 9 || fail 'Another scoped native run owns the desktop.'
+  flock --exclusive 9
+  mkdir -- "$output" || fail 'Use a new output directory for each run.'
   real_hash=$(sha256sum -- "$real")
   real_hash=${real_hash%% *}
   sha256sum -- "$app" "$stand/bin/herdr-core" "$stand/pi-dist/package-lock.json" > "$output/binaries.sha256"
