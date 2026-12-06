@@ -76,6 +76,7 @@ EOF
     node "$repo/test/fixtures/rpc-gui-v2-regression-session.ts" "$runtime/work/$name/session.jsonl"
   done
   node "$repo/scripts/install-herdr-mod.mjs" "$output/stage" --paste "$paste"
+  node "$native_dir/disable-composer-autofocus.mjs" "$output/stage/mods/stereo-view/rpc-preview-view.js"
   if [[ $mode == clock-mutation ]]; then
     node "$native_dir/remove-clock.mjs" "$output/stage/mods/stereo-view/rpc-activity-clock.js"
   fi
