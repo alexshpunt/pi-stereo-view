@@ -76,7 +76,7 @@ function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false)
   const contentHeight = Math.max(lineHeight, group.plain.length * lineHeight);
   const size = {
     width: Math.max(1, ctx.width - 2 * PANEL_INSET), trailing: copy ? ctx.copyEnd + ACTION_SIZE - PANEL_INSET : 0,
-    intrinsic: !!AnsiRows, showHorizontalRail: true,
+    intrinsic: !!AnsiRows,
     contentWidth: Math.ceil(group.columns * fontSize * MONO_ADVANCE), contentHeight, lineHeight,
   };
   const surface = div().id(name + "/plate").relative().w_full().min_w(0).px(PANEL_INSET).pt(SCROLL_PLATE_TOP)

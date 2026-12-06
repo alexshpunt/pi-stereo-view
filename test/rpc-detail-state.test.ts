@@ -4,8 +4,8 @@ import { detailViewportSize, ToolDetailState } from "../herdr/mods/stereo-view/t
 
 test("the detail plate fits short content and caps its initial height at fourteen lines", () => {
   expect(detailViewportSize(36, 18)).toEqual({ min: 36, max: 36, height: 36 });
-  expect(detailViewportSize(125, 18)).toEqual({ min: 64, max: 125, height: 125 });
-  expect(detailViewportSize(720, 18)).toEqual({ min: 64, max: 720, height: 252 });
+  expect(detailViewportSize(125, 18)).toEqual({ min: 66, max: 125, height: 125 });
+  expect(detailViewportSize(720, 18)).toEqual({ min: 66, max: 720, height: 252 });
 });
 
 test("a dragged plate recalls its height and clamps it to new content without changing neighbors", () => {
@@ -14,7 +14,7 @@ test("a dragged plate recalls its height and clamps it to new content without ch
   const size = pane.viewport(id, 720, 18);
   pane.startResize(id, 40, size);
   pane.moveResize(-200);
-  expect(pane.viewport(id, 720, 18).height).toBe(64);
+  expect(pane.viewport(id, 720, 18).height).toBe(66);
   pane.moveResize(135);
   pane.finishResize();
   expect(pane.viewport(id, 720, 18).height).toBe(347);
@@ -27,7 +27,7 @@ test("a dragged plate recalls its height and clamps it to new content without ch
 
 test("the resize floor reserves the shaped third line and fade without raising the initial cap", () => {
   const size = detailViewportSize(720, 18, 30, 19.42);
-  expect(size.height).toBe(69);
+  expect(size.height).toBe(71);
   expect(detailViewportSize(36, 18, 30, 19.42).height).toBe(36);
   expect(detailViewportSize(720, 18, undefined, 19.42).height).toBe(252);
 });

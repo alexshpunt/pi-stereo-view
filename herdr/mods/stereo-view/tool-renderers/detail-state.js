@@ -1,8 +1,8 @@
 // Heights describe the viewport's content area, excluding the rail and padding.
 export const DETAIL_INITIAL_LINES = 14;
 export const DETAIL_MIN_LINES = 3;
-// Leave room after the third native line for the fade and its clip edge.
-export const DETAIL_FLOOR_TAIL = 10;
+// Include the start of the fourth line so it can fade into the lower inset.
+const DETAIL_FLOOR_TAIL = 12;
 
 export function detailViewportSize(contentHeight, lineHeight, requestedHeight, floorLineHeight = lineHeight) {
   const max = Math.max(1, Math.ceil(contentHeight));

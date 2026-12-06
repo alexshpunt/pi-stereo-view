@@ -1,4 +1,4 @@
-import { DETAIL_FLOOR_TAIL, detailViewportSize } from "./detail-state.js";
+import { detailViewportSize } from "./detail-state.js";
 import { detailColors, nestedCopyLayers } from "./presentation.js";
 import { SCROLL_RAIL_LANE, SCROLL_SIDE_LANE, scrollOverflow, scrollPlateBottom } from "./scroll-layout.js";
 
@@ -10,7 +10,6 @@ const GRIP_SIZE = 24;
 const GRIP_ICON = 10;
 const GRIP_RADIUS = 6;
 const TRACK_GRIP_GAP = 5;
-const REST_RAIL_OPACITY = .55;
 // The hitbox may use the adjacent plate padding, but never the glyph clip.
 const GRIP_OUTSET = GRIP_SIZE - SCROLL_SIDE_LANE;
 
@@ -40,7 +39,7 @@ function resizeGrip(gpui, name, ctx, sizing, lineHeight, surface) {
   const fallback = {
     rest: { ink: colors.foldRest }, block: { ink: colors.gripBlock },
     hover: { ink: colors.iconHover, fill: layers.hover },
-    drag: { ink: theme.foreground, fill: layers.pressed },
+    drag: { ink: colors.iconHover, fill: layers.pressed },
   };
   const { ink, fill } = ctx.detailGripAppearance?.(surface, phase) ?? fallback[phase];
   const grip = Button.new(id).tab_stop(true).absolute().right(-GRIP_OUTSET).bottom_0()
@@ -94,7 +93,7 @@ export function boundedViewport(gpui, name, row, ctx, size, surface, content) {
   const { div, h_flex, Scrollbar } = gpui;
   const tracker = ctx.overflowScrolls;
   const { gutter, sideBands, contentWidth, contentHeight, lineHeight = ctx.fontSize, floorLineHeight = lineHeight,
-    trailing = 0, showHorizontalRail = false } = size;
+    trailing = 0 } = size;
   const side = SCROLL_SIDE_LANE + trailing;
   const sizing = ctx.detailState?.viewport(name, contentHeight, lineHeight, floorLineHeight)
     ?? detailViewportSize(contentHeight, lineHeight, undefined, floorLineHeight);
@@ -128,14 +127,14 @@ export function boundedViewport(gpui, name, row, ctx, size, surface, content) {
   }
   const horizontal = !!Scrollbar?.horizontal && (xFlags.startClipped || xFlags.endClipped);
   const canResize = !!ctx.detailState && !!gpui.svg && sizing.max > sizing.min;
-  // Share the rail lane with the grip, so making a long plate taller does
-  // not add another band of empty space below the thumb.
-  const bottom = scrollPlateBottom(horizontal || canResize);
+  // At the floor, mirror the top inset unless an X scrollbar needs the
+  // full rail. The grip fits in the right lane regardless of that inset.
+  const needsGripLane = canResize && height > sizing.min;
+  const bottom = scrollPlateBottom(horizontal || needsGripLane);
   const bottomClipped = vertical && yFlags.bottomClipped;
   // Leave the scroll extent intact. The fade reaches past the fractional
   // text clip into the plate so the last rasterized row cannot escape it.
-  const floorMask = height === sizing.min ? DETAIL_FLOOR_TAIL : 0;
-  const mask = bottomClipped ? Math.max(floorMask, gutter ? GUTTER_EDGE_MASK : EDGE_MASK) : 0;
+  const mask = bottomClipped ? (gutter ? GUTTER_EDGE_MASK : EDGE_MASK) : 0;
   const clip = div().relative().w_full().min_w(0).h(height - mask).overflow_hidden().child(viewport);
   if (!gutter) paintHorizontalFades(clip, ctx, xFlags, width, surface);
   const box = div().relative().w_full().min_w(0).h(height + bottom).pr(side).child(clip);
@@ -161,7 +160,6 @@ export function boundedViewport(gpui, name, row, ctx, size, surface, content) {
       .w(SCROLL_SIDE_LANE).viewport_from_layout().mode("hover")))
     .when(horizontal, el => el.child(Scrollbar.horizontal(xId)
       .absolute().left(gutter?.width ?? 0).right(side).bottom_0().h(SCROLL_RAIL_LANE)
-      .viewport_from_layout().mode(showHorizontalRail && xState?.measured ? "always" : "hover")
-      .when(showHorizontalRail, rail => rail.opacity(REST_RAIL_OPACITY))))
+      .viewport_from_layout().mode("hover")))
     .when(canResize, el => el.child(resizeGrip(gpui, name, ctx, sizing, lineHeight, surface)));
 }
