@@ -103,7 +103,7 @@ function renderSession(theme: keyof typeof themes, activityWidth: number) {
   const draw = (): Element => view.render();
   draw().byId("rpc-history-area").fire("on_size_change", { width: chatWidth + dividerWidth + activityWidth, height: viewHeight });
   broker.publish();
-  return { rows, draw, drain: broker.drain, close: () => { view.close(); broker.close(); } };
+  return { rows, draw, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
 
 function open(tree: Element, id: string) {
@@ -118,6 +118,43 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+test("retains overlapping descriptions across scrolling and invalidates each hovered or opened row", () => {
+  const { rows, draw, syncVisible, close } = renderSession("Paper", 520);
+  const keys = (tree: Element, lane: string, start: number, end: number) => {
+    const list = [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === lane)!;
+    return list.fire("item_cache", start, end) as string[];
+  };
+  const paint = (tree: Element, id: string) => tree.byId(`rpc-tool-${id}`);
+  const changed = (a: string[], b: string[]) => a.flatMap((key, index) => key === b[index] ? [] : [index]);
+  const activityKeys = (tree: Element) => keys(tree, "rpc-preview-activity", 0, 9);
+  try {
+    syncVisible();
+    const tools = rows.filter(row => row.kind === "tool");
+    const first = tools.find(row => tools.some(other => other.turn === row.turn && other.id !== row.id))!;
+    const second = tools.find(row => row.id !== first.id && row.turn === first.turn)!;
+    const initial = draw();
+    const resting = activityKeys(initial);
+    expect(keys(draw(), "rpc-preview-activity", 2, 8)).toEqual(resting.slice(2, 8));
+
+    paint(initial, first.id).fire("on_hover", true);
+    const hovered = draw();
+    const firstHover = activityKeys(hovered);
+    paint(hovered, second.id).fire("on_hover", true);
+    const secondHover = activityKeys(draw());
+    expect(changed(firstHover, secondHover)).toHaveLength(2);
+    paint(draw(), second.id).fire("on_hover", false);
+    paint(draw(), first.id).fire("on_hover", true);
+    expect(activityKeys(draw())).toEqual(firstHover);
+
+    const chat = keys(draw(), "rpc-preview-history", 0, 2);
+    open(draw(), `rpc-tool-${first.id}`);
+    expect(activityKeys(draw())).not.toEqual(firstHover);
+    expect(keys(draw(), "rpc-preview-history", 0, 2)).toEqual(chat);
+    setHostTheme(themes.Ink, 520);
+    expect(changed(resting, activityKeys(draw()))).toHaveLength(9);
+  } finally { close(); }
 });
 
 const appearance = [

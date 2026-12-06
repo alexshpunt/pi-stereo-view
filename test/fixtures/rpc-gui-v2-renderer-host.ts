@@ -162,8 +162,13 @@ export const base = {
   AnsiRows: element("AnsiRows"),
   VirtualListScrollHandle: { new: scrollHandle },
   v_virtual_list(id: string, count: number, _sizes: ArrayLike<number>, _key: (index: number) => string,
-    render: (range: { start: number; end: number }) => Element[]) {
-    return new Element("v_virtual_list", [id]).children(render({ start: 0, end: count }));
+    render: (range: { start: number; end: number }) => Element[],
+    options?: { item_cache?: (range: { start: number; end: number }) => string[] }) {
+    const list = new Element("v_virtual_list", [id]);
+    if (options?.item_cache) {
+      list.handlers.set("item_cache", (start, end) => options.item_cache!({ start: Number(start), end: Number(end) }));
+    }
+    return list.children(render({ start: 0, end: count }));
   },
   Input: { new: element("Input") },
   Textarea: { new: element("Textarea") },
