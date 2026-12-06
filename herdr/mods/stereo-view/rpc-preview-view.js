@@ -1,10 +1,16 @@
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { Button, h_flex, Scrollbar, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import * as gpuiBase from "gpui-base";
 import { focused, props, settings, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { renderToolBody, plainHtml, toolStatus } from "./rpc-preview-tools.js";
+import { ToolDetailsCache } from "./tool-renderers/cache.js";
+import { openToolImage } from "./tool-renderers/image-dialog.js";
+import { paintToolCopy } from "./tool-renderers/render.js";
+import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
+import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { createReplyRenderer } from "./reply-renderer.js";
 import { ReplyDiagrams } from "./reply-diagrams.js";
 import { ReplyLivePages } from "./reply-live-pages.js";
@@ -23,7 +29,8 @@ const BUBBLE_RADIUS = 16;
 const BUBBLE_MAX_FRACTION = 0.78;
 const BUBBLE_MIN_WIDTH = 48;
 const AVERAGE_GLYPH_EM = 0.56; // Estimate the width of short bubbles; the text view wraps normally.
-const TOOL_INSET = 18;
+// The tool title starts after the header inset, chevron and following gap.
+const TOOL_INSET = 2 * PART_GAP + 14;
 const TOOL_RADIUS = 6;
 const TOOL_HEIGHT = 26;
 const BAR_HEIGHT = 32;
@@ -60,7 +67,9 @@ export class RpcPreviewView {
     this.starts = new Float64Array(1);
     this.expanded = new Set();
     this.replies = new Map();
-    this.tools = new Map();
+    this.tools = new ToolDetailsCache();
+    this.toolScrolls = gpuiBase.ScrollHandle && new ToolOverflowScrolls(() => gpuiBase.ScrollHandle.new());
+    this.toolImageFocus = new ToolImageFocus(() => this.cx.focus_handle());
     this.images = new Map();
     this.follow = true;
     this.height = 0;
@@ -145,6 +154,8 @@ export class RpcPreviewView {
       this.livePages = this.browser && new ReplyLivePages(this.client, this.browser, () => this.wake());
       this.replies.clear();
       this.tools.clear();
+      this.toolScrolls?.clear();
+      this.toolImageFocus.clear();
       this.images.clear();
     } catch (error) {
       this.failure = error.message;
@@ -158,12 +169,16 @@ export class RpcPreviewView {
     this.closed = true;
     this.client?.close();
     this.livePages?.hide(true);
+    this.toolScrolls?.clear();
+    this.toolImageFocus.clear();
     this.scroll.release();
   }
 
   takeFocus() {
     if (this.dialog.dialog) (this.dialog.field ?? this.dialog.focus).focus();
-    else this.composer?.input.focus();
+    else if (!this.toolImageFocus.restore(id => this.expanded.has(id) && this.index.has(id))) {
+      this.composer?.input.focus();
+    }
   }
 
   returnTo(mode) {
@@ -260,9 +275,19 @@ export class RpcPreviewView {
     if (measured <= 0 || this.measured[index] === measured) return;
     const offset = this.scroll.offset().y;
     const shift = this.starts[index + 1] <= offset ? measured - this.measured[index] : 0;
+    const reveal = this.toolReveal?.id === row.id && measured > this.toolReveal.before
+      ? this.toolReveal : undefined;
     this.measured[index] = measured;
     this.rebuildPositions();
-    if (shift && !this.follow) this.scroll.scroll_to_offset(offset + shift);
+    if (reveal) {
+      this.toolReveal = undefined;
+      this.cx.timer.after(0, () => {
+        this.follow = false;
+        this.pendingScroll = true;
+        this.scroll.scroll_to_offset(Math.max(0, this.starts[this.index.get(row.id)] + reveal.at));
+        this.wake();
+      });
+    } else if (shift && !this.follow) this.scroll.scroll_to_offset(offset + shift);
     this.wake();
   }
 
@@ -295,10 +320,15 @@ export class RpcPreviewView {
       }
       if (row.kind === "tool" && this.expanded.has(row.id)) this.fetch(this.tools, this.receivedRows[index], "tool");
     }
-    for (const cache of [this.replies, this.tools]) for (const id of cache.keys()) {
+    for (const id of this.replies.keys()) {
       const index = this.index.get(id);
-      if (index === undefined || index < first || this.starts[index] >= limit || (cache === this.tools && !this.expanded.has(id))) cache.delete(id);
+      if (index === undefined || index < first || this.starts[index] >= limit) this.replies.delete(id);
     }
+    for (const id of this.tools.keys()) if (!this.index.has(id)) this.tools.delete(id);
+    if (this.toolScrolls?.sync(id => {
+      const index = this.index.get(id);
+      return this.expanded.has(id) && index !== undefined && index >= first && this.starts[index] < limit;
+    })) this.wake();
     const t = theme();
     if (this.diagrams.sync(jobs, this.bodyWidth(), t, (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wake();
     if (this.livePages?.update(offset, this.height, (id, reply) => {
@@ -313,7 +343,11 @@ export class RpcPreviewView {
     const key = row.kind === "tool" ? row.version : `${row.saved}:${row.streaming}:${row.text}`;
     const previous = cache.get(row.id);
     if (previous?.key === key || previous?.pending || (this.fetches ?? 0) >= MAX_IN_FLIGHT) return;
-    const slot = { key, data: previous?.data, pending: true };
+    const showLoadingAt = op === "tool" && !previous?.data ? Date.now() + 150 : 0;
+    const slot = { key, data: previous?.data, pending: true, showLoadingAt };
+    if (showLoadingAt) this.cx.timer.after(150, () => {
+      if (this.expanded.has(row.id) && slot.pending && cache.get(row.id) === slot) this.wake();
+    });
     cache.set(row.id, slot);
     this.fetches = (this.fetches ?? 0) + 1;
     this.client.request(op, { id: row.id }).then(data => {
@@ -348,10 +382,10 @@ export class RpcPreviewView {
     return undefined;
   }
 
-  image(bitmap, width, height, alt, t) {
+  image(bitmap, width, height, alt, t, tooltip = true) {
     const state = this.stageImage(bitmap);
     const box = div().w(width).h(height).flex_none();
-    return state?.path ? box.tooltip(alt || "Image").child(image(state.path).w(width).h(height))
+    return state?.path ? box.when(tooltip, el => el.tooltip(alt || "Image")).child(image(state.path).w(width).h(height))
       : box.text_color(t.muted).child(state?.failed ? `[Image unavailable: ${alt || "image"}]` : `[Loading image: ${alt || "image"}]`);
   }
 
@@ -387,18 +421,44 @@ export class RpcPreviewView {
   }
 
   row(row, t, typography) {
-    const { zoom, ui_font_family: fontFamily, ui_font_size: fontSize, font_size: codeSize } = typography;
+    const { zoom, ui_font_family: fontFamily, ui_font_size: fontSize, font_family: monoFamily, font_size: codeSize } = typography;
     const smallSize = fontSize - 2;
     const width = this.bodyWidth();
     const ctx = { theme: t, scale: zoom, fontFamily, fontSize, codeSize, width, gap: GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
-      replyImage: (bitmap, w, h, alt) => this.image(bitmap, w, h, alt, t),
+      replyImage: (bitmap, w, h, alt, tooltip) => this.image(bitmap, w, h, alt, t, tooltip),
       drawDiagram: (path, w, h, label) => div().w(w).h(h).flex_none().role("image").accessibility_label(label).child(image(path).size_full()) };
     const content = v_flex().id(`rpc-row-size-${row.id}`).w_full().flex_none().gap(PART_GAP)
       .on_size_change(size => this.measure(row, size.height / zoom));
     if (row.kind === "tool") {
       const open = this.expanded.has(row.id);
+      const toolSlot = open ? this.tools.get(row.id) : undefined;
+      const tool = toolSlot?.data;
+      const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
+      const toolCtx = { ...ctx, width: Math.max(1, width - TOOL_INSET - CARD_INSET), monoFamily,
+        toolSurface: t.surface, copyClient: this.client, wake: () => this.wake(),
+        revealToolSection: () => {
+          this.follow = false;
+          this.pendingScroll = true;
+          const i = this.index.get(row.id);
+          const reveal = { id: row.id, at: this.scroll.offset().y - this.starts[i], before: this.measured[i] };
+          this.toolReveal = reveal;
+          this.cx.timer.after(500, () => {
+            if (this.toolReveal === reveal) this.toolReveal = undefined;
+          });
+        },
+        overflowScrolls: this.toolScrolls,
+        paintOverflowFade: (color, start) => window.paint_path(RECT_SHAPE,
+          Background.linear_gradient(start ? 270 : 90, color + "00", color)),
+        imageFocus: this.toolImageFocus,
+        openImage: (bitmap, key) => {
+          if (!openToolImage(bitmap, this.assets.get(bitmap.id))) return;
+          this.toolImageFocus.open(row.id, key);
+          this.wake();
+        },
+      };
       const card = v_flex().w_full().when(open, el => el.bg(t.surface).rounded(TOOL_RADIUS));
-      card.child(Button.new(`rpc-tool-${row.id}`).w_full().h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
+      const header = h_flex().w_full().min_w(0).items_center();
+      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(TOOL_HEIGHT).justify_start().px(PART_GAP).rounded(TOOL_RADIUS)
         .cursor_pointer().hover(style => style.bg(t.hover))
         .focus(button => button.border_2().border_color(t.accent))
         .accessibility_label(`${open ? "Collapse" : "Expand"} ${row.name}`)
@@ -406,15 +466,27 @@ export class RpcPreviewView {
         .on_click(() => {
           this.follow = false;
           this.pendingScroll = true;
-          if (open) this.expanded.delete(row.id); else this.expanded.add(row.id);
+          if (open) this.expanded.delete(row.id);
+          else {
+            this.expanded.add(row.id);
+            // A clicked disclosure can fetch now, independent of the next virtual-list sync.
+            const source = this.receivedRows[this.index.get(row.id)];
+            if (source && this.client && !this.client.closed) this.fetch(this.tools, source, "tool");
+          }
           this.syncVisible();
           this.wake();
         }).child(h_flex().w_full().items_center().gap(PART_GAP)
           .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
           .child(div().min_w(0).truncate().text_size(smallSize).text_color(t.muted).child(row.name))
-          .child(div().min_w(0).flex_1().truncate().text_size(smallSize).text_color(t.muted).child(row.hint))
+          .when(!tool?.args, el => el.child(div().min_w(0).flex_1().truncate().text_size(smallSize).text_color(t.muted).child(row.hint)))
           .when(row.status !== "completed", el => el.child(div().flex_none().text_size(smallSize).text_color(row.status === "failed" ? t.danger ?? t.error : row.status === "running" ? t.working ?? t.accent : t.muted).child(toolStatus[row.status] ?? "")))));
-      if (open) card.child(div().pl(TOOL_INSET).pr(CARD_INSET).pb(CARD_INSET).pt(PART_GAP).child(renderToolBody({ div, v_flex, TextView }, row, this.tools.get(row.id)?.data, ctx)));
+      if (tool?.originalCopy === true) {
+        const copy = paintToolCopy({ Button, svg }, row, toolCtx);
+        if (copy) header.child(copy);
+      }
+      card.child(header);
+      if (open && showToolBody) card.child(div().pl(TOOL_INSET).pr(CARD_INSET).pb(CARD_INSET).pt(PART_GAP)
+        .child(renderToolBody({ AnsiRows: gpuiBase.AnsiRows, Scrollbar: gpuiBase.Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool, toolCtx)));
       content.child(card);
     } else if (row.kind === "assistant") {
       const data = this.replies.get(row.id)?.data;
@@ -441,8 +513,8 @@ export class RpcPreviewView {
 
   render() {
     const t = theme();
-    const { zoom, ui_font_family, ui_font_size, font_size } = settings();
-    const typography = { zoom, ui_font_family, ui_font_size, font_size };
+    const { zoom, ui_font_family, ui_font_size, font_family, font_size } = settings();
+    const typography = { zoom, ui_font_family, ui_font_size, font_family, font_size };
     const smallSize = ui_font_size - 2;
     const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .font_family(ui_font_family).text_size(ui_font_size);

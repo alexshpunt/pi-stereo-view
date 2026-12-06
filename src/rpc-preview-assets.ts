@@ -4,6 +4,7 @@ import { replyImageBlocks } from "./gui-reply-images.ts";
 import { replyDiagrams } from "./gui-reply-diagrams.ts";
 import { readReplyLivePage, replyLivePages } from "./gui-live-pages.ts";
 import type { HistoryRow } from "./rpc-preview-history.ts";
+import { compactToolPreview, MAX_TOOL_BLOCKS } from "./rpc-tool-payload.ts";
 
 /** The RPC and TUI-backed views use the same parsers, workspace checks and renderer worker. */
 export class RpcPreviewAssets {
@@ -21,10 +22,12 @@ export class RpcPreviewAssets {
       return this.images.chunk(request.id, request.offset, 524_288);
     }
     if (request.op === "tool" && row?.kind === "tool") {
-      const content = row.result?.content?.map(block => block.type === "image" && typeof block.data === "string"
+      const blocks = row.result?.content;
+      const content = blocks?.slice(0, MAX_TOOL_BLOCKS).map(block => block.type === "image" && typeof block.data === "string"
         ? { type: "image", bitmap: this.images.register(block.data) }
         : { type: block.type, text: block.text });
-      return { args: row.args, content, details: row.result?.details };
+      return { ...compactToolPreview({ args: row.args, content, details: row.result?.details,
+        truncated: (blocks?.length ?? 0) > MAX_TOOL_BLOCKS }), originalCopy: true };
     }
     if (row?.kind !== "assistant") return null;
     const { text, entryId, streaming } = row;
