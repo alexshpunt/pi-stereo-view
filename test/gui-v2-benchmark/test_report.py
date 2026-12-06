@@ -1,0 +1,52 @@
+"""Verify aggregation joins frame intervals without mistaking discarded work for a present."""
+
+import unittest
+from report import native_metrics, process_samples, repeatability, summary
+
+
+def frame(number: int, start: float, end: float, status: str) -> dict:
+    return {"frame": number, "startMs": start, "endMs": end, "wallMs": end - start,
+            "status": status, "droppedFrames": 0}
+
+
+def span(number: int, name: str, end: float, duration: float, detail=None) -> dict:
+    return {"frame": number, "name": name, "endMs": end, "wallMs": duration, "cpuCycles": None, "detail": detail}
+
+
+class ReportTest(unittest.TestCase):
+    def test_draw_history_does_not_count_present_only_as_an_empty_draw(self):
+        frames = [frame(1, 0, 20, "draw"), frame(2, 20, 21, "present_only"), frame(3, 25, 30, "draw")]
+        empty = dict(list="rpc-preview-activity", itemCount=100, first=20, end=24, placed=0,
+                     viewportStartPx=140, viewportEndPx=320)
+        spans = [span(1, "draw", 19, 18), span(1, "list_prepaint", 16, 8, empty),
+                 span(1, "present", 20, 1), span(2, "present", 21, 1), span(3, "draw", 30, 5)]
+        batches = [dict(epochMs=28, created=2, changed=0, unchanged=2, unchangedOverlap=2, placeholders=1),
+                   dict(epochMs=23, created=9, changed=0, unchanged=0, unchangedOverlap=0, placeholders=0)]
+        result = native_metrics(frames, spans, batches, gui=True)
+        self.assertEqual(result["drawWallMs"], summary([18, 5]))
+        self.assertEqual(result["presentOnly"], 1)
+        self.assertEqual(result["framesOver16_7Ms"], 1)
+        self.assertEqual(result["blankListFrames"], 1)
+        self.assertEqual(result["unchangedRematerializations"], 2)
+        self.assertEqual(result["toolPlaceholderBuildFrames"], 1)
+        self.assertEqual(result["unmatchedBuildBatches"], 1)
+
+    def test_cpu_uses_counters_from_same_sampled_process(self):
+        samples = [dict(event="process", role="broker", epochMs=ms, pid=pid, rssBytes=rss,
+                        cpu={"user": cpu, "system": 1000})
+                   for ms, pid, rss, cpu in [(100, 1, 30, 1000), (200, 1, 40, 4000), (300, 2, 25, 100)]]
+        self.assertEqual(process_samples(samples, "broker", 50, 250),
+                         {"cpuMs": 3.0, "coveredMs": 100, "sampleCount": 2,
+                          "rssBytes": {"start": 30, "end": 40, "peak": 40}})
+        self.assertIsNone(process_samples(samples, "broker", 50, 350))
+
+    def test_repeat_spread_excludes_unverified_input(self):
+        def case(p95: float, status: str) -> dict:
+            return dict(fixture="real", revision="tip", scenarios=[
+                dict(id="wheel-up", status=status, native={"drawWallMs": {"p95": p95, "count": 75}})])
+        self.assertEqual(repeatability([case(5, "ok")], [case(7, "attempted")]), [])
+        self.assertEqual(repeatability([case(5, "ok")], [case(7, "ok")])[0]["observedHalfBandMs"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
