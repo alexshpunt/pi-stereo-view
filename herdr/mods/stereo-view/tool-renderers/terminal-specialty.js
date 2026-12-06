@@ -1,15 +1,18 @@
 import { stringWidth } from "../wrap.js";
 import { fitWorkingDirectory } from "./working-directory.js";
-import { SCROLL_PLATE_TOP, SCROLL_RAIL_LANE, SCROLL_SIDE_LANE } from "./scroll-layout.js";
+import { boundedViewport } from "./bounded-viewport.js";
+import { detailViewportSize } from "./detail-state.js";
+import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
+import { describeToolDetails } from "./model.js";
+import { SCROLL_PLATE_TOP } from "./scroll-layout.js";
+import { paintDetailSection } from "./section-fold.js";
 import { detailColors, terminalColors } from "./presentation.js";
-import { LINE_RATIO, MONO_ADVANCE, PANEL_INSET, paintToolCopy } from "./render.js";
+import { LINE_RATIO, MONO_ADVANCE, PANEL_INSET, paintToolArguments, paintToolBlock, paintToolCopy } from "./render.js";
 import { terminalRows } from "./terminal.js";
-
-const PANEL_HEIGHT = 248;
 const ACTION_SIZE = 24;
 // Match the first line's ink center, not the action box's taller line box.
 const COMMAND_COPY_RISE = 3;
-const PROMPT_GAP = 7;
+const SECTION_GAP = 16;
 const RADIUS = 6;
 const terminalText = new WeakMap();
 const sgr = /\x1b\[[\d;]*m/g;
@@ -60,8 +63,32 @@ function cwdRow(gpui, id, term, copy, ctx, mono) {
     .when(!!copy, el => el.child(copy));
 }
 
-export function shellPanel(gpui, row, data, ctx, boundedViewport) {
+function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false) {
   const { div, h_flex, v_flex, AnsiRows, TextView } = gpui;
+  const { inverseBackground: plate, fontSize, lineHeight, foreground } = opts;
+  const end = copy ? ctx.copyEnd : PANEL_INSET;
+  const content = AnsiRows
+    ? v_flex().children(group.batches.map(lines => AnsiRows(lines, opts)))
+    : TextView.html(name + "/text", ctx.plainHtml(group.plain.join("\n")))
+      .selectable(true).scrollable(false).font_family(opts.fontFamily).text_size(fontSize)
+      .line_height(lineHeight + "px").text_color(foreground);
+  const contentHeight = Math.max(lineHeight, group.plain.length * lineHeight);
+  const size = { width: Math.max(1, ctx.width - PANEL_INSET - end - (copy ? ACTION_SIZE : 0)),
+    intrinsic: !!AnsiRows, contentWidth: Math.ceil(group.columns * fontSize * MONO_ADVANCE), contentHeight, lineHeight };
+  const surface = h_flex().id(name + "/plate").w_full().min_w(0).items_start().pl(PANEL_INSET).pr(end).pt(SCROLL_PLATE_TOP)
+    .rounded(RADIUS).bg(plate)
+    .child(div().flex_1().min_w(0).child(boundedViewport(gpui, name, row.id, ctx, size, plate, content)));
+  if (copy) {
+    const { height } = ctx.detailState?.viewport(name, contentHeight, lineHeight) ?? detailViewportSize(contentHeight, lineHeight);
+    const lane = div().relative().flex_none().w(ACTION_SIZE).h(Math.max(ACTION_SIZE - COMMAND_COPY_RISE, height));
+    const action = div().absolute().right_0().child(copy);
+    surface.child(lane.child(command ? action.top(-COMMAND_COPY_RISE) : action.bottom_0()));
+  }
+  return surface;
+}
+
+export function shellPanel(gpui, row, data, ctx) {
+  const { div, v_flex } = gpui;
   const term = data.terminal;
   const id = "rpc-terminal-" + row.id;
   const mono = ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize;
@@ -80,46 +107,32 @@ export function shellPanel(gpui, row, data, ctx, boundedViewport) {
     fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight };
   const theme = { ...ctx.theme, background: plate, surface: plate, foreground, hover, accent, danger };
   const terminalCopy = { theme, surface: plate, pressed };
-  const copy = (field, label, available, appearance) => {
-    if (!available) return null;
+  const copy = (field, label, appearance) => {
     const button = paintToolCopy(gpui, row, {
       ...ctx, copyField: field, copyLabel: label, copyAppearance: appearance,
     });
     return ctx.copyAction ? button : button?.tab_stop(true).tooltip(label);
   };
-  const commandCopy = copy("command", "Copy command", term.command !== undefined, terminalCopy);
-  const outputCopy = copy("result", "Copy terminal output", term.output !== undefined, terminalCopy);
-  const cwdCopy = copy("cwd", "Copy working directory", !!term.cwd);
-  const hasLane = !!(commandCopy || outputCopy);
-  const end = hasLane ? ctx.copyEnd : PANEL_INSET;
-  const between = slot.prompt && slot.output ? PROMPT_GAP : 0;
-  const groups = [slot.prompt, slot.output].filter(Boolean);
-  const content = v_flex().min_w(0).gap(between);
-  for (const [index, group] of groups.entries()) {
-    if (AnsiRows) {
-      content.child(v_flex().children(group.batches.map(lines => AnsiRows(lines, opts))));
-    } else {
-      content.child(TextView.html(id + "/" + index + "/text", ctx.plainHtml(group.plain.join("\n")))
-        .selectable(true).scrollable(false).font_family(opts.fontFamily).text_size(mono)
-        .line_height(lineHeight + "px").text_color(foreground));
-    }
-  }
-  const contentHeight = groups.reduce((height, group) => height + group.plain.length * lineHeight, between);
-  const contentWidth = Math.ceil(Math.max(1, ...groups.map(group => group.columns)) * mono * MONO_ADVANCE);
-  const height = Math.min(PANEL_HEIGHT - SCROLL_PLATE_TOP - SCROLL_RAIL_LANE,
-    Math.max(lineHeight, contentHeight, (Number(!!commandCopy) + Number(!!outputCopy)) * ACTION_SIZE));
-  const size = { width: Math.max(1, ctx.width - PANEL_INSET - end - SCROLL_SIDE_LANE - (hasLane ? ACTION_SIZE : 0)),
-    height, intrinsic: !!AnsiRows, contentWidth, contentHeight };
-  const viewport = boundedViewport(gpui, id + "/viewport", row.id, ctx, size, plate, content);
-  const surface = h_flex().id(id + "/plate").w_full().min_w(0).items_start().pl(PANEL_INSET).pr(end).pt(SCROLL_PLATE_TOP).rounded(RADIUS).bg(plate)
-    .child(div().flex_1().min_w(0).child(viewport));
-  // The text box, scrollbar rails and hit targets occupy disjoint rectangles.
-  if (hasLane) surface.child(div().relative().flex_none().w(ACTION_SIZE).h(height)
-    .when(!!commandCopy, el => el.child(div().absolute().top(-COMMAND_COPY_RISE).right_0().child(commandCopy)))
-    .when(!!outputCopy, el => el.child(div().absolute().bottom_0().right_0().child(outputCopy))));
-  return v_flex().w_full().min_w(0).gap(4)
-    .when(!!term.cwd, el => el.child(cwdRow(gpui, id, term, cwdCopy, ctx, mono))).child(surface)
-    .when(!!term.truncated, el => el.child(div().w_full().min_w(0).whitespace_normal().font_family(ctx.fontFamily)
-      .text_size(ctx.fontSize).text_color(detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface).metadata)
-      .child("Some output was omitted from the preview.")));
+  const body = v_flex().w_full().min_w(0).gap(SECTION_GAP);
+  if (term.cwd || slot.prompt || data.args) body.child(paintDetailSection(gpui, row, ctx, "arguments", "Arguments", true, () => {
+    const args = v_flex().w_full().min_w(0).gap(DETAIL_DISCLOSURE_GAP);
+    if (term.cwd) args.child(cwdRow(gpui, id, term, copy("cwd", "Copy working directory"), ctx, mono));
+    if (slot.prompt) args.child(terminalBlock(gpui, id + "/command", row, ctx, slot.prompt, opts,
+      copy("command", "Copy command", terminalCopy), true));
+    const extra = data.args && describeToolDetails(row.name, { args: data.args }).arguments;
+    if (extra?.length) args.child(paintToolArguments(gpui, row, extra, ctx, ctx.plainHtml));
+    return args;
+  }));
+  if (slot.output || data.hasResult) body.child(paintDetailSection(gpui, row, ctx, "result", "Result", true, () => {
+    const output = slot.output ?? terminalContent(term, "No output.");
+    return terminalBlock(gpui, id + "/output", row, ctx, output, opts,
+      term.output === undefined ? null : copy("result", "Copy terminal output", terminalCopy));
+  }));
+  if (data.details != null) body.child(paintDetailSection(gpui, row, ctx, "details", "Result details", false,
+    () => paintToolBlock(gpui, row, { kind: "json", text: JSON.stringify(data.details, null, 2) },
+      "metadata", ctx, ctx.plainHtml)));
+  if (term.truncated) body.child(div().w_full().min_w(0).whitespace_normal().font_family(ctx.fontFamily)
+    .text_size(ctx.fontSize).text_color(detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface).metadata)
+    .child("Some output was omitted from the preview."));
+  return body;
 }

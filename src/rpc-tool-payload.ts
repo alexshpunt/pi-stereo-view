@@ -1,13 +1,14 @@
 import type { ToolRow } from "./rpc-preview-history.ts";
+import { resultContentForGui } from "./rpc-tool-specialties.ts";
 
 const MAX_COPY = 128 * 1024 * 1024; // Pi's RPC line limit.
 const COPY_CHUNK = 64 * 1024; // Even fully JSON-escaped, comfortably below one wire record.
 const MAX_VALUE = 32 * 1024;
 export const MAX_TOOL_BLOCKS = 64;
 
-/** The original call payload, not the projection registered with the renderer. */
+/** Full call payload with IDE result references omitted, without preview limits. */
 export function originalToolPayload(row: ToolRow): string {
-  const text = JSON.stringify({ args: row.originalArgs ?? row.args, content: row.result?.content, details: row.result?.details });
+  const text = JSON.stringify({ args: row.originalArgs ?? row.args, content: resultContentForGui(row), details: row.result?.details });
   if (text.length > MAX_COPY) throw new Error("This call is too large to copy from the preview.");
   return text;
 }

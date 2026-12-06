@@ -6,8 +6,18 @@ const record = (value: unknown) => value && typeof value === "object" ? value as
 const str = (value: unknown) => typeof value === "string" ? value : undefined;
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const int = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) ? value : undefined;
+// Match only the IDE's exact metadata line. In a Code mode text part,
+// earlier output can precede a returned tool result and its envelope.
+const envelopeLine = /<system-result note="Internal reference; not part of the file\. Do not edit\."><uuid>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}<\/uuid><\/system-result>(?:\r?\n|(?![\s\S]))/;
+const resultEnvelope = new RegExp("^" + envelopeLine.source);
+const codeModeEnvelope = new RegExp("(?<![^\\n])" + envelopeLine.source, "g");
+
+export function stripResultEnvelope(text: string): string {
+  return text.replace(resultEnvelope, "");
+}
+
 const textOf = (blocks: readonly ContentBlock[] | undefined) => blocks
-  ?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
+  ?.filter(block => block.type === "text").map(block => stripResultEnvelope(block.text ?? "")).join("\n");
 
 export function scriptSource(row: ToolRow) { return str(record(row.originalArgs ?? row.args).code); }
 
@@ -15,10 +25,10 @@ export type SpecializedPart = { kind: "text" | "console" | "error"; text: string
 const header = /^Script (completed|failed)\nWall time \d+(?:\.\d+)? seconds\nOutput:\n$/;
 const marker = /^==> text (\d+)\/(\d+) <==\n/gm;
 
-/** Decode only markers emitted by the native formatter. The return value has no surviving tag. */
-export function codemodeOutput(content: readonly ContentBlock[] = []): SpecializedPart[] {
+function codemodeFraming(content: readonly ContentBlock[]) {
   const match = content[0]?.type === "text" ? header.exec(content[0].text ?? "") : null;
-  const blocks = (match ? content.slice(1) : content).map(block => ({ ...block }));
+  const offset = match ? 1 : 0;
+  const blocks = content.slice(offset).map(block => ({ ...block }));
   let error: string | undefined;
   let consoleOutput: string | undefined;
   const last = blocks.at(-1);
@@ -49,24 +59,75 @@ export function codemodeOutput(content: readonly ContentBlock[] = []): Specializ
   const segments = match ? blocks.flatMap(block => block.type === "text" ? [...(block.text ?? "").matchAll(marker)] : []) : [];
   const numbered = segments.length > 1 && segments.every((part, i) =>
     Number(part[1]) === i + 1 && Number(part[2]) === segments.length);
+  return { offset, blocks, numbered, consoleOutput, error };
+}
+
+function codemodeTextRanges(text: string, numbered: boolean) {
+  const items = numbered ? [...text.matchAll(marker)] : [];
+  const first = items[0];
+  if (!first) return text ? [{ start: 0, end: text.length }] : [];
+  const prefixEnd = first.index - Number(text[first.index - 1] === "\n");
+  const ranges = first.index ? [{ start: 0, end: prefixEnd }] : [];
+  items.forEach((item, index) => {
+    const next = items[index + 1];
+    // Leave the native separator before the next marker outside the text range.
+    const start = item.index + item[0].length;
+    ranges.push({ start, end: next ? Math.max(start, next.index - 1) : text.length });
+  });
+  return ranges;
+}
+
+function codemodeText(source: string, start: number, end: number): string {
+  // A native marker or wrapper can use the LF from an envelope-only part.
+  // Match that whole line (including CR, if present), but leave its LF in the framing.
+  const separator = source[end] === "\n";
+  const text = source.slice(start, end + Number(separator)).replace(codeModeEnvelope, "");
+  return separator ? text.slice(0, -1) : text;
+}
+
+/** Decode the native framing for display without changing the saved result. */
+export function codemodeOutput(content: readonly ContentBlock[] = []): SpecializedPart[] {
+  const { offset, blocks, numbered, consoleOutput, error } = codemodeFraming(content);
   const parts: SpecializedPart[] = [];
-  for (const block of blocks) {
+  for (const [index, block] of blocks.entries()) {
     if (block.type === "image") { parts.push({ kind: "image", block }); continue; }
     if (block.type !== "text" || !block.text) continue;
-    const text = block.text;
-    const items = numbered ? [...text.matchAll(marker)] : [];
-    if (!items.length) { parts.push({ kind: "text", text }); continue; }
-    if (items[0]!.index) parts.push({ kind: "text", text: text.slice(0, items[0]!.index).replace(/\n$/, "") });
-    items.forEach((item, i) => {
-      const next = items[i + 1];
-      // The newline before the next marker is the native separator.
-      const end = next ? next.index - 1 : text.length;
-      parts.push({ kind: "text", text: text.slice(item.index + item[0].length, end) });
-    });
+    const source = content[index + offset]!.text!;
+    for (const { start, end } of codemodeTextRanges(block.text, numbered)) {
+      parts.push({ kind: "text", text: codemodeText(source, start, end) });
+    }
   }
   if (consoleOutput !== undefined) parts.push({ kind: "console", text: consoleOutput });
   if (error !== undefined) parts.push({ kind: "error", text: error });
   return parts;
+}
+
+/** Retain the original result block structure and native formatting for Copy. */
+export function resultContentForGui(row: ToolRow): ContentBlock[] | undefined {
+  const content = row.result?.content;
+  if (!content) return;
+  if (row.name !== "codemode") {
+    return content.map(block => {
+      if (block.type !== "text" || !block.text) return block;
+      const text = stripResultEnvelope(block.text);
+      return text === block.text ? block : { ...block, text };
+    });
+  }
+
+  const { offset, blocks, numbered } = codemodeFraming(content);
+  return content.map((block, index) => {
+    const body = blocks[index - offset]?.text;
+    if (block.type !== "text" || !block.text || !body) return block;
+    const kept: string[] = [];
+    let cursor = 0;
+    for (const { start, end } of codemodeTextRanges(body, numbered)) {
+      const text = codemodeText(block.text, start, end);
+      if (text.length === end - start) continue;
+      kept.push(block.text.slice(cursor, start), text);
+      cursor = end;
+    }
+    return cursor ? { ...block, text: kept.join("") + block.text.slice(cursor) } : block;
+  });
 }
 
 type NestedHeader = { id: string; parent: string; depth: number; name: string; status: ToolStatus;
@@ -135,7 +196,8 @@ function shellResult(row: ToolRow) {
       break;
     }
     if (last !== undefined) {
-      const match = EXIT_FOOTER.exec(last.length > 64 ? last.slice(-64) : last);
+      const text = stripResultEnvelope(last);
+      const match = EXIT_FOOTER.exec(text.length > 64 ? text.slice(-64) : text);
       if (match) exitCode = int(Number(match[1]));
     }
   }

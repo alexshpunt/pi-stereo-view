@@ -12,6 +12,7 @@ import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { openToolImage } from "./tool-renderers/image-dialog.js";
 import { PANEL_INSET, paintToolCopy } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
+import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
@@ -198,6 +199,7 @@ export class RpcPreviewView {
     this.replies = new Map();
     this.tools = new ToolDetailsCache();
     this.toolScrolls = gpuiBase.ScrollHandle && new ToolOverflowScrolls(() => gpuiBase.ScrollHandle.new());
+    this.detailState = new ToolDetailState();
     this.toolImageFocus = new ToolImageFocus(() => this.cx.focus_handle());
     this.images = new Map();
     this.height = 0;
@@ -1585,6 +1587,8 @@ export class RpcPreviewView {
           });
         },
         overflowScrolls: this.toolScrolls,
+        detailState: this.detailState,
+        beforeDetailResize: () => { this.follow = false; this.pendingScroll = true; },
         paintOverflowFade: (color, start, axis = "x", from = color + "00", to = color) => window.paint_path(RECT_SHAPE,
           Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? 270 : 90), from, to)),
         imageFocus: this.toolImageFocus,
@@ -1937,29 +1941,12 @@ export class RpcPreviewView {
   render() {
     this.syncFontMetrics();
     const t = theme();
-    const { ui, uiSize } = this.typography();
-    const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(ui).text_size(uiSize)
-      // Composer Input bindings are more specific and retain Pi's Tab and
-      // Shift+Tab behavior; Tab can continue from its adjacent controls.
-      .when(!!this.activity && !this.dialog.dialog, root => root.key_context(PREVIEW_TAB_CONTEXT)
-        .on_action(NEXT_CONTROL, () => this.moveControlFocus(false))
-        .on_action(PREVIOUS_CONTROL, () => this.moveControlFocus(true)))
-      .when(!!this.activity, root => root.on_mouse_down("left", () => this.dismissActivityKeyboardFocus())
-        .on_mouse_down_out(() => this.dismissActivityKeyboardFocus())
-        .on_window_mouse_move(event => {
-          if (this.turnHover.retireOutside(event.position)) this.wake();
-          this.finishOrMovePress(event.position, event.pressed_button !== "left");
-        })
-        .on_window_mouse_up("left", event => {
-          this.finishOrMovePress(event.position, true);
-          if (this.splitTogglePressed) { this.splitTogglePressed = false; this.wake(); }
-          this.dismissActivityKeyboardFocus();
-        })
-        .on_key_up(() => {
-          if (this.pointerFocusedTool === null) return;
-          this.pointerFocusedTool = null;
-          this.wake();
-        }));
+    const { zoom, ui_font_family, ui_font_size, font_family, font_size } = settings();
+    const typography = { zoom, ui_font_family, ui_font_size, font_family, font_size };
+    const smallSize = ui_font_size - 2;
+    const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .font_family(ui_font_family).text_size(ui_font_size);
+    this.detailState.listen(app, () => settings().zoom || 1, () => this.wake());
     const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))

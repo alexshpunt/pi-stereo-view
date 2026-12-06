@@ -145,12 +145,15 @@ test("typed results win over name conventions and unknown text has cheap fallbac
   expect(detectText("word\n-add\n+subtract").kind).toBe("plain");
 });
 
-test("trusted edit receipts become compact line diffs without duplicating old/new arguments", () => {
+test("trusted edit receipts become line diffs and retain original mutation arguments", () => {
   const direct = describeToolDetails("edit", {
     args: { path: "test.ts", edits: [{ oldText: "old", newText: "new" }] },
     content: content("Successfully replaced text"), details: { diff: "  5 before\n- 6 old\n+ 6 new\n  7 after", firstChangedLine: 6 },
   });
-  expect(direct.arguments).toMatchObject([{ label: "Path", kind: "chip" }]);
+  expect(direct.arguments).toMatchObject([
+    { label: "Path", kind: "chip" },
+    { label: "Edits", kind: "json", text: JSON.stringify([{ oldText: "old", newText: "new" }], null, 2) },
+  ]);
   expect(direct.output).toMatchObject([{ kind: "diff", rows: [
     { kind: "context", text: "  5 before" }, { kind: "removed", text: "- 6 old" },
     { kind: "added", text: "+ 6 new" }, { kind: "context", text: "  7 after" },
@@ -170,6 +173,31 @@ test("trusted edit receipts become compact line diffs without duplicating old/ne
   ] });
   expect(describeToolDetails("write", { args: { path: "file.py", content: "x = 3" }, content: content("Written") }).arguments)
     .toMatchObject([{ label: "Path" }, { kind: "code", label: "Written content", language: "python", text: "x = 3" }]);
+});
+
+test("mutation metadata stays available without displaying its diff twice in the result", () => {
+  const diff = "- 1 before\n+ 1 after  ";
+  const details = { diff, firstChangedLine: 1, applied: true };
+  const view = describeToolDetails("replace", {
+    args: { path: "test.ts", text: "after" },
+    content: [...content(diff + "\r\n"), ...content("Receipt\n+4 │ retained identifier")],
+    details,
+  });
+  expect(view.output).toMatchObject([
+    { kind: "diff", rows: [{ text: "- 1 before" }, { text: "+ 1 after  " }] },
+    { kind: "plain", text: "Receipt\n+4 │ retained identifier" },
+  ]);
+  expect(view.details).toEqual({ kind: "json", text: JSON.stringify(details, null, 2) });
+  expect(describeToolDetails("read", { details: null }).details).toEqual({ kind: "json", text: "null" });
+  expect(describeToolDetails("read", {}).details).toBeUndefined();
+});
+
+test("result blocks retain their full text and literal listing glyphs", () => {
+  const listing = "src/\n├── app.ts\n└── assets/📁\n";
+  const long = Array.from({ length: 60 }, (_, i) => `Entry ${i + 1}: marker at the end of the received text`).join("\n");
+  expect(describeToolDetails("ls", { content: content(listing) }).output[0])
+    .toMatchObject({ kind: "plain", text: listing, verbatim: true });
+  expect(describeToolDetails("unknown_tool", { content: content(long) }).output[0]?.text).toBe(long);
 });
 
 test("numbered Pi edits still identify the gutter when no context rows exist", () => {
@@ -225,7 +253,6 @@ test("hot calls keep one classified model across redraws and refresh for new pay
   calls.set("m1", old).set("m2", old);
   const row = { id: "m1", name: "fixture" };
   const initially = detailsFor(row, calls.get(row.id)!.data);
-  initially.unfolded.add("output-0");
   expect(detailsFor(row, calls.get(row.id)!.data)).toBe(initially);
   calls.set("m3", old);
   expect([...calls.keys()]).toEqual(["m1", "m3"]);
@@ -234,7 +261,6 @@ test("hot calls keep one classified model across redraws and refresh for new pay
   const updated = detailsFor(row, calls.get(row.id)!.data);
   expect(updated).not.toBe(initially);
   expect(updated.model.output[0]?.kind).toBe("json");
-  expect(updated.unfolded.size).toBe(0);
 });
 
 test("known labels and path and command layout retain their meaning", () => {
