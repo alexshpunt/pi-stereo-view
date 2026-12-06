@@ -1,6 +1,6 @@
 import { stringWidth } from "../wrap.js";
 import { boundedViewport } from "./bounded-viewport.js";
-import { SCROLL_PLATE_TOP } from "./scroll-layout.js";
+import { SCROLL_PLATE_PAD } from "./scroll-layout.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
 import { DETAIL_FOLD_NARROW_INSET as NARROW_SECTION_STEP, DETAIL_FOLD_OUTSET as FOLD_OUTSET,
   DETAIL_FOLD_TARGET as TARGET, paintDetailDisclosure, paintDetailSection } from "./section-fold.js";
@@ -104,7 +104,7 @@ function codeViewport(gpui, id, row, source, state, ctx) {
   const contentHeight = slot.height ?? lines.length * lineHeight + 1;
   const size = { width: Math.max(1, ctx.width - 2 * INSET),
     contentWidth, contentHeight, lineHeight };
-  return gpui.div().w_full().min_w(0).px(INSET).pt(SCROLL_PLATE_TOP).rounded(RADIUS).bg(panel)
+  return gpui.div().w_full().min_w(0).px(INSET).pt(SCROLL_PLATE_PAD).rounded(RADIUS).bg(panel)
     .child(boundedViewport(gpui, id + "/viewport", row, ctx, size, panel, content));
 }
 
@@ -131,7 +131,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   const headerInset = depth => (narrow ? NARROW_SECTION_STEP : FOLD_OUTSET) +
     Math.min(depth, narrow ? 2 : 5) * INDENT;
   const hoverInset = depth => headerInset(depth) - (narrow ? NARROW_SECTION_STEP : FOLD_OUTSET);
-  const copyInset = ctx.copyEnd;
+  const copyWidth = (ctx.copyEnd ?? 0) + TARGET;
   const header = (key, label, open, depth, { copy, call, click } = {}) => {
     const inset = headerInset(depth);
     const foldId = id + "/" + key;
@@ -145,8 +145,9 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         .left(hoverInset(depth)).right_0().top_0().bottom_0().rounded(RADIUS).bg(ctx.theme.hover)))
       .child(paintDetailDisclosure(gpui, foldId, label, open,
         click ?? (() => toggle(state.folds, key, open, ctx)), ctx, state,
-        { call, width: ctx.width - inset, firstLineEndInset: copy ? copyInset + TARGET : 0 }));
-    if (copy) line.child(h_flex().absolute().top_0().right(copyInset)
+        { call, width: ctx.width - inset - (copy ? copyWidth : 0) }));
+    // Copy is a sibling in the trailing column, not on top of the fold's hitbox.
+    if (copy) line.child(h_flex().w(copyWidth).flex_none()
       .h(call ? ctx.callHeight ?? 26 : TARGET).items_center().child(copy));
     return line;
   };

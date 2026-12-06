@@ -1,6 +1,6 @@
 import { detailViewportSize } from "./detail-state.js";
 import { detailColors, nestedCopyLayers } from "./presentation.js";
-import { SCROLL_RAIL_LANE, SCROLL_SIDE_LANE, scrollOverflow, scrollPlateBottom } from "./scroll-layout.js";
+import { SCROLL_PLATE_PAD, SCROLL_SIDE_LANE, scrollOverflow } from "./scroll-layout.js";
 
 const SIDE_FADE = 14;
 const VERTICAL_FADE = 8;
@@ -9,7 +9,13 @@ const GUTTER_EDGE_MASK = 3;
 const GRIP_SIZE = 24;
 const GRIP_ICON = 10;
 const GRIP_RADIUS = 6;
-const TRACK_GRIP_GAP = 5;
+// Keep the vertical thumb clear of the grip even with the tighter bottom padding.
+const TRACK_GRIP_GAP = 11;
+const HORIZONTAL_TRACK_SIZE = 14;
+// Keep the normal 6-DIP thumb and leave clearance even when the native thumb widens.
+const HORIZONTAL_THUMB_LANE = 6;
+// Cancel the native outer inset so the thumb meets the plate's lower edge.
+const NATIVE_THUMB_INSET = 4;
 // The hitbox may use the adjacent plate padding, but never the glyph clip.
 const GRIP_OUTSET = GRIP_SIZE - SCROLL_SIDE_LANE;
 
@@ -127,17 +133,13 @@ export function boundedViewport(gpui, name, row, ctx, size, surface, content) {
   }
   const horizontal = !!Scrollbar?.horizontal && (xFlags.startClipped || xFlags.endClipped);
   const canResize = !!ctx.detailState && !!gpui.svg && sizing.max > sizing.min;
-  // At the floor, mirror the top inset unless an X scrollbar needs the
-  // full rail. The grip fits in the right lane regardless of that inset.
-  const needsGripLane = canResize && height > sizing.min;
-  const bottom = scrollPlateBottom(horizontal || needsGripLane);
   const bottomClipped = vertical && yFlags.bottomClipped;
   // Leave the scroll extent intact. The fade reaches past the fractional
   // text clip into the plate so the last rasterized row cannot escape it.
   const mask = bottomClipped ? (gutter ? GUTTER_EDGE_MASK : EDGE_MASK) : 0;
   const clip = div().relative().w_full().min_w(0).h(height - mask).overflow_hidden().child(viewport);
   if (!gutter) paintHorizontalFades(clip, ctx, xFlags, width, surface);
-  const box = div().relative().w_full().min_w(0).h(height + bottom).pr(side).child(clip);
+  const box = div().relative().w_full().min_w(0).h(height + SCROLL_PLATE_PAD).pr(side).child(clip);
   if (ctx.paintOverflowFade) {
     const fadeHeight = Math.min(VERTICAL_FADE, height / 2);
     if (vertical && yFlags.topClipped) box.child(ctx.paintOverflowFade(surface, true, "y").absolute()
@@ -156,10 +158,11 @@ export function boundedViewport(gpui, name, row, ctx, size, surface, content) {
       if (ctx.detailState.updateGripPointer(name, inside, overGrip)) ctx.wake();
     }))
     .when(vertical && !!Scrollbar?.vertical, el => el.child(Scrollbar.vertical(name)
-      .absolute().top_0().bottom(bottom + (canResize ? TRACK_GRIP_GAP : 0)).right(trailing)
+      .absolute().top_0().bottom(SCROLL_PLATE_PAD + (canResize ? TRACK_GRIP_GAP : 0)).right(trailing)
       .w(SCROLL_SIDE_LANE).viewport_from_layout().mode("hover")))
-    .when(horizontal, el => el.child(Scrollbar.horizontal(xId)
-      .absolute().left(gutter?.width ?? 0).right(side).bottom_0().h(SCROLL_RAIL_LANE)
-      .viewport_from_layout().mode("hover")))
+    .when(horizontal, el => el.child(div().absolute().left(gutter?.width ?? 0).right(side)
+      .bottom_0().h(HORIZONTAL_THUMB_LANE).overflow_hidden()
+      .child(Scrollbar.horizontal(xId).absolute().left_0().right_0().bottom(-NATIVE_THUMB_INSET)
+        .h(HORIZONTAL_TRACK_SIZE).viewport_from_layout().mode("hover"))))
     .when(canResize, el => el.child(resizeGrip(gpui, name, ctx, sizing, lineHeight, surface)));
 }

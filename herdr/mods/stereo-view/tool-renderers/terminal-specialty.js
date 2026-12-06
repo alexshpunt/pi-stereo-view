@@ -4,7 +4,7 @@ import { boundedViewport } from "./bounded-viewport.js";
 import { detailViewportSize } from "./detail-state.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
 import { describeToolDetails } from "./model.js";
-import { SCROLL_PLATE_TOP } from "./scroll-layout.js";
+import { SCROLL_PLATE_PAD } from "./scroll-layout.js";
 import { paintDetailSection } from "./section-fold.js";
 import { detailColors, terminalColors } from "./presentation.js";
 import { LINE_RATIO, MONO_ADVANCE, PANEL_INSET, paintEmptyToolResult, paintResultDetailsSection,
@@ -79,7 +79,7 @@ function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false)
     intrinsic: !!AnsiRows,
     contentWidth: Math.ceil(group.columns * fontSize * MONO_ADVANCE), contentHeight, lineHeight,
   };
-  const surface = div().id(name + "/plate").relative().w_full().min_w(0).px(PANEL_INSET).pt(SCROLL_PLATE_TOP)
+  const surface = div().id(name + "/plate").relative().w_full().min_w(0).px(PANEL_INSET).pt(SCROLL_PLATE_PAD)
     .rounded(RADIUS).bg(plate)
     .child(boundedViewport(gpui, name, row.id, ctx, size, plate, content));
   if (copy) {
@@ -88,7 +88,7 @@ function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false)
     const offset = command ? -COMMAND_COPY_RISE : Math.max(-COMMAND_COPY_RISE,
       height - ACTION_SIZE - (ctx.detailState && max > min ? OUTPUT_COPY_CLEARANCE : 0));
     // Keep Copy in its existing column without moving the shared grip corner.
-    surface.child(div().absolute().right(ctx.copyEnd).top(SCROLL_PLATE_TOP + offset).child(copy));
+    surface.child(div().absolute().right(ctx.copyEnd).top(SCROLL_PLATE_PAD + offset).child(copy));
   }
   return surface;
 }
