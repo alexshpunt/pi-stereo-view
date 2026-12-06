@@ -1196,7 +1196,17 @@ export class RpcPreviewView {
 
   /** @param {{id: string, hint: string}} row @param {string} family @param {number} size @param {string} tint @param {number} width */
   activitySummary(row, family, size, tint, width) {
-    const variant = `${family}/${size}/${settings().zoom || 1}/${width}`;
+    const zoom = settings().zoom || 1;
+    const line = h_flex().relative().min_w(0).flex_1().overflow_hidden().items_center()
+      .font_family(family).text_size(size).text_color(tint);
+    const label = /** @type {ReturnType<typeof div> & {text_ellipsis_fit?: (reserve: number) => ReturnType<typeof div>}} */
+      (div().min_w(0).flex_1());
+    if (typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
+      // Numeric lengths are zoomed by the bridge; retain the old 2 logical px guard.
+      return line.child(label.text_ellipsis_fit(2 / zoom).child(row.hint));
+    }
+
+    const variant = `${family}/${size}/${zoom}/${width}`;
     let variants = this.summaryFits.get(row);
     if (!variants) this.summaryFits.set(row, variants = new Map());
     let saved = variants.get(variant);
@@ -1208,14 +1218,13 @@ export class RpcPreviewView {
     const { fit } = saved;
     const { text, probe } = fit.layout({ allowBareEllipsis: false });
     const id = `rpc-summary-${row.id}/${saved.key}`;
-    return h_flex().id(id).relative().min_w(0).flex_1().overflow_hidden().items_center()
-      .font_family(family).text_size(size).text_color(tint)
+    return line.id(id)
       .on_size_change(({ width }) => {
         if (width === fit.available) return;
         fit.available = width;
         this.wakeRow(row);
       })
-      .child(div().min_w(0).flex_1().whitespace_nowrap().child(text))
+      .child(label.whitespace_nowrap().child(text))
       .when(probe !== undefined && !fit.widths.has(probe), line => line.child(
         // Lay out the probe unconstrained, without changing the visible cell.
         h_flex().absolute().left_0().top_0().w(8192).opacity(0)
