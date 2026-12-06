@@ -1,6 +1,8 @@
+import { unwatchFile, watchFile } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { DEFAULT_TURN_STRIPE_WIDTH, validTurnStripeWidth } from "../herdr/mods/stereo-view/rpc-turn-stripe.js";
 
 /** Display state; mode and zoom are session-only, while arrangement and display choices are saved. */
 export interface Preferences {
@@ -12,6 +14,8 @@ export interface Preferences {
   layout: "columns" | "rows";
   /** Null grows to half the history area; a number is a manual maximum. */
   chatHeight: number | null;
+  /** Side inset of the GUI v2 Activity list, in device-independent pixels. */
+  activitySideGap: number;
   zoom: "activity" | "chat" | null;
   showTimestamps: boolean;
   showCopyButtons: boolean;
@@ -47,6 +51,8 @@ export interface Preferences {
   turnClock: boolean;
   /** A one-column colored cell or line on the left of every block. */
   turnStripe: TurnStripe;
+  /** Width of the GUI v2 block stripe, in device-independent pixels. */
+  turnStripeWidth: number;
   /** Tint the default background of every block. */
   turnBackground: boolean;
   /** A colored rule above the first block of each turn. */
@@ -81,12 +87,12 @@ export type PiWindows = "combined" | "maximize" | "inline";
 export const PI_WINDOWS: readonly PiWindows[] = ["combined", "maximize", "inline"];
 
 export const defaults: Preferences = {
-  mode: "split", side: "left", chatWidth: null, layout: "columns", chatHeight: null, zoom: null,
+  mode: "split", side: "left", chatWidth: null, layout: "columns", chatHeight: null, activitySideGap: 12, zoom: null,
   showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false,
   showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, advancedRendering: false,
   compactTools: true, groupTools: true, nestedTree: true, streamTools: true, streamDelay: 5, buttonStyle: "text",
   // Strengths chosen on dark and light terminals; one gray hover reads as "this turn" without competing with turn hues.
-  turns: true, turnClock: true, turnStripe: "block", turnBackground: false, turnSeparator: true,
+  turns: true, turnClock: true, turnStripe: "block", turnStripeWidth: DEFAULT_TURN_STRIPE_WIDTH, turnBackground: false, turnSeparator: true,
   turnClockMix: 10, turnStripeMix: 20, turnBackgroundMix: 8, turnHoverMix: 10, turnHoverColor: "#808080", turnHover: true, goTo: "both", piWindows: "combined",
 };
 
@@ -116,6 +122,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
   // The first version only had columns; keep that saved arrangement.
   const layout = record.layout === undefined ? "columns" : record.layout;
   const chatHeight = record.chatHeight === undefined ? defaults.chatHeight : record.chatHeight;
+  const activitySideGap = record.activitySideGap === undefined ? defaults.activitySideGap : record.activitySideGap;
   const showTimestamps = record.showTimestamps === undefined ? defaults.showTimestamps : record.showTimestamps;
   const showCopyButtons = record.showCopyButtons === undefined ? defaults.showCopyButtons : record.showCopyButtons;
   const showToolbar = record.showToolbar === undefined ? defaults.showToolbar : record.showToolbar;
@@ -134,6 +141,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
   const turns = record.turns === undefined ? defaults.turns : record.turns;
   const turnClock = record.turnClock === undefined ? defaults.turnClock : record.turnClock;
   const turnStripe = record.turnStripe === undefined ? defaults.turnStripe : record.turnStripe;
+  const turnStripeWidth = record.turnStripeWidth === undefined ? defaults.turnStripeWidth : record.turnStripeWidth;
   const turnBackground = record.turnBackground === undefined ? defaults.turnBackground : record.turnBackground;
   const turnSeparator = record.turnSeparator === undefined ? defaults.turnSeparator : record.turnSeparator;
   const turnClockMix = record.turnClockMix === undefined ? defaults.turnClockMix : record.turnClockMix;
@@ -149,21 +157,37 @@ export async function loadPreferences(file: string): Promise<Preferences> {
         record.chatWidth < 24 || record.chatWidth > 240)) ||
       (layout !== "columns" && layout !== "rows") ||
       (chatHeight !== null && (typeof chatHeight !== "number" || !Number.isInteger(chatHeight) || chatHeight < 1 || chatHeight > 240)) ||
+      !(typeof activitySideGap === "number" && Number.isInteger(activitySideGap) && activitySideGap >= 0 && activitySideGap <= 40) ||
       typeof showTimestamps !== "boolean" || typeof showCopyButtons !== "boolean" || typeof compactTools !== "boolean" ||
       typeof showToolDurations !== "boolean" || typeof showModelUsage !== "boolean" ||
       typeof showToolbar !== "boolean" || (typeof showPaneHeaders !== "boolean" && showPaneHeaders !== "auto") ||
       !validAutoPaneHeaderRows(autoPaneHeaderRows) || typeof groupTools !== "boolean" || typeof nestedTree !== "boolean" ||
       typeof streamTools !== "boolean" || typeof streamDelay !== "number" || !Number.isInteger(streamDelay) || streamDelay < 1 || streamDelay > 300 ||
       (buttonStyle !== "icons" && buttonStyle !== "text") || typeof turns !== "boolean" || typeof turnClock !== "boolean" ||
-      !TURN_STRIPES.includes(turnStripe as TurnStripe) || typeof turnBackground !== "boolean" || typeof turnSeparator !== "boolean" ||
+      !TURN_STRIPES.includes(turnStripe as TurnStripe) || !validTurnStripeWidth(turnStripeWidth) ||
+      typeof turnBackground !== "boolean" || typeof turnSeparator !== "boolean" ||
       !validMix(turnClockMix) || !validMix(turnStripeMix) || !validMix(turnBackgroundMix) || !validMix(turnHoverMix) || !validHoverColor(turnHoverColor) ||
       typeof turnHover !== "boolean" || !GO_TO.includes(goTo as GoTo) || !PI_WINDOWS.includes(piWindows as PiWindows)) {
     throw new Error("Invalid pi-stereo-view preferences");
   }
   // Legacy files may contain mode/zoom. Every session starts with both panels visible.
-  return { mode: "split", side: record.side, chatWidth: record.chatWidth, layout, chatHeight, zoom: null, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
-    turns, turnClock, turnStripe: turnStripe as TurnStripe, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix,
+  return { mode: "split", side: record.side, chatWidth: record.chatWidth, layout, chatHeight, activitySideGap, zoom: null, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
+    turns, turnClock, turnStripe: turnStripe as TurnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix,
     turnHoverColor: turnHoverColor.toLowerCase(), turnHover, goTo: goTo as GoTo, piWindows: piWindows as PiWindows };
+}
+
+/** Observe atomic updates made by the native settings surface or another pane. */
+export function watchPreferences(file: string, change: (preferences: Preferences) => void): () => void {
+  let serial = 0;
+  let closed = false;
+  const refresh = () => {
+    const revision = ++serial;
+    void loadPreferences(file).then(preferences => {
+      if (!closed && revision === serial) change(preferences);
+    }, () => { /* Keep the last valid options while a writer is replacing the file. */ });
+  };
+  watchFile(file, { interval: 250, persistent: false }, refresh);
+  return () => { closed = true; unwatchFile(file, refresh); };
 }
 
 /** Atomically save only the display settings, never session messages. */
@@ -171,10 +195,10 @@ export async function savePreferences(file: string, preferences: Preferences): P
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = file + "." + randomUUID() + ".tmp";
   try {
-    const { side, chatWidth, layout, chatHeight, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
-      turns, turnClock, turnStripe, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows } = preferences;
-    const saved = { side, chatWidth, layout, chatHeight, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
-      turns, turnClock, turnStripe, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows };
+    const { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
+      turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows } = preferences;
+    const saved = { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
+      turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows };
     await writeFile(temporary, JSON.stringify(saved, null, 2) + "\n", { mode: 0o600 });
     await rename(temporary, file);
   } finally {

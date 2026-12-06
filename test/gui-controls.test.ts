@@ -41,6 +41,8 @@ test("GUI controls change the same layout and preferences used by the terminal",
   expect(layout.guiState().preferences.showPaneHeaders).toBe("auto");
   layout.guiSetting({ key: "turnHoverColor", value: "#abcdef" });
   expect(layout.guiState().preferences.turnHoverColor).toBe("#abcdef");
+  layout.guiSetting({ key: "turnStripeWidth", value: 6 });
+  expect(layout.guiState().preferences.turnStripeWidth).toBe(6);
   layout.guiAction("mode");
   expect(layout.guiState().mode).toBe("combined");
   layout.guiAction("settings");

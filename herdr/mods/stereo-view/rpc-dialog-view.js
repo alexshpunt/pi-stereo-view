@@ -86,9 +86,10 @@ export class RpcDialogView {
     this.refresh();
   }
 
-  render(t, width) {
+  render(t, width, typography) {
     const dialog = this.dialog;
     const button = (id, label, action) => Button.new(`rpc-dialog-${id}`).h(ROW_HEIGHT).px(PAD)
+      .when(!!typography, el => el.text_size(typography.uiSize))
       .disabled(this.sending).cursor_pointer().hover(style => style.bg(t.hover))
       .focus(style => style.border_2().border_color(t.accent)).on_click(() => this.answer(action)).child(label);
     const actions = h_flex().justify_end().gap(GAP).child(button("cancel", "Cancel", { cancelled: true }));
@@ -106,8 +107,9 @@ export class RpcDialogView {
       actions.child(button("no", "No", { confirmed: false })).child(button("yes", "Yes", { confirmed: true }));
     } else {
       const field = dialog.method === "input" ? Input.new(this.field) : Textarea.new(this.field);
-      panel.child(field.w_full());
+      panel.child(field.w_full().when(!!typography, control => control.font_family(typography.ui).text_size(typography.uiSize)));
       actions.child(Button.new("rpc-dialog-submit").h(ROW_HEIGHT).px(PAD).disabled(this.sending)
+        .when(!!typography, el => el.text_size(typography.uiSize))
         .cursor_pointer().hover(style => style.bg(t.hover)).focus(style => style.border_2().border_color(t.accent))
         .tooltip(dialog.method === "editor" ? "Submit (Ctrl+Enter)" : "Submit (Enter)")
         .on_click(() => this.answer({ value: this.field.value() })).child("Submit"));

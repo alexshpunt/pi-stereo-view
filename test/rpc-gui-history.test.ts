@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { RpcGuiHistory, type RpcPreviewRow } from "../herdr/mods/stereo-view/rpc-gui-history.js";
+
+import { RpcPreviewHistory, type Message } from "../src/rpc-preview-history.ts";
+
+const sender = "laptop-wsl/t2v5";
+const name = "exec-stand";
+const input = (id: string, turn: number, text = "Human message"): RpcPreviewRow => ({ id, kind: "user", turn, text });
+const work = (id: string, turn: number, kind: "assistant" | "tool" | "reasoning" = "assistant"): RpcPreviewRow =>
+  ({ id, turn, kind, text: "Working", version: 3 });
+const delivery = (id: string, turn: number, body = "Work update") =>
+  input(id, turn, `<hc from="${sender} ${name}">${body}</hc>`);
+
+describe("GUI history projection", () => {
+  it("keeps agent deliveries and their replies in the active turn without disturbing order or Copy IDs", () => {
+    const body = "  Progress\n\n`file.ts`  ";
+    const prefix = "2026-12-05T05:23:00.001Z";
+    const raw = delivery("m4", 2, body);
+    const original = { ...raw, text: `[${prefix}]\n${raw.text}`, timestamp: Date.parse(prefix) };
+    const rows = new RpcGuiHistory().project([
+      input("m0", 1), work("m1.0", 1, "reasoning"), work("m2.0", 1, "tool"), work("m3.0", 1),
+      original, work("m5.0", 2, "tool"), work("m6.0", 2), delivery("m7", 3), work("m8.0", 3), input("m9", 4),
+    ]);
+
+    expect(rows.map(({ id, turn, kind }) => [id, turn, kind])).toEqual([
+      ["m0", 1, "user"], ["m1.0", 1, "reasoning"], ["m2.0", 1, "tool"], ["m3.0", 1, "assistant"],
+      ["m4", 1, "delivery"], ["m5.0", 1, "tool"], ["m6.0", 1, "assistant"], ["m7", 1, "delivery"],
+      ["m8.0", 1, "assistant"], ["m9", 2, "user"],
+    ]);
+    expect(rows[4]).toMatchObject({ text: original.text, timestamp: original.timestamp, delivery: { address: sender, name, body } });
+    expect(original).toMatchObject({ kind: "user", turn: 2 });
+    expect(rows[5]).toMatchObject({ version: 3 });
+  });
+
+  it("keeps deliveries before the first human at turn zero and treats a delivery as work", () => {
+    const rows = new RpcGuiHistory().project([
+      delivery("m0", 1), delivery("m1", 1), work("m2.0", 1), input("m3", 2),
+      input("m4", 2), delivery("m5", 2), input("m6", 2),
+    ]);
+    expect(rows.map(row => row.turn)).toEqual([0, 0, 0, 1, 1, 1, 2]);
+  });
+
+  it("does not mistake ordinary text or an invalid envelope for a delivery", () => {
+    const rows = [
+      input("m0", 1, 'Please quote <hc from="t2v5">anything</hc>'),
+      input("m1", 1, '<hc from="t2v5">anything</hc> and also this'),
+      input("m2", 1, '<hc from="t2v5" reach="hc send t3 when done or stuck">anything</hc>'),
+      work("m3.0", 1),
+    ];
+    expect(new RpcGuiHistory().project(rows)).toEqual(rows);
+  });
+
+  it("retains object identity for an unchanged RPC prefix but remaps changed branches", () => {
+    const projection = new RpcGuiHistory();
+    const prefix = input("m0", 1);
+    const received = delivery("m2", 2);
+    const reply = work("m3.0", 2);
+    const initial = projection.project([prefix, work("m1.0", 1), received, reply]);
+    const updated = projection.project([prefix, work("m1.0", 1), received, reply, work("m4.0", 2, "tool")]);
+    expect(updated[0]).toBe(prefix);
+    expect(updated[2]).toBe(initial[2]);
+    expect(updated[3]).toBe(initial[3]);
+    const branch = projection.project([prefix, work("m1.0", 1), input("m2", 2), reply]);
+    expect(branch[3]).toBe(reply);
+    expect(branch[3]?.turn).toBe(2);
+  });
+
+  it("adapts the same active branch used by the real RPC projector", () => {
+    const human = (content: string): Message => ({ role: "user", content });
+    const answer = (text: string): Message => ({ role: "assistant", content: [{ type: "text", text }] });
+    const messages = [human("Review the build"), answer("Working"), human(delivery("m2", 2).text!),
+      answer("I have the result"), human("Next task")];
+    const rpc = new RpcPreviewHistory();
+    rpc.commit({ leafId: "4", entries: messages.map((message, index) => ({
+      type: "message", id: String(index), parentId: index ? String(index - 1) : null, message,
+    })) });
+    const raw = rpc.rows();
+    expect(raw.map(row => row.turn)).toEqual([1, 1, 2, 2, 3]);
+    const rows = new RpcGuiHistory().project(raw);
+    expect(rows.map(row => [row.id, row.kind, row.turn])).toEqual([
+      ["m0", "user", 1], ["m1.0", "assistant", 1], ["m2", "delivery", 1],
+      ["m3.0", "assistant", 1], ["m4", "user", 2],
+    ]);
+    expect(raw[2]).toMatchObject({ kind: "user", copyText: messages[2]?.content });
+  });
+
+  it("preserves RPC turn changes attributable to hidden history events", () => {
+    const rows = new RpcGuiHistory().project([
+      input("m0", 1), work("m1.0", 1), work("m2.0", 2), delivery("m3", 4), work("m4.0", 4), input("m5", 5),
+    ]);
+    expect(rows.map(row => row.turn)).toEqual([1, 1, 2, 3, 3, 4]);
+  });
+});

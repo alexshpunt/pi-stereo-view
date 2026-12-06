@@ -7,7 +7,7 @@ import { SettingInput, type SettingInputTheme } from "./setting-input.ts";
 import { parseHex } from "./turns.ts";
 import { TranscriptLayout } from "./layout.ts";
 import { TOOL_START_ENTRY, TranscriptTimestamps } from "./timestamps.ts";
-import { HOVER_COLORS, TURN_MIXES, TURN_STRIPES, GO_TO, PI_WINDOWS, defaults, loadPreferences, savePreferences, validAutoPaneHeaderRows, type TurnStripe, type GoTo, type PiWindows, type Preferences } from "./preferences.ts";
+import { HOVER_COLORS, TURN_MIXES, TURN_STRIPES, GO_TO, PI_WINDOWS, defaults, loadPreferences, savePreferences, watchPreferences, validAutoPaneHeaderRows, type TurnStripe, type GoTo, type PiWindows, type Preferences } from "./preferences.ts";
 import { beforeFirstFrame } from "./startup.ts";
 import { observeNativeEditor } from "./native-editor.ts";
 import { NestedCalls } from "./nested-calls.ts";
@@ -66,6 +66,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   let preferences: Preferences = { ...defaults };
   const file = path.join(getAgentDir(), "transcript.json");
   let preferenceWarning: string | undefined;
+  let stopWatchingPreferences: (() => void) | undefined;
   const readPreferences = async (): Promise<void> => {
     try { preferences = await loadPreferences(file); }
     catch (error) {
@@ -418,6 +419,10 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
         // Leave the current tab alone until the App can verify the caller.
       } catch (error) { ctx.ui.notify("Native Stereo View is unavailable: " + String(error), "warning"); }
     }
+    stopWatchingPreferences ??= watchPreferences(file, next => {
+      if (layout) layout.applyPreferences(next);
+      else preferences = next;
+    });
     unsubscribeInput = ctx.ui.onTerminalInput(data => {
       ensureLayout();
       const pane = layout?.searchPane();
@@ -461,7 +466,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     layout?.refreshSearch();
     host?.requestRender();
   });
-  pi.on("tool_execution_start", event => {
+  pi.on("tool_execution_start", (event, ctx) => {
     layout?.invalidateGui();
     if (event.parentToolCallId) {
       nested.start(event);
@@ -469,7 +474,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       host?.requestRender();
       return;
     }
-    if (!timestamps) return;
+    if (!timestamps && !(ctx.mode === "rpc" && process.env.PI_HERDR_RPC_OWNER)) return;
     pi.appendEntry(TOOL_START_ENTRY, { toolCallId: event.toolCallId, time: Date.now() });
     host?.requestRender();
   });
@@ -477,6 +482,8 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   pi.on("session_tree", (_event, ctx) => { livePageSession?.resetBranch(); layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_compact", (_event, ctx) => { layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_shutdown", async () => {
+    stopWatchingPreferences?.();
+    stopWatchingPreferences = undefined;
     await guiHold?.dispose();
     guiHold = undefined;
     await stopGuiBridge?.();

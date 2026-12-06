@@ -1,3 +1,4 @@
+import { validTurnStripeWidth } from "../herdr/mods/stereo-view/rpc-turn-stripe.js";
 import type { Pane } from "./content.ts";
 import type { GuiMouse, GuiPane } from "./gui-documents.ts";
 import type { SurfacePointer } from "./gui-surface.ts";
@@ -13,6 +14,7 @@ function guiSetting(key: unknown, value: unknown): GuiSetting | undefined {
   if (key === "showPaneHeaders") valid = typeof value === "boolean" || value === "auto";
   if (key === "buttonStyle") valid = value === "icons" || value === "text";
   if (key === "turnStripe") valid = TURN_STRIPES.includes(value as typeof TURN_STRIPES[number]);
+  if (key === "turnStripeWidth") valid = validTurnStripeWidth(value);
   if (key === "goTo") valid = GO_TO.includes(value as typeof GO_TO[number]);
   if (key === "piWindows") valid = PI_WINDOWS.includes(value as typeof PI_WINDOWS[number]);
   if (key === "turnHoverColor") valid = typeof value === "string" && (value === "turn" || /^#[0-9a-f]{6}$/i.test(value));

@@ -1110,6 +1110,13 @@ export class TranscriptLayout {
     if (persist) this.save();
   }
 
+  /** Apply edits from the shared store without saving them back or changing session-only view state. */
+  applyPreferences(next: Preferences): void {
+    const { mode, zoom } = this.preferences;
+    Object.assign(this.preferences, next, { mode, zoom });
+    this.changed(false);
+  }
+
   /** The turn marks' mix strengths, as the palette reads them. */
   private turnMix(): TurnMix {
     const { turnClockMix: clock, turnStripeMix: stripe, turnBackgroundMix: background, turnHoverMix: hover, turnHoverColor } = this.preferences;

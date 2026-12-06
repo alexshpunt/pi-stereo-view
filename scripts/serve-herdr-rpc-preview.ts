@@ -4,18 +4,23 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Readable } from "node:stream";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
+import { durationLabel } from "../src/recorded-metrics.ts";
+import { loadPreferences, watchPreferences } from "../src/preferences.ts";
+import { timestampLabel } from "../src/timestamp-label.ts";
+import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolDescription } from "../src/tool-description.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
+import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
-import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
@@ -38,7 +43,10 @@ type SessionState = {
 };
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
-type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; status?: string; hint?: string; version?: number };
+type WireRow = {
+  id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean; timestamp?: number; clock?: string; usage?: string;
+  name?: string; status?: string; startedAt?: number; startSource?: "recorded" | "observed"; hint?: string; duration?: string; version?: number;
+};
 
 function receiveLines(stream: Readable, max: number, receive: (line: string) => void, invalid: () => void): void {
   let pending = "";
@@ -56,20 +64,41 @@ function receiveLines(stream: Readable, max: number, receive: (line: string) => 
 }
 
 function summarize(row: HistoryRow, version: number): WireRow {
-  if (row.kind === "tool") return { id: row.id, kind: row.kind, name: row.name, status: row.status,
-    hint: toolDescription(row.args).slice(0, 360), version };
+  if (row.kind === "tool") {
+    const owner = timestampLabel(row.ownerTimestamp);
+    const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
+    return { id: row.id, kind: row.kind, name: row.name, status: row.status, turn: row.turn,
+      startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage,
+      duration: row.status === "running" ? undefined : durationLabel(row.durationMs) || undefined,
+      hint: toolDescription(row.args).slice(0, 360), version };
+  }
+  if (row.kind === "reasoning") {
+    const text = stripTerminalSequences(row.text);
+    return {
+      id: row.id, kind: row.kind, turn: row.turn, text, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
+      streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
+    };
+  }
   const { entryId, copyText: _copyText, ...textRow } = row;
   const clean = stripTerminalSequences(textRow.text);
   return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
 }
 
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
-  if (!a || a.kind !== b.kind || a.id !== b.id) return false;
+  if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn) return false;
   if (a.kind === "tool" && b.kind === "tool") {
     return a.name === b.name && a.status === b.status && a.args === b.args &&
+      a.startedAt === b.startedAt && a.startSource === b.startSource &&
+      a.ownerTimestamp === b.ownerTimestamp && a.usage === b.usage && a.durationMs === b.durationMs &&
       a.result?.content === b.result?.content && a.result?.details === b.result?.details;
   }
-  return a.kind !== "tool" && b.kind !== "tool" && a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming && a.entryId === b.entryId;
+  if (a.kind === "reasoning" && b.kind === "reasoning") {
+    return a.text === b.text && a.streaming === b.streaming &&
+      a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage;
+  }
+  return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
+    a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming &&
+    a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage;
 }
 
 function describeWork(rows: WireRow[]): string {
@@ -128,6 +157,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let shuttingDown = false;
   let transitionFence: string | undefined;
   let receivedSignal = false;
+  const preferencesFile = join(live?.launch.env?.PI_CODING_AGENT_DIR ?? process.env.PI_CODING_AGENT_DIR ??
+    join(homedir(), ".pi", "agent"), "transcript.json");
+  let display = await loadPreferences(preferencesFile).catch(() => undefined);
+  const stopPreferences = watchPreferences(preferencesFile, next => { display = next; wake(); });
 
   function rpc(type: string, fields: object = {}, timeout?: number): Promise<unknown> {
     const id = String(++requestId);
@@ -187,13 +220,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         for (let i = from; i < snapshot.length && !socket.destroyed; i++) {
           const row = snapshot[i]!;
           const cost = Buffer.byteLength(JSON.stringify(row));
-          const item = cost < MAX_RECORD / 2 ? row : { ...row, rich: false, text: "This message exceeds the preview's size limit." };
+          const item = cost < MAX_RECORD / 2 ? row
+            : row.kind === "reasoning" ? { ...row, thoughtHtml: undefined, text: row.text?.slice(0, 64 * 1024).replace(/[\uD800-\uDBFF]$/, "") }
+              : { ...row, rich: false, text: "This message exceeds the preview's size limit." };
           if (size + cost > MAX_RECORD / 2 || batch.length >= ROW_BATCH) await flush();
           batch.push(item);
           size += cost;
         }
         await flush();
-        send(socket, { type: "ready", count: snapshot.length, ...state, dialog: writer === socket ? dialogs.current : undefined,
+        send(socket, { type: "ready", count: snapshot.length, ...state, display, dialog: writer === socket ? dialogs.current : undefined,
           composer: { ...composer, ...pasteState, ...footer.snapshot(), busy: state.busy,
             workingMessage: state.busy ? describeWork(snapshot) : undefined,
             writable: writer === socket && !state.failure } });
@@ -272,7 +307,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     else if (event.type === "turn_end" || event.type === "agent_settled") footer.endTurn();
     else if (event.type === "message_update" && event.assistantMessageEvent) footer.content(event.assistantMessageEvent.type, now);
     else if (event.type === "message_end" && event.message?.role === "assistant") {
-      footer.reply((event.message as { usage?: { output?: number } }).usage?.output, now);
+      footer.reply(event.message.usage?.output, now);
     }
   }
 
@@ -496,8 +531,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           result ??= { ok: true };
         } else if (op === "copy") {
           const row = typeof id === "string" ? byId.get(id) : undefined;
-          if (!row || (row.kind !== "user" && row.kind !== "assistant")) throw new Error("This message is no longer available");
-          result = { text: row.copyText ?? row.text };
+          if (!row || (row.kind !== "user" && row.kind !== "assistant" && row.kind !== "reasoning")) {
+            throw new Error("This message is no longer available");
+          }
+          result = { text: row.kind === "reasoning" ? row.text : row.copyText ?? row.text };
         } else if (op === "copy-tool") {
           if (typeof id !== "string") throw new Error("This call is no longer available.");
           if (message.offset === 0) {
@@ -534,6 +571,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   async function close(): Promise<void> {
     if (closing) return;
     closing = true;
+    stopPreferences();
     dialogs.close();
     assets.close();
     for (const socket of clients) socket.destroy();

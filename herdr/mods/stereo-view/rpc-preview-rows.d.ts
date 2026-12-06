@@ -10,6 +10,13 @@ interface PreviewRow {
   status?: string;
   version?: number;
   finishedText?: boolean;
+  turn?: number;
+  clock?: string;
+  timestamp?: number;
+  startedAt?: number;
+  startSource?: string;
+  duration?: string;
+  usage?: string;
 }
 
 export function reconcilePreviewRows(previous: PreviewRow[], received: PreviewRow[], expanded: ReadonlySet<string>): PreviewRow[];

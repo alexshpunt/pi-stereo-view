@@ -8,16 +8,19 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { RpcPreviewClient } from "../herdr/mods/stereo-view/rpc-preview-client.js";
-import { LIVE_PAGE_HTML, LIVE_PROMPT, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
+import { LIVE_PAGE_HTML, LIVE_PROMPT, REASONING_PROMPT, REASONING_SOURCE, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 import { fixtureCalls, fixtureImage, toolDetailsSession } from "./fixtures/rpc-tool-details-session.ts";
 import { collectToolCopy } from "../herdr/mods/stereo-view/tool-renderers/copy.js";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", import.meta.url));
 
-type Row = { id: string; kind: string; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number };
+type Row = {
+  id: string; kind: string; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number;
+  hidden?: boolean; assistantId?: string; timestamp?: number;
+};
 
-function view(path: string, writable = true) {
+function view(path: string, writable = true, inspectLine?: (line: string) => void) {
   const socket = connect(path);
   const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
   socket.write(JSON.stringify({ op: "subscribe", writable }) + "\n");
@@ -27,6 +30,7 @@ function view(path: string, writable = true) {
   const packet = async () => {
     const { value, done } = await lines.next();
     if (done) throw new Error("RPC preview closed before the requested state");
+    inspectLine?.(value);
     const packet = JSON.parse(value);
     if (packet.type === "reset") current.length = 0;
     if (packet.type === "rows") current.splice(packet.at, packet.rows.length, ...packet.rows);
@@ -54,23 +58,28 @@ function view(path: string, writable = true) {
   };
 }
 
-async function previewFixture(options: { startDelay?: number; savedText?: string; toolDetails?: boolean } = {}) {
+async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
   if (options.toolDetails) {
     await writeFile(session, toolDetailsSession(cwd, "rpc-preview-fixture", "fixture"));
-  } else if (options.savedText) {
+  } else if (options.savedText || options.savedMessages) {
     const timestamp = new Date().toISOString();
+    const messages = options.savedMessages ?? [{ role: "user", content: options.savedText, timestamp: Date.now() }];
     await writeFile(session, [
       { type: "session", version: 3, id: "00000000-0000-4000-8000-000000000001", timestamp, cwd },
-      { type: "message", id: "seed", parentId: null, timestamp, message: { role: "user", content: options.savedText, timestamp: Date.now() } },
+      ...messages.map((message, index) => ({
+        type: "message", id: `seed${index}`, parentId: index ? `seed${index - 1}` : null, timestamp, message,
+      })),
     ].map(line => JSON.stringify(line)).join("\n") + "\n");
   }
   const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(cwd, "agent"),
     PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80",
-    RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0), RPC_PREVIEW_FIXTURE_TIMING_FOOTER: options.startDelay ? "1" : "0" };
-  const args = ["-ne", "-ns", "-np", "-e", fixture, "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", session];
+    RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0), RPC_PREVIEW_FIXTURE_TIMING_FOOTER: options.startDelay ? "1" : "0",
+    RPC_PREVIEW_REASONING_DELAY_MS: "250" };
+  const args = ["-ne", "-ns", "-np", "-e", fixture, "--provider", "rpc-preview-fixture",
+    "--model", options.model ?? "fixture", "--session", session];
   const children: ChildProcessWithoutNullStreams[] = [];
   const views: ReturnType<typeof view>[] = [];
   let stderr = "";
@@ -87,13 +96,13 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
     expect(value.piPid).toBeGreaterThan(0);
     return { child, socket: value.socket as string };
   };
-  const open = (path: string) => {
-    const client = view(path);
+  const open = (path: string, inspectLine?: (line: string) => void) => {
+    const client = view(path, true, inspectLine);
     views.push(client);
     return client;
   };
   async function stop(child: ChildProcessWithoutNullStreams) {
-    if (child.exitCode !== null) return;
+    if (child.exitCode !== null || child.signalCode !== null) return;
     const exited = once(child, "exit");
     child.kill("SIGTERM");
     await exited;
@@ -107,6 +116,92 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
 }
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
+it("streams and reopens actual reasoning in tool order without exposing redacted provider payloads", async () => {
+  const { start, open, stop, close } = await previewFixture({ model: "fixture-thinking" });
+  const inspectLine = (line: string) => expect(line).not.toMatch(/FIXTURE_OPAQUE_REASONING|Reasoning redacted/);
+  try {
+    let owner = await start();
+    let client = open(owner.socket, inspectLine);
+    await client.until(settled(0));
+    client.send({ op: "prompt", rq: 1, message: REASONING_PROMPT });
+    const first = await client.until((rows, busy) => busy && rows.some(row => row.kind === "reasoning" && row.streaming));
+    const partial = first.find(row => row.kind === "reasoning")!;
+    expect(REASONING_SOURCE.startsWith(partial.text!)).toBe(true);
+    expect(partial.text!.length).toBeGreaterThan(0);
+    expect(partial.text!.length).toBeLessThan(REASONING_SOURCE.length);
+    expect(partial).toMatchObject({ saved: false, timestamp: expect.any(Number) });
+    expect(Number.isFinite(partial.timestamp)).toBe(true);
+    const later = await client.until((rows, busy) => busy && rows.some(row => row.id === partial.id && row.streaming && row.text !== partial.text));
+    const grown = later.find(row => row.id === partial.id)!;
+    expect(grown.text?.startsWith(partial.text!)).toBe(true);
+    expect(grown.text!.length).toBeGreaterThan(partial.text!.length);
+    expect(grown.timestamp).toBe(partial.timestamp);
+
+    const finished = await client.until((rows, busy) => !busy && rows.length === 4 && rows.filter(row => row.kind === "assistant").every(row => row.saved));
+    expect(finished.map(row => row.kind)).toEqual(["user", "reasoning", "tool", "assistant"]);
+    const activity = finished.filter(row => row.kind === "tool" || row.kind === "reasoning");
+    expect(activity).toMatchObject([
+      { id: partial.id, kind: "reasoning", text: REASONING_SOURCE, saved: true, streaming: false,
+        timestamp: partial.timestamp, usage: "Model usage: ↑35 ↓24 R0 W0 $0.00061" },
+      { kind: "tool", name: "preview_inventory", status: "completed", usage: "Tool usage: ↑13 ↓5 R0 W0 $0.00042" },
+    ]);
+
+    client.close();
+    await stop(owner.child);
+    owner = await start();
+    client = open(owner.socket, inspectLine);
+    const reloaded = await client.until(settled(4));
+    expect(reloaded.filter(row => row.kind === "reasoning")).toEqual(activity.filter(row => row.kind === "reasoning"));
+  } finally { await close(); }
+});
+
+it("copies saved Activity from its source before any tool details are requested", async () => {
+  const thinking = `  **Plan**\n\u001b[33mReview\u001b[0m\n${"記".repeat(180_000)}\n  `;
+  const args = { filter: "all" };
+  const content = [{ type: "text", text: `\u001b[35m${"records/🐈\n".repeat(10_000)}\u001b[0m` }];
+  const details = { literal: "line\r\nnext", count: 10_000 };
+  const copyText = "  # Raw Chat\r\n`fixture`  ";
+  const timestamp = Date.now();
+  const { start, open, close } = await previewFixture({ savedMessages: [
+    { role: "user", content: copyText, timestamp },
+    { role: "assistant", content: [
+      { type: "thinking", thinking },
+      { type: "toolCall", id: "inventory-call", name: "preview_inventory", arguments: args },
+    ], stopReason: "toolUse", timestamp, api: "openai-completions", provider: "rpc-preview-fixture", model: "fixture",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } },
+    { role: "toolResult", toolCallId: "inventory-call", toolName: "preview_inventory", content, details, isError: false, timestamp },
+  ] });
+  try {
+    const { socket } = await start();
+    const client = open(socket);
+    const [chat, thought, call] = await client.until(settled(3));
+    expect([chat?.kind, thought?.kind, call?.kind]).toEqual(["user", "reasoning", "tool"]);
+    expect(thought?.text).not.toContain("\u001b");
+    expect(thought?.text?.length).toBeLessThan(thinking.length);
+    expect(call).not.toHaveProperty("args");
+    expect(call).not.toHaveProperty("content");
+
+    client.send({ op: "copy", id: chat?.id, rq: 1 });
+    client.send({ op: "copy", id: thought?.id, rq: 2 });
+    expect(await client.result(1)).toEqual({ text: copyText });
+    expect(await client.result(2)).toEqual({ text: thinking });
+
+    const other = open(socket);
+    await other.until(settled(3));
+    const full = JSON.stringify({ args, content, details });
+    client.send({ op: "copy-tool", id: call?.id, offset: 0, rq: 3 });
+    const first = await client.result(3) as { text: string; total: number };
+    expect(first).toEqual({ text: full.slice(0, 64 * 1024), total: full.length });
+    const offset = first.text.length;
+    other.send({ op: "copy-tool", id: call?.id, offset, rq: 4 });
+    expect(await other.result(4)).toMatchObject({ error: expect.any(String) });
+    client.send({ op: "copy-tool", id: call?.id, offset, rq: 5 });
+    const last = await client.result(5) as { text: string; total: number };
+    expect(last.total).toBe(full.length);
+    expect(first.text + last.text).toBe(full);
+  } finally { await close(); }
+});
 
 it("reopens saved tool details lazily and returns the full original copy independently of the preview", async () => {
   const preview = await previewFixture({ toolDetails: true });
