@@ -24,7 +24,7 @@ BASH_Y = 229
 # Native (uncropped) pixels: inside the blinking caret and in the empty
 # composer background immediately to its left. The composer is centered on
 # the whole pane and these points are the same at both Activity widths.
-CARET_PROBE = "%[pixel:p{419,1358}]\n%[pixel:p{413,1358}]"
+CARET_PROBE = "%[pixel:p{419,1349}]\n%[pixel:p{413,1349}]"
 CARET_CAPTURE_SECONDS = 4
 LAYOUT = "native-gui-v2-regression"
 STARTUP_SECONDS = 40
