@@ -8,7 +8,7 @@ import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-previ
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { Element, setHostTheme, setNativeSummaryFit, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 
 // Only the modules supplied by Herdr's native host are substituted.
@@ -116,8 +116,30 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setNativeSummaryFit(false);
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+test("hands complete Activity hints to a native fitting host without measuring them in script", () => {
+  setNativeSummaryFit(true);
+  const { rows, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const nodes = [...draw().walk()];
+    const labels = nodes.filter(node => node.styles.has("text_ellipsis_fit"));
+    const hints = rows.flatMap(row => row.kind === "tool" ? [toolCallHeader(row).hint] : []);
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect(label.nodes).toEqual([expect.any(String)]);
+      expect(hints).toContain(label.nodes[0]);
+      expect(label.styles.get("text_ellipsis_fit")).toEqual([2]);
+      expect(label.handlers.has("on_size_change")).toBe(false);
+    }
+    expect(nodes.some(node => String(node.identifier).startsWith("rpc-summary-"))).toBe(false);
+  } finally {
+    close();
+  }
 });
 
 test("retains overlapping descriptions across scrolling and invalidates each hovered or opened row", () => {
