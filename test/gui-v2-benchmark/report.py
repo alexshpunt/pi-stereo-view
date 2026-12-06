@@ -136,6 +136,12 @@ def analyze_case(case: Path, *, require_native: bool = False) -> dict:
         draw_ids = {item["frame"] for item in host_frames if item["status"] == "draw"}
         if not any(item["name"] == "draw" and item["frame"] in draw_ids for item in host_spans):
             raise ValueError(f"No native draw samples for instrumented case {case.name}")
+        dropped = max(item["droppedFrames"] for item in host_frames)
+        frame_ids = sorted(item["frame"] for item in host_frames)
+        if dropped:
+            raise ValueError(f"Incomplete native trace for {case.name}: {dropped} dropped frames")
+        if any(actual != expected for expected, actual in enumerate(frame_ids, 1)):
+            raise ValueError(f"Incomplete native trace for {case.name}: noncontiguous frame IDs")
     for scenario in driver["scenarios"]:
         start, end = scenario["startMs"], scenario["endMs"]
         js = in_window(mod, start, end)

@@ -25,11 +25,11 @@ bash test/gui-v2-benchmark/run.sh \
 
 ## Read the results
 
-`results.md` compares the cases by scenario. `results.json` also includes input completion evidence, process CPU/RSS, row churn, per-phase timing and the raw trace sources' record counts. To add the observed p95 spread between two completed runs:
+`results.md` compares the cases by scenario. `results.json` also includes input completion evidence, process CPU/RSS, row churn, per-phase timing and the raw trace sources' record counts. To add the observed p95 spread, use `results.json` from a first run that passed instrumented validation. The reporter rejects dropped frames or gaps in the native frame sequence.
 
 ```bash
 python3 test/gui-v2-benchmark/report.py /mnt/c/bench/gui-v2-run-2 \
-  --compare /mnt/c/bench/gui-v2-run-1/results.json
+  --require-native --compare /mnt/c/bench/gui-v2-run-1/results.json
 ```
 
 - `drawWallMs` is time inside native draw, not GPU display time. Native `present` is submission by the App. Present-only callbacks repeat the previous scene. Timing spans nest; do not sum an inclusive parent with its children.

@@ -123,8 +123,23 @@ class ReportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 analyze_case(case, require_native=True)
 
-            trace(dict(frame(2, 1, 2, "draw"), type="frame"), dict(span(2, "draw", 2, 1), type="span"))
+            trace(dict(frame(1, 1, 2, "draw"), type="frame"), dict(span(1, "draw", 2, 1), type="span"))
             self.assertEqual(analyze_case(case, require_native=True)["sources"]["nativeRecords"], 2)
+
+    def test_instrumented_case_rejects_lost_native_frames(self):
+        with TemporaryDirectory() as directory:
+            case = Path(directory)
+            (case / "scenarios.json").write_text(json.dumps({"view": "tui", "scenarios": []}))
+            (case / "history.json").write_text("{}")
+            for second_id, dropped in [(2, 1), (3, 0)]:
+                with self.subTest(second_id=second_id, dropped=dropped):
+                    trace = [dict(frame(1, 0, 1, "draw"), type="frame"),
+                             dict(span(1, "draw", 1, 1), type="span"),
+                             dict(frame(second_id, 1, 2, "draw"), type="frame", droppedFrames=dropped),
+                             dict(span(second_id, "draw", 2, 1), type="span")]
+                    (case / "host.jsonl").write_text("".join(json.dumps(item) + "\n" for item in trace))
+                    with self.assertRaises(ValueError):
+                        analyze_case(case, require_native=True)
 
 
 if __name__ == "__main__":
