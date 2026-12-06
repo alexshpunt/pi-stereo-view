@@ -13,6 +13,7 @@ MOD_TAG = b"stereo-bench "
 COMMON_ACTIONS = ("idle", "streaming")
 GUI_ACTIONS = (*COMMON_ACTIONS, "wheel-up", "wheel-down", "thumb-drag", "jump-start", "jump-end",
                "hover-sweep", "expand-bash", "collapse-bash", "expand-code", "collapse-code")
+SPLIT_GUI_ACTIONS = (*GUI_ACTIONS, "scroll-expanded-bash", "scroll-expanded-code")
 
 
 def records(path: Path, tag: bytes = b"") -> list[dict]:
@@ -216,7 +217,8 @@ def unverified_scenarios(cases: list[dict], require_native: bool) -> list[dict]:
         key = f'{case["revision"]}-{case["fixture"]}'
         gui = case["view"] == "gui-v2"
         scenarios = {item["id"]: item for item in case["scenarios"]}
-        for action in GUI_ACTIONS if gui else COMMON_ACTIONS:
+        actions = (SPLIT_GUI_ACTIONS if case["revision"] == "tip" else GUI_ACTIONS) if gui else COMMON_ACTIONS
+        for action in actions:
             item = scenarios.get(action)
             status = item["status"] if item else "missing"
             if status == "ok" and require_native and action != "idle":

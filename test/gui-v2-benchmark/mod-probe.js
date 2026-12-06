@@ -78,7 +78,10 @@ export function installProbe(type, firstInset) {
   timed(p, "rebuildPositions", "positions", (view, [column]) => ({ rows: (column ?? view).rows.length }));
   timed(p, "updateRows", "applyRows");
   timed(p, "syncVisible", "syncVisible");
-  timed(p, "toggleDisclosure", "disclosure", (_view, [, row]) => ({ kind: row.kind }));
+  timed(p, "toggleDisclosure", "disclosure", (view, [column, row]) => ({
+    kind: row.kind, name: row.kind === "tool" ? row.name : undefined,
+    index: column?.index?.get(row.id), open: view.expanded.has(row.id),
+  }));
   const rowCacheKeys = p.rowCacheKeys;
   if (rowCacheKeys) p.rowCacheKeys = function (column, range, contextKey) {
     const keys = rowCacheKeys.call(this, column, range, contextKey);
