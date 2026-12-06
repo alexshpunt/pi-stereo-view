@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from report import analyze_case, native_metrics, process_samples, repeat_table, repeatability, summary
+from report import analyze_case, main, native_metrics, process_samples, repeat_table, repeatability, summary
 
 
 def frame(number: int, start: float, end: float, status: str) -> dict:
@@ -69,6 +70,41 @@ class ReportTest(unittest.TestCase):
             result = analyze_case(case)["scenarios"][0]
             self.assertEqual(result["offlineReply"], ["providerDone"])
             self.assertEqual(result["status"], "failed")
+
+    def test_unverified_required_input_fails_run_but_keeps_report(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            case = output / "tip-real"
+            case.mkdir()
+            (output / "binaries.sha256").write_text("app  a\ncore  b\npi  c\n")
+            (output / "stereo-revisions.txt").write_text("tip\nbefore\n")
+            (case / "driver-exit.txt").write_text("0\n")
+            (case / "history.json").write_text('{"payloadSha256":"fixture"}')
+            actions = ("idle", "wheel-up", "wheel-down", "thumb-drag", "jump-start", "jump-end", "hover-sweep",
+                       "expand-bash", "collapse-bash", "expand-code", "collapse-code", "streaming")
+
+            def run(bash_status: str) -> int:
+                scenarios = [dict(id=action, status=bash_status if action == "collapse-bash" else "ok", startMs=0, endMs=10)
+                             for action in actions]
+                (case / "scenarios.json").write_text(json.dumps({
+                    "view": "gui-v2", "revision": "tip", "fixture": "real", "scenarios": scenarios,
+                }))
+                with patch("sys.argv", ["report.py", str(output)]):
+                    return main()
+
+            self.assertEqual(run("skipped"), 1)
+            result = json.loads((output / "results.json").read_text())
+            self.assertEqual(result["unverifiedScenarios"], [
+                {"case": "tip-real", "scenario": "collapse-bash", "status": "skipped"},
+            ])
+            self.assertEqual(run("ok"), 0)
+            comparison = output / "comparison.json"
+            other = json.loads((output / "results.json").read_text())
+            other["cases"][0]["fixture"] = "synthetic"
+            comparison.write_text(json.dumps(other))
+            with patch("sys.argv", ["report.py", str(output), "--compare", str(comparison)]):
+                with self.assertRaises(ValueError):
+                    main()
 
     def test_instrumented_case_requires_a_native_draw(self):
         with TemporaryDirectory() as directory:

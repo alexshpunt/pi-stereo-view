@@ -10,6 +10,9 @@ from statistics import median
 
 FRAME_BUDGET_MS = 16.7
 MOD_TAG = b"stereo-bench "
+COMMON_ACTIONS = ("idle", "streaming")
+GUI_ACTIONS = (*COMMON_ACTIONS, "wheel-up", "wheel-down", "thumb-drag", "jump-start", "jump-end",
+               "hover-sweep", "expand-bash", "collapse-bash", "expand-code", "collapse-code")
 
 
 def records(path: Path, tag: bytes = b"") -> list[dict]:
@@ -201,7 +204,28 @@ def repeat_table(rows: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main() -> None:
+def unverified_scenarios(cases: list[dict], require_native: bool) -> list[dict]:
+    issues = []
+    for case in cases:
+        key = f'{case["revision"]}-{case["fixture"]}'
+        gui = case["view"] == "gui-v2"
+        scenarios = {item["id"]: item for item in case["scenarios"]}
+        for action in GUI_ACTIONS if gui else COMMON_ACTIONS:
+            item = scenarios.get(action)
+            status = item["status"] if item else "missing"
+            if status == "ok" and require_native and action != "idle":
+                if not (item["native"] or {}).get("drawWallMs", {}).get("count"):
+                    status = "no-native-draw"
+            if status != "ok":
+                issues.append({"case": key, "scenario": action, "status": status})
+    return issues
+
+
+def history_pins(cases: list[dict]) -> dict[tuple[str, str], str]:
+    return {(case["fixture"], case["revision"]): case["history"]["payloadSha256"] for case in cases}
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--compare", type=Path, help="results.json from another run at the same pins")
@@ -215,17 +239,21 @@ def main() -> None:
         raise RuntimeError("No case wrote a result or driver exit receipt")
     binary_hashes = [line.split()[0] for line in (args.output / "binaries.sha256").read_text().splitlines()]
     revisions = (args.output / "stereo-revisions.txt").read_text().splitlines()
+    unverified = unverified_scenarios(cases, args.require_native)
     result = {"schema": 1, "pins": {"appCorePi": binary_hashes, "revisions": revisions}, "cases": cases,
-              "failedCases": failures}
+              "failedCases": failures, "unverifiedScenarios": unverified}
+    incomplete_comparison = False
     if args.compare:
         other = json.loads(args.compare.read_text())
         if other["pins"] != result["pins"]:
             raise ValueError("Compare only runs with the same App, Core, Pi and Stereo View pins.")
-        first_histories = {(case["fixture"], case["revision"]): case["history"]["payloadSha256"] for case in other["cases"]}
-        for case in cases:
-            key = case["fixture"], case["revision"]
-            if key in first_histories and case["history"]["payloadSha256"] != first_histories[key]:
+        first_histories, second_histories = history_pins(other["cases"]), history_pins(cases)
+        if first_histories.keys() != second_histories.keys():
+            raise ValueError("Compare only runs with the same benchmark cases.")
+        for key, digest in second_histories.items():
+            if digest != first_histories[key]:
                 raise ValueError(f"History payload differs for {key[0]} / {key[1]}.")
+        incomplete_comparison = bool(other["failedCases"] or unverified_scenarios(other["cases"], args.require_native))
         result["repeatability"] = repeatability(other["cases"], cases)
     (args.output / "results.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     report = table(cases)
@@ -233,9 +261,15 @@ def main() -> None:
         report += repeat_table(result["repeatability"])
     if failures:
         report += "\nDriver failures: " + ", ".join(item["case"] for item in failures) + ".\n"
+    if unverified:
+        report += "\nUnverified required scenarios:\n\n"
+        report += "".join("- {case} / {scenario}: {status}\n".format(**item) for item in unverified)
+    if incomplete_comparison:
+        report += "\nThe comparison run did not verify every required scenario.\n"
     (args.output / "results.md").write_text(report, encoding="utf-8")
     print(f"Results: {args.output / 'results.json'}")
+    return int(bool(failures or unverified or incomplete_comparison))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
