@@ -20,6 +20,10 @@ class ReportTest(unittest.TestCase):
                      viewportStartPx=140, viewportEndPx=320)
         spans = [span(1, "draw", 19, 18), span(1, "list_prepaint", 16, 8, empty),
                  span(1, "present", 20, 1), span(2, "present", 21, 1), span(3, "draw", 30, 5)]
+        spans += [dict(span(3, "list_render_range", 27, 1, {"measuring": True}), id=5),
+                  dict(span(3, "list_materialize", 27, 0.1, {"roots": 1}), parent=5),
+                  dict(span(3, "list_render_range", 29, 1, {"measuring": False}), id=6),
+                  dict(span(3, "list_materialize", 29, 0.5, {"roots": 4}), parent=6)]
         batches = [dict(epochMs=28, created=2, changed=0, unchanged=2, unchangedOverlap=2, placeholders=1),
                    dict(epochMs=23, created=9, changed=0, unchanged=0, unchangedOverlap=0, placeholders=0)]
         result = native_metrics(frames, spans, batches, gui=True)
@@ -27,6 +31,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result["presentOnly"], 1)
         self.assertEqual(result["framesOver16_7Ms"], 1)
         self.assertEqual(result["blankListFrames"], 1)
+        self.assertEqual(result["nativeRowsMaterializedPerFrame"], summary([0, 4]))
         self.assertEqual(result["unchangedRematerializations"], 2)
         self.assertEqual(result["toolPlaceholderBuildFrames"], 1)
         self.assertEqual(result["unmatchedBuildBatches"], 1)

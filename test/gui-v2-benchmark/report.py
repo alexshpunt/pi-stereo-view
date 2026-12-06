@@ -53,6 +53,18 @@ def process_samples(guest: list[dict], role: str, start: float, end: float) -> d
             "rssBytes": {"start": first["rssBytes"], "end": last["rssBytes"], "peak": max(s["rssBytes"] for s in samples)}}
 
 
+def materialized_rows(spans: list[dict]) -> dict[int, int]:
+    ranges = {(span["frame"], span["id"]): span for span in spans if span["name"] == "list_render_range"}
+    count = defaultdict(int)
+    for span in spans:
+        if span["name"] != "list_materialize":
+            continue
+        parent = ranges.get((span["frame"], span["parent"]))
+        if parent and not parent["detail"]["measuring"]:
+            count[span["frame"]] += span["detail"]["roots"]
+    return count
+
+
 def native_metrics(frames: list[dict], spans: list[dict], build_rows: list[dict], gui: bool) -> dict:
     render_frames = [frame for frame in frames if frame["status"] == "draw"]
     frame_ends = [item["endMs"] for item in render_frames]
@@ -78,14 +90,16 @@ def native_metrics(frames: list[dict], spans: list[dict], build_rows: list[dict]
     lists = [span for span in phases["list_prepaint"] if span["detail"]["list"].startswith("rpc-preview-")]
     measurable = [span for span in lists if span["detail"]["itemCount"] > 0 and
                   span["detail"]["viewportEndPx"] > span["detail"]["viewportStartPx"]]
-    blank = {span["frame"] for span in measurable
-             if span["detail"]["end"] > span["detail"]["first"] and span["detail"]["placed"] == 0}
-    short = {span["frame"] for span in measurable
-             if 0 < span["detail"]["placed"] < span["detail"]["end"] - span["detail"]["first"]}
+    presented = {item["frame"] for item in phases["present"]}
+    blank = {span["frame"] for span in measurable if span["frame"] in presented
+             and span["detail"]["end"] > span["detail"]["first"] and span["detail"]["placed"] == 0}
+    short = {span["frame"] for span in measurable if span["frame"] in presented
+             and 0 < span["detail"]["placed"] < span["detail"]["end"] - span["detail"]["first"]}
     present_ends = sorted(item["endMs"] for item in phases["present"])
     draw_times = [item["wallMs"] for item in phases["draw"]]
     cache_records = [item for item in phases["list_cache_outcome"] if item["detail"]["enabled"]]
     failed_descriptions = [item for item in phases["list_vm_describe"] if item["frame"] in blank]
+    materialized = materialized_rows(spans)
     return {"frameCallbackWallMs": summary([item["wallMs"] for item in render_frames]),
             "drawWallMs": summary(draw_times), "framesOver16_7Ms": sum(value > FRAME_BUDGET_MS for value in draw_times),
             "presentOnly": sum(frame["status"] == "present_only" for frame in frames),
@@ -94,6 +108,8 @@ def native_metrics(frames: list[dict], spans: list[dict], build_rows: list[dict]
             "phases": profiles,
             "rangeCache": {"hits": sum(item["detail"]["hit"] for item in cache_records), "calls": len(cache_records)},
             "blankFrameDescriptionMs": summary([item["wallMs"] for item in failed_descriptions]),
+            "nativeRowsMaterializedPerFrame": summary([materialized.get(frame["frame"], 0) for frame in render_frames])
+            if gui else None,
             "rowsCreatedPerFrame": summary([row["created"] for row in churn]) if gui else None,
             "rowsRebuiltPerFrame": summary([row["changed"] + row["unchanged"] for row in churn]) if gui else None,
             "unchangedRematerializations": sum(row["unchanged"] for row in churn) if gui else None,
