@@ -21,14 +21,16 @@ export class ToolOverflowScrolls {
     return state;
   }
 
-  sync(active) {
+  sync(active, invalidate = () => {}) {
     let changed = false;
     for (const [row, panels] of this.rows) {
       if (!active(row)) {
         for (const state of panels.values()) state.handle.release();
         this.rows.delete(row);
+        invalidate(row);
         continue;
       }
+      let rowChanged = false;
       for (const state of panels.values()) {
         const { handle } = state;
         const viewport = handle.viewport_size();
@@ -41,8 +43,12 @@ export class ToolOverflowScrolls {
         if (!state.measured || state.startClipped !== startClipped || state.endClipped !== endClipped ||
             state.topClipped !== topClipped || state.bottomClipped !== bottomClipped) {
           Object.assign(state, { measured: true, startClipped, endClipped, topClipped, bottomClipped });
-          changed = true;
+          rowChanged = true;
         }
+      }
+      if (rowChanged) {
+        changed = true;
+        invalidate(row);
       }
     }
     return changed;
