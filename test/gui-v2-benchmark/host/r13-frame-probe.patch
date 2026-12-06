@@ -4,18 +4,18 @@ index 987eff7..d0e113a 100644
 +++ b/crates/herdr-shell/src/materialize/ansi_rows.rs
 @@ -7,8 +7,8 @@ use std::{
  };
- 
+
  use gpui::{
 -    App, Div, Font, FontStyle, FontWeight, Hsla, ParentElement, SharedString, Styled,
 -    StyledText, TextRun, UnderlineStyle, div, font, px, rgb,
 +    App, Div, Font, FontStyle, FontWeight, Hsla, ParentElement, SharedString, Styled, StyledText,
 +    TextRun, UnderlineStyle, div, font, px, rgb,
  };
- 
+
  use crate::{spec::AnsiRowsSpec, value::scaled_px};
 @@ -32,6 +32,8 @@ pub(crate) fn inspect(line: String) -> (SharedString, Option<AnsiColor>) {
  }
- 
+
  pub(super) fn render(spec: AnsiRowsSpec, _cx: &mut App) -> Div {
 +    let mut bench = gpui::benchmark_trace::Scope::begin("ansi_rows");
 +    bench.annotate(|| gpui::benchmark_trace::json!({ "rows": spec.lines.len() }));
@@ -121,7 +121,7 @@ index 5a5412a..b850cbf 100644
 +        items
      })
      .track_scroll(&scroll);
- 
+
 @@ -423,17 +443,16 @@ pub(in crate::materialize) fn render_range(
                  .find(|(entry, _)| Some(entry) == key.as_ref())
                  .map(|(_, items)| items.clone())
@@ -202,7 +202,7 @@ index 2aabd42..b0480d5 100644
 +            }
 +            measured
 +        };
- 
+
          let layout_id = self.base.interactivity().request_layout(
              global_id,
 @@ -688,6 +705,9 @@ impl Element for VirtualList {
@@ -213,11 +213,11 @@ index 2aabd42..b0480d5 100644
 +        let list = stereo_list(&self.id);
 +        let mut bench = list.map(|_| Scope::begin("list_prepaint"));
          layout.size_layout.last_layout_bounds = bounds;
- 
+
          let style = self
 @@ -733,6 +753,7 @@ impl Element for VirtualList {
          }
- 
+
          let mut scroll_offset = self.scroll_handle.offset();
 +        let initial_offset = scroll_offset.along(axis);
          if let Some(offset) = scroll_state.deferred_scroll_to_offset.take() {
@@ -229,13 +229,13 @@ index 2aabd42..b0480d5 100644
                      };
 -                    let visible_range = visible_range(item_origins, item_sizes, viewport);
 +                    let visible_range = visible_range(item_origins, item_sizes, viewport.clone());
- 
+
                      let geometry: Vec<_> = visible_range
                          .clone()
 @@ -822,6 +843,8 @@ impl Element for VirtualList {
                          cx,
                      );
- 
+
 +                    let returned = items.len();
 +                    let mut bench_children = list.map(|_| Scope::begin("list_children_layout_prepaint"));
                      let content_mask = ContentMask { bounds };
@@ -270,7 +270,7 @@ index 2aabd42..b0480d5 100644
 +                } else if let Some(bench) = bench.as_mut() {
 +                    bench.annotate(|| json!({ "list": list, "first": 0, "end": 0, "itemCount": 0, "returned": 0, "placed": 0 }));
                  }
- 
+
                  hitbox
 @@ -869,6 +916,11 @@ impl Element for VirtualList {
          window: &mut Window,
@@ -285,7 +285,7 @@ index 2aabd42..b0480d5 100644
              global_id,
              inspector_id,
 @@ -1156,7 +1208,10 @@ mod tests {
- 
+
          cx.update(|window, cx| window.draw(cx).clear(cx));
          assert!(
 -            visible_ranges.borrow().last().is_some_and(|r| r.contains(&19)),
@@ -630,9 +630,9 @@ index abd966d..ec170a0 100644
 --- a/vendor/gpui-pre/src/gpui.rs
 +++ b/vendor/gpui-pre/src/gpui.rs
 @@ -20,6 +20,8 @@ pub extern crate subsecond;
- 
+
  extern crate self as gpui;
- 
+
 +#[doc(hidden)]
 +pub mod benchmark_trace;
  pub mod colors;
@@ -660,7 +660,7 @@ index 99c421c..07a62f5 100644
                      deferred_force_render |= force_render;
                      // Deferred by throttling: ask demand-driven platforms to retry.
 @@ -2061,6 +2064,7 @@ impl Window {
- 
+
                  let pending_next_frame_callbacks = next_frame_callbacks.take();
                  if !pending_next_frame_callbacks.is_empty() {
 +                    let _bench = crate::benchmark_trace::Scope::begin("next_frame_callbacks");
@@ -692,7 +692,7 @@ index 99c421c..07a62f5 100644
          // first-invalidation timestamp can't be attributed to this one.
          #[cfg(feature = "profiler")]
 @@ -4145,6 +4152,7 @@ impl Window {
- 
+
      #[profiling::function]
      fn present(&mut self) {
 +        let _bench = crate::benchmark_trace::Scope::begin("present");
@@ -725,27 +725,27 @@ index 99c421c..07a62f5 100644
 +        }
 +        let bench_prepaint = crate::benchmark_trace::Scope::begin("prepaint");
 +        root_element.prepaint_at(Point::default(), self, cx);
- 
+
          #[cfg(any(feature = "inspector", debug_assertions))]
          let inspector_element = self.prepaint_inspector(_inspector_width, cx);
 @@ -4281,10 +4297,12 @@ impl Window {
          }
- 
+
          self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
 +        drop(bench_prepaint);
- 
+
          // Now actually paint the elements.
          #[cfg(feature = "profiler")]
          let paint_start = Instant::now();
 +        let bench_paint = crate::benchmark_trace::Scope::begin("paint");
          self.invalidator.set_phase(DrawPhase::Paint);
          root_element.paint(self, cx);
- 
+
 @@ -4303,6 +4321,7 @@ impl Window {
- 
+
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector_hitbox(cx);
 +        drop(bench_paint);
- 
+
          #[cfg(feature = "profiler")]
          self.window_profiler
