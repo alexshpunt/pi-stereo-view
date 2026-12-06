@@ -20,7 +20,7 @@ bash test/gui-v2-native/run.sh --output "$new_windows_output_dir" --paste "$past
 
 The runner opens its own App profiles, Core and Pi processes, with Model usage turned on. It compares Paper and Ink at 520 and 280 DIP Activity widths, with collapsed and expanded tools at the same history anchor. It compares the pane and composer, excluding Windows chrome and the footer’s per-run directory. The output directory must be new. It holds the native captures and comparison frames, a `.diff.png` for each mismatch, and `passed.json` only after all eight frames pass (at most 32 changed pixels beyond a 0.8% color threshold per frame). `--clock-mutation` hides the Activity clock in the isolated staged mod and must produce mismatches.
 
-The native runner keeps the empty composer unfocused at startup in the staged copy only, so the blinking caret cannot change a reference frame. The composer remains visible and is compared without masking or a relaxed pixel threshold. The installed mod and its normal autofocus behavior are unchanged.
+For collapsed frames, the native runner waits for the caret-off phase of the empty composer by sampling two pixels in the original capture. The composer keeps its actual focused styling. The comparison still checks the entire pane without masking or relaxing the thresholds; the sample never reads the reference image.
 
 ## Deploy to the Review stand
 

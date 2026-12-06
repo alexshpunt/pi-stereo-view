@@ -76,7 +76,6 @@ EOF
     node "$repo/test/fixtures/rpc-gui-v2-regression-session.ts" "$runtime/work/$name/session.jsonl"
   done
   node "$repo/scripts/install-herdr-mod.mjs" "$output/stage" --paste "$paste"
-  node "$native_dir/disable-composer-autofocus.mjs" "$output/stage/mods/stereo-view/rpc-preview-view.js"
   if [[ $mode == clock-mutation ]]; then
     node "$native_dir/remove-clock.mjs" "$output/stage/mods/stereo-view/rpc-activity-clock.js"
   fi
@@ -95,7 +94,7 @@ capture() {
   # and App logs are kept beside the native captures for startup diagnostics.
   "$python" -3 "$(wslpath -w "$native_dir/capture.py")" "$(wslpath -w "$app")" \
     "$(wslpath -w "$output")" "$runtime" "$stand/pi-dist/node_modules/.bin/pi" \
-    "${WSL_DISTRO_NAME:-Ubuntu}" </dev/null
+    "${WSL_DISTRO_NAME:-Ubuntu}" "$output" </dev/null
 }
 
 # Retain the native originals. Compare the pane, not Windows controls or the
