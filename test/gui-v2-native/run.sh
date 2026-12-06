@@ -4,8 +4,8 @@ set -euo pipefail
 # Run from the reserved interactive Windows/WSL test host, not CI or WSLg.
 readonly native_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly repo=$(cd -- "$native_dir/../.." && pwd)
-readonly app_version=0.1.20-fork.170.1
-readonly app_sha256=eb2c4fb407cc1003df215d2412e606094ddefe28913ba9d14c3b1618ef90babb
+readonly app_version=0.1.20-fork.172.1
+readonly app_sha256=1125b58b56c6470ef7809a53c6f4058124a94820ae84790a6669e0be4be69b07
 readonly names=(paper-wide paper-280 ink-wide ink-280)
 readonly pixel_fuzz=0.8%
 readonly allowed_pixels=32
