@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 import { RpcPreviewClient } from "../herdr/mods/stereo-view/rpc-preview-client.js";
 import { LIVE_PAGE_HTML, LIVE_PROMPT, REASONING_PROMPT, REASONING_SOURCE, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 import { fixtureCalls, fixtureImage, toolDetailsSession } from "./fixtures/rpc-tool-details-session.ts";
+import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 import { collectToolCopy } from "../herdr/mods/stereo-view/tool-renderers/copy.js";
 import { scriptResult, scriptSource, shellCommand, shellOutput, specialtiesDelivery, specialtiesStart,
   toolSpecialtiesSession } from "./fixtures/rpc-tool-specialties-session.ts";
@@ -62,11 +63,13 @@ function view(path: string, writable = true, inspectLine?: (line: string) => voi
   };
 }
 
-async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean } = {}) {
+async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean; regression?: boolean } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
-  if (options.specialties) {
+  if (options.regression) {
+    await writeFile(session, guiV2RegressionSession(cwd));
+  } else if (options.specialties) {
     await writeFile(session, toolSpecialtiesSession(cwd, "rpc-preview-fixture", "fixture", true));
   } else if (options.toolDetails) {
     await writeFile(session, toolDetailsSession(cwd, "rpc-preview-fixture", "fixture"));
@@ -81,6 +84,7 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
     ].map(line => JSON.stringify(line)).join("\n") + "\n");
   }
   const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(cwd, "agent"),
+    ...(options.regression ? { TZ: "UTC" } : {}),
     PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80",
     RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0), RPC_PREVIEW_FIXTURE_TIMING_FOOTER: options.startDelay ? "1" : "0",
     RPC_PREVIEW_REASONING_DELAY_MS: "250" };
@@ -122,6 +126,29 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
 }
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
+
+it("matches the saved GUI v2 broker golden", async () => {
+  const preview = await previewFixture({ regression: true });
+  try {
+    const { socket } = await preview.start();
+    const client = preview.open(socket);
+    // Do not filter by the expected row count: a missing row should produce a golden diff, not a timeout.
+    const rows = await client.until((_rows, busy) => !busy);
+    const code = rows.find(row => row.kind === "tool" && row.name === "codemode");
+    let codemode: unknown;
+    if (code) {
+      client.send({ op: "tool", id: code.id, rq: 1 });
+      codemode = await client.result(1);
+    }
+    // On the wire a Message is a saved user envelope; the real GUI projection reclassifies it.
+    const messages = new RpcGuiHistory().project(rows).filter(row => row.kind === "delivery");
+    const golden = JSON.stringify({ rows, codemode, messages }, null, 2) + "\n";
+    await expect(golden).toMatchFileSnapshot("./fixtures/rpc-gui-v2-broker.golden.json");
+  } finally {
+    await preview.close();
+  }
+}, 15_000);
+
 it("streams and reopens actual reasoning in tool order without exposing redacted provider payloads", async () => {
   const { start, open, stop, close } = await previewFixture({ model: "fixture-thinking" });
   const inspectLine = (line: string) => expect(line).not.toMatch(/FIXTURE_OPAQUE_REASONING|Reasoning redacted/);
