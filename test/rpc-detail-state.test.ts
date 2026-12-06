@@ -4,8 +4,8 @@ import { detailViewportSize, ToolDetailState } from "../herdr/mods/stereo-view/t
 
 test("the detail plate fits short content and caps its initial height at fourteen lines", () => {
   expect(detailViewportSize(36, 18)).toEqual({ min: 36, max: 36, height: 36 });
-  expect(detailViewportSize(125, 18)).toEqual({ min: 54, max: 125, height: 125 });
-  expect(detailViewportSize(720, 18)).toEqual({ min: 54, max: 720, height: 252 });
+  expect(detailViewportSize(125, 18)).toEqual({ min: 64, max: 125, height: 125 });
+  expect(detailViewportSize(720, 18)).toEqual({ min: 64, max: 720, height: 252 });
 });
 
 test("a dragged plate recalls its height and clamps it to new content without changing neighbors", () => {
@@ -14,7 +14,7 @@ test("a dragged plate recalls its height and clamps it to new content without ch
   const size = pane.viewport(id, 720, 18);
   pane.startResize(id, 40, size);
   pane.moveResize(-200);
-  expect(pane.viewport(id, 720, 18).height).toBe(54);
+  expect(pane.viewport(id, 720, 18).height).toBe(64);
   pane.moveResize(135);
   pane.finishResize();
   expect(pane.viewport(id, 720, 18).height).toBe(347);
@@ -23,6 +23,27 @@ test("a dragged plate recalls its height and clamps it to new content without ch
   expect(pane.viewport("tool-a/result/1", 720, 18).height).toBe(252);
   expect(new ToolDetailState().viewport(id, 720, 18).height).toBe(252);
   expect(pane.moveResize(0)).toBe(false);
+});
+
+test("the resize floor reserves the shaped third line and fade without raising the initial cap", () => {
+  const size = detailViewportSize(720, 18, 30, 19.42);
+  expect(size.height).toBe(69);
+  expect(detailViewportSize(36, 18, 30, 19.42).height).toBe(36);
+  expect(detailViewportSize(720, 18, undefined, 19.42).height).toBe(252);
+});
+
+test("block hover and grip hover stay distinct when crossing adjacent blocks", () => {
+  const pane = new ToolDetailState();
+  expect(pane.updateGripPointer("read", true, false)).toBe(true);
+  expect(pane.gripPointer).toEqual({ name: "read", overGrip: false });
+  expect(pane.updateGripPointer("read", false, true)).toBe(true);
+  expect(pane.gripPointer).toEqual({ name: "read", overGrip: true });
+  expect(pane.updateGripPointer("read", false, true)).toBe(false);
+  expect(pane.updateGripPointer("bash", true, false)).toBe(true);
+  expect(pane.updateGripPointer("read", false, false)).toBe(false);
+  expect(pane.gripPointer).toEqual({ name: "bash", overGrip: false });
+  expect(pane.updateGripPointer("bash", false, false)).toBe(true);
+  expect(pane.gripPointer).toBeUndefined();
 });
 
 test("detail folds remember their choices independently of neighboring folds and panes", () => {

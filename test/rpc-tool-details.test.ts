@@ -214,6 +214,13 @@ test("an empty result remains available and a single line stays a single block",
   });
 });
 
+test("tool-authored empty-state wording remains ordinary output", () => {
+  const text = "No output.";
+  expect(describeToolDetails("fixture", { content: content(text) })).toMatchObject({
+    hasResult: true, output: [{ kind: "plain", text }],
+  });
+});
+
 test("numbered Pi edits still identify the gutter when no context rows exist", () => {
   const exposed = describeToolDetails("edit", {
     args: { path: "one.ts" },

@@ -1,10 +1,12 @@
 // Heights describe the viewport's content area, excluding the rail and padding.
 export const DETAIL_INITIAL_LINES = 14;
 export const DETAIL_MIN_LINES = 3;
+// Leave room after the third native line for the fade and its clip edge.
+export const DETAIL_FLOOR_TAIL = 10;
 
-export function detailViewportSize(contentHeight, lineHeight, requestedHeight) {
+export function detailViewportSize(contentHeight, lineHeight, requestedHeight, floorLineHeight = lineHeight) {
   const max = Math.max(1, Math.ceil(contentHeight));
-  const min = Math.min(max, Math.ceil(DETAIL_MIN_LINES * lineHeight));
+  const min = Math.min(max, Math.ceil(DETAIL_MIN_LINES * floorLineHeight) + DETAIL_FLOOR_TAIL);
   const initial = Math.min(max, Math.ceil(DETAIL_INITIAL_LINES * lineHeight));
   const height = Math.min(max, Math.max(min, Math.round(requestedHeight ?? initial)));
   return { min, max, height };
@@ -17,12 +19,18 @@ export class ToolDetailState {
     this.folds = new Map();
     this.heights = new Map();
     this.drag = undefined;
-    this.hotBlock = undefined;
+    this.gripPointer = undefined;
   }
 
-  setBlockHovered(name, hovered) {
-    if (hovered === (this.hotBlock === name)) return false;
-    this.hotBlock = hovered ? name : undefined;
+  updateGripPointer(name, inBlock, overGrip) {
+    const current = this.gripPointer;
+    if (!inBlock && !overGrip) {
+      if (current?.name !== name) return false;
+      this.gripPointer = undefined;
+    } else {
+      if (current?.name === name && current.overGrip === overGrip) return false;
+      this.gripPointer = { name, overGrip };
+    }
     return true;
   }
 
@@ -36,8 +44,8 @@ export class ToolDetailState {
     sections.set(section, open);
   }
 
-  viewport(name, contentHeight, lineHeight) {
-    return detailViewportSize(contentHeight, lineHeight, this.heights.get(name));
+  viewport(name, contentHeight, lineHeight, floorLineHeight) {
+    return detailViewportSize(contentHeight, lineHeight, this.heights.get(name), floorLineHeight);
   }
 
   setHeight(name, value, size) {

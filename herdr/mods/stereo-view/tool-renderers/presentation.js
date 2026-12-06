@@ -103,6 +103,7 @@ export function detailColors(t, card) {
     jsonScalar: syntax(t.ansi5, dark ? "#c0a3ce" : "#703887"),
     foldRest: against(base, ink, dark ? 3.23 : 1.92),
     foldHover: against(base, ink, dark ? 8 : 6),
+    gripBlock: against(base, ink, dark ? 4.3 : 2.7),
     icon: against(base, ink, 3.4), iconHover: against(base, ink, 6), iconPressed: against(base, ink, 7.5),
     thumbnailEdge: against(base, ink, 1.28), thumbnailHover: against(base, ink, 1.65),
     added: dark ? darkDiffTone(patch, DARK_ADDED, 1.095) : state(t.success ?? t.ansi2, 1.075),

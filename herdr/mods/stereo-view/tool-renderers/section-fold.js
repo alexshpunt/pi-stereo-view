@@ -1,6 +1,6 @@
 import { CALL_LABEL_GAP, callDisclosureLabel, callLabelHeight, paintCallLabel } from "./call-label.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
-import { detailColors } from "./presentation.js";
+import { detailColors, toolHoverSurface } from "./presentation.js";
 import { LINE_RATIO } from "./render.js";
 
 export const DETAIL_FOLD_TARGET = 24;
@@ -12,14 +12,17 @@ export const DETAIL_FOLD_OUTSET = FOLD_PADDING + FOCUS_STROKE;
 export const DETAIL_FOLD_NARROW_INSET = 6;
 const RADIUS = 6;
 
-function singleLine(gpui, ctx, size = ctx.fontSize) {
-  const height = Math.ceil(size * LINE_RATIO);
-  return gpui.div().min_w(0).h(height).line_height(`${height}px`).truncate().text_size(size);
+export function paintDetailLabel(gpui, ctx, label) {
+  const { theme, fontFamily, fontSize } = ctx;
+  const { metadata } = detailColors(theme, ctx.toolSurface ?? theme.surface);
+  const height = Math.ceil(fontSize * LINE_RATIO);
+  return gpui.div().min_w(0).h(height).line_height(`${height}px`).truncate()
+    .font_family(fontFamily).text_size(fontSize).text_color(metadata).child(label);
 }
 
 export function paintDetailDisclosure(gpui, id, label, open, onClick, ctx, state, { call, width, firstLineEndInset }) {
   const { Button, h_flex, svg } = gpui;
-  const { theme: t, fontFamily } = ctx;
+  const { theme: t } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
   const caption = call ? callDisclosureLabel(call, open, ctx.showDuration) : `${open ? "Collapse" : "Expand"} ${label}`;
   const hot = state?.hotFold === id;
@@ -30,7 +33,7 @@ export function paintDetailDisclosure(gpui, id, label, open, onClick, ctx, state
       .text_color(hot ? colors.foldHover : colors.foldRest));
   const callCtx = { ...ctx, width: width - DETAIL_FOLD_OUTSET - DETAIL_FOLD_ICON - CALL_LABEL_GAP, firstLineEndInset };
   const height = call ? callLabelHeight(call, callCtx) : DETAIL_FOLD_TARGET;
-  const content = call ? paintCallLabel(gpui, call, callCtx) : singleLine(gpui, ctx).font_family(fontFamily).text_color(colors.metadata).child(label);
+  const content = call ? paintCallLabel(gpui, call, callCtx) : paintDetailLabel(gpui, ctx, label);
   return Button.new(id).flex_1().min_w(0).h(height).ml(-DETAIL_FOLD_OUTSET).justify_start().rounded(RADIUS)
     .border_2().border_color("#00000000").px(FOLD_PADDING)
     .cursor_pointer().accessibility_label(caption)
@@ -47,7 +50,9 @@ export function paintDetailSection(gpui, row, ctx, key, label, initial, renderCo
   const { detailState, theme, copyEnd = 0 } = ctx;
   const id = "rpc-tool-section-" + row.id + "/" + key;
   const open = detailState?.isOpen(row.id, key, initial) ?? initial;
-  const action = copy?.(open);
+  const surface = ctx.toolSurface ?? theme.surface;
+  const hoverSurface = detailState?.hotFold === id ? toolHoverSurface(theme, surface) : undefined;
+  const action = copy?.(open, { surface, hoverSurface });
   const actionWidth = copyEnd + DETAIL_FOLD_TARGET;
   const inset = ctx.narrowSpecialty ? DETAIL_FOLD_NARROW_INSET : DETAIL_FOLD_OUTSET;
   const header = h_flex().id(id + "/row").relative().w_full().min_w(0).pl(inset).items_start()
@@ -56,8 +61,8 @@ export function paintDetailSection(gpui, row, ctx, key, label, initial, renderCo
       detailState.hotFold = hovered ? id : undefined;
       ctx.wake();
     }))
-    .when(detailState?.hotFold === id, el => el.child(div().absolute()
-      .inset_0().rounded(RADIUS).bg(theme.hover)))
+    .when(!!hoverSurface, el => el.child(div().absolute()
+      .inset_0().rounded(RADIUS).bg(hoverSurface)))
     .child(paintDetailDisclosure(gpui, id, label, open, () => {
       if (!detailState) return;
       if (!open) ctx.revealToolSection?.();

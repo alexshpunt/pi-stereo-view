@@ -7,7 +7,8 @@ import { describeToolDetails } from "./model.js";
 import { SCROLL_PLATE_TOP } from "./scroll-layout.js";
 import { paintDetailSection } from "./section-fold.js";
 import { detailColors, terminalColors } from "./presentation.js";
-import { LINE_RATIO, MONO_ADVANCE, PANEL_INSET, paintResultDetailsSection, paintToolArguments, paintToolCopy } from "./render.js";
+import { LINE_RATIO, MONO_ADVANCE, PANEL_INSET, paintEmptyToolResult, paintResultDetailsSection,
+  paintToolArguments, paintToolCopy } from "./render.js";
 import { terminalRows } from "./terminal.js";
 const ACTION_SIZE = 24;
 // Match the first line's ink center, not the action box's taller line box.
@@ -66,7 +67,7 @@ function cwdRow(gpui, id, term, copy, ctx, mono) {
 
 function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false) {
   const { div, v_flex, AnsiRows, TextView } = gpui;
-  const { inverseBackground: plate, fontSize, lineHeight, foreground, hover } = opts;
+  const { inverseBackground: plate, fontSize, lineHeight, foreground } = opts;
   const content = AnsiRows
     ? v_flex().children(group.batches.map(lines => AnsiRows(lines, opts)))
     : TextView.html(name + "/text", ctx.plainHtml(group.plain.join("\n")))
@@ -75,7 +76,7 @@ function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false)
   const contentHeight = Math.max(lineHeight, group.plain.length * lineHeight);
   const size = {
     width: Math.max(1, ctx.width - 2 * PANEL_INSET), trailing: copy ? ctx.copyEnd + ACTION_SIZE - PANEL_INSET : 0,
-    intrinsic: !!AnsiRows, rightEdgeTint: hover, maskPartialRow: !!AnsiRows,
+    intrinsic: !!AnsiRows, showHorizontalRail: true,
     contentWidth: Math.ceil(group.columns * fontSize * MONO_ADVANCE), contentHeight, lineHeight,
   };
   const surface = div().id(name + "/plate").relative().w_full().min_w(0).px(PANEL_INSET).pt(SCROLL_PLATE_TOP)
@@ -109,7 +110,7 @@ export function shellPanel(gpui, row, data, ctx) {
   const { surface: plate, foreground, palette, hover, pressed, accent, danger } =
     terminalColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   const opts = { foreground, inverseBackground: plate, palette,
-    fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight, hover };
+    fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight };
   const theme = { ...ctx.theme, background: plate, surface: plate, foreground, hover, accent, danger };
   const terminalCopy = { theme, surface: plate, pressed };
   const copy = (field, label, appearance) => {
@@ -130,8 +131,8 @@ export function shellPanel(gpui, row, data, ctx) {
   }));
   if (slot.output || data.hasResult) body.child(paintDetailSection(gpui, row, ctx, "result", "Result", true, () => {
     const hasOutput = slot.output && !(slot.output.plain.length === 1 && slot.output.plain[0] === "");
-    const output = hasOutput ? slot.output : terminalContent(term, "No output.");
-    return terminalBlock(gpui, id + "/output", row, ctx, output, opts,
+    if (!hasOutput) return paintEmptyToolResult(gpui, ctx);
+    return terminalBlock(gpui, id + "/output", row, ctx, slot.output, opts,
       term.output === undefined ? null : copy("result", "Copy terminal output", terminalCopy));
   }));
   if (data.details != null) body.child(paintResultDetailsSection(gpui, row, ctx,

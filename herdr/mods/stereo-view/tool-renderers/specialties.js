@@ -10,7 +10,7 @@ import { collectToolCopy } from "./copy.js";
 import { describeToolDetails, detectText } from "./model.js";
 import { detailColors, toolHoverSurface } from "./presentation.js";
 import { FENCE_LINE_RATIO, FENCE_TOP, LINE_RATIO, MONO_ADVANCE, PANEL_INSET as INSET,
-  paintResultDetailsSection, paintToolArguments, paintToolBlock, paintToolCopy } from "./render.js";
+  paintEmptyToolResult, paintResultDetailsSection, paintToolArguments, paintToolBlock, paintToolCopy } from "./render.js";
 
 const RADIUS = 6;
 const INDENT = 12;
@@ -237,8 +237,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
   body.child(paintDetailSection(gpui, row, ctx, "result", "Script result", true, () => {
     const parts = v_flex().w_full().min_w(0).gap(ROW_GAP);
     if (!data.parts.length) {
-      parts.child(paintToolBlock(gpui, row, { kind: "plain",
-        text: data.hasResult ? "No output." : "No result recorded." }, "empty-result", ctx, ctx.plainHtml));
+      parts.child(data.hasResult ? paintEmptyToolResult(gpui, ctx) : note(gpui, ctx, "No result recorded."));
     }
     const depth = 1;
     let textIndex = 0;

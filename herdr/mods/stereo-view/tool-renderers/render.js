@@ -3,7 +3,8 @@ import { collectToolCopy } from "./copy.js";
 import { terminalRows } from "./terminal.js";
 import { boundedViewport } from "./bounded-viewport.js";
 import { SCROLL_SIDE_LANE } from "./scroll-layout.js";
-import { paintDetailSection } from "./section-fold.js";
+import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
+import { DETAIL_FOLD_TARGET, paintDetailLabel, paintDetailSection } from "./section-fold.js";
 import { changeRange, detailColors, fitImage, inertMarkdown, jsonRows, nestedCopyLayers, wrapProseRows } from "./presentation.js";
 import { stringWidth } from "../wrap.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "../copy-message.js";
@@ -26,6 +27,7 @@ const MEASURED_DOCUMENTS = 128;
 const COPY_RUNNING = Symbol("copy in progress");
 const copyStates = new WeakMap();
 export const LINE_RATIO = 1.45;
+const NATIVE_PROSE_LINE_RATIO = 1.618; // TextView's regular shaped line box.
 // TextView's static fence retains a 14-DIP top inset and a 1.6-em row box.
 export const FENCE_TOP = 14;
 export const FENCE_LINE_RATIO = 1.6;
@@ -168,7 +170,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   const name = "rpc-tool-details-" + row.id + "/" + key;
   const document = name + "/document";
   const value = block.text ?? "";
-  const parts = v_flex().w_full().min_w(0).gap(KEY_GAP);
+  const parts = v_flex().w_full().min_w(0).gap(argument ? DETAIL_DISCLOSURE_GAP : KEY_GAP);
   const panelWidth = Math.max(1, width - 2 * PANEL_INSET);
   const documentWidth = Math.max(1, panelWidth - SCROLL_SIDE_LANE);
   const advance = Math.max(1, monoSize * MONO_ADVANCE);
@@ -281,6 +283,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
       ? { width: gutterWidth, element: div().w(gutterWidth).flex_none().child(paintBands(gutterContent)) } : undefined;
     return panel(paintBands(fenceClip(view, contentHeight)), {
       contentWidth: pixelWidth(text.map(line => line.replaceAll("\t", "    "))), contentHeight, lineHeight, gutter,
+      sideBands: bands.map(({ kind, start, end }) => ({ top: start * lineHeight, bottom: end * lineHeight, color: colors[kind] })),
     }, true);
   }
 
@@ -295,7 +298,8 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
       : selected(TextView.html(document, plainHtml(text)))
         .font_family(fontFamily).text_size(fontSize).text_color(t.foreground);
     const { box, height } = measuredDocument(gpui, document, ctx, text, block.kind, documentWidth, estimatedRows * lineHeight, view);
-    return panel(box, { contentWidth: documentWidth, contentHeight: height, lineHeight });
+    return panel(box, { contentWidth: documentWidth, contentHeight: height, lineHeight,
+      floorLineHeight: fontSize * NATIVE_PROSE_LINE_RATIO });
   }
 
   const caption = block.label && argument ? block.label + ":" : block.label;
@@ -310,7 +314,9 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
     }
   }
 
-  if (caption) parts.child(label(caption));
+  if (caption) parts.child(argument
+    ? div().w_full().h(DETAIL_FOLD_TARGET).flex().items_center().px(PANEL_INSET).child(paintDetailLabel(gpui, ctx, caption))
+    : label(caption));
   switch (block.kind) {
     case "image": return parts.child(image(block.bitmap));
     case "diff": return parts.child(diff(block.rows, block.language, block.numbered));
@@ -346,12 +352,17 @@ export function paintToolArguments(gpui, row, blocks, ctx, plainHtml) {
 export function paintResultDetailsSection(gpui, row, ctx, block, plainHtml = ctx.plainHtml) {
   return paintDetailSection(gpui, row, ctx, "details", "Result details", false,
     () => paintToolBlock(gpui, row, block, "metadata", ctx, plainHtml), {
-      copy: open => {
+      copy: (open, copyAppearance) => {
         if (!open) return null;
-        const button = paintToolCopy(gpui, row, { ...ctx, copyField: "details", copyLabel: "Copy result details" });
+        const button = paintToolCopy(gpui, row, { ...ctx, copyAppearance, copyField: "details", copyLabel: "Copy result details" });
         return ctx.copyAction ? button : button?.tab_stop(true);
       },
     });
+}
+
+/** A UI note, distinct from a tool that prints the same words. */
+export function paintEmptyToolResult(gpui, ctx) {
+  return gpui.div().w_full().px(PANEL_INSET).child(paintDetailLabel(gpui, ctx, "No output."));
 }
 
 export function paintToolDetails(gpui, row, { model }, ctx, plainHtml) {
@@ -363,7 +374,7 @@ export function paintToolDetails(gpui, row, { model }, ctx, plainHtml) {
     () => paintToolArguments(gpui, row, model.arguments, ctx, plainHtml)));
   if (model.hasResult || model.output.length) body.child(paintDetailSection(gpui, row, ctx, "result", "Result", true,
     () => model.output.length ? paintBlocks(gpui, row, model.output, "output-", ctx, plainHtml)
-      : paintToolBlock(gpui, row, { kind: "plain", text: "No output." }, "empty-result", ctx, plainHtml)));
+      : paintEmptyToolResult(gpui, ctx)));
   if (model.details) body.child(paintResultDetailsSection(gpui, row, ctx, model.details, plainHtml));
   if (model.truncated) body.child(note(ctx.copyClient
     ? "Preview shortened. Copy includes the full call." : "Preview shortened. Pi keeps the full call."));
