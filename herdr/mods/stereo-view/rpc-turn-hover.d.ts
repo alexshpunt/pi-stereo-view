@@ -14,6 +14,7 @@ export class RpcActivityKeyboardFocus {
 export class RpcTurnHover {
   enter(slot: HoverSlot, row: HoverRow, id?: string, bounds?: Hitbox): boolean;
   pointsAtAction(id: string, point: Pointer): boolean;
+  rowActionState(rowId: string, point: Pointer): [id: string, hot: boolean] | undefined;
   pointsAtRow(rowId: string, point: Pointer): boolean;
   retireOutside(point: Pointer): boolean;
   leave(slot: HoverSlot, id: string): boolean;

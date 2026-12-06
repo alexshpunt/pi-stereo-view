@@ -33,4 +33,4 @@ else {
   staged = replaceOne(staged, "t.danger ?? t.error", "t.danger ?? t.error ?? t.blocked ?? t.muted");
 }
 writeFileSync(file, 'import { installProbe, traceRows as benchTraceRows, traceViewportOrigin as benchOrigin } from "./bench-probe.js";\n'
-  + staged + "\ninstallProbe(RpcPreviewView);\n");
+  + staged + "\ninstallProbe(RpcPreviewView, GAP);\n");

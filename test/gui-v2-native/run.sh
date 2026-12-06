@@ -94,7 +94,7 @@ capture() {
   # and App logs are kept beside the native captures for startup diagnostics.
   "$python" -3 "$(wslpath -w "$native_dir/capture.py")" "$(wslpath -w "$app")" \
     "$(wslpath -w "$output")" "$runtime" "$stand/pi-dist/node_modules/.bin/pi" \
-    "${WSL_DISTRO_NAME:-Ubuntu}" </dev/null
+    "${WSL_DISTRO_NAME:-Ubuntu}" "$output" </dev/null
 }
 
 # Retain the native originals. Compare the pane, not Windows controls or the

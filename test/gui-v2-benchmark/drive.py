@@ -296,7 +296,7 @@ class Probe:
 
     def tools(self, lane):
         self.update()
-        return next((r for r in reversed(self.records) if r.get("event") == "buildRows"
+        return next((r for r in reversed(self.records) if r.get("event") in ("rangeRows", "buildRows")
                      and r.get("list") == lane and "tools" in r), {})
 
 

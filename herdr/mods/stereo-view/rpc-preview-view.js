@@ -120,6 +120,7 @@ const TAIL_SPACE = HISTORY_FADE_HEIGHT + PART_GAP;
 const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
   .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
+const SUMMARY_WIDTH_VARIANTS = 4;
 const TICK_MS = 100;
 const RETRY_MS = 1500;
 const END_SLOP = 4;
@@ -169,7 +170,7 @@ export class RpcPreviewView {
     this.expanded = new Set();
     this.openReasoning = new Set();
     /** @type {Map<string, number>} */
-    /** @type {WeakMap<object, {font: string, width: number, fit: SummaryFit, key: number}>} */
+    /** @type {WeakMap<object, Map<string, {fit: SummaryFit, key: number}>>} */
     this.summaryFits = new WeakMap();
     this.summaryFitSequence = 0;
     /** @type {WeakMap<object, {font: string, full: SummaryFit, numbers: SummaryFit, key: number}>} */
@@ -194,6 +195,11 @@ export class RpcPreviewView {
     this.height = 0;
     this.width = 0;
     this.generation = 0;
+    this.rowVersions = new WeakMap();
+    this.rowSequence = 0;
+    this.sessionRevision = 0;
+    this.richRevision = 0;
+    this.imageRevision = 0;
     this.ready = false;
     this.dialog = new RpcDialogView(cx, () => this.wake(), async (id, answer) => {
       this.clearNotice();
@@ -240,7 +246,8 @@ export class RpcPreviewView {
       const browser = await import("herdr-browser").catch(() => undefined);
       if (this.closed || typeof browser?.LivePageState !== "function" || typeof browser.LivePage !== "function") return;
       this.browser = browser;
-      this.livePages = this.client && new ReplyLivePages(this.client, browser, () => this.wake());
+      this.livePages = this.client && new ReplyLivePages(this.client, browser, () => this.wakeRich());
+      this.richRevision++;
       next.notify();
     });
     cx.timer.after(TICK_MS, () => this.tick());
@@ -248,8 +255,25 @@ export class RpcPreviewView {
 
   wake(history = true) {
     if (this.closed) return;
-    if (history) this.generation++;
+    if (history && !this.activity) this.generation++;
     this.cx.notify();
+  }
+
+  wakeRich() {
+    this.richRevision++;
+    this.wake();
+  }
+
+  wakeRow(row) {
+    if (row) this.rowVersions.set(row, ++this.rowSequence);
+    this.wake();
+  }
+
+  rowVersion(row) {
+    if (!row) return 0;
+    let version = this.rowVersions.get(row);
+    if (!version) this.rowVersions.set(row, version = ++this.rowSequence);
+    return version;
   }
 
   clearNotice() {
@@ -271,9 +295,10 @@ export class RpcPreviewView {
           this.notice = note;
           this.wake();
         });
-      this.diagrams = new ReplyDiagrams(this.client, () => this.wake());
+      this.sessionRevision++;
+      this.diagrams = new ReplyDiagrams(this.client, () => this.wakeRich());
       this.livePages?.hide(true);
-      this.livePages = this.browser && new ReplyLivePages(this.client, this.browser, () => this.wake());
+      this.livePages = this.browser && new ReplyLivePages(this.client, this.browser, () => this.wakeRich());
       this.replies.clear();
       this.tools.clear();
       this.toolScrolls.clear();
@@ -355,6 +380,7 @@ export class RpcPreviewView {
         const chatChanged = this.updateColumn(this.chat, projected.filter(row => !inActivity(row)));
         const activityChanged = this.updateColumn(this.activity, projected.filter(inActivity));
         changed = chatChanged || activityChanged;
+        if (changed) this.pruneRowFocus();
         for (const id of this.openReasoning) if (!this.activity.index.has(id)) this.openReasoning.delete(id);
       } else {
         changed = this.updateColumn(this.chat, rows.filter(row => row.kind !== "reasoning"));
@@ -568,7 +594,7 @@ export class RpcPreviewView {
       }
       if (this.activity && this.splitLayout().open && this.showActivityLabels(this.activity) !== this.activityLabels) this.wake();
       this.syncVisible();
-    } else if (this.livePages?.hide()) this.wake();
+    } else if (this.livePages?.hide()) this.wakeRich();
     this.cx.timer.after(TICK_MS, () => this.tick());
   }
 
@@ -610,20 +636,24 @@ export class RpcPreviewView {
     }
     this.syncFocusHandles(this.clockFocus, clockIds);
     this.syncFocusHandles(this.activityControlFocus, controlIds);
-    if (this.toolScrolls.sync(id => activity.includes(id) && this.expanded.has(id))) this.wake();
+    this.toolScrolls.sync(id => activity.includes(id) && this.expanded.has(id), id => {
+      const column = this.activity ?? this.chat;
+      const row = column.rows[column.index.get(id)];
+      if (row) this.wakeRow(row);
+    });
     for (const id of this.replies.keys()) if (!chat.includes(id)) this.replies.delete(id);
     for (const [id, slot] of this.tools) {
       if (slot.data?.originalCopy !== true && (!activity.includes(id) || !this.expanded.has(id))) this.tools.delete(id);
     }
     const t = theme();
-    if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wake();
+    if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wakeRich();
     if (this.livePages?.update(chat.offset, this.height, (id, reply) => {
       const index = this.chat.index.get(id);
       const row = this.chat.rows[index];
       if (!chat.includes(id) || this.replies.get(id)?.data !== reply) return null;
       return { top: this.chat.starts[index] + this.turnGap(this.chat, index) + this.turnBlockPadding(this.chat, index).top +
         (index === 0 ? GAP : 0), streaming: !!row.streaming || !row.saved };
-    })) this.wake();
+    })) this.wakeRich();
   }
 
   fetch(cache, row, op) {
@@ -666,6 +696,7 @@ export class RpcPreviewView {
     }).finally(() => {
       this.imageFetches--;
       if (this.images.get(bitmap.id) === pending) this.images.delete(bitmap.id);
+      this.imageRevision++;
       this.wake();
     });
     return undefined;
@@ -783,19 +814,27 @@ export class RpcPreviewView {
     if (changed) this.wake();
   }
 
+  pruneRowFocus() {
+    for (const [id, handle] of this.clockFocus) {
+      if (this.chat.index.has(id) || this.activity.index.has(id)) continue;
+      handle.release();
+      this.clockFocus.delete(id);
+    }
+    for (const [id, handle] of this.activityControlFocus) {
+      const rowId = id.slice(id.indexOf("-", 4) + 1);
+      if (this.activity.index.has(rowId)) continue;
+      handle.release();
+      this.activityControlFocus.delete(id);
+    }
+  }
+
   syncFocusHandles(handles, visible) {
     let changed = false;
     for (const id of visible) {
       if (handles.has(id)) continue;
-      // Virtual rows rebuild on scroll and hover. Own the handle outside the
-      // list's render callback so it can retain focus across those redraws.
+      // Keep handles for visited rows: a retained description may still refer
+      // to one after the row leaves the viewport.
       handles.set(id, this.cx.focus_handle());
-      changed = true;
-    }
-    for (const [id, handle] of handles) {
-      if (visible.has(id)) continue;
-      handle.release();
-      handles.delete(id);
       changed = true;
     }
     if (changed) this.wake();
@@ -1157,11 +1196,14 @@ export class RpcPreviewView {
 
   /** @param {{id: string, hint: string}} row @param {string} family @param {number} size @param {string} tint @param {number} width */
   activitySummary(row, family, size, tint, width) {
-    const font = `${family}/${size}/${settings().zoom || 1}`;
-    let saved = this.summaryFits.get(row);
-    if (saved?.font !== font || saved.width !== width) {
-      saved = { font, width, fit: new SummaryFit(row.hint), key: ++this.summaryFitSequence };
-      this.summaryFits.set(row, saved);
+    const variant = `${family}/${size}/${settings().zoom || 1}/${width}`;
+    let variants = this.summaryFits.get(row);
+    if (!variants) this.summaryFits.set(row, variants = new Map());
+    let saved = variants.get(variant);
+    if (!saved) {
+      saved = { fit: new SummaryFit(row.hint), key: ++this.summaryFitSequence };
+      if (variants.size >= SUMMARY_WIDTH_VARIANTS) variants.delete(variants.keys().next().value);
+      variants.set(variant, saved);
     }
     const { fit } = saved;
     const { text, probe } = fit.layout({ allowBareEllipsis: false });
@@ -1171,7 +1213,7 @@ export class RpcPreviewView {
       .on_size_change(({ width }) => {
         if (width === fit.available) return;
         fit.available = width;
-        this.wake();
+        this.wakeRow(row);
       })
       .child(div().min_w(0).flex_1().whitespace_nowrap().child(text))
       .when(probe !== undefined && !fit.widths.has(probe), line => line.child(
@@ -1181,7 +1223,7 @@ export class RpcPreviewView {
             .on_size_change(({ width }) => {
               if (fit.widths.has(probe)) return;
               fit.widths.set(probe, width);
-              this.wake();
+              this.wakeRow(row);
             }).child(fit.source(probe)))));
   }
 
@@ -1333,7 +1375,7 @@ export class RpcPreviewView {
         .on_size_change(({ width }) => {
           if (measured.previewWidth !== undefined) return;
           measured.previewWidth = width;
-          this.wake();
+          this.wakeRow(row);
         }).child(preview));
     }
     for (const [index, label] of labels.entries()) {
@@ -1342,7 +1384,7 @@ export class RpcPreviewView {
         .on_size_change(({ width }) => {
           if (widths.has(label)) return;
           widths.set(label, width);
-          this.wake();
+          this.wakeRow(row);
         }).child(label));
     }
     return h_flex().id(id).relative().min_w(0).flex_none().max_w(budget / zoom).overflow_hidden()
@@ -1375,7 +1417,7 @@ export class RpcPreviewView {
         .on_size_change(({ width }) => {
           if (measuring.widths.has(probe)) return;
           measuring.widths.set(probe, width);
-          this.wake();
+          this.wakeRow(row);
         }).child(measuring.source(probe)));
     }
     return h_flex().id(id).min_w(0).flex_1().relative().overflow_hidden().items_center()
@@ -1604,7 +1646,7 @@ export class RpcPreviewView {
           .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)
             .w(expanded ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(expanded ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR)
             .text_color(rpcFoldChevronColor(t, surface, hot))),
-        monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wake(),
+        monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wakeRow(row),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
           column.follow = false;
@@ -1624,7 +1666,7 @@ export class RpcPreviewView {
           const { hot, down } = rpcActionLayers(t, surface, true);
           return { ink: rpcPlatedActionColor(t, hot, false, true), fill: phase === "drag" ? down : hot };
         },
-        beforeDetailResize: () => { column.follow = false; column.pendingScroll = true; },
+        beforeDetailResize: () => { column.follow = false; column.pendingScroll = true; this.detailResizeRow = row; },
         focusDetailGrip: (grip, id, ring) => this.trackActivityControl(this.keyboardFocus(grip, id, ring), id),
         paintOverflowFade: (color, start, axis = "x", from = color + "00", to = color) => window.paint_path(RECT_SHAPE,
           Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? GRADIENT_LEFT : GRADIENT_RIGHT), from, to)),
@@ -1632,7 +1674,7 @@ export class RpcPreviewView {
         openImage: (bitmap, key) => {
           if (!openToolImage(bitmap, this.assets.get(bitmap.id))) return;
           this.toolImageFocus.open(row.id, key);
-          this.wake();
+          this.wakeRow(row);
         },
         copyAction: ({ id, icon, caption, feedbackTint, copying, onClick, appearance }) => {
           const actionTheme = appearance?.theme ?? t;
@@ -1929,6 +1971,69 @@ export class RpcPreviewView {
       .h(Math.min(TOP_HISTORY_FADE_HEIGHT, this.height));
   }
 
+  rowCacheKeys(column, range, contextKey) {
+    const { rows, sizes } = column;
+    const activity = column === this.activity;
+    const pointer = window.mouse_position();
+    const metricBudget = activity ? this.activityUsageBudget() : undefined;
+    const now = Date.now();
+    const stripe = this.turnStripeWidth() > 0;
+    const turnHot = turn => !!turn && this.display?.turns && this.display.turnHover &&
+      (this.turnHover.highlightsTurn(turn) || this.goToFlash?.turn === turn);
+    const keys = [];
+    for (let index = range.start; index < range.end; index++) {
+      const row = rows[index];
+      const { id, turn } = row;
+      const previousTurn = rows[index - 1]?.turn;
+      const open = activity && this.activityExpanded(row);
+      const expandedTool = open && row.kind === "tool";
+      const tool = expandedTool ? this.tools.get(id) : undefined;
+      const rich = row.kind === "assistant" && row.rich;
+      const action = this.turnHover.rowActionState(id, pointer);
+      const clock = this.turnHover.owns("clock", id);
+      const header = this.turnHover.owns("header", id);
+      const rowMetric = activity && this.visibleUsage(row);
+      const focusedByPointer = this.pointerFocusedTool;
+      // Use the state read by row(), not a scroll position or a wake counter.
+      // In particular, the separator can include a stripe from the previous turn.
+      keys.push(JSON.stringify([
+        contextKey, this.rowVersion(row), index === 0, sizes[index], this.rowGap(column, index),
+        previousTurn, rows[index + 1]?.turn, turnHot(turn),
+        stripe && this.turnGap(column, index) > 0 && turnHot(previousTurn),
+        this.rowIsLanding(row), this.turnHover.highlightsRow(row), clock, header, action,
+        activity && this.activityControlsVisible(row), this.copies.has(id),
+        this.pressedTarget?.rowId === id ? this.pressedTarget.id : null,
+        [id, `rpc-clock-${id}`, `rpc-copy-${id}`, `rpc-jump-${id}`].indexOf(focusedByPointer),
+        this.clockFocus.has(id),
+        this.activityControlFocus.has(`rpc-disclosure-${id}`),
+        this.activityControlFocus.has(`rpc-copy-${id}`),
+        this.activityControlFocus.has(`rpc-jump-${id}`),
+        rowMetric ? metricBudget : null, !!rowMetric && (row.kind === "tool" || open) && this.activityLabels,
+        open, this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
+        expandedTool ? this.imageRevision : null,
+        expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
+          this.detailState.drag?.name, focusedByPointer] : null,
+        rich ? [this.rowVersion(this.replies.get(id)?.data), this.richRevision, this.imageRevision] : null,
+      ]));
+    }
+    return keys;
+  }
+
+  columnCacheOptions(column, theme) {
+    const appearance = [theme, this.typography()];
+    // Older single-lane hosts retain the original range behavior.
+    if (!this.activity) return { content_key: `${this.generation}:${JSON.stringify(appearance)}` };
+    const signature = JSON.stringify([appearance, settings().zoom || 1, this.bodyWidth(column),
+      column === this.activity ? this.activityGap() : null, this.displayKey, this.sessionRevision,
+      this.chat.rows.length > 0, this.activity.rows.length > 0, this.splitLayout().canOpen]);
+    if (signature !== column.cacheSignature) {
+      column.cacheSignature = signature;
+      column.cacheRevision = (column.cacheRevision ?? 0) + 1;
+    }
+    const revision = column.cacheRevision;
+    return { item_cache: range => this.rowCacheKeys(column, range, revision) };
+  }
+
   renderColumn(column, t, jump = this.jumpState(column)) {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
@@ -1947,7 +2052,7 @@ export class RpcPreviewView {
       const viewport = div().relative().w_full().h(viewportHeight)
         .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
           range => rows.slice(range.start, range.end).map(row => this.row(column, row, t)),
-          { content_key: `${this.generation}:${JSON.stringify([t, this.typography()])}` }).w_full().h(viewportHeight).track_scroll(scroll));
+          this.columnCacheOptions(column, t)).w_full().h(viewportHeight).track_scroll(scroll));
       // Leave the legacy single-lane view's fade and scrollbar in their existing order.
       if (!this.activity) viewport.child(window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
         Background.stop(`${t.background.slice(0, 7)}00`, HISTORY_FADE_START), t.background))
@@ -1993,7 +2098,10 @@ export class RpcPreviewView {
           this.pointerFocusedTool = null;
           this.wake();
         }));
-    this.detailState.listen(app, () => settings().zoom || 1, () => this.wake());
+    this.detailState.listen(app, () => settings().zoom || 1, () => {
+      this.wakeRow(this.detailResizeRow);
+      if (!this.detailState.drag) this.detailResizeRow = undefined;
+    });
     const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))

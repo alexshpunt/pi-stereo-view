@@ -96,6 +96,12 @@ export class RpcTurnHover {
   }
 
   /** @param {string} rowId @param {Pointer} point */
+  rowActionState(rowId, point) {
+    const action = this.owners.get("action");
+    if (action?.row.id === rowId) return [action.id, !action.bounds || inside(point, action.bounds)];
+  }
+
+  /** @param {string} rowId @param {Pointer} point */
   pointsAtRow(rowId, point) {
     for (const [slot, { row, bounds }] of this.owners) {
       if (row.id === rowId && (bounds ? inside(point, bounds) : slot === "action")) return true;

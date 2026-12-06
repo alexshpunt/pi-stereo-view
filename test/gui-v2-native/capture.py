@@ -21,6 +21,11 @@ SIZES = {"wide": 520, "280": 280}
 FOLD_X = {"wide": 1282, "280": 1642}
 CODE_MODE_Y = 149
 BASH_Y = 229
+# Native (uncropped) pixels: inside the blinking caret and in the empty
+# composer background immediately to its left. The composer is centered on
+# the whole pane and these points are the same at both Activity widths.
+CARET_PROBE = "%[pixel:p{419,1349}]\n%[pixel:p{413,1349}]"
+CARET_CAPTURE_SECONDS = 4
 LAYOUT = "native-gui-v2-regression"
 STARTUP_SECONDS = 40
 
@@ -154,6 +159,25 @@ class NativeApp:
         print(f"Captured {target.name} ({width}x{height})", flush=True)
 
 
+def capture_caret_off(app: NativeApp, target: Path, distro: str, guest_target: str) -> None:
+    """Keep the original focused composer styling, without a visible caret."""
+    wsl = Path(os.environ["WINDIR"]) / "System32" / "wsl.exe"
+    deadline = time.monotonic() + CARET_CAPTURE_SECONDS
+    while True:
+        app.shot(target)
+        probe = subprocess.run(
+            [str(wsl), "-d", distro, "--exec", "convert", guest_target, "-format", CARET_PROBE, "info:"],
+            capture_output=True, check=True, text=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW,
+        ).stdout.splitlines()
+        if len(probe) != 2 or not all(probe):
+            raise RuntimeError(f"Could not sample the composer caret in {target.name}.")
+        if probe[0] == probe[1]:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Could not capture {target.name} during the caret-off phase.")
+        time.sleep(0.10)
+
+
 def guest_labels(distro: str, runtime: str, terminal: str) -> dict[str, str]:
     wsl = Path(os.environ["WINDIR"]) / "System32" / "wsl.exe"
     return checked_json([str(wsl), "-d", distro, "--exec", f"{runtime}/bin/hc", "get", terminal, "--json"])["labels"]
@@ -248,7 +272,8 @@ def run_case(args: argparse.Namespace, theme: str, appearance: str, size: str, w
                               and bool(label.get("herdr.rpc")))
         json_file(case / "gui-v2.json", {"pane": pane, "terminal": terminal, "view": labels["herdr.view"], "activityWidth": width})
         time.sleep(1)
-        app.shot(originals / f"{name}-collapsed.png")
+        collapsed = f"{name}-collapsed.png"
+        capture_caret_off(app, originals / collapsed, args.distro, f"{args.guest_output}/native/{collapsed}")
         # Open the lower row first so the Code mode expansion cannot move its anchor.
         assert app.window is not None
         app.window.click((FOLD_X[size], BASH_Y))
@@ -274,6 +299,7 @@ def main() -> None:
     parser.add_argument("runtime")
     parser.add_argument("pi")
     parser.add_argument("distro")
+    parser.add_argument("guest_output")
     args = parser.parse_args()
     fixture_date = datetime(2026, 12, 6, tzinfo=timezone.utc)
     if fixture_date.astimezone().utcoffset() != timedelta(hours=1):
