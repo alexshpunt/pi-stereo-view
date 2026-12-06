@@ -18,6 +18,7 @@ const probe = `
           at: now,
           offset: scroll.offset().y,
           hovered: Boolean(this.turnHover.owners.size),
+          hoverSlots: [...this.turnHover.owners].map(([slot, owner]) => ({slot, bounded: Boolean(owner.bounds)})),
           flash: Boolean(this.goToFlash),
           tools: tools.map(row => ({
             name: row.name,

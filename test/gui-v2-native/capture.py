@@ -319,8 +319,12 @@ def capture_settled(app: NativeApp, window: OwnedWindow, target: Path, distro: s
     if state["offset"] > 0.5:
         window.wheel_to_top(activity_point)
         await_visual(app, lambda state: state["offset"] <= 0.5)
-    # Enter the lane before parking, so a stale native hitbox gets a real leave.
-    window.post(0x0200, 0, *activity_point)
+    # Cross the Chat lane before leaving the history area. A disclosure can
+    # replace a hitbox while the pointer is over it, deferring its hover exit.
+    point = window.disclosure("codemode", "codemode" in expanded) if expanded else activity_point
+    window.post(0x0200, 0, *point)
+    time.sleep(0.25)
+    window.post(0x0200, 0, 220, point[1])
     time.sleep(0.25)
     parked = time.time_ns() // 1_000_000
     window.park_pointer()
