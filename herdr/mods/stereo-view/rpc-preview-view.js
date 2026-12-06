@@ -1989,7 +1989,7 @@ export class RpcPreviewView {
       const expandedTool = open && row.kind === "tool";
       const tool = expandedTool ? this.tools.get(id) : undefined;
       const rich = row.kind === "assistant" && row.rich;
-      const action = this.turnHover.actionAtRow(id, pointer);
+      const action = this.turnHover.rowActionState(id, pointer);
       const clock = this.turnHover.owns("clock", id);
       const header = this.turnHover.owns("header", id);
       const rowMetric = activity && this.visibleUsage(row);
