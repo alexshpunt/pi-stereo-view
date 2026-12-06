@@ -26,6 +26,8 @@ Without that path, only that cross-extension case is skipped.
 
 CI runs the package suite on Node.js 22.19.0 and checks the archive contents. See [.github/workflows/ci.yml](.github/workflows/ci.yml) for its triggers and steps.
 
+For GUI v2 fixtures, native baselines and the Review deployment check, see [GUI v2 regression tests](test/gui-v2-regression.md).
+
 ## Try source changes
 
 To load the source without also loading an installed copy:
