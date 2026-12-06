@@ -504,6 +504,26 @@ class Driver:
         return {"input": "WM_MOUSEMOVE", "moves": len(positions),
                 "target": "activity" if self.split else self.args.view}
 
+    def locate_tool_header(self, point, row, top, bottom):
+        # Probe the staged native button, not its estimated virtual row. All
+        # pointer discovery stays outside the timed click window.
+        x, estimate = point
+        for delta in (0, -6, 6, -12, 12, -20, 20, -32, 32, -48, 48, -64, 64):
+            y = estimate + round(delta * SCALE)
+            if not top <= y < bottom:
+                continue
+            self.probe.update()
+            first = len(self.probe.records)
+            self.window.move((x, y))
+            time.sleep(0.055)
+            self.probe.update()
+            if any(event.get("event") == "toolHeader" and event.get("index") == row["index"]
+                   and event.get("name") == row["name"] and event.get("open") == row["open"]
+                   and abs(event["x"] * SCALE - x) <= 1 and abs(event["y"] * SCALE - y) <= 1
+                   for event in self.probe.records[first:]):
+                return x, y
+        return None
+
     def target(self, tool, should_open, match_index=None, accessibility=True):
         verb = "Expand" if should_open else "Collapse"
         if self.args.view == "tui":
@@ -526,8 +546,14 @@ class Driver:
                 continue
             x = self.window.width - self.activity_width() // 2 if self.split else self.window.width // 2
             top = round(origin["y"] * SCALE) if origin else HISTORY_TOP
-            return (x, top + round(header_y * SCALE)), "mod-row-geometry", row["index"]
-        if not accessibility:
+            point = (x, top + round(header_y * SCALE))
+            if self.split:
+                hit = self.locate_tool_header(point, row, top, min(self.window.height, top + round(tools["viewport"] * SCALE)))
+                if hit is None:
+                    continue
+                return hit, "native-tool-header", row["index"]
+            return point, "mod-row-geometry", row["index"]
+        if self.split or not accessibility:
             raise SkipScenario(f"No visible {tool} row found for {verb.lower()}")
         tool_pattern = "(?:codemode|code mode)" if tool == "code" else "(?:remote_)?bash"
         try:
@@ -539,7 +565,7 @@ class Driver:
         raise SkipScenario(f"No visible {tool} row found for {verb.lower()}")
 
     def seek_disclosure(self, tool, should_open, match_index):
-        if self.args.view != "gui-v2" or self.args.fixture != "real":
+        if not self.split and (self.args.view != "gui-v2" or self.args.fixture != "real"):
             return self.target(tool, should_open, match_index)
 
         lane = "activity" if self.split else self.lane

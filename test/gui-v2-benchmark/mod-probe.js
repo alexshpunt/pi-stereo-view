@@ -60,6 +60,15 @@ export function traceViewportOrigin(view, list, event) {
   emit("viewportOrigin", { list, x, y });
 }
 
+export function traceToolHeader(view, column, row, event) {
+  const { position, local_position: local, bounds } = event;
+  if (!position || !local || !bounds || local.x < 0 || local.y < 0
+    || local.x >= bounds.width || local.y >= bounds.height) return;
+  const index = column.index.get(row.id);
+  const open = view.expanded.has(row.id);
+  emit("toolHeader", { index, open, name: row.name, x: position.x, y: position.y });
+}
+
 function timed(proto, name, event, after) {
   const method = proto[name];
   if (!method) return;
@@ -149,7 +158,8 @@ function toolHeaders(view, column, rows, range, offset, firstInset) {
     const row = rows[i];
     if (row?.kind !== "tool" || !["codemode", "bash"].includes(row.name)) continue;
     const gutter = view.chat ? view.turnGap(column, i) + view.turnBlockPadding(column, i).top : 0;
-    const top = column.starts[i] - offset + gutter + (i === 0 ? firstInset : 0);
+    const start = range.geometry?.[i - range.start]?.offset ?? column.starts[i] - offset;
+    const top = start + gutter + (i === 0 ? firstInset : 0);
     tools.push({ name: row.name, index: i, headerY: top + (view.toolHeight?.() ?? 26) / 2, open: view.expanded.has(row.id) });
   }
   return tools;
