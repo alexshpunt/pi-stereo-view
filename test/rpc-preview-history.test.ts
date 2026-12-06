@@ -33,7 +33,7 @@ describe("RPC preview history", () => {
       { id: "other", parentId: "assistant", type: "custom", customType: "ide-nested-results", data: {
         parentToolCallId: "code", calls: [{ id: "code/3", result: { content: [t("wrong branch")] } }],
       } },
-      { id: "result", parentId: "panels", type: "message", message: { role: "toolResult", toolCallId: "code",
+      { id: "result", parentId: "panels", type: "message", message: { role: "toolResult", toolCallId: "code", isError: false,
         nestedCalls: { complete: false, calls: [
           { id: "code/1", name: "read", arguments: { path: "live" }, status: "ok", durationMs: 42 },
           { id: "code/2", name: "read", status: "error" },

@@ -197,11 +197,11 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
       .child(div().rounded(RADIUS).overflow_hidden().child(ctx.replyImage(bitmap, w, h, alt, false)));
   }
 
-  function ansi(rows, foreground, lineHeight) {
+  function ansi(rows, foreground, lineHeight, intrinsic = false) {
     const options = { foreground, inverseBackground: colors.panel, fontFamily: monoFamily,
       fontSize: monoSize, lineHeight, palette: Array.from({ length: 16 }, (_, i) => t["ansi" + i] ?? foreground),
     };
-    const col = v_flex().w_full();
+    const col = v_flex().when(!intrinsic, el => el.w_full());
     let batch = [], chars = 0;
     for (const row of rows) {
       // Keep each bridge call below its native row count and UTF-8 byte limit.
@@ -233,8 +233,8 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   function renderedRows(rows, plain) {
     if (!AnsiRows) return code(plain, "");
     const lineHeight = Math.ceil(monoSize * LINE_RATIO);
-    return panel(ansi(rows, t.foreground, lineHeight), {
-      contentWidth: pixelWidth(plain), contentHeight: rows.length * lineHeight, lineHeight,
+    return panel(ansi(rows, t.foreground, lineHeight, true), {
+      intrinsic: true, contentWidth: pixelWidth(plain), contentHeight: rows.length * lineHeight, lineHeight,
     });
   }
 
@@ -327,7 +327,18 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
     case "json": return parts.child(AnsiRows
       ? renderedRows(jsonRows(value, colors), value.split("\n")) : code(value.split("\n"), "json"));
     case "code": return parts.child(code(value.split(/\r\n?|\n/), block.command ? "" : block.language));
-    case "chip": return parts.child(code(value.split(/\r\n?|\n/), ""));
+    case "chip": {
+      const lines = (value || "(empty)").split(/\r\n?|\n/);
+      const lineHeight = Math.ceil(monoSize * NATIVE_PROSE_LINE_RATIO);
+      // Let the unwrapped native text set the extent. Cell counts only
+      // predict overflow before the scroll handle reports its real size.
+      const view = TextView.html(document, plainHtml(lines.join("\n")))
+        .selectable(true).scrollable(false).cursor_text().w_auto().whitespace_nowrap()
+        .font_family(monoFamily).text_size(monoSize).text_color(t.foreground);
+      return parts.child(panel(view, {
+        intrinsic: true, contentWidth: pixelWidth(lines), contentHeight: lines.length * lineHeight, lineHeight,
+      }));
+    }
     case "markdown": return parts.child(prose(true));
     default: {
       if (block.verbatim) {

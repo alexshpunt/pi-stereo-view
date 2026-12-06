@@ -10,6 +10,9 @@ import { pathToFileURL } from "node:url";
 import type { Readable } from "node:stream";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
+import { loadPreferences, watchPreferences } from "../src/preferences.ts";
+import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
+import { timestampLabel } from "../src/timestamp-label.ts";
 import { toolCallHeader, type ToolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
@@ -17,7 +20,6 @@ import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
-import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
@@ -41,7 +43,10 @@ type SessionState = {
 };
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
-type WireRow = { id: string; kind: string; text?: string; rich?: boolean; saved?: boolean; streaming?: boolean; name?: string; version?: number } & Partial<ToolCallHeader>;
+type WireRow = {
+  id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
+  timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
+} & Partial<ToolCallHeader>;
 
 function receiveLines(stream: Readable, max: number, receive: (line: string) => void, invalid: () => void): void {
   let pending = "";
@@ -59,7 +64,20 @@ function receiveLines(stream: Readable, max: number, receive: (line: string) => 
 }
 
 function summarize(row: HistoryRow, version: number): WireRow {
-  if (row.kind === "tool") return { id: row.id, kind: row.kind, name: row.name, ...toolCallHeader(row), version };
+  if (row.kind === "tool") {
+    const owner = timestampLabel(row.ownerTimestamp);
+    const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
+    return { id: row.id, kind: row.kind, name: row.name, turn: row.turn,
+      startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage,
+      ...toolCallHeader(row), version };
+  }
+  if (row.kind === "reasoning") {
+    const text = stripTerminalSequences(row.text);
+    return {
+      id: row.id, kind: row.kind, turn: row.turn, text, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
+      streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
+    };
+  }
   const { entryId, copyText: _copyText, ...textRow } = row;
   const clean = stripTerminalSequences(textRow.text);
   return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
@@ -69,6 +87,8 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn) return false;
   if (a.kind === "tool" && b.kind === "tool") {
     return a.name === b.name && a.status === b.status && a.args === b.args &&
+      a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
+      a.usage === b.usage && a.originalArgs === b.originalArgs &&
       a.result?.content === b.result?.content && a.result?.details === b.result?.details &&
       a.result?.structuredContent === b.result?.structuredContent && a.durationMs === b.durationMs && a.nested === b.nested;
   }
@@ -513,8 +533,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           result ??= { ok: true };
         } else if (op === "copy") {
           const row = typeof id === "string" ? byId.get(id) : undefined;
-          if (!row || (row.kind !== "user" && row.kind !== "assistant")) throw new Error("This message is no longer available");
-          result = { text: row.copyText ?? row.text };
+          if (!row || (row.kind !== "user" && row.kind !== "assistant" && row.kind !== "reasoning")) {
+            throw new Error("This message is no longer available");
+          }
+          result = { text: row.kind === "reasoning" ? row.text : row.copyText ?? row.text };
         } else if (op === "tool-source") {
           if (typeof id !== "string" || message.version !== versions.get(id)) throw new Error("The script has changed.");
           const row = requestedTool(byId.get(id), message.nested);

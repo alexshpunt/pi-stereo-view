@@ -38,24 +38,36 @@ export const scriptResult = [t("Script completed\nWall time 0.6 seconds\nOutput:
   t('==> text 2/3 <==\n## Review notes\n\n- Preserved column layout\n- Checked the reports\n' +
     '==> text 3/3 <==\n{"status":"ready","checks":3}\n<console_output>\nCollected script logs\n</console_output>')];
 
-export function toolSpecialtiesSession(cwd: string, provider = "pierdr-review-offline", model = "review") {
-  const start = Date.UTC(2026, 11, 5, 9);
+export const specialtiesStart = Date.UTC(2026, 11, 5, 9);
+export const specialtiesDelivery = '<hc from="workstation/t1 report">The sample is ready.</hc>';
+
+export function toolSpecialtiesSession(cwd: string, provider = "pierdr-review-offline", model = "review", timedHistory = false) {
+  const start = specialtiesStart;
+  const interval = timedHistory ? 1000 : 250;
   const entries: object[] = [{ type: "session", version: 3, id: "00000000-0000-4000-8000-000000002177", timestamp: new Date(start).toISOString(), cwd }];
   let parentId: string | null = null;
   let index = 0;
   function append(value: object) {
     const id = (++index).toString(16).padStart(8, "0");
-    entries.push({ id, parentId, timestamp: new Date(start + index * 250).toISOString(), ...value });
+    entries.push({ id, parentId, timestamp: new Date(start + index * interval).toISOString(), ...value });
     parentId = id;
   }
   function message(value: object) {
-    append({ type: "message", message: { ...value, timestamp: start + index * 250 } });
+    append({ type: "message", message: { ...value, timestamp: start + index * interval } });
   }
   const assistant = { role: "assistant", api: "openai-completions", provider, model,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
   function call(id: string, name: string, args: object) {
-    message({ ...assistant, stopReason: "toolUse", content: [{ type: "toolCall", id, name, arguments: args }] });
-    append({ type: "custom", customType: "pi-agent-transcript/tool-start", data: { toolCallId: id, time: start + index * 250 } });
+    const thought = timedHistory && id === "fixture-script";
+    const content = [
+      ...(thought ? [{ type: "thinking", thinking: "**Plan the report**\n\nRead the recorded samples." },
+        { type: "thinking", thinking: "Redacted fixture thought", redacted: true }] : []),
+      { type: "toolCall", id, name, arguments: args },
+    ];
+    message({ ...assistant, ...(thought ? { usage: { ...assistant.usage, input: 20, output: 7, totalTokens: 27 } } : {}),
+      stopReason: "toolUse", content });
+    if (!timedHistory || id !== "fixture-no-tree") append({ type: "custom", customType: "pi-agent-transcript/tool-start",
+      data: { toolCallId: id, time: start + index * interval } });
   }
   function result(id: string, name: string, body: object) {
     message({ role: "toolResult", toolCallId: id, toolName: name, isError: false, durationMs: 587, ...body });
@@ -88,6 +100,7 @@ export function toolSpecialtiesSession(cwd: string, provider = "pierdr-review-of
   call("fixture-no-tree", "codemode", { code: 'text("This entry predates nested records.");' });
   result("fixture-no-tree", "codemode", { content: [t("Older result saved without nested records.")] });
   message({ ...assistant, stopReason: "stop", content: [t("The script records above are ready.")] });
+  if (timedHistory) append({ type: "message", message: { role: "user", content: specialtiesDelivery } });
 
   message({ role: "user", content: "Compare local and remote terminal cards." });
   for (const [name, shell, command, folder, target] of [
