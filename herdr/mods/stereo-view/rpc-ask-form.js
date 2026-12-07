@@ -80,7 +80,7 @@ export class AskFormOccupant {
     for (const [id, handle] of this.tracked ?? []) {
       try { if (handle.is_focused()) { focused = id; break; } } catch { /* a handle that cannot answer is not focused */ }
     }
-    return { ...this.controller.probe(), focused };
+    return { ...this.controller.probe(), focused, focusControls: [...(this.tracked?.keys() ?? [])] };
   }
 
   render(_mode, base) {
@@ -97,7 +97,8 @@ export class AskFormOccupant {
       const handle = base.focusHandle?.(id);
       if (!handle) return element;
       this.tracked.set(id, handle);
-      return element.track_focus(handle);
+      // Track first, then the tab stop: the order the terminal dock uses, and the one that makes the handle a tab stop.
+      return element.track_focus(handle).tab_stop(true);
     };
     const ctx = { ...base, palette, ring: { accent: palette.focus }, track };
     const size = typography.uiSize;

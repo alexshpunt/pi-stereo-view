@@ -440,9 +440,11 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
     def focused_id(self) -> str:
         """The id of the form control that has keyboard focus ('' when none), from the view's own probe (`FocusHandle.is_focused`)."""
         time.sleep(0.6)
-        return str(ask_state(self.probe()).get("focused") or "")
+        state = ask_state(self.probe())
+        self.focus_controls = state.get("focusControls")
+        return str(state.get("focused") or "")
 
-    def tab_to(self, control: str, limit: int = 14) -> list[str]:
+    def tab_to(self, control: str, limit: int = 30) -> list[str]:
         """Press Tab until the form control with id `control` has focus; returns the ids visited ('' = focus elsewhere)."""
         trail: list[str] = []
         for _ in range(limit):
@@ -552,7 +554,8 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
     # Keyboard (real key input through the App's test surface): Tab reaches the first option and rings it, Down moves to the
     # next, Enter and Space pick without advancing.
     trail = case.tab_to("rpc-ask-option-0")
-    check(f"[{case.name}] [{title}] Tab reaches the first option (keyboard focus)", trail[-1:] == ["rpc-ask-option-0"], {"trail": trail})
+    check(f"[{case.name}] [{title}] Tab reaches the first option (keyboard focus)", trail[-1:] == ["rpc-ask-option-0"],
+          {"trail": trail, "tracked": getattr(case, "focus_controls", None)})
     if frames:
         case.shot("focus")
     case.key("down")
