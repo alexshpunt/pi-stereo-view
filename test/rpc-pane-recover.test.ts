@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { recoverPane, type Host } from "../src/rpc-pane-runtime.ts";
+import { recoverPane, rpcChildArgs, type Host } from "../src/rpc-pane-runtime.ts";
 import { keepRecovery } from "../src/rpc-pane-keep.ts";
 
 class Exec { constructor(readonly program: string, readonly args: string[], readonly env: NodeJS.ProcessEnv) {} }
@@ -41,12 +41,39 @@ function host(options: { env?: NodeJS.ProcessEnv; serve?: Host["serve"]; checkEn
     labels: (_hc, _terminal, fields) => { calls.labels.push(fields); },
     waitForWriter: () => { calls.waited++; },
     keep: options.keep ?? (async (_terminal, record) => { calls.keeps.push(record); }),
-    serve: options.serve ?? (async (plan, _file, view) => { calls.served.push({ plan, view }); }),
+    serve: options.serve ?? (async (plan, _file, view, recovered) => { calls.served.push({ plan, view, recovered }); }),
     reopen: (_plan, _file, mode, reason) => { throw new Reopen(mode, reason); },
     checkEntry: options.checkEntry ?? (() => {}),
   };
   return { host: value, calls };
 }
+
+describe("the recovery flag of the RPC child (LPT-2249)", () => {
+  const args = ["--session", "/s.jsonl", "--model", "fake/fake-1", "--thinking", "off"];
+
+  it("is passed to the child only when the Core's recovery command started the pane", () => {
+    expect(rpcChildArgs({ args }, true)).toEqual(["--mode", "rpc", ...args, "--herdr-workflow-recovery"]);
+  });
+
+  it("is never passed by a switch from the terminal or a plain start", () => {
+    expect(rpcChildArgs({ args }, false)).toEqual(["--mode", "rpc", ...args]);
+    expect(rpcChildArgs({ args }, false)).not.toContain("--herdr-workflow-recovery");
+  });
+
+  it("leaves the plan's own arguments alone, so a return to the terminal or a second broker start has no flag", () => {
+    const plan = { args: [...args] };
+    rpcChildArgs(plan, true);
+    expect(plan.args).toEqual(args);
+  });
+
+  it("recoverPane starts the broker as a recovery, and a failed start reopens the terminal without it", async () => {
+    const { host: h, calls } = host();
+    await recoverPane(writePlan(), "tui", fallback(), h);
+    expect(calls.served).toMatchObject([{ view: "tui", recovered: true }]);
+    const failing = host({ serve: async () => { throw new Error("no"); } });
+    await expect(recoverPane(writePlan(), "tui", fallback(), failing.host)).rejects.toBeInstanceOf(Reopen);
+  });
+});
 
 describe("recovering a GUI v2 pane", () => {
   it("restores the stored launch environment over the new Core's and reopens GUI v2", async () => {
@@ -131,7 +158,8 @@ describe("recovering a GUI v2 pane", () => {
       const call = await reopened(h);
       expect(call).toBeInstanceOf(Exec);
       expect(call.program).toBe(process.execPath);
-      expect(call.args).toEqual([entry, "--session", session]);
+      // The recovery flag: this TUI replaces a recovery that could not start GUI v2, so it continues an interrupted turn.
+      expect(call.args).toEqual([entry, "--session", session, "--herdr-workflow-recovery"]);
       expect(calls.chdir).toEqual([dir]);
       expect(call.env).toMatchObject({ PI_CODING_AGENT_DIR: "/agent", PATH: "/new/login/path", PI_HERDR_PANE_VIEW: "tui" });
       expect(call.env.PI_HERDR_PANE_ERROR).toContain("GUI v2 could not reopen: The saved GUI v2 launch plan is missing or unreadable.");
