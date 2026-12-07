@@ -449,9 +449,11 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
         trail: list[str] = []
         if anchor and not self.focused_id():
             # Keyboard focus is outside the form (the window opens with none on it): put it on a form control the way a reader
-            # does, with a click on an inert control (the "Previous question" arrow: nothing to go back to), then Tab from there.
-            self.click_named(anchor)
-            trail.append(f"click:{self.focused_id()}")
+            # does, with clicks on the header arrows. They wrap around, so "Previous question|Next question" leaves the form on
+            # the same question with focus on the Next question arrow, from where Tab walks on to the first option.
+            for name in anchor.split("|"):
+                self.click_named(name)
+                trail.append(f"click:{self.focused_id()}")
         for _ in range(limit):
             self.key("tab")
             focused = self.focused_id()
