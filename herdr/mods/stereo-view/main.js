@@ -18,6 +18,7 @@ import { RpcPreviewView } from "./rpc-preview-view.js";
 import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
 import { TerminalPopup } from "./rpc-terminal-popup.js";
 import { terminalPopupClosed, terminalPopupHost } from "./rpc-terminal-popup-host.js";
+import { KitCopy } from "./rpc-window-kit.js";
 import * as hostApi from "herdr";
 import { createTreePanels } from "./tree-panel.js";
 import { replaySpawn } from "./replay-stream.js";
@@ -313,6 +314,11 @@ export default class StereoView extends View {
           if (this.toolImageCloseFocus === focus) focus.focus();
         });
       }
+      return;
+    }
+    if (props()?.overlay && props()?.kitWindow) {
+      // A floating window of the window kit (LPT-2299): an overlay copy of the mod that draws one window of the host view.
+      this.kitCopy = new KitCopy(cx, props());
       return;
     }
     if (props()?.overlay && props()?.terminalPopup) {
@@ -2022,6 +2028,10 @@ export default class StereoView extends View {
   close() {
     this.toolImageCloseFocus?.release();
     this.toolImageCloseFocus = undefined;
+    if (this.kitCopy) {
+      this.kitCopy.dispose();
+      this.kitCopy = undefined;
+    }
     if (this.terminalPopup) {
       this.terminalPopup.dispose();
       this.terminalPopup.release();
@@ -2033,6 +2043,7 @@ export default class StereoView extends View {
   render() {
     const current = props();
     if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
+    if (current?.overlay && current?.kitWindow) return this.kitCopy?.render() ?? div().size_full();
     if (current?.overlay && current?.terminalPopup) return this.terminalPopup?.renderPanel() ?? div().size_full();
     if (this.rpcPreview) return this.rpcPreview.render();
     this.visibleHistoryPanels = new Set();

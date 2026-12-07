@@ -1,0 +1,327 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Element } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+
+// The Herdr host API, recorded: overlays opened and closed, and the window the App reports.
+const app = vi.hoisted(() => ({
+  opened: [] as Array<{ id: number; spec: any }>,
+  closed: [] as number[],
+  next: 1,
+  viewport: { width: 1280, height: 800 },
+}));
+
+vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
+vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
+vi.mock("herdr", () => ({
+  openOverlay: (spec: any) => { const id = app.next++; app.opened.push({ id, spec }); return id; },
+  closeOverlay: (id: number) => { app.closed.push(id); },
+  props: () => undefined,
+  settings: () => ({ zoom: 1 }),
+  theme: () => ({ background: "#ffffff", foreground: "#111111", muted: "#777777", border: "#dddddd", accent: "#1f62d0", hover: "#0000000c" }),
+  uiPixels: (n: number) => n,
+}));
+
+// @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
+import * as kit from "../herdr/mods/stereo-view/rpc-window-kit.js";
+
+const FORM = { l: 760, t: 440, r: 1272, b: 740 };
+let later: Array<{ ms: number; task: () => void }>;
+let notified: number;
+const runLater = (ms: number) => { const due = later.filter(item => item.ms <= ms); later = later.filter(item => item.ms > ms); for (const item of due) item.task(); };
+
+function host(form: typeof FORM | null = FORM) {
+  const value = {
+    mod: "stereo-view",
+    viewport: () => ({ w: app.viewport.width, h: app.viewport.height }),
+    form: () => form,
+    notify: () => { notified++; },
+    later: (ms: number, task: () => void) => { later.push({ ms, task }); },
+  };
+  kit.registerHost(value);
+  return value;
+}
+
+function define(kind = "answer", extra: Record<string, unknown> = {}) {
+  kit.define(kind, { title: "Your own answer", min: [280, 240], pref: [720, 560], build: () => new Element("div"), ...extra });
+}
+
+const lastSpec = () => app.opened.at(-1)!.spec;
+const rectOfSpec = (spec: any) => ({ x: spec.at.x + kit.MARGIN, y: spec.at.y + kit.MARGIN, w: spec.width - 2 * kit.MARGIN, h: spec.height - 2 * kit.MARGIN });
+
+beforeEach(() => {
+  kit.resetForTests();
+  app.opened.length = 0; app.closed.length = 0; app.next = 1; app.viewport = { width: 1280, height: 800 };
+  later = []; notified = 0;
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe("window kit v1: opening and placing", () => {
+  test("a window is one non-modal overlay of the mod, frame none, with its kind in the props", () => {
+    host(); define();
+    const rect = kit.open("answer");
+    expect(app.opened).toHaveLength(1);
+    expect(lastSpec()).toMatchObject({ mod: "stereo-view", kind: "window", frame: "none", props: { kitWindow: "answer" } });
+    expect(lastSpec().key).toBeUndefined(); // the kit owns the geometry, not the App's remembered position
+    expect(rectOfSpec(lastSpec())).toEqual(rect);
+    expect(kit.isOpen("answer")).toBe(true);
+  });
+
+  test("a window nobody moved opens in free space beside the form, inside the app window, never over the form", () => {
+    host(); define();
+    const rect = kit.open("answer");
+    expect(rect.x).toBeGreaterThanOrEqual(0);
+    expect(rect.y).toBeGreaterThanOrEqual(0);
+    expect(rect.x + rect.w).toBeLessThanOrEqual(1280);
+    expect(rect.y + rect.h).toBeLessThanOrEqual(800);
+    const overlapsForm = rect.x < FORM.r && FORM.l < rect.x + rect.w && rect.y < FORM.b && FORM.t < rect.y + rect.h;
+    expect(overlapsForm).toBe(false);
+  });
+
+  test("opening an open window raises it and opens nothing more", () => {
+    host(); define(); define("context", { title: "Context", min: [220, 200], pref: [560, 460] });
+    kit.open("answer"); kit.open("context");
+    expect(kit.shared.order).toEqual(["answer", "context"]);
+    kit.open("answer");
+    expect(app.opened).toHaveLength(2);
+    expect(kit.shared.order).toEqual(["context", "answer"]); // last touched on top
+  });
+
+  test("the sheet takes the work area up to 880 wide and gives way to an unmoved answer window", () => {
+    host(); define("sheet", { title: "Questions", min: [360, 300], pref: [880, 700] }); define();
+    const alone = kit.open("sheet");
+    expect(alone.w).toBe(880);
+    kit.close("sheet");
+    kit.open("answer");
+    const sharing = kit.open("sheet");
+    expect(sharing.x).toBe(8);
+    expect(sharing.x + sharing.w).toBeLessThanOrEqual(1280 - 480);
+  });
+
+  test("opening an undefined kind or without a host fails loudly", () => {
+    expect(() => kit.open("answer")).toThrow(/no host/);
+    host();
+    expect(() => kit.open("answer")).toThrow(/no definition/);
+  });
+});
+
+describe("window kit v1: geometry memory and the swap", () => {
+  test("place resizes by a swap: the new copy opens first, the old one closes 60 ms later", () => {
+    host(); define();
+    kit.open("answer");
+    const first = app.opened[0].id;
+    const rect = kit.place("answer", { x: 100, y: 120, w: 500, h: 400 }, "test");
+    expect(rect).toEqual({ x: 100, y: 120, w: 500, h: 400 });
+    expect(app.opened).toHaveLength(2);
+    expect(app.closed).not.toContain(first); // both are on screen during the overlap
+    runLater(60);
+    expect(app.closed).toEqual([first]);
+    expect(rectOfSpec(lastSpec())).toEqual(rect);
+  });
+
+  test("the geometry is remembered per kind for the session and comes back on the next open", () => {
+    host(); define(); define("context", { title: "Context", min: [220, 200], pref: [560, 460] });
+    kit.open("answer");
+    kit.place("answer", { x: 40, y: 60, w: 520, h: 420 });
+    kit.close("answer");
+    expect(kit.open("answer")).toEqual({ x: 40, y: 60, w: 520, h: 420 });
+    expect(kit.shared.memory.context).toBeUndefined(); // another kind is not affected
+  });
+
+  test("a placed rectangle is clamped into the app window and to the minimum size", () => {
+    host(); define();
+    kit.open("answer");
+    expect(kit.place("answer", { x: -50, y: 900, w: 100, h: 100 })).toEqual({ x: 0, y: 560, w: 280, h: 240 });
+  });
+
+  test("reset forgets the memory and goes back to the automatic place", () => {
+    host(); define();
+    const auto = kit.open("answer");
+    kit.place("answer", { x: 300, y: 300, w: 400, h: 300 });
+    kit.reset("answer");
+    expect(kit.shared.memory.answer).toBeUndefined();
+    expect(rectOfSpec(lastSpec())).toEqual(auto);
+  });
+});
+
+describe("window kit v1: shrinking the app window and focus return", () => {
+  test("a window that no longer fits is pulled back inside by the tick, and its memory with it", () => {
+    host(); define();
+    kit.open("answer");
+    kit.place("answer", { x: 600, y: 300, w: 600, h: 480 });
+    runLater(60);
+    app.opened.length = 0;
+    app.viewport = { width: 900, height: 660 };
+    kit.tick();
+    expect(app.opened).toHaveLength(1);
+    const rect = rectOfSpec(lastSpec());
+    expect(rect.x + rect.w).toBeLessThanOrEqual(900);
+    expect(rect.y + rect.h).toBeLessThanOrEqual(660);
+    expect(kit.shared.memory.answer).toEqual(rect);
+    app.opened.length = 0;
+    kit.tick();
+    expect(app.opened).toHaveLength(0); // inside now: no further swap
+  });
+
+  test("a sub-pixel overhang from pointer-derived rectangles is not a reason to swap", () => {
+    host(); define();
+    const rect = kit.open("answer");
+    kit.shared.wins.answer.seen = { at: performance.now(), rect: { ...rect, x: rect.x - 1.2 } };
+    app.opened.length = 0;
+    kit.tick();
+    expect(app.opened).toHaveLength(0);
+  });
+
+  test("closing gives the keyboard back to the opener from the next tick, once", () => {
+    host();
+    const opener = { focus: vi.fn() };
+    define("answer", { opener });
+    kit.open("answer");
+    kit.close("answer");
+    expect(opener.focus).not.toHaveBeenCalled();
+    kit.tick();
+    expect(opener.focus).toHaveBeenCalledTimes(1);
+    kit.tick();
+    expect(opener.focus).toHaveBeenCalledTimes(1);
+    expect(app.closed).toHaveLength(1);
+    expect(notified).toBeGreaterThan(0);
+  });
+
+  test("the kit ticks by itself while a window is open and stops when none is", () => {
+    host(); define();
+    kit.open("answer");
+    expect(later.some(item => item.ms === kit.TICK_MS)).toBe(true);
+    kit.close("answer", { restore: false });
+    runLater(kit.TICK_MS);
+    expect(kit.shared.ticking).toBe(false);
+  });
+});
+
+describe("window kit v1: the window copy", () => {
+  function copy(kind = "answer") {
+    const handles: any[] = [];
+    const cx = { notify: vi.fn(), focus_handle: () => { const h = { focus: vi.fn(), release: vi.fn(), is_focused: () => false }; handles.push(h); return h; }, timer: { after: (_ms: number, task: () => void) => task() } };
+    host(); define(kind);
+    kit.open(kind);
+    const win = kit.shared.wins[kind];
+    return { cx, handles, copy: new kit.KitCopy(cx, { kitWindow: kind, overlay: win.overlay }) };
+  }
+
+  test("a window has a title bar, a body, a close button and eight resize grips with their cursors", () => {
+    const { copy: c } = copy();
+    const tree = c.render() as Element;
+    for (const dir of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) expect(tree.byId(`kw-answer-${dir}`).styles.has("absolute")).toBe(true);
+    expect(tree.byId("kw-answer-n").styles.has("cursor_ns_resize")).toBe(true);
+    expect(tree.byId("kw-answer-e").styles.has("cursor_ew_resize")).toBe(true);
+    expect(tree.byId("kw-answer-ne").styles.has("cursor_nesw_resize")).toBe(true);
+    expect(tree.byId("kw-answer-nw").styles.has("cursor_nwse_resize")).toBe(true);
+    expect(tree.byId("kw-answer-title").styles.has("cursor_grab")).toBe(true);
+    // The title bar leaves presses to the App's own drag; the body keeps its presses.
+    expect(tree.byId("kw-answer-title").handlers.has("on_mouse_down")).toBe(false);
+    expect(tree.byId("kw-answer-body").handlers.has("on_mouse_down")).toBe(true);
+    expect(tree.byId("kw-answer-close").styles.get("accessibility_label")?.[0]).toBe("Close Your own answer");
+  });
+
+  test("the close button closes the window", () => {
+    const { copy: c } = copy();
+    (c.render() as Element).byId("kw-answer-close").fire("on_click");
+    expect(kit.isOpen("answer")).toBe(false);
+  });
+
+  test("keys on the title bar: arrows move by 16, Shift and arrows resize by 16, Home resets, Escape closes", () => {
+    const { copy: c } = copy();
+    const stop = vi.fn();
+    const start = { ...kit.shared.wins.answer.rect };
+    const press = (key: string, shift = false) => (c.render() as Element).byId("kw-answer-title").fire("on_key_down", { key, modifiers: { shift } }, { stop_propagation: stop });
+    press("right");
+    expect(kit.shared.memory.answer).toMatchObject({ x: start.x + 16, y: start.y, w: start.w, h: start.h });
+    press("down");
+    expect(kit.shared.memory.answer.y).toBe(start.y + 16);
+    press("down", true);
+    expect(kit.shared.memory.answer).toMatchObject({ x: start.x + 16, y: start.y + 16, w: start.w, h: start.h + 16 });
+    press("home");
+    expect(kit.shared.memory.answer).toBeUndefined();
+    press("escape");
+    expect(kit.isOpen("answer")).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(5);
+  });
+
+  test("Escape closes from anywhere in the window, but only for the current copy", () => {
+    const { copy: c } = copy();
+    const root = c.render() as Element;
+    const stale = new kit.KitCopy({ notify() {}, focus_handle: () => ({ focus() {}, release() {} }), timer: { after() {} } }, { kitWindow: "answer", overlay: 999 });
+    (stale.render() as Element).fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
+    expect(kit.isOpen("answer")).toBe(true);
+    root.fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
+    expect(kit.isOpen("answer")).toBe(false);
+  });
+
+  test("a drag by the title is remembered where the pointer left it, and pulled back when it ends partly outside", () => {
+    const { copy: c } = copy();
+    const root = () => c.render() as Element;
+    const rect = kit.shared.wins.answer.rect;
+    const at = (x: number, y: number) => ({ position: { x: x - kit.MARGIN + 10, y: y - kit.MARGIN + 10 }, local_position: { x: 10, y: 10 }, pressed_button: "left",
+      bounds: { width: rect.w + 2 * kit.MARGIN, height: rect.h + 2 * kit.MARGIN } });
+    root().fire("on_window_mouse_move", at(200, 150));
+    root().fire("on_window_mouse_up", {});
+    expect(kit.shared.memory.answer).toMatchObject({ x: 200, y: 150 });
+    root().fire("on_window_mouse_move", at(-90, 150));
+    root().fire("on_window_mouse_up", {});
+    expect(kit.shared.memory.answer.x).toBe(0); // clamped inside the app window
+    expect(kit.snapshot().log.some((entry: any) => entry.name === "swap" && entry.reason === "pull-back")).toBe(true);
+  });
+
+  test("resizing from a grip swaps with the opposite edge kept; the minimum and the bounds hold; the end remembers", () => {
+    const { cx } = copy();
+    const start = kit.place("answer", { x: 100, y: 100, w: 400, h: 300 });
+    // Every swap makes a new overlay, and with it a new copy of the mod: the root of the current one takes the pointer.
+    const root = () => new kit.KitCopy(cx, { kitWindow: "answer", overlay: kit.shared.wins.answer.overlay }).render() as Element;
+    root().byId("kw-answer-se").fire("on_mouse_down", { position: { x: 500, y: 400 } }, { stop_propagation: vi.fn() });
+    expect(kit.shared.resize).toMatchObject({ kind: "answer", dir: "se" });
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    root().fire("on_window_mouse_move", { position: { x: 560, y: 450 }, local_position: { x: 0, y: 0 }, pressed_button: "left", bounds: { width: 412, height: 312 } });
+    expect(rectOfSpec(lastSpec())).toEqual({ ...start, w: 460, h: 350 });
+    root().fire("on_window_mouse_move", { position: { x: -900, y: -900 }, local_position: { x: 0, y: 0 }, pressed_button: "left", bounds: { width: 412, height: 312 } });
+    root().fire("on_window_mouse_up", {});
+    expect(kit.shared.resize).toBeUndefined();
+    expect(kit.shared.memory.answer).toMatchObject({ x: 100, y: 100, w: 280, h: 240 });
+  });
+
+  test("invalidate redraws every open copy; a disposed copy is forgotten", () => {
+    const { copy: c, cx } = copy();
+    kit.invalidate();
+    expect(cx.notify).toHaveBeenCalledTimes(1);
+    c.dispose();
+    kit.invalidate();
+    expect(cx.notify).toHaveBeenCalledTimes(1);
+  });
+
+  test("the title can be a function of the live state", () => {
+    host(); define("answer", { title: () => "Note on the question" });
+    kit.open("answer");
+    expect(kit.titleOf("answer")).toBe("Note on the question");
+  });
+});
+
+describe("window kit v1: privacy", () => {
+  test("the snapshot carries rectangles, kinds and counts, never what a window shows", () => {
+    host(); define("answer", { title: "SECRET-TITLE", build: () => new Element("div", ["SECRET-BODY"]) });
+    kit.open("answer");
+    kit.place("answer", { x: 10, y: 10, w: 400, h: 300 });
+    const text = JSON.stringify(kit.snapshot());
+    expect(text).not.toContain("SECRET");
+    expect(kit.snapshot().wins.answer).toMatchObject({ open: true, memory: { x: 10, y: 10, w: 400, h: 300 } });
+  });
+});
+
+describe("window kit v1: the form box", () => {
+  test("it learns its size from layout and its origin from the pointer", () => {
+    const box = new kit.FormBox();
+    expect(box.box()).toBeNull();
+    const el = box.track(new Element("div")) as Element;
+    el.fire("on_size_change", { width: 500, height: 300 });
+    expect(box.box()).toBeNull();
+    el.fire("on_window_mouse_move", { position: { x: 800, y: 500 }, local_position: { x: 40, y: 20 } });
+    expect(box.box()).toEqual({ l: 760, t: 480, r: 1260, b: 780 });
+    box.forget();
+    expect(box.box()).toBeNull();
+  });
+});
