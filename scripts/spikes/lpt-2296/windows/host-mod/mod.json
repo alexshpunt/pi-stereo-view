@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "capabilities": {
+    "clipboard": { "read": true, "write": true },
+    "fs": { "read": ["${pluginDir}/../../data/ask-window-spike"], "write": ["${pluginDir}/../../data/ask-window-spike"] }
+  }
+}
