@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "focusable": true,
+  "capabilities": {
+    "clipboard": { "read": true, "write": true },
+    "fs": {
+      "read": ["${pluginDir}/../../data/composer-spike"],
+      "write": ["${pluginDir}/../../data/composer-spike"]
+    }
+  }
+}
