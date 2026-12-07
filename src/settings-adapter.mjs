@@ -40,7 +40,7 @@ const GROUPS = [
     { id: "streamDelay", label: "Fold finished calls after", description: "Seconds before a finished live call folds.", type: "number", integer: true, min: 1, max: 300, step: 1, unit: "s", default: 5, ...identity, isValid: saved => Number.isInteger(saved) && saved >= 1 && saved <= 300 },
     bool("showToolDurations", "Tool durations", "Show each call's elapsed time.", false),
   ] },
-  { id: "layout", title: "Layout", rows: [
+  { id: "layout", title: "Layout", advanced: true, rows: [
     // Saved as `null` (grow to half of the history area) or a whole number of rows.
     { id: "chatHeight", label: "Conversation height", description: "A fixed height in rows; 0 grows with the messages.", type: "number", integer: true, min: 0, max: 240, step: 1, unit: "rows", default: 0,
       toStored: value => value === 0 ? null : value, fromStored: saved => saved === null ? 0 : saved, isValid: saved => saved === null || (Number.isInteger(saved) && saved >= 1 && saved <= 240) },
@@ -52,7 +52,7 @@ const GROUPS = [
     { id: "autoPaneHeaderRows", label: "Auto header threshold", description: "Minimum pane height, in rows, for headers in Auto mode.", type: "number", integer: true, min: 1, step: 1, unit: "rows", default: 32, ...identity, isValid: saved => Number.isSafeInteger(saved) && saved > 0 },
     option("piWindows", "Pi pickers in split", "Choose where Pi's built-in pickers, such as the session tree, appear.", "combined", [choice("combined", "Full screen"), choice("maximize", "Maximize Activity"), choice("inline", "Inside Activity")]),
   ] },
-  { id: "turns", title: "Turns", rows: [
+  { id: "turns", title: "Turns", advanced: true, rows: [
     bool("turns", "Color each turn", "Use a distinct soft tint for each turn.", true),
     bool("turnClock", "Tint clocks", "Use the turn's color behind its clock.", true),
     percent("turnClockMix", "Clock tint strength", "Blend the turn color into the clock pill.", 10),
@@ -77,11 +77,12 @@ const ROWS = new Map(GROUPS.flatMap(group => group.rows.map(row => [row.id, { ..
 
 const schema = {
   version: 1,
-  extension: { id: "pi-stereo-view", title: "Stereo View" },
+  extension: { id: "pi-stereo-view", title: "Stereo View", description: "Choose what you see in the conversation and Activity.", storage: "transcript.json in the agent folder" },
   scopes: SCOPES,
   sections: GROUPS.map(group => ({
     id: group.id,
     title: group.title,
+    ...(group.advanced ? { advanced: true } : {}),
     rows: group.rows.map(({ id, label, description, type, default: def, choices, min, max, step, integer, unit, pattern, maxLength }) => ({
       id, label, description, type, default: def, scopes: SCOPES, reload: "live",
       ...(choices ? { choices } : {}), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}),
