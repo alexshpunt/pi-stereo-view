@@ -1,0 +1,50 @@
+import { appendFileSync } from "node:fs";
+import { createAssistantMessageEventStream, type AssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+/**
+ * A scripted model for the LPT-2252 spike. A prompt "tool <name> <json arguments>" makes the model
+ * call that tool once; the next model request after its result answers "done". Every request is
+ * counted in SPIKE_REQUEST_LOG, which proves that terminal input and stop never reach the model.
+ */
+export default function spikeProvider(pi: ExtensionAPI): void {
+  let calls = 0;
+  pi.registerProvider("spike", {
+    name: "Spike", api: "openai-completions", apiKey: "spike", baseUrl: "http://127.0.0.1:1",
+    models: [{ id: "spike", name: "Spike", reasoning: false, input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32_000, maxTokens: 4096 }],
+    streamSimple(model, context) {
+      if (process.env.SPIKE_REQUEST_LOG) appendFileSync(process.env.SPIKE_REQUEST_LOG, `${Date.now()}\n`);
+      const stream = createAssistantMessageEventStream();
+      const last = context.messages.at(-1);
+      let call: ToolCall | undefined;
+      if (last?.role === "user") {
+        const source = typeof last.content === "string" ? last.content : last.content.map(block => block.type === "text" ? block.text : "").join("");
+        const match = /tool (\w+) (\{[\s\S]*\})\s*$/u.exec(source);
+        if (match) call = { type: "toolCall", id: `spike-${++calls}`, name: match[1]!, arguments: JSON.parse(match[2]!) };
+      }
+      const output: AssistantMessage = {
+        role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: call ? "toolUse" : "stop",
+      };
+      queueMicrotask(() => {
+        stream.push({ type: "start", partial: output });
+        if (call) {
+          const index = output.content.push(call) - 1;
+          stream.push({ type: "toolcall_start", contentIndex: index, partial: output });
+          stream.push({ type: "toolcall_end", contentIndex: index, toolCall: call, partial: output });
+        } else {
+          const block = { type: "text" as const, text: "done" };
+          const index = output.content.push(block) - 1;
+          stream.push({ type: "text_start", contentIndex: index, partial: output });
+          stream.push({ type: "text_delta", contentIndex: index, delta: "done", partial: output });
+          stream.push({ type: "text_end", contentIndex: index, content: "done", partial: output });
+        }
+        stream.push({ type: "done", reason: call ? "toolUse" : "stop", message: output });
+        stream.end();
+      });
+      return stream;
+    },
+  });
+}

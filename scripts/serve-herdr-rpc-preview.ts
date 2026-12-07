@@ -21,6 +21,7 @@ import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../sr
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
 import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
+import { TerminalBridgeHub } from "../src/terminal-bridge-hub.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
@@ -123,9 +124,11 @@ export type LivePane = {
 export async function serveRpcPane(args: string[], live?: LivePane): Promise<void> {
   const directory = await mkdtemp("/tmp/pi-rpc-preview-");
   const path = join(directory, "s");
+  // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
+  const hub = await TerminalBridgeHub.listen(directory);
   const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
     live?.launch.args ?? ["--mode", "rpc", ...args], {
-      stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1" },
+      stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", ...hub.env() },
     });
   const history = new RpcPreviewHistory();
   const assets = new RpcPreviewAssets(process.cwd());
@@ -427,7 +430,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         void sendRows(socket);
         return;
       }
-      if (!["prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (op === "terminal-subscribe") { hub.subscribe(socket); return; }
+      // Spike-only hook: lets a test prove that the plugin reconnects.
+      if (op === "terminal-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
+      if (!["terminal", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       void (async () => {
@@ -479,6 +485,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             }
             await close();
           }
+        } else if (op === "terminal") {
+          const call = String(message.call);
+          if (["input", "key", "stop"].includes(call) && writer !== socket) throw new Error("Another view owns the composer");
+          result = await hub.request(socket, call, message);
         } else if (op === "dialog") {
           if (writer !== socket || failure) throw new Error("This view cannot answer the Pi dialog.");
           pi.stdin.write(JSON.stringify(dialogs.answer(id, message.answer)) + "\n");
@@ -587,6 +597,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     stopPreferences();
     dialogs.close();
     assets.close();
+    hub.close();
     for (const socket of clients) socket.destroy();
     server.close();
     if (publishTimer) clearTimeout(publishTimer);
