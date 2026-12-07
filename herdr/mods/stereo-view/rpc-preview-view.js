@@ -14,6 +14,7 @@ import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
+import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
@@ -36,7 +37,7 @@ import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
-  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
+  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
 
 const TRANSCRIPT_LIST = "rpc-preview-history";
 const ACTIVITY_LIST = "rpc-preview-activity";
@@ -1623,12 +1624,13 @@ export class RpcPreviewView {
     return { theme: t, toolSurface: surface, width, fontFamily: ui, fontSize: uiSize, monoFamily: mono, monoSize,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
-      paintCallStatus: (color, size, active) => this.activityStatusDot(rpcStatusColor(t, color), size, active),
+      paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
       paintCallSummary: (row, width) => this.activitySummary(row, mono, monoSize, t.muted, width),
     };
   }
 
-  activityHeader(row, open, width, t, surface, endInset = 0) {
+  /** `shown` is the row as the label reads it: the same call, with the state of the terminals it started (rpc-terminal-rows.js). */
+  activityHeader(row, open, width, t, surface, endInset = 0, shown = row) {
     const clock = this.visibleClock(row);
     const jump = this.canGoTo(row, "clock");
     const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
@@ -1642,15 +1644,15 @@ export class RpcPreviewView {
     const firstLineActionOverlay = showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, this.typography().uiSize, false);
     const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay };
-    const height = callLabelHeight(row, ctx);
+    const height = callLabelHeight(shown, ctx);
     const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
       .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
-      .child(paintCallLabel({ div, h_flex, v_flex }, row, ctx));
+      .child(paintCallLabel({ div, h_flex, v_flex }, shown, ctx));
     const active = ["generating", "queued", "running"].includes(row.status);
     const start = clock?.startsWith("~") ? `Approximate call time ${clock.slice(1)}`
       : clock ? `${row.startSource === "observed" ? "Start observed live" : "Started"} at ${clock}`
       : active && row.status !== "running" ? "Not started" : "Start time unknown";
-    return { label: callDisclosureLabel(row, open, ctx.showDuration) + " · " + start,
+    return { label: callDisclosureLabel(shown, open, ctx.showDuration) + " · " + start,
       clock: jump ? clock : "", height, content };
   }
 
@@ -1707,7 +1709,8 @@ export class RpcPreviewView {
       const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
-      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset) : undefined;
+      const shown = activityRow ? shownRow(row, this.terminals) : row;
+      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
       const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface, width - ICON - TOOL_LABEL_GAP);
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().relative().when(open, el => activityRow
@@ -2113,6 +2116,7 @@ export class RpcPreviewView {
         this.activityControlFocus.has(`rpc-copy-${id}`),
         this.activityControlFocus.has(`rpc-jump-${id}`),
         rowMetric ? metricBudget : null, !!rowMetric && (row.kind === "tool" || open) && this.activityLabels,
+        activity ? shownRowKey(row, this.terminals) : null,
         open, this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
         expandedTool ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,

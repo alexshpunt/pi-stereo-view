@@ -44,6 +44,8 @@ export class TerminalStore {
   get(id: string): TerminalItem | undefined;
   all(): TerminalItem[];
   dock(): TerminalItem[];
+  /** The background terminals one tool call started (by Pi's call id), in the order they started. */
+  forCall(callId: string): TerminalItem[];
   elapsed(item: TerminalItem, now?: number): number;
   snapshotForProbe(): {
     connected: boolean; stale: boolean; generation: string; seq: number; revision: number;
