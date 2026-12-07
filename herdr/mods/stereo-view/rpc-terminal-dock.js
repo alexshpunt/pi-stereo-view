@@ -4,7 +4,7 @@
 // Items are not interactive yet: the popup (LPT-2254) sets `onOpen`, which turns each item into a button.
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { rpcFoldChevronColor, rpcRowSurface, rpcStatusColor } from "./rpc-turn-colors.js";
+import { rpcFoldChevronColor, rpcRowSurface, rpcSignalColor } from "./rpc-turn-colors.js";
 import { terminalLabel } from "./rpc-terminal-store.js";
 
 export const TERMINAL_DOCK_ID = "terminals";
@@ -98,16 +98,16 @@ export class TerminalDock {
     const row = (el = div()) => el.w_full().min_w(0).font_family(mono).text_size(monoSize).line_height(`${line}px`)
       .whitespace_nowrap();
     const head = row(h_flex()).text_color(t.muted)
-      .child(div().flex_none().font_semibold().text_color(t.foreground).child(item.shell))
+      .child(div().flex_none().font_semibold().text_color(t.foreground).child(item.shell.toLowerCase()))
       .child(div().flex_none().text_color(t.foreground).child(` ${label}`))
       .child(div().flex_1().min_w(0).truncate().child(` · ${item.cwd} · background`));
     const command = row(h_flex())
-      .child(div().flex_none().text_color(rpcStatusColor(t, t.accent)).child(`${promptGlyph(item.shell)} `))
+      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${promptGlyph(item.shell)} `))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(item.command));
     const tail = v_flex().w_full().min_w(0);
     if (item.tail.length) for (const text of item.tail) tail.child(row().truncate().text_color(t.muted).child(text || " "));
     else tail.child(row().truncate().text_color(t.dim ?? t.muted).child("Waiting for output…"));
-    const dot = rpcStatusColor(t, item.status === "stopping" ? t.working ?? t.accent : t.ansi2 ?? t.done);
+    const dot = rpcSignalColor(t, item.status === "stopping" ? t.ansi3 ?? t.working ?? t.accent : t.ansi2 ?? t.done);
     const status = row(h_flex()).items_center().text_color(t.muted)
       .child(div().flex_none().size(5).mr(5).rounded_full().bg(dot))
       .child(div().flex_none().text_color(dot).child(state))
