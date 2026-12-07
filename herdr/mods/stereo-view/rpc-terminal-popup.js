@@ -339,7 +339,7 @@ export class TerminalPopup {
       .child(`cwd: ${item?.cwd ?? ""}`);
     const prompt = h_flex().flex_none().w_full().px(PAD).py(6).font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`)
       .border_b_1().border_color(divider)
-      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${item ? promptGlyph(item.shell) : "$"} `))
+      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${item ? promptGlyph(item.shell, item.family) : "$"} `))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(item?.command ?? ""));
     const body = v_flex().w_full().flex_1().min_h(0).rounded(RADIUS).overflow_hidden().bg(plate).child(prompt).child(transcript);
 

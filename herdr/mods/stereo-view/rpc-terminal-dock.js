@@ -26,9 +26,13 @@ export function formatElapsed(ms) {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-/** The prompt glyph of a shell: `PS>` for PowerShell, `$` for the rest. */
-export function promptGlyph(shell) {
-  // "Windows PowerShell over SSH" and "PowerShell 7" both count.
+/**
+ * The prompt glyph of a shell: `PS>` for PowerShell, `>` for cmd, `$` for the rest. The bridge's `family` decides; without it
+ * (an older hub) the display name does: "Windows PowerShell over SSH" and "PowerShell 7" both count.
+ * @param {string} shell @param {"posix" | "powershell" | "cmd"} [family]
+ */
+export function promptGlyph(shell, family) {
+  if (family) return family === "powershell" ? "PS>" : family === "cmd" ? ">" : "$";
   return /powershell|pwsh/i.test(shell) ? "PS>" : "$";
 }
 
@@ -105,7 +109,7 @@ export class TerminalDock {
       .child(div().flex_none().text_color(t.foreground).child(` ${label}`))
       .child(div().flex_1().min_w(0).truncate().child(` · ${item.cwd} · background`));
     const command = row(h_flex())
-      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${promptGlyph(item.shell)} `))
+      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${promptGlyph(item.shell, item.family)} `))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(item.command));
     const tail = v_flex().w_full().min_w(0);
     if (item.tail.length) for (const text of item.tail) tail.child(row().truncate().text_color(t.muted).child(text || " "));

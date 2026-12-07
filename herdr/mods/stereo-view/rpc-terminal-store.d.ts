@@ -6,6 +6,7 @@ export interface TerminalItem {
   source: string;
   name?: string;
   shell: string;
+  family?: "posix" | "powershell" | "cmd";
   cwd: string;
   command: string;
   clipped?: true;

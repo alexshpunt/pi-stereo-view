@@ -4,7 +4,7 @@ import type { TerminalItem, TerminalStore } from "./rpc-terminal-store.js";
 export const TERMINAL_DOCK_ID: string;
 export const DOCK_TITLE: string;
 export function formatElapsed(ms: number): string;
-export function promptGlyph(shell: string): string;
+export function promptGlyph(shell: string, family?: "posix" | "powershell" | "cmd"): string;
 export function dockCount(count: number): string;
 export function stateText(item: Pick<TerminalItem, "status">, elapsedMs: number): string;
 

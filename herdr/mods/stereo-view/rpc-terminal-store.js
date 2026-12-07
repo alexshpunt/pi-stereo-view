@@ -39,6 +39,8 @@ export function sanitizeItem(raw) {
   const name = text(raw.name, LIMITS.name);
   if (name) item.name = name;
   if (raw.clipped === true) item.clipped = true;
+  // The command syntax of the shell (Agent IDE bridge item `family`); older hubs do not send it.
+  if (raw.family === "posix" || raw.family === "powershell" || raw.family === "cmd") item.family = raw.family;
   for (const key of ["endedAt", "exitCode", "signal"]) {
     if (Number.isFinite(raw[key])) item[key] = raw[key];
   }
