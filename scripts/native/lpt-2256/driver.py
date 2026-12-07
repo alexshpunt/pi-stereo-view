@@ -123,7 +123,16 @@ class Case:
     def reopen_pi(self) -> None:
         """Close the space (and with it Pi, its hub and its terminals), then open the same session file again: only the saved history is left."""
         self.stop_hub_probe()
-        self.app.do("space.close", confirmed=True)
+        # Closing the App's only space would quit the App: keep a spare one (a plain shell) open meanwhile.
+        self.app.do("space.new", name="Spare", tab="Spare", machine="", folder=f"{args.runtime}/work", argv=["sleep", "3600"])
+        world = self.app.call("ls")
+        target = next(space for space in world["spaces"] if space["name"] == "Terminal dock")
+        (self.dir / "spaces-before-close.json").write_text(json.dumps(world, indent=1), encoding="utf-8")
+        # Close the Pi space by its own id (the bare command closes the active one, which is now the spare).
+        self.app.do("space.close", **{key: target[key] for key in ("id", "space") if key in target}, confirmed=True)
+        left = [space["name"] for space in self.app.call("ls")["spaces"]]
+        if "Terminal dock" in left:
+            raise RuntimeError(f"The Pi space was not closed; spaces: {left}; keys: {sorted(target)}")
         self.kill_pi()
         time.sleep(2)
         self.pane = self.terminal = ""
