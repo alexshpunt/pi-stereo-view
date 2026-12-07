@@ -1,0 +1,111 @@
+import { MAX_RPC_PREVIEW_REQUEST } from "./rpc-preview-limits.js";
+
+const SOCKET = /^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/;
+const ASSET_TIMEOUT_MS = 15_000;
+
+// The relay has no filesystem or command API. Its only argument is the private socket.
+const RELAY = `const net=require('node:net');
+const path=process.argv[1];
+if(!/^\\/tmp\\/pi-rpc-preview-[A-Za-z0-9]{6}\\/s$/.test(path))process.exit(2);
+const socket=net.createConnection(path);
+process.stdin.pipe(socket);
+socket.pipe(process.stdout);
+socket.on('close',()=>process.stdin.pause());
+socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
+
+/** A view owns only its relay, never the Pi process or the session file. */
+export class RpcPreviewClient {
+  constructor(spawnStream, cx, { socket, machine }, changed, lost, notice, terminal) {
+    if (!SOCKET.test(socket)) throw new Error("Invalid preview socket");
+    this.cx = cx;
+    this.changed = changed;
+    this.lost = lost;
+    this.notice = notice;
+    /** Receives the hub's `terminal.*` records; see the terminal store. */
+    this.onTerminal = terminal;
+    this.rows = [];
+    this.pending = new Map();
+    this.sequence = 0;
+    this.supportsReplyDiagrams = true;
+    const stream = this.stream = spawnStream("node", ["-e", RELAY, socket], { on: machine });
+    stream.onLine(line => {
+      try { this.receive(JSON.parse(line)); }
+      catch { this.close(); lost("The preview received an invalid history update."); }
+    });
+    stream.onExit(info => {
+      if (this.closed) return;
+      this.close(false);
+      lost(info?.error || "The Pi RPC connection closed.");
+    });
+    this.subscribe();
+  }
+
+  subscribe() {
+    this.stream.write(JSON.stringify({ op: "subscribe", writable: true }));
+    if (this.onTerminal) this.subscribeTerminals();
+  }
+
+  /** Ask the hub for the terminal picture. Sent again, it makes the hub send a fresh snapshot (a gap was seen). */
+  subscribeTerminals() {
+    if (!this.closed) this.stream.write(JSON.stringify({ op: "terminal-subscribe" }));
+  }
+
+  /**
+   * One terminal bridge call: `read`, `watch`, `unwatch`, `input`, `key` or `stop`, answered by the plugin's result or
+   * `{ error: { code, message } }`. Input, key and stop are accepted only from the view that owns the composer.
+   */
+  terminal(call, fields) { return this.request("terminal", { call, ...fields }); }
+
+  receive(packet) {
+    if (packet.type === "reset") this.staged = [];
+    else if (packet.type === "rows") {
+      const rows = this.staged ??= this.rows.slice();
+      if (!Number.isSafeInteger(packet.at) || packet.at < 0 || packet.at > rows.length || !Array.isArray(packet.rows)) throw new Error("Bad history offset");
+      for (const [i, row] of packet.rows.entries()) {
+        if (typeof row?.id !== "string" || !["user", "assistant", "notice", "tool", "reasoning"].includes(row.kind)) throw new Error("Bad history row");
+        rows[packet.at + i] = row;
+      }
+    } else if (packet.type === "ready") {
+      const rows = this.staged ?? this.rows;
+      if (!Number.isSafeInteger(packet.count) || packet.count < 0 || packet.count > rows.length) throw new Error("Bad history count");
+      rows.length = packet.count;
+      this.rows = rows;
+      this.staged = undefined;
+      this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog, packet.display);
+    } else if (typeof packet.type === "string" && packet.type.startsWith("terminal.")) {
+      // The terminal picture must never take the history connection down with it.
+      try { this.onTerminal?.(packet); } catch { /* A bad terminal record is dropped. */ }
+    } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);
+    else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
+  }
+
+  async request(op, fields) {
+    if (this.closed) return null;
+    const rq = ++this.sequence;
+    let line;
+    try { line = JSON.stringify({ op, rq, ...fields }); }
+    catch { return null; }
+    if (line.length > MAX_RPC_PREVIEW_REQUEST) {
+      return { error: op === "prompt"
+        ? "This message is too long to send. Shorten it or split it into smaller messages."
+        : "This action is too large for the preview. Use a smaller input." };
+    }
+    return new Promise(resolve => {
+      const finish = result => { if (this.pending.delete(rq)) resolve(result); };
+      this.pending.set(rq, finish);
+      this.cx.timer.after(ASSET_TIMEOUT_MS, () => finish(null));
+      try { this.stream.write(line); }
+      catch { finish(null); }
+    });
+  }
+
+  replyDiagram(id, { from, hash }, width, theme) { return this.request("diagram", { id, from, hash, width, theme }); }
+  replyLivePage(id, { from, hash }) { return this.request("livePage", { id, from, hash }); }
+
+  close(kill = true) {
+    if (this.closed) return;
+    this.closed = true;
+    for (const finish of this.pending.values()) finish(null);
+    if (kill) this.stream.kill();
+  }
+}

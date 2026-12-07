@@ -46,7 +46,49 @@ export interface TurnMix {
 /** Default strengths, as the settings default to; without `hoverColor` the hover layer takes the turn's hue. */
 export const DEFAULT_MIX: TurnMix = { clock: 10, stripe: 20, background: 8, hover: 10 };
 
-const palettes = new WeakMap<Theme, { background?: RgbColor; mix: TurnMix; colors: Map<string, TurnColor[]> }>();
+/** A color in the GUI: terminal palette slots stay symbolic so the app's theme resolves them. */
+export type GuiColor = string | { ansi: number };
+export interface GuiTurnLayer { fill?: GuiColor; stripe?: GuiColor; line?: GuiColor; clock?: GuiColor;
+  backgrounds?: Partial<Record<"user" | "toolPending" | "toolSuccess" | "toolError", GuiColor>> }
+export interface GuiTurnStyle { stripe: "off" | "line" | "block"; normal: GuiTurnLayer; hover: GuiTurnLayer; rule?: GuiColor }
+
+/** Convert the SGR produced by Pi into the exact color the app's ANSI renderer would use. */
+function guiColor(ansi: string | undefined): GuiColor | undefined {
+  if (!ansi) return undefined;
+  const match = /\x1b\[(?:38|48);(2;(\d+);(\d+);(\d+)|5;(\d+))m/.exec(ansi);
+  if (!match) {
+    const basic = /\x1b\[(4[0-7]|10[0-7])m/.exec(ansi);
+    return basic ? { ansi: Number(basic[1]) >= 100 ? Number(basic[1]) - 100 + 8 : Number(basic[1]) - 40 } : undefined;
+  }
+  if (match[5] !== undefined) {
+    const index = Number(match[5]);
+    if (index < 16) return { ansi: index };
+    const color = colorToRgb(indexedColor(index));
+    return `#${[color.r, color.g, color.b].map(value => value.toString(16).padStart(2, "0")).join("")}`;
+  }
+  return `#${match.slice(2, 5).map(value => Number(value).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Precompute both hover states in Pi; GUI pointer movement selects them without a bridge call. */
+export function guiTurnStyle(stripe: GuiTurnStyle["stripe"], clock: boolean, normal: TurnColor | undefined,
+  hover: TurnColor | undefined, rule: TurnColor | undefined, mode: TerminalColorMode,
+  backgrounds: Partial<Record<"user" | "toolPending" | "toolSuccess" | "toolError", string>> = {}): GuiTurnStyle {
+  const layer = (color: TurnColor | undefined): GuiTurnLayer => {
+    const native: GuiTurnLayer["backgrounds"] = {};
+    for (const [key, ansi] of Object.entries(backgrounds)) {
+      const value = guiColor(ansi);
+      // Terminal 16-color slots are intentionally not shifted by NativeDocument either.
+      const rgb = typeof value === "string" ? parseHex(value) : undefined;
+      const shifted = rgb && color?.shift ? guiColor(`\x1b[${color.shift.background(rgb)}m`) : value;
+      if (shifted) native[key as keyof typeof native] = shifted;
+    }
+    return { fill: guiColor(color?.fill), stripe: guiColor(color?.stripe), line: guiColor(color?.line),
+      clock: color && clock ? guiColor(backgroundAnsi(color.clock, mode)) : undefined, backgrounds: native };
+  };
+  return { stripe, normal: layer(normal), hover: layer(hover), rule: guiColor(rule?.line) };
+}
+
+const palettes = new WeakMap<Theme, { background?: RgbColor; mix: TurnMix; colors: Map<string, TurnColor[]>; appearance: string; mode: TerminalColorMode; tokens: unknown }>();
 
 const sameRgb = (a: RgbColor | undefined, b: RgbColor | undefined): boolean =>
   a === b || (a !== undefined && b !== undefined && a.r === b.r && a.g === b.g && a.b === b.b);
@@ -75,10 +117,15 @@ function layered(base: RgbColor, parts: readonly { color: RgbColor; share: numbe
 export function turnColor(theme: Theme, turn: number, background?: RgbColor, mix: TurnMix = DEFAULT_MIX,
   layers: TurnLayers = NO_LAYERS): TurnColor | undefined {
   if (turn <= 0) return undefined;
+  const appearance = Reflect.get(theme, "appearance") === "light" ? "light" : "dark";
+  const mode = theme.getColorMode();
+  // Interactive Pi may hold a stable Proxy while its current theme changes behind it.
+  const tokens = theme.colors;
   let palette = palettes.get(theme);
-  if (!palette || palette.background !== background || palette.mix.clock !== mix.clock || palette.mix.stripe !== mix.stripe ||
-    palette.mix.background !== mix.background || palette.mix.hover !== mix.hover || !sameRgb(palette.mix.hoverColor, mix.hoverColor)) {
-    palette = { background, mix: { ...mix }, colors: new Map() };
+  if (!palette || palette.background !== background || palette.appearance !== appearance || palette.mode !== mode || palette.tokens !== tokens ||
+    palette.mix.clock !== mix.clock || palette.mix.stripe !== mix.stripe || palette.mix.background !== mix.background ||
+    palette.mix.hover !== mix.hover || !sameRgb(palette.mix.hoverColor, mix.hoverColor)) {
+    palette = { background, mix: { ...mix }, colors: new Map(), appearance, mode, tokens };
     palettes.set(theme, palette);
   }
   const key = (layers.background ? "b" : "") + (layers.hover ? "h" : "");

@@ -1,12 +1,16 @@
 import { parseSkillBlock, sessionEntryToContextMessages, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import {
-  Container, stripTerminalSequences, visibleWidth,
+  Container, stripTerminalSequences, visibleWidth, wrapTextWithAnsi,
   type Color, type Component, type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 
 import { NativeRenderCache, sameValues } from "./render-cache.ts";
+import { nativeToolText } from "./content.ts";
 import type { SearchClock } from "./search-highlight.ts";
-import { metricRows } from "./recorded-metrics.ts";
+import { messageChrome } from "../herdr/mods/stereo-view/message-chrome.js";
+import { semanticBody, type SemanticBody } from "./gui-semantic-body.ts";
+import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
+import { timestampLabel, validTime } from "./timestamp-label.ts";
 type Message = ReturnType<typeof sessionEntryToContextMessages>[number];
 type TimedSource = { message: Message; time: unknown };
 type UserSlot = { kind: string; text?: string; time: unknown };
@@ -27,29 +31,9 @@ const blank = (line: string): boolean => {
   return true;
 };
 
-/** Display-only session entry: { toolCallId: string, time: epoch milliseconds }. */
-export const TOOL_START_ENTRY = "pi-agent-transcript/tool-start";
+export { TOOL_START_ENTRY } from "./tool-start-entry.ts";
 
-const validTime = (value: unknown): number | undefined => {
-  const time = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
-  return Number.isFinite(time) && Number.isFinite(new Date(time).getTime()) ? time : undefined;
-};
-
-/** Format a reliable source in the process's local zone; never substitute now. */
-export function timestampLabel(value: unknown): string {
-  const time = validTime(value);
-  if (time === undefined) return "";
-  // Every visible block asks for its clock on every frame.
-  let label = labels.get(time);
-  if (label !== undefined) return label;
-  const date = new Date(time);
-  label = [date.getHours(), date.getMinutes(), date.getSeconds()]
-    .map(part => String(part).padStart(2, "0")).join(":");
-  if (labels.size >= 8192) labels.clear();
-  labels.set(time, label);
-  return label;
-}
-const labels = new Map<number, string>();
+export { timestampLabel } from "./timestamp-label.ts";
 
 const userSlots = ({ message, time }: TimedSource): UserSlot[] => {
   if (message.role !== "user") return [];
@@ -278,11 +262,6 @@ export class TranscriptTimestamps {
   }
 }
 
-const TEXT_COPY_CONTROL = "[Copy]";
-// CGJ avoids xterm's single-codepoint rescaling; the space reserves glyph overhang.
-const ICON_COPY_CONTROL = "[ ⧉\u034f ]";
-const TEXT_GO_TO_CONTROL = "[Go to]";
-const ICON_GO_TO_CONTROL = "[ ⇄ ]";
 
 /** Opening the same point of history in the other panel from a block's clock or its button. */
 export interface BlockGoTo {
@@ -306,6 +285,9 @@ export class CompactMessage extends Container {
   private hasClock = false;
   private headerRows = 0;
   private bodyRows = 0;
+  private bodyText?: string;
+  private nativeText?: string;
+  private semanticCache?: { version: number; colors: unknown; value: SemanticBody };
   private copyRow?: number;
   private copyColumn?: number;
   private copyWidth = 0;
@@ -314,6 +296,7 @@ export class CompactMessage extends Container {
   private clockWidth = 0;
   private pressed?: "copy" | "goTo" | "clock";
   private leadingRows = 0;
+  private projectedChrome?: Parameters<typeof messageChrome>[0];
   private prepared?: { width: number; content: string[]; lines: string[] };
   private readonly nativeCache: NativeRenderCache;
   private formatted?: {
@@ -352,6 +335,56 @@ export class CompactMessage extends Container {
     return this.renderContent(width);
   }
 
+  /** Render an independent GUI fallback without replacing the TUI wrapper's geometry or prepared rows. */
+  preview(width: number): string[] {
+    if (this.prepared?.width === width) return this.prepared.lines;
+    const originalWidth = this.contentWidth;
+    const preview = new CompactMessage(this.component, this.label, this.theme, this.gutter, this.show, this.copy,
+      this.showCopy, this.buttonStyle, undefined, this.clockBackground, this.goTo, this.annotation);
+    try {
+      const lines = preview.render(width);
+      return this.leadingRows && lines.length ? ["", ...lines] : lines;
+    } finally {
+      preview.dispose();
+      // The underlying native components also keep width-dependent render and mouse state.
+      if (originalWidth > 0) this.component.render(originalWidth);
+    }
+  }
+
+  /** Rows and controls from the last native measurement. */
+  projection() {
+    return { leadingRows: this.leadingRows, headerRows: this.headerRows, bodyRows: this.bodyRows, bodyText: this.bodyText, nativeText: this.nativeText,
+      clock: this.hasClock ? this.formatted?.time.trimStart() ?? "" : "",
+      annotation: this.formatted?.annotation ?? "", inline: this.formatted?.inline ?? false,
+      chrome: this.projectedChrome,
+      copy: this.copyColumn !== undefined, goTo: this.goToColumn !== undefined,
+      clockAction: this.hasClock && !!this.goTo?.clock() };
+  }
+  activateCopy(): void { if (this.copyColumn !== undefined) this.copy?.(); }
+  activateGoTo(): void { if (this.goToColumn !== undefined || (this.hasClock && this.goTo?.clock())) this.goTo?.go(); }
+
+  /** Lazily extract the same native body, without changing the live component's render cache. */
+  semantic(): SemanticBody {
+    const version = this.nativeCache.version, colors = Reflect.get(this.theme(), "colors");
+    if (this.semanticCache?.version === version && this.semanticCache.colors === colors) return this.semanticCache.value;
+    let value = semanticBody(this.component);
+    // Pi's assistant always installs a transform wrapper. It is width-independent only when its extension list is empty.
+    if (value.kind === "logical" && value.widthDependent === "unknown") {
+      const transformers = Reflect.get(this.component, "markdownTransformers");
+      if (!Array.isArray(transformers) || transformers.length) value = { kind: "unsupported", reason: "width-dependent Markdown transform" };
+    }
+    if (value.kind === "logical") {
+      const lines = value.lines.slice();
+      if (!this.nativeCache.hasImagePlacement) {
+        while (lines.length && blank(lines[0].ansi)) lines.shift();
+        while (lines.length && blank(lines[lines.length - 1].ansi)) lines.pop();
+      }
+      value = { ...value, lines };
+    }
+    this.semanticCache = { version, colors, value };
+    return value;
+  }
+
   /** Exclude presentation rows when mapping saved-text search matches. */
   searchClock(): SearchClock | undefined {
     if (!this.headerRows && this.copyRow === undefined) return undefined;
@@ -367,19 +400,17 @@ export class CompactMessage extends Container {
     const theme = this.theme();
     // Only the scrollbar needs a side gutter; controls have their own rows.
     this.contentWidth = Math.max(1, width - gutter);
-    const shownTime = label && this.show() && visibleWidth(label) + 1 <= this.contentWidth;
-    const background = shownTime ? this.clockBackground() : undefined;
-    const time = shownTime ? " " + label : "";
     const note = this.annotation?.();
     const annotation = note?.text ?? "";
     const inline = !!note?.inline;
     const icons = this.buttonStyle() === "icons";
-    const control = icons ? ICON_COPY_CONTROL : TEXT_COPY_CONTROL;
-    const controlWidth = visibleWidth(control);
-    const copy = label && this.copy && this.showCopy() && this.contentWidth >= controlWidth ? control : "";
-    const goToControl = icons ? ICON_GO_TO_CONTROL : TEXT_GO_TO_CONTROL;
-    const goToWidth = visibleWidth(goToControl);
-    const goTo = label && this.goTo?.button() && this.contentWidth >= goToWidth + (copy ? controlWidth + 1 : 0) ? goToControl : "";
+    const input = { width: this.contentWidth, label, showTime: !!(label && this.show()), annotation, inline,
+      copy: !!(label && this.copy && this.showCopy()), goTo: !!(label && this.goTo?.button()), icons,
+      hasBody: true, standalone: !!note?.standalone };
+    const initial = messageChrome(input, visibleWidth, wrapTextWithAnsi, false);
+    this.projectedChrome = input;
+    const { time, copy, goTo, copyWidth: controlWidth, goToWidth } = initial;
+    const background = time ? this.clockBackground() : undefined;
     const content = this.nativeCache.render(this.contentWidth, theme);
     this.contentHeight = content.length;
     const cached = this.formatted;
@@ -405,9 +436,13 @@ export class CompactMessage extends Container {
       while (end > this.top && blank(content[end - 1])) end--;
     }
     const body = content.slice(this.top, end);
+    // A one-row native body has no ambiguous soft wraps: expose the renderer's actual text, not a second Markdown parse.
+    this.bodyText = body.length === 1 && !this.nativeCache.hasImagePlacement ? stripTerminalSequences(body[0]).trim() : undefined;
+    this.nativeText = body.length > 0 && !this.nativeCache.hasImagePlacement ? nativeToolText(this.component) : undefined;
     if (!body.length) {
+      this.projectedChrome = { ...input, hasBody: false };
       if (!note?.standalone) return body;
-      const notes = metricRows(annotation, this.contentWidth, theme);
+      const notes = messageChrome(this.projectedChrome, visibleWidth, wrapTextWithAnsi).notes.map(line => " " + theme.fg("dim", line));
       this.headerRows = notes.length;
       return notes;
     }
@@ -417,13 +452,13 @@ export class CompactMessage extends Container {
       body[0] = zones(content.slice(0, this.top)) + body[0];
       body[body.length - 1] += zones(content.slice(end));
     }
+    const chrome = messageChrome(input, visibleWidth, wrapTextWithAnsi);
     this.hasClock = Boolean(time);
-    this.clockWidth = time ? visibleWidth(time) : 0;
+    this.clockWidth = chrome.clockWidth;
     const gap = "  ";
-    const besideClock = this.hasClock && inline && annotation &&
-      this.clockWidth + gap.length + visibleWidth(annotation) <= this.contentWidth;
-    const notes = besideClock ? [] : metricRows(annotation, this.contentWidth, theme);
-    this.headerRows = (time ? 1 : 0) + notes.length;
+    const besideClock = chrome.besideClock;
+    const notes = chrome.notes.map(line => " " + theme.fg("dim", line));
+    this.headerRows = chrome.headerRows;
     this.bodyRows = body.length;
     const clock = !time ? "" : background ? " " + theme.style(label, { fg: "text", bg: background }) : theme.fg("dim", time);
     const lines = time ? [besideClock ? clock + gap + theme.fg("dim", annotation) : clock, ...notes, ...body] :
@@ -434,13 +469,13 @@ export class CompactMessage extends Container {
       let row = "";
       if (goTo) {
         this.goToWidth = goToWidth;
-        this.goToColumn = this.contentWidth - goToWidth - (copy ? controlWidth + 1 : 0);
-        row = " ".repeat(this.goToColumn) + theme.style(goTo, style) + (copy ? " " : "");
+        this.goToColumn = chrome.goToColumn;
+        row = " ".repeat(this.goToColumn!) + theme.style(goTo, style) + (copy ? " " : "");
       }
       if (copy) {
         this.copyWidth = controlWidth;
-        this.copyColumn = this.contentWidth - controlWidth;
-        row = (row || " ".repeat(this.copyColumn)) + theme.style(copy, style);
+        this.copyColumn = chrome.copyColumn;
+        row = (row || " ".repeat(this.copyColumn!)) + theme.style(copy, style);
       }
       lines.push(row);
     }

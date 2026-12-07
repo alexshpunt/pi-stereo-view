@@ -10,9 +10,21 @@ import { ToolIndent } from "./tool-indent.ts";
 
 export interface NativeTreeBody { entry: ContentEntry; component: Component; excerpt?: Component; clock?(): SearchClock | undefined }
 interface Node { key: string; summary: ToolSummary; children: Node[]; count?: number }
+export interface NestedProjectionNode {
+  kind: "group" | "tool" | "output" | "body" | "notice" | "excerpt";
+  component: Component;
+  source?: Component;
+  entry?: ContentEntry;
+  depth: number;
+  key?: string;
+  expanded?: boolean;
+}
 
 /** Structural disclosure only: every result body is the original native component. */
 export class NestedTree extends Container {
+  private projected: NestedProjectionNode[] = [];
+  revision = 0;
+  projection(): readonly NestedProjectionNode[] { return this.projected; }
   readonly positions = new Map<Component, { row: number; lines: readonly string[]; clock?: SearchClock; excerptRow?: number }>();
   private parent?: NativeTreeBody;
   private panels: NativeTreeBody[] = [];
@@ -131,6 +143,8 @@ export class NestedTree extends Container {
     this.nodes.set(output.key, output);
     if (this.reveal === this.parent.entry.source) this.revealed.add(output.key);
     const result: Component[] = [];
+    const previousProjection = this.projected;
+    this.projected = [];
     this.positions.clear();
     let row = 0;
     const append = (component: Component, depth: number, body = false): readonly string[] => {
@@ -141,25 +155,42 @@ export class NestedTree extends Container {
     const appendBody = (body: NativeTreeBody, depth: number): void => {
       const start = row;
       const lines = append(body.component, depth, depth > 0);
+      if (lines.length) this.projected.push({ kind: "body", component: body.component, source: body.entry.source, entry: body.entry, depth });
       const excerptRow = body.excerpt ? row : undefined;
-      if (body.excerpt) append(body.excerpt, depth, depth > 0);
+      if (body.excerpt) {
+        this.projected.push({ kind: "excerpt", component: body.excerpt, source: body.entry.source, entry: body.entry, depth });
+        append(body.excerpt, depth, depth > 0);
+      }
       this.positions.set(body.entry.source, { row: start, lines, clock: body.clock?.(), excerptRow });
     };
     const paint = (node: Node, depth: number): void => {
       const panels = attached.get(node.key) ?? [];
       const expandable = node.children.length > 0 || panels.length > 0;
-      append(this.header(node, expandable), depth);
+      const component = this.header(node, expandable);
+      this.projected.push({ kind: node.count ? "group" : "tool", component, depth, key: node.key,
+        ...(expandable ? { expanded: this.isOpen(node.key) } : {}) });
+      append(component, depth);
       if (!expandable || !this.isOpen(node.key)) return;
       for (const child of node.children) paint(child, depth + 1);
       for (const panel of panels) appendBody(panel, depth + 1);
     };
     for (const root of roots) paint(root, 0);
-    if (this.calls.isIncomplete(this.rootId)) append(new Text(this.theme().fg("dim", "Nested call record incomplete"), 0, 0), 0);
-    append(this.header(output, true), 0);
+    if (this.calls.isIncomplete(this.rootId)) {
+      const notice = new Text(this.theme().fg("dim", "Nested call record incomplete"), 0, 0);
+      this.projected.push({ kind: "notice", component: notice, depth: 0 });
+      append(notice, 0);
+    }
+    const outputHeader = this.header(output, true);
+    this.projected.push({ kind: "output", component: outputHeader, depth: 0, key: output.key, expanded: this.isOpen(output.key) });
+    append(outputHeader, 0);
     if (this.isOpen(output.key)) {
       for (const panel of attached.get("") ?? []) appendBody(panel, 1);
       appendBody(this.parent, 1);
     }
+    if (previousProjection.length !== this.projected.length || this.projected.some((node, index) => {
+      const old = previousProjection[index];
+      return !old || old.kind !== node.kind || (node.kind !== "notice" && old.component !== node.component) || old.depth !== node.depth || old.expanded !== node.expanded;
+    })) this.revision++;
     this.children = result;
     return super.render(width);
   }

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Herdr App GUI mod (experimental, `stereo-view.tree` = `live`): the Conversation, Activity and Combined panels draw a long history from a tree the mod holds, streamed from Pi over `spawnStream`. Pi sends item headers and the last bodies first, exact row heights next and the remaining bodies in the background, so a session of 100k+ rows opens, scrolls, resizes, searches and selects without per-scroll requests, empty rows or a moving scrollbar. Tool-result images are drawn, Combined has Find. See the mod's README.
+
+### Fixed
+
+- GUI v2 comes back after a reboot or a Core restart. The recovery plan used to hold a hash of the whole environment, and any Core started from another login refused to reopen, which left a shell. The plan now stores the launch variables themselves (the agent dir, offline and telemetry settings and the Herdr variables, never credentials), the recovery command restores them over the new Core's environment and reopens GUI v2 on the saved session, and the notice names what it restored. When GUI v2 itself cannot start (the plan or Pi entry is missing, the plan version is unknown or the pane broker fails), the same session and folder open in Pi's terminal view with the reason shown, never in a shell. The pane re-arms its recovery command first, so a second loss during the reopen is covered too, and a deliberate return to the terminal makes later recoveries reopen the plain Pi.
+- Herdr App GUI mod: panels no longer go blank while the window or a divider is resized, even on a very long history. Pi now lays out the last rows at the new width first and reports when it is still measuring the rest, the mod keeps the rows on screen until a usable page arrives and reads again at once, so fresh rows appear in the frame the drag ends.
+- GUI v2 can reopen saved Pi sessions whose extensions append bookkeeping when Pi starts. The pane still refuses to switch to a different history branch.
+- Herdr App GUI mod: a pane's first GUI frame has its final structure instead of an empty pane followed by a layout jump: the toolbar and the panel headings are drawn from the first frame, from the layout the bridge reported last (kept in the app's `localStorage`, so it survives a restart), and the rows appear in place when their first page is here. A pane in TUI mode keeps its history current so the next switch to GUI is complete in one frame.
+- Herdr App GUI mod: a pointer event that Pi did not take (a frame it has replaced, or a spot a resize just moved) no longer shows "Could not change Stereo View controls".
+
 ## 0.1.29 - 2026-11-25
 
 ### Added

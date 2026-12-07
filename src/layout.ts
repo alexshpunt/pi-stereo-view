@@ -5,6 +5,12 @@ import {
   type Color, type Component, type RgbColor, type ScrollViewOptions, type StackChild, type TUI, type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { NativeDocument, type DocumentTurns, type Pane } from "./native.ts";
+import { GuiDocuments } from "./gui-documents.ts";
+import { contains, GuiSurface } from "./gui-surface.ts";
+import { GuiOverlays } from "./gui-overlays.ts";
+import { GuiCombinedDocument } from "./gui-combined.ts";
+import { GuiHistorySearch } from "./gui-search.ts";
+import { notifyGuiChange } from "./gui-notify.ts";
 import { parseHex, turnColor, pointerMotionAvailable, type TurnMix } from "./turns.ts";
 import { NativeContentIndex } from "./content.ts";
 import { NestedCalls } from "./nested-calls.ts";
@@ -28,6 +34,16 @@ const MIN_ROWS = 4;
 const TOOLBAR_TEXT_WIDTH = 41;
 const TOOLBAR_ICON_WIDTH = 29;
 const TOOLBAR_BUTTON_WIDTH = 6;
+
+/** The same theme-derived tint is used by the terminal header and the GUI pane header. */
+function panePalette(theme: Theme, target: Pane): { fill: Color; text: Color; border: Color } {
+  const hue = target === "chat" ? rgbColor(104, 158, 115) : rgbColor(107, 152, 190);
+  return {
+    fill: mixColors(theme.colors.customMessageBg, hue, 0.15, "srgb"),
+    text: mixColors(theme.colors.text, hue, 0.25),
+    border: mixColors(theme.colors.border, hue, 0.3),
+  };
+}
 
 /**
  * A control that renders again only when one of its inputs changes. Every spinner frame lays out
@@ -227,6 +243,30 @@ export class TranscriptLayout {
   private activity?: ScrollView;
   private chat?: ScrollView;
   private documents?: Record<Pane, NativeDocument>;
+  private guiDocuments?: GuiDocuments;
+  private guiSearch?: GuiHistorySearch;
+  private guiFactory?: () => GuiDocuments;
+  private guiDialog?: GuiSurface;
+  private guiDock?: GuiSurface;
+  private guiOverlayLayers?: GuiOverlays;
+  guiOverlays(): GuiOverlays | undefined { return this.guiOverlayLayers; }
+  /** A mode handoff may close only the main editor, never a dialog or selector. */
+  canLeaveEditor(focused: Component): boolean { return focused === this.getEditor(); }
+
+  /** Whether the GUI can show and drive the component that has Pi's focus. */
+  guiProjectable(focused: Component): boolean {
+    if (!this.host || this.host.layoutRoot !== this.mounted) return true;
+    if (focused === this.search?.bar.input || focused === this.getEditor()) return true;
+    const dock = this.original?.children[1];
+    return (!!dock && contains(dock, focused)) || (this.guiOverlayLayers?.projects(focused) ?? false);
+  }
+  guiSurface(target?: "dock"): GuiSurface | undefined { return target === "dock" ? this.guiDock : this.guiDialog; }
+  guiSearchModel(): GuiHistorySearch | undefined { this.guiRenderer(); return this.guiSearch; }
+  guiRenderer(): GuiDocuments | undefined {
+    if (!this.guiDocuments && this.guiFactory) this.guiDocuments = this.guiFactory();
+    return this.guiDocuments;
+  }
+  invalidateGui(): void { notifyGuiChange(); this.guiDocuments?.invalidate(); this.guiSearch?.markDirty(); }
   private surface?: SplitSurface;
   private disposeDocuments?: () => void;
   private activePane: Pane = "chat";
@@ -249,6 +289,58 @@ export class TranscriptLayout {
   private readonly rejectedRoots = new WeakSet<Component>();
   private rebuild = (): void => {};
   private index?: NativeContentIndex;
+  private prepareGuiClocks: () => void = () => {};
+  /** Live classified content for the experimental native view, while the layout is mounted. */
+  guiIndex(): NativeContentIndex | undefined { this.prepareGuiClocks(); return this.index; }
+  guiClock(entry: import("./content.ts").ContentEntry): string { return this.timestamps.label(entry.owner); }
+  guiProjection(pane: Pane | "combined"): readonly import("./native.ts").NativeProjectionNode[] | undefined {
+    if (pane === "combined") return undefined;
+    const document = this.documents?.[pane];
+    return document?.hasProjection() ? document.projection() : undefined;
+  }
+  guiProjectionAction(): void { this.host?.requestRender(); }
+  /** GUI controls share the same preferences and actions as the terminal layout. */
+  guiState() {
+    const theme = this.theme();
+    const paneHeaders = theme.colors && typeof theme.style === "function" ? {
+      chat: theme.style(" ", { bg: panePalette(theme, "chat").fill }),
+      activity: theme.style(" ", { bg: panePalette(theme, "activity").fill }),
+    } : undefined;
+    return {
+      v: 1 as const, layout: this.preferences.layout, side: this.preferences.side,
+      mode: this.preferences.mode, zoom: this.preferences.zoom,
+      showToolbar: this.preferences.showToolbar, showHeaders: this.paneHeadersVisible,
+      compactTools: this.preferences.compactTools,
+      ...(paneHeaders ? { paneHeaders } : {}),
+      preferences: { ...this.preferences },
+    };
+  }
+
+  guiAction(action: import("./gui-protocol.ts").GuiAction): void {
+    switch (action) {
+      case "swap": this.swap(); break;
+      case "layout": this.setLayout(this.preferences.layout === "columns" ? "rows" : "columns"); break;
+      case "mode": this.toggle(); break;
+      case "zoom-chat": this.maximize("chat"); break;
+      case "zoom-activity": this.maximize("activity"); break;
+      case "compact": this.setCompactTools(!this.preferences.compactTools); break;
+      case "settings": this.openSettings(); break;
+      case "headers": this.togglePaneHeaders(); break;
+    }
+  }
+  /** Apply a display setting already validated by the GUI protocol. */
+  guiSetting(setting: import("./gui-protocol.ts").GuiSetting): void {
+    if (setting.key === "chatWidth" && setting.value !== null) {
+      this.setWidth(setting.value as number);
+      return;
+    }
+    if (setting.key === "chatHeight") {
+      this.setHeight(setting.value as number | null);
+      return;
+    }
+    Object.assign(this.preferences, { [setting.key]: setting.value });
+    this.changed();
+  }
   /** The turn under the pointer; a pointer move collects the turn its document reports. */
   private hoverAct?: number;
   private moving?: { turn: number };
@@ -368,12 +460,22 @@ export class TranscriptLayout {
     const editorSlot = supportedDock && entries[3].component.constructor.name === "Container"
       ? entries[3].component as Container : undefined;
     let projectDialog = false;
+    let projectSurface = false;
+    let projectedSurfaceWidth: number | undefined;
     const dialogPresent = (): boolean => {
       const editor = this.getEditor();
       return !!editor && !!editorSlot && editorSlot.children.length === 1 && editorSlot.children[0] !== editor;
     };
-    // Updated once per frame, whatever the setting, so a chain of Pi's windows is followed through every swap.
+    // TUI layout and GUI page requests observe the same chain, including Pi's follow-up dialogs.
     let piWindowOpen = false;
+    const classifyPiWindow = (component: Component | undefined): boolean =>
+      piWindowOpen = showsPiWindow(component, piWindowOpen);
+    this.guiOverlayLayers = new GuiOverlays(host as unknown as ConstructorParameters<typeof GuiOverlays>[0]);
+    this.guiDialog = new GuiSurface(() => dialogPresent() ? editorSlot?.children[0] : undefined,
+      () => host.getFocusedComponent(), () => host.requestRender(), component => {
+        const resolver = host as unknown as { resolveMouseFocusTarget?: (target: Component) => Component };
+        host.setFocus(resolver.resolveMouseFocusTarget?.(component) ?? component);
+      }, false, () => projectSurface && projectDialog ? projectedSurfaceWidth : host.terminal.columns, classifyPiWindow);
     const projectedDock = supportedDock ? new VStack(entries.filter((_, i) => i !== 2 && i !== 4).map(entry =>
       entry.component === editorSlot ? { ...entry, visible: () => !projectDialog } : entry)) : undefined;
     // The projected dock holds copies of the entries; keep the input slot's minimum in step with Pi's own,
@@ -393,6 +495,11 @@ export class TranscriptLayout {
     const surfaceView = surfaceTree ? new NativeSurfaceScrollView(surfaceTree, { overscroll: "contain" }) : undefined;
     const widgetsPresent = (): boolean => !!above && !!below && (above.children.length > 1 || below.children.length > 0);
     const surfacePresent = (): boolean => widgetsPresent() || projectDialog;
+    // The composer owns Pi's editor and footer. Both widget placements share a strip above it.
+    const guiDockTree = above && below ? new VStack([above, below]) : undefined;
+    this.guiDock = new GuiSurface(() => widgetsPresent() ? guiDockTree : undefined,
+      () => host.getFocusedComponent(), () => host.requestRender(), component => host.setFocus(component), true,
+      () => projectSurface ? projectedSurfaceWidth : host.terminal.columns);
     const dockUnchanged = (): boolean => supportedDock && nativeDock.entries.length === 6 &&
       nativeDock.entries.every((entry, i) => entry.component === nativeDock.children[i] &&
         Object.keys({ ...entry, ...entries[i] }).every(key =>
@@ -403,6 +510,7 @@ export class TranscriptLayout {
     this.failed = false;
     // Auto scrollbars overlay one native content column; keep clocks outside it.
     const timestampGutter = (): number => scroll.scrollbar === "auto" ? 1 : 0;
+    this.prepareGuiClocks = () => { this.timestamps.beginFrame(); this.timestamps.prepare((document.children[2] as Container).children); };
     const showTimestamps = (): boolean => this.preferences.showTimestamps;
     const showCopyButtons = (): boolean => this.preferences.showCopyButtons;
     const metrics = {
@@ -437,10 +545,62 @@ export class TranscriptLayout {
     const chatDocument = new NativeDocument(document, "chat", this.timestamps, this.theme, timestampGutter, showTimestamps,
       () => this.activate("chat"), false, index, this.copy, showCopyButtons, undefined, undefined, undefined, () => this.preferences.buttonStyle,
       undefined, turns, metrics);
+    // The GUI owns separate document caches and viewport geometry. Rendering it must not change
+    // terminal scroll positions or mouse hit testing.
+    this.guiFactory = () => {
+      const guiIndex = new NativeContentIndex(document, this.nested, () => this.preferences.nestedTree, metrics.usage);
+      let guiHovered = 0;
+      const guiTurns: DocumentTurns = {
+        ...turns,
+        hovered: () => on() && this.preferences.turnHover && guiHovered ? guiHovered : undefined,
+        hover: turn => {
+          if (guiHovered === turn) return;
+          guiHovered = turn;
+          host.requestRender();
+        },
+        jump: (from, source) => {
+          const target = guiIndex.counterpart(source, from);
+          if (!target) return;
+          const pane: Pane = from === "chat" ? "activity" : "chat";
+          if (this.preferences.zoom) { this.preferences.zoom = null; this.changed(false); }
+          this.guiDocuments?.requestJump(pane, target);
+        },
+      };
+      const guiActivity = new NativeDocument(document, "activity", this.timestamps, this.theme, () => 0, showTimestamps,
+        () => this.activate("activity"), false, guiIndex, this.copy, showCopyButtons,
+        () => ({ compact: this.preferences.compactTools, group: this.preferences.groupTools }), this.getTools,
+        undefined, () => this.preferences.buttonStyle, {
+          enabled: () => this.preferences.streamTools, delay: () => this.preferences.streamDelay * 1000,
+          changed: () => this.guiDocuments?.invalidate("activity"),
+        }, guiTurns, metrics);
+      const guiChat = new NativeDocument(document, "chat", this.timestamps, this.theme, () => 0, showTimestamps,
+        () => this.activate("chat"), false, guiIndex, this.copy, showCopyButtons, undefined, undefined, undefined,
+        () => this.preferences.buttonStyle, undefined, guiTurns, metrics);
+      this.guiSearch = new GuiHistorySearch({ chat: guiChat, activity: guiActivity }, pane => {
+        this.guiDocuments?.invalidate(pane);
+        host.requestRender();
+      });
+      const combined = new GuiCombinedDocument(document, () => scroll.getContentWidth(Math.max(1, host.terminal.columns)));
+      return new GuiDocuments({ activity: guiActivity, chat: guiChat, combined }, () => this.timestamps.beginFrame(),
+        () => host.requestRender(), target => host.setFocus(target));
+    };
+    activityDocument.onProjectionChanged(notifyGuiChange);
+    chatDocument.onProjectionChanged(notifyGuiChange);
     this.documents = { activity: activityDocument, chat: chatDocument };
     this.disposeDocuments = () => {
       activityDocument.dispose();
       chatDocument.dispose();
+      this.guiSearch?.dispose();
+      this.guiSearch = undefined;
+      this.guiDocuments?.dispose();
+      this.guiDocuments = undefined;
+      this.guiFactory = undefined;
+      this.guiDialog?.dispose();
+      this.guiDialog = undefined;
+      this.guiDock?.dispose();
+      this.guiDock = undefined;
+      this.guiOverlayLayers?.dispose();
+      this.guiOverlayLayers = undefined;
     };
     // Combined history keeps the original native document, renderer and scroll state.
     const scrollOptions = {
@@ -463,7 +623,6 @@ export class TranscriptLayout {
       this.zoom !== null || this.preferences.layout === "columns" ||
       pane === (this.preferences.side === "left" ? "chat" : "activity");
     const toolbarStyle = () => host.terminal.columns < TOOLBAR_TEXT_WIDTH ? "icons" : this.preferences.buttonStyle;
-    let projectSurface = false;
     // Every root entry asks in turn during one visibility pass; evaluate the projection once.
     let pass: { width: number; height: number; shown: boolean } | undefined;
     const shown = (viewport: { width: number; height: number }): boolean => {
@@ -476,7 +635,7 @@ export class TranscriptLayout {
       height = Math.min(height, Math.max(1, host.terminal.rows));
       const previousHeight = historyHeight;
       followEditorMinimum();
-      piWindowOpen = showsPiWindow(editorSlot?.children.length === 1 ? editorSlot.children[0] : undefined, piWindowOpen);
+      classifyPiWindow(dialogPresent() ? editorSlot?.children[0] : undefined);
       // A Pi window under half-width Activity would cut its wide lists; give it the full width until it closes.
       this.piWindow = this.preferences.mode === "split" && this.preferences.layout === "columns" && !this.preferences.zoom &&
         this.preferences.piWindows !== "inline" && piWindowOpen ? this.preferences.piWindows : undefined;
@@ -521,6 +680,7 @@ export class TranscriptLayout {
       const fits = !combinedWindow && width >= minimumWidth && historyHeight >= requiredHistory(chatMin, activityMin);
       this.fallback = this.preferences.mode === "split" && !fits;
       projectSurface = candidate && fits;
+      projectedSurfaceWidth = projectSurface ? activityWidth : undefined;
       if (this.search && (this.fallback || this.failed || this.preferences.mode !== "split" ||
         (this.zoom && this.zoom !== this.search.pane))) this.closeSearch(false);
       this.searchShortcut.sync(!this.failed && this.preferences.mode === "split" && fits);
@@ -583,17 +743,12 @@ export class TranscriptLayout {
       { index: 4, icon: 5, compactIcon: 3 },
     ]);
     const pane = (title: string, target: Pane, view: ScrollView) => {
-      const hue = target === "chat" ? rgbColor(104, 158, 115) : rgbColor(107, 152, 190);
       let colors: { inputs: unknown[]; palette: { fill: Color; text: Color; border: Color } } | undefined;
       // Mixed colors keep their identity while the theme is unchanged, so memoized controls can compare them.
       const palette = () => {
         const theme = this.theme();
         const inputs = [theme, theme.colors.customMessageBg, theme.colors.text, theme.colors.border];
-        if (!colors || !sameValues(colors.inputs, inputs)) colors = { inputs, palette: {
-          fill: mixColors(theme.colors.customMessageBg, hue, 0.15, "srgb"),
-          text: mixColors(theme.colors.text, hue, 0.25),
-          border: mixColors(theme.colors.border, hue, 0.3),
-        } };
+        if (!colors || !sameValues(colors.inputs, inputs)) colors = { inputs, palette: panePalette(theme, target) };
         return colors.palette;
       };
       const line = memoized(width => [width, this.theme(), palette()],
@@ -948,10 +1103,18 @@ export class TranscriptLayout {
     this.host?.requestRender();
   }
   private changed(persist = true): void {
+    this.guiDocuments?.invalidate();
     this.searchShortcut.sync(Boolean(this.searchPane()));
     this.rebuild();
     this.host?.requestRender();
     if (persist) this.save();
+  }
+
+  /** Apply edits from the shared store without saving them back or changing session-only view state. */
+  applyPreferences(next: Preferences): void {
+    const { mode, zoom } = this.preferences;
+    Object.assign(this.preferences, next, { mode, zoom });
+    this.changed(false);
   }
 
   /** The turn marks' mix strengths, as the palette reads them. */

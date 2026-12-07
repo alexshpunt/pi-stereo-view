@@ -9,3 +9,5 @@ tmp/
 images/.pi-image/
 assets/*.mp4
 *:Zone.Identifier
+__pycache__/
+*.pyc
