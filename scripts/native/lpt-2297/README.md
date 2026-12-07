@@ -41,7 +41,9 @@ cancelled); a cut extension connection (form dimmed and marked stale, same form 
 App restart (the form returns with the same choice, answer arrives once).
 
 Frames (`OUT/crops/<case>-<label>.png`, 1:1 native pixels, the Activity column; `hidden` is the whole pane): `question`, `focus`
-(after Tab), `chosen`, `review`, `confirm`, `hidden`, `disconnected`, `restarted`, `composer-before`, `composer-after`.
+(the picked option has focus; the released App rings any focus, so a click shows the ring. Keys posted to the window do not move
+GPUI's focus, so a keyboard-driven focus frame is not possible in this harness and Tab navigation is not verified natively),
+`chosen`, `review`, `confirm`, `hidden`, `disconnected`, `restarted`, `composer-before`, `composer-after`.
 
 Known differences from the mockup (not defects of this slice): the mockup draws controls of later slices (pending pill, sheet and
 maximize, note icons, Allow multiple, Write your own, Skip, context Open); the mod's text is 11/13 of the App's UI size
