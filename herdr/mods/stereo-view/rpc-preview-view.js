@@ -24,6 +24,7 @@ import { AskFormOccupant, askFocusKeys } from "./rpc-ask-form.js";
 import { ASK_EDITOR_TAB_BINDINGS } from "./rpc-ask-form-question.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
+import { AskAnswerBridge } from "./rpc-ask-answer.js";
 import * as windowKit from "./rpc-window-kit.js";
 import { OVERLAY_CHAT_MAX_WIDTH, OVERLAY_INSET } from "./rpc-ask-page.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
@@ -238,7 +239,7 @@ export class RpcPreviewView {
     });
     // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.askContextChanged(); this.wake(false); },
+      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.askContextChanged(); this.askAnswer?.sync(); this.wake(false); },
       onResync: () => this.client?.subscribeAsk(),
     });
     // The full context of a question (read in pages) and the images of an answer (staged in the extension), slice C of the ask form.
@@ -251,7 +252,7 @@ export class RpcPreviewView {
     this.askForm = new AskFormController({
       store: this.asks,
       call: askCall,
-      wake: () => this.wake(false),
+      wake: () => { this.askAnswer?.sync(); this.wake(false); },
       after: (ms, task) => this.cx.timer.after(ms, task),
       images: this.askImages,
       contexts: this.askContexts,
@@ -297,6 +298,13 @@ export class RpcPreviewView {
     defineContextWindow(windowKit, {
       flow: () => this.askForm.flow(), loader: this.askContexts, typography: () => this.typography(), wake: () => this.wake(false),
     });
+    // Answers and notes are written in the message composer or, enlarged, in the floating answer window (LPT-2302).
+    this.askAnswer = new AskAnswerBridge({
+      controller: this.askForm, windows: windowKit, wake: () => this.wake(false),
+      // While the sheet covers the message box, a note opens straight in a window beside it.
+      preferWindow: () => windowKit.isOpen("sheet"),
+      complete: (prefix, text) => this.composer?.answerComplete(prefix, text) ?? Promise.resolve([]),
+    });
     // `context` is what the occupant draws with outside the dock: the sheet lives in a window of the kit.
     this.askOccupant = new AskFormOccupant({ controller: this.askForm, context: () => this.dockContext(this.dockPlacement(), theme()) });
     this.dockHost.register(this.askOccupant);
@@ -318,7 +326,11 @@ export class RpcPreviewView {
       try {
         const { createRpcComposer } = await import("./paste-composer/main.js");
         if (this.closed) return;
+        // The composer's answer mode needs the answer route (an older embedded composer has none: then answers stay in the form).
+        const answer = await this.askAnswer.install({ assetRoot: "mods/stereo-view/paste-composer", typography: () => this.typography() }).catch(() => undefined);
+        if (this.closed) return;
         this.composer = createRpcComposer({
+          ...(answer ? { answer } : {}),
           state: () => this.composerState,
           writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
           draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
@@ -688,6 +700,7 @@ export class RpcPreviewView {
     if (this.shown()) {
       if (this.retryAt && Date.now() >= this.retryAt) this.connect();
       this.composer?.tickUi(this.cx);
+      this.askAnswer?.sync();
       this.syncDock();
       if (this.activity) this.syncDockFocus();
       if (this.popupRestore) this.restoreTerminalFocus();
