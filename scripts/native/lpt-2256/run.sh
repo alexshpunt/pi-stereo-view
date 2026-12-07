@@ -93,7 +93,7 @@ node --input-type=module -e '
   import { pathToFileURL } from "node:url";
   const [file, source] = process.argv.slice(1);
   const { defaults, savePreferences } = await import(pathToFileURL(source).href);
-  await savePreferences(file, { ...defaults, showModelUsage: true });
+  await savePreferences(file, { ...defaults, showModelUsage: true, showToolDurations: true });
 ' "$runtime/agent/transcript.json" "$repo/src/preferences.ts"
 
 # --- Seed history: a real Pi session written by real scripted turns (read, bash), saved to a JSONL file. ---------------
