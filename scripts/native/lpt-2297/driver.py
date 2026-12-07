@@ -136,6 +136,7 @@ class Case:
         self.triggers = 0
         self.scale = 1.5
         self.frame: tuple[int, int] = (0, 0)
+        self.socket = ""
 
     # --- App lifecycle ---------------------------------------------------------------------------------------------
     def open_session(self) -> None:
