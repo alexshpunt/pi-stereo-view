@@ -15,6 +15,8 @@ import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
 import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { AskStore } from "./rpc-ask-store.js";
+import { AskFormController } from "./rpc-ask-form-model.js";
+import { AskFormOccupant } from "./rpc-ask-form.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
@@ -220,10 +222,17 @@ export class RpcPreviewView {
       onChange: () => this.wake(false),
       onResync: () => this.client?.subscribeTerminals(),
     });
-    // The ask_user forms of this Pi (ask bridge v1). The form occupant of slice S reads it; nothing draws it yet.
+    // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => this.wake(false),
+      onChange: () => { this.askForm?.storeChanged(); this.wake(false); },
       onResync: () => this.client?.subscribeAsk(),
+    });
+    this.askForm = new AskFormController({
+      store: this.asks,
+      call: (call, fields) => this.client?.ask(call, fields) ?? Promise.resolve(null),
+      wake: () => this.wake(false),
+      after: (ms, task) => this.cx.timer.after(ms, task),
+      writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
     });
     this.dockHost = new DockHost();
     /** One focus handle per dock item, and the opener that the keyboard returns to when the popup closes. */
@@ -235,6 +244,7 @@ export class RpcPreviewView {
       focusHandle: id => this.dockItemFocus.get(id),
     });
     this.dockHost.register(this.terminalDock);
+    this.dockHost.register(new AskFormOccupant({ controller: this.askForm }));
     this.unregisterPopupHost = registerTerminalPopupHost({
       store: this.terminals,
       // The popup outlives a reconnect of the hub socket: it asks the current client every time.
@@ -747,6 +757,8 @@ export class RpcPreviewView {
   dockContext(placement, t) {
     return {
       t, typography: this.typography(), placement, width: this.width, wake: () => this.wake(false),
+      // A mod icon by file name, tinted like the action icons.
+      icon: (name, color) => this.actionIcon(name, color),
       maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,
       // The same fold glyphs as the Activity rows, so the dock header reads like a row.
       fold: (open, color) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
