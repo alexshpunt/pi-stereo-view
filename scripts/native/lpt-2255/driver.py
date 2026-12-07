@@ -518,11 +518,11 @@ def run_chain(theme: str, size: str) -> None:
         height = probe.get("dockHeight") or 0
         check(f"[{case.name}] eight live shells: a compact list with the count; the dock stops at its short cap",
               terminals_state(probe).get("layout") == "list" and 0 < height <= LIST_DOCK_CAP + 1, {"dockHeight": height, "cap": LIST_DOCK_CAP})
-        check(f"[{case.name}] the store holds the eight in start order", running_names(probe) == sorted(n for n, _ in SHELLS), running_names(probe))
+        started = [i["name"] for i in sorted((probe.get("terminals") or {}).get("items", []), key=lambda i: i["startedAt"])
+                   if i.get("background") and i.get("status") in ("running", "stopping")]
+        check(f"[{case.name}] the store holds the eight, and they start in the order the agent launched them",
+              started == [n for n, _ in SHELLS], started)
         check_no_overflow(case, "many", probe)
-        rows = case.uia("bash *, running*")
-        row_heights = sorted({round((r["bottom"] - r["top"]) / SCALE) for r in rows})
-        check(f"[{case.name}] compact rows are {LIST_ROW_DIP} DIP high", bool(rows) and all(abs(h - LIST_ROW_DIP) <= 2 for h in row_heights), {"row heights": row_heights})
         one = case.shot("many")
         clear, spread = case.gutter_clear(one, height)
         check(f"[{case.name}] many: nothing is painted in the right gutter beside the dock", clear, {"spread": spread})

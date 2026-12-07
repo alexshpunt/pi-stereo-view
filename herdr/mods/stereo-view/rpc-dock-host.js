@@ -73,7 +73,7 @@ export class DockHost {
     if (ctx.placement !== "chat") return stack;
     // Above the composer the stack keeps the composer's reading column, centered.
     return h_flex().id("rpc-dock-chat").flex_none().w_full().min_w(0).justify_center()
-      .child(stack.max_w(DOCK_CHAT_MAX_WIDTH + 2 * side));
+      .child(stack.max_w(DOCK_CHAT_MAX_WIDTH));
   }
 
   /** For native probes and tests. */

@@ -146,7 +146,7 @@ describe("dock host v1", () => {
     host.register(occupant("a", 0));
     const chat = host.render({ ...ctx, placement: "chat" as const }) as Element;
     expect(chat.byId("rpc-dock-chat")).toBeDefined();
-    expect(chat.byId("rpc-dock").styles.get("max_w")?.[0]).toBe(784 + 24);
+    expect(chat.byId("rpc-dock").styles.get("max_w")?.[0]).toBe(784);
     const activity = host.render(ctx) as Element;
     expect(() => activity.byId("rpc-dock-chat")).toThrow();
   });
