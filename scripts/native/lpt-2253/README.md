@@ -80,6 +80,11 @@ Each check is `PASS`, `FAIL` or `SKIP` (the thing under test is not exposed yet)
   stale); the whole live state cost exactly the two scripted model requests (the launch turn and its answer).
 - **reconnect** – the App window is closed and started again on the same profile while the shell keeps running in the
   Core: the hub still holds the same terminal id; the restarted view's store and dock host show it again.
+- **stack** (own case, run with `--scenarios stack`; not in the default chain) – three live bash shells (`dev-server`,
+  `test-watch`, `worker-logs`) stack in the dock: the view's store holds the three and the dock counts 3 (`<case>-stack-3`, compared
+  with the mockup's three-card state); one finishes and two cards stay (`-stack-2`); two more start and the four cards hit the
+  dock's height cap, which scrolls inside (`-stack-4`, `dockHeight` ≤ cap). All shells are bash: the fixture has no
+  PowerShell or remote terminal.
 - **finish** – the shell exits 0: the hub reports `completed`, exit code 0; the store has no running terminal; the dock
   host has no visible occupant; the timeline still has exactly one tool row for the launch (no terminal card in the
   feed).

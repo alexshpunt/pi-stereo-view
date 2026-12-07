@@ -145,5 +145,10 @@ if [[ -n $mockup && $scenarios == *live* ]]; then
   node "$here/compare.mjs" --run "$out" --mockup "$mockup" --themes "$themes" --sizes "$sizes" \
     ${playwright:+--pw "$playwright"} ${chrome:+--chrome "$chrome"} || printf 'Mockup comparison failed (the native result above is unaffected).\n' >&2
 fi
+if [[ -n $mockup && $scenarios == *stack* ]]; then
+  # The mockup's main state has three cards: compare it with the native frame of three live shells.
+  node "$here/compare.mjs" --run "$out" --mockup "$mockup" --themes "$themes" --sizes "$sizes" --label stack-3 \
+    ${playwright:+--pw "$playwright"} ${chrome:+--chrome "$chrome"} || printf 'Mockup comparison failed (the native result above is unaffected).\n' >&2
+fi
 printf 'Output: %s\nDriver exit status: %s\n' "$out" "$status"
 exit "$status"

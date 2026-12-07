@@ -8,6 +8,8 @@ Scenarios (one chain per theme x size case, in this order):
   live       the agent starts one background shell; the dock shows it; the history scrolls independently
   reconnect  the App restarts on the same profile; the dock comes back with the same terminal
   finish     the shell exits 0; the item leaves the dock and the timeline keeps one tool row
+  stack      (own case, not in the default chain) three live shells stacked, one finishes (two cards stay), two more start
+             (four cards hit the dock's height cap and scroll inside); frames <case>-stack-{3,2,4}
 """
 
 import argparse
@@ -72,9 +74,9 @@ def check(name: str, ok: bool | None, detail: object = None) -> None:
 
 
 class Case:
-    def __init__(self, theme: str, size: str):
+    def __init__(self, theme: str, size: str, suffix: str = ""):
         self.theme, self.size = theme, size
-        self.name = f"{theme}-{size}"
+        self.name = f"{theme}-{size}{suffix}"
         self.width = capture.SIZES[size]
         self.dir = args.output / self.name
         self.shots = args.output / "native"
@@ -397,6 +399,77 @@ def run_case(theme: str, size: str, scenarios: list[str]) -> None:
         case.close()
 
 
+STACK_SHELLS = [("dev-server", "HMR App.tsx update"), ("test-watch", "RERUN src/App.test.tsx"), ("worker-logs", "Job queued worker"),
+                ("type-check", "tsc --watch: 0 errors, pass"), ("docs-build", "Rebuilt docs page")]
+DOCK_CAP_DIP = 340 + 28 + 18   # item list cap + header + the stack's padding
+
+
+def launch_shell(case: Case, name: str, body: str, launched: int, requests0: int) -> str:
+    """Start one more background shell through the scripted agent (two model requests per launch) and return its id."""
+    marker = f"finish-{name}"
+    command = (f'echo "> {name}"; i=0; while [ ! -e {marker} ]; do i=$((i+1)); echo "{body} $i"; sleep 1; done; echo "{name} stopped"')
+    wsl("rm", "-f", f"{args.runtime}/work/preview/{marker}")
+    write_wsl(f"{args.runtime}/agent/lpt2253-trigger-{case.name}.json",
+              json.dumps({"tool": "bash", "arguments": {"command": command, "background": True, "name": name}}))
+    items = case.wait_hub(lambda found: any(i.get("name") == name and i.get("status") == "running" and len(i.get("tail") or []) >= 2
+                                            for i in found.values()), f"the hub to list {name}", 40)
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and case.requests() - requests0 < 2 * launched:   # let the agent's closing turn finish before the next launch
+        time.sleep(0.3)
+    return next(i["id"] for i in items.values() if i["name"] == name)
+
+
+def dock_count(probe: dict[str, Any]) -> int | None:
+    dock = dock_probe(probe)
+    visible = [o for o in (dock or {"occupants": []})["occupants"] if o.get("visible")]
+    return visible[0].get("count") if visible else 0
+
+
+def run_stack(theme: str, size: str) -> None:
+    """Several live shells: the stacked dock (dividers, count, height cap and its own scroll) and a finish that leaves the rest."""
+    case = Case(theme, size, "-stack")
+    try:
+        case.start_fresh()
+        case.start_hub_probe()
+        case.wait_probe(lambda p: p.get("rows", 0) >= 12, "seeded history rows (12 tool rows)", 60)
+        requests0 = case.requests()
+        ids: dict[str, str] = {}
+        for index, (name, body) in enumerate(STACK_SHELLS[:3], start=1):
+            ids[name] = launch_shell(case, name, body, index, requests0)
+        time.sleep(3)
+        probe = case.wait_probe(lambda p: dock_count(p) == 3, "the dock to count three terminals", 20)
+        names = sorted(item.get("name") for item in terminals_probe(probe)["items"] if item.get("status") == "running")
+        check(f"[{case.name}] three live shells are in the view's store and the dock counts 3",
+              names == sorted(n for n, _ in STACK_SHELLS[:3]) and dock_count(probe) == 3, {"names": names, "dockHeight": probe.get("dockHeight")})
+        case.shot("3")
+        victim = STACK_SHELLS[1][0]
+        write_wsl(f"{args.runtime}/work/preview/finish-{victim}", "")
+        case.wait_hub(lambda found: found[ids[victim]]["status"] not in ("running", "stopping"), f"{victim} to end", 30)
+        time.sleep(2.5)
+        probe = case.wait_probe(lambda p: dock_count(p) == 2, "the dock to count two terminals", 20)
+        names = sorted(item.get("name") for item in terminals_probe(probe)["items"] if item.get("status") == "running")
+        check(f"[{case.name}] finishing one shell leaves two cards",
+              names == sorted(n for n, _ in (STACK_SHELLS[0], STACK_SHELLS[2])) and dock_count(probe) == 2, {"names": names, "dockHeight": probe.get("dockHeight")})
+        case.shot("2")
+        for index, (name, body) in enumerate(STACK_SHELLS[3:], start=4):
+            ids[name] = launch_shell(case, name, body, index, requests0)
+        time.sleep(3)
+        probe = case.wait_probe(lambda p: dock_count(p) == 4, "the dock to count four terminals", 20)
+        height = probe.get("dockHeight") or 0
+        check(f"[{case.name}] four cards do not fit: the dock stops at its height cap and scrolls inside",
+              dock_count(probe) == 4 and 0 < height <= DOCK_CAP_DIP + 1, {"dockHeight": height, "cap": DOCK_CAP_DIP})
+        case.shot("4")
+        capture.json_file(case.dir / "final-probe.json", case.probe())
+    except Exception as error:
+        check(f"[{case.name}] case completed", False, str(error)[:600])
+        try:
+            case.shot("failure")
+        except Exception:
+            pass
+    finally:
+        case.close()
+
+
 def main() -> None:
     fixture_date = datetime(2026, 12, 6, tzinfo=timezone.utc)
     if fixture_date.astimezone().utcoffset() != timedelta(hours=1):
@@ -409,12 +482,15 @@ def main() -> None:
         (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
     os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
     scenarios = args.scenarios.split(",")
-    unknown = [name for name in scenarios if name not in ORDER]
+    unknown = [name for name in scenarios if name not in [*ORDER, "stack"]]
     if unknown:
         raise RuntimeError(f"Unknown scenarios: {unknown}")
     for theme in args.themes.split(","):
         for size in args.sizes.split(","):
-            run_case(theme, size, scenarios)
+            if any(name in ORDER for name in scenarios):
+                run_case(theme, size, scenarios)
+            if "stack" in scenarios:
+                run_stack(theme, size)
             (args.output / "asserts.json").write_text(json.dumps(assert_log, indent=1), encoding="utf-8")
     failed = [entry for entry in assert_log if entry["result"] == "FAIL"]
     skipped = [entry for entry in assert_log if entry["result"] == "SKIP"]
