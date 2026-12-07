@@ -33,6 +33,9 @@ const probe = `
           tools: safe(() => column.rows.filter(row => row.kind === "tool").map(row => ({ id: row.id, name: row.name, status: row.status }))),
           terminals: safe(() => this.terminals?.snapshotForProbe?.()),
           dock: safe(() => this.dockHost?.snapshotForProbe?.()),
+          focusDock: safe(() => [...(this.dockItemFocus ?? [])].filter(([, handle]) => handle.is_focused()).map(([id]) => id)),
+          focusControls: safe(() => [...this.activityControlFocus].filter(([, handle]) => handle.is_focused()).map(([id]) => id)),
+          focusToggle: safe(() => this.splitToggleFocus?.is_focused()),
           dockHeight: safe(() => this.dockHeight?.()),
           viewportHeight: safe(() => this.activity ? this.viewportHeight?.(this.activity) : undefined),
         }));

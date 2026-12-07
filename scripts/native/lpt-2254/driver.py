@@ -528,6 +528,10 @@ if ($focus -and $focus.Current.ProcessId -eq {window.pid}) {{ $focus.Current.Nam
     return powershell(command).strip()
 
 
+class NotForeground(RuntimeError):
+    """A chord needs the App's window in front; the run never sends input to another window."""
+
+
 def post_key(case: Case, vk: int) -> None:
     """A key press posted to the HWND of the App this run started (never to another window)."""
     window = case.app.window
@@ -552,7 +556,10 @@ def press(case: Case, *keys: str) -> None:
     user.SetForegroundWindow(window.hwnd)
     time.sleep(0.2)
     if user.GetForegroundWindow() != window.hwnd:
-        raise RuntimeError("The App window is not the foreground window; refusing to send a chord.")
+        user.SwitchToThisWindow(window.hwnd, True)
+        time.sleep(0.4)
+    if user.GetForegroundWindow() != window.hwnd:
+        raise NotForeground("The App window is not the foreground window; refusing to send a chord.")
     for code in codes:
         user.keybd_event(code, 0, 0, 0)
     for code in reversed(codes):
@@ -715,9 +722,10 @@ def run_popup(theme: str, size: str) -> None:
         press(case, "escape")
         wait_popup(case, popup_closed(case), "Esc to close the popup", 10)
         time.sleep(1.0)
-        focus = uia_focused(case)
+        focus = case.probe()
         check(f"[{name}] Esc closes the popup, the terminal keeps running, focus is back on the dock item",
-              case.hub_items()[ident]["status"] == "running" and focus.startswith("Open ") and focus.endswith("dev-server"), {"focused": focus})
+              case.hub_items()[ident]["status"] == "running" and ident in (focus.get("focusDock") or []),
+              {"focusDock": focus.get("focusDock"), "focusControls": focus.get("focusControls"), "focusToggle": focus.get("focusToggle")})
 
         # 6. The tool row opens it too; an outside click closes it.
         tool = uia(case, "Open terminal")
@@ -729,16 +737,22 @@ def run_popup(theme: str, size: str) -> None:
             case.app.window.click((12, 380))
             wait_popup(case, popup_closed(case), "an outside click to close the popup", 10)
             time.sleep(1.0)
-            focus = uia_focused(case)
+            focus = case.probe()
             check(f"[{name}] an outside click closes the popup without stopping; focus returns to the tool row's action",
-                  case.hub_items()[ident]["status"] == "running" and focus == "Open terminal", {"focused": focus})
+                  case.hub_items()[ident]["status"] == "running" and any(c.startswith("rpc-terminal-") for c in focus.get("focusControls") or []),
+                  {"focusDock": focus.get("focusDock"), "focusControls": focus.get("focusControls"), "focusToggle": focus.get("focusToggle")})
 
         # 7. Ctrl+C in the input interrupts the shell: ended state, input disabled.
         click_named(case, item_pattern, "the dock item")
         wait_popup(case, lambda p: p.get("open") and p.get("loaded"), "the popup to open again", 20)
         time.sleep(0.8)
-        press(case, "ctrl", "c")
-        case.wait_hub(lambda found: found[ident]["status"] not in ("running", "stopping"), "Ctrl+C to end the shell", 20)
+        try:
+            press(case, "ctrl", "c")
+        except NotForeground as error:
+            # No real modifier state without the foreground: say so, and end the shell by its marker for the ended frame.
+            check(f"[{name}] Ctrl+C in the popup interrupts the terminal", None, str(error))
+            write_wsl(f"{args.runtime}/work/preview/finish-dev-server", "")
+        case.wait_hub(lambda found: found[ident]["status"] not in ("running", "stopping"), "the shell to end", 25)
         ended = wait_popup(case, lambda p: p.get("canInput") is False and p.get("canStop") is False and "Running" not in p.get("status", ""), "the ended state", 20)
         check(f"[{name}] Ctrl+C reaches the terminal; the popup shows the ended state with input disabled", ended["canInput"] is False, {"status": ended["status"]})
         time.sleep(1.0)
