@@ -23,7 +23,7 @@ export default function spikeProvider(pi: ExtensionAPI): void {
       if (last?.role === "user") {
         const source = typeof last.content === "string" ? last.content : last.content.map(block => block.type === "text" ? block.text : "").join("");
         const match = /tool (\w+) (\{[\s\S]*\})\s*$/u.exec(source);
-        if (match) call = { type: "toolCall", id: `spike-${++calls}`, name: match[1]!, arguments: JSON.parse(match[2]!) };
+        if (match) call = { type: "toolCall", id: `spike-${Date.now().toString(36)}-${++calls}`, name: match[1]!, arguments: JSON.parse(match[2]!) };
       }
       const output: AssistantMessage = {
         role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
