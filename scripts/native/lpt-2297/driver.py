@@ -407,19 +407,6 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
             found.append({"left": low.x, "top": low.y, "right": high.x, "bottom": high.y, "name": name.strip()})
         return found
 
-    def focused_name(self) -> str:
-        """The accessible name of the control that has keyboard focus in this window ('' when it is elsewhere)."""
-        window = self.app.window
-        command = f"""
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-$node = [Windows.Automation.AutomationElement]::FocusedElement
-if ($node -ne $null -and $node.Current.ProcessId -eq {window.pid}) {{ Write-Output $node.Current.Name }}
-"""
-        result = subprocess.run([str(POWERSHELL), "-NoProfile", "-NonInteractive", "-Command", command], check=True, capture_output=True,
-                                text=True, encoding="utf-8", timeout=40, creationflags=subprocess.CREATE_NO_WINDOW)
-        return result.stdout.strip()
-
     def uia_retry(self, pattern: str, want: Callable[[list[dict[str, Any]]], bool] = bool, timeout: float = 12) -> list[dict[str, Any]]:
         """UI Automation sometimes answers with an empty tree right after a repaint: ask again until `want` holds."""
         deadline = time.monotonic() + timeout
@@ -540,18 +527,21 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
     check_no_overflow(case, title, probe)
     if frames:
         case.shot("question")
-        # Keyboard focus: Tab until a control of the form has it (at most 12 presses), then the frame shows its ring.
-        reached, trail = "", []
-        for _ in range(12):
+        # Keyboard focus: Tab until something of the form changes on screen (a focus ring appears); UI Automation does not
+        # see the focus of posted keys. The compared region is the lower half of the Activity column (the form).
+        tabs, differing = 0, 0
+        column = round(case.width * case.scale)
+        top = int(case.frame[1] * 0.45)
+        region = f"{column}x{case.frame[1] - top - 150}+{case.frame[0] - column}+{top}"
+        for tabs in range(1, 9):
             case.post_key(VK_TAB)
-            time.sleep(0.3)
-            reached = case.focused_name()
-            trail.append(reached)
-            if reached.startswith(("Cancel blocking form", "Previous question", "Next question", "12 labels", "24 labels", "Do not print", "Next")):
+            time.sleep(0.4)
+            case.shot("focus")
+            differing = case.region_differs(f"{case.name}-question.png", f"{case.name}-focus.png", region)
+            if differing > 150:
                 break
-        time.sleep(0.3)
-        case.shot("focus")
-        check(f"[{case.name}] [{title}] Tab reaches a control of the form (keyboard focus frame)", bool(reached) and len(trail) < 12, {"trail": trail})
+        check(f"[{case.name}] [{title}] Tab moves keyboard focus into the form and a focus ring is drawn (keyboard focus frame)",
+              differing > 150, {"tabs": tabs, "differing pixels": differing, "region": region})
     case.click_named("24 labels*")
     probe = case.wait_probe(lambda p: ask_state(p).get("answered") == 1, "the pick to register", 10)
     check(f"[{case.name}] [{title}] a pick selects and does not advance", ask_state(probe).get("step") == 0, ask_state(probe))
