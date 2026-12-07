@@ -53,6 +53,13 @@ class View {
   closed = false;
 
   readonly name: string;
+  rows: Packet[] = [];
+  failure: string | undefined;
+
+  /** A short description of the last history rows, for failure messages. Synthetic fixtures only. */
+  describeRows(): string {
+    return JSON.stringify({ failure: this.failure, rows: this.rows.slice(-3).map(r => ({ kind: r?.kind, name: r?.name, status: r?.status, text: String(r?.text ?? "").slice(0, 160) })) });
+  }
 
   constructor(path: string, writable: boolean, name: string) {
     this.name = name;
@@ -77,7 +84,9 @@ class View {
   private wake(): void { for (const waiter of this.waiters.splice(0)) waiter(); }
 
   private receive(p: Packet): void {
-    if (p.type === "ready") this.busy = p.busy === true;
+    if (p.type === "reset") this.rows = [];
+    else if (p.type === "rows") for (const [i, row] of (p.rows as Packet[]).entries()) this.rows[p.at + i] = row;
+    else if (p.type === "ready") { this.busy = p.busy === true; this.failure = p.failure; this.rows.length = p.count; }
     else if (p.type === "response") this.replies.set(p.rq, p.result);
     else if (p.type === "terminal.state") { this.connected = p.connected; if (!p.connected) this.items.clear(); }
     else if (p.type === "terminal.snapshot") {
@@ -175,7 +184,7 @@ async function main(): Promise<void> {
       const before = requests();
       const reply = await view.request({ op: "prompt", message: `tool ${name} ${JSON.stringify(args)}` });
       if (reply?.error) throw new Error(`The prompt was refused: ${reply.error}`);
-      await view.until(() => requests() >= before + 2, 20_000, () => `tool ${name} turn (requests ${requests() - before}, busy ${view.busy}, connected ${view.connected})`);
+      await view.until(() => requests() >= before + 2, 20_000, () => `tool ${name} turn (requests ${requests() - before}, busy ${view.busy}, connected ${view.connected}) ${view.describeRows()}`);
       await quiet();
     }
 
