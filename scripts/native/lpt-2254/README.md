@@ -46,8 +46,10 @@ connection. A full matrix (2 themes × 2 sizes × 3 scenarios) takes about 8 min
 - For the mockup references: `playwright-core` and a Chromium it can start (headless shell is enough), plus the
   Windows fonts under `/mnt/c/Windows/Fonts` (Segoe UI) and the user's Caskaydia Cove Nerd Font.
 
-The harness takes two locks (`$XDG_RUNTIME_DIR/lpt-2254-native.lock`, and the GUI v2 regression runner's
-`stereo-native-regression.lock`), so it never shares the desktop with another native run. It starts its own Core
+The harness takes two locks (`$XDG_RUNTIME_DIR/lpt-2254-native.lock`, and the shared desktop lock
+`/home/user/.tmp/pi-worker/locks/cua-windows-desktop.lock`, override with `LPT2254_DESKTOP_LOCK`), so it never shares the
+desktop with another native run. While it holds the desktop lock it writes who, which issue and since when to
+`<lock>.holder` (`LPT2254_HOLDER` names the terminal) and removes that file at exit. It starts its own Core
 under a private runtime in `/tmp/lpt2254.*` (removed at exit), starts and stops only the processes it started, and
 sends window input only to the HWND of the App process it launched.
 

@@ -49,8 +49,11 @@ readonly pi=$stand/pi-dist/node_modules/.bin/pi
 # One native run owns the desktop: this harness's lock and the GUI v2 regression runner's lock.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/lpt-2254-native.lock"
 flock --nonblock 9 || fail 'Another LPT-2254 native run is active.'
-exec 8>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/stereo-native-regression.lock"
-flock --timeout "${LPT2254_LOCK_WAIT:-120}" 8 || fail 'Another native GUI v2 run owns the desktop.'
+readonly desktop_lock=${LPT2254_DESKTOP_LOCK:-/home/user/.tmp/pi-worker/locks/cua-windows-desktop.lock}
+exec 8>"$desktop_lock"
+flock --timeout "${LPT2254_LOCK_WAIT:-120}" 8 || fail 'Another native run owns the desktop.'
+# Label the hold for the other agents: who, which issue, since when. Removed with the lock.
+printf '%s LPT-2254 %s\n' "${LPT2254_HOLDER:-laptop-wsl/t35f}" "$(date -u +%FT%TZ)" > "$desktop_lock.holder"
 
 free_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 ((free_mb >= 2000)) || fail "Only ${free_mb} MB of memory is available; this run needs about 2 GB."
@@ -60,6 +63,7 @@ disk_mb=$(df -Pm "$(dirname -- "$out")" | awk 'NR==2 {print $4}')
 mkdir -- "$out" || fail 'Choose a new output directory.'
 runtime=$(mktemp -d /tmp/lpt2254.XXXXXXXX)
 cleanup() {
+  rm -f -- "$desktop_lock.holder"
   if [[ -x $runtime/bin/hc && -S $runtime/run/core.sock ]]; then "$runtime/bin/hc" server stop || true; fi
   rm -rf -- "$runtime"
 }
