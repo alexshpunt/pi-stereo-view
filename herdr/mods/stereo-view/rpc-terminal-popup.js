@@ -121,6 +121,7 @@ export class TerminalPopup {
 
   #tick(cx) {
     if (!this.open) return;
+    this.#applyWantedFocus();
     let changed = false;
     if (this.settle > 0) this.settle--;
     else if (this.handle.viewport_size().height > 0) {
@@ -212,6 +213,25 @@ export class TerminalPopup {
     });
   }
 
+  /**
+   * A button that appears (or is enabled again) with the state change cannot take focus before it is drawn: the Stop button that
+   * was just clicked is gone from the focus tree, and focus would fall out of the popup, so Esc would reach the App and close it.
+   * The focus moves on the first tick after the next render.
+   */
+  focusAfterRender(name) {
+    this.focusWanted = name;
+    this.focusReady = false;
+    this.dirty = true;
+  }
+
+  #applyWantedFocus() {
+    if (!this.focusWanted || !this.focusReady) return;
+    const handle = this.focus[this.focusWanted];
+    this.focusWanted = undefined;
+    this.focusReady = false;
+    try { handle.focus(); } catch { /* the popup is closing */ }
+  }
+
   /** The order of Tab inside the popup; the App's own Tab walks every tab stop of the window, including the chat behind it. */
   cycleFocus(step) {
     const view = this.model.view();
@@ -241,8 +261,8 @@ export class TerminalPopup {
     else if (name === "page-up") this.scrollBy(-Math.max(1, Math.floor(this.handle.viewport_size().height / this.rowH) - 1));
     else if (name === "page-down") this.scrollBy(Math.max(1, Math.floor(this.handle.viewport_size().height / this.rowH) - 1));
     else if (name === "escape") { if (!m.cancelStop()) this.close(); }
-    else if (name === "ask-stop") { if (m.askStop()) this.focus.cancelStop.focus(); }
-    else if (name === "cancel-stop") { if (m.cancelStop()) this.focus.stop.focus(); }
+    else if (name === "ask-stop") { if (m.askStop()) this.focusAfterRender("cancelStop"); }
+    else if (name === "cancel-stop") { if (m.cancelStop()) this.focusAfterRender("stop"); }
     else if (name === "confirm-stop") { m.confirmStop(); this.focus.root.focus(); }
     else if (name === "focus-input") { if (m.state().canInput) this.input.focus(); }
     else return;
@@ -367,6 +387,7 @@ export class TerminalPopup {
       .p(PAD).gap(GAP).text_size(uiSize).font_family(ui).text_color(t.foreground)
       .on_key_down((event, cx) => this.#key(event, cx))
       .child(bar).child(cwd).child(body).child(actions);
+    if (this.focusWanted) this.focusReady = true;
     for (const [, action] of KEYS) panel.on_action(`${CONTEXT}:${action}`, (_e, cx) => this.action(action, cx));
     if (confirm) panel.child(confirm);
     panel.child(inputRow);
