@@ -2,6 +2,7 @@ import { unwatchFile, watchFile } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { withFileLock } from "./file-lock.ts";
 import { DEFAULT_TURN_STRIPE_WIDTH, validTurnStripeWidth } from "../herdr/mods/stereo-view/rpc-turn-stripe.js";
 
 /** Display state; mode and zoom are session-only, while arrangement and display choices are saved. */
@@ -200,7 +201,8 @@ export async function savePreferences(file: string, preferences: Preferences): P
     const saved = { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
       turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows };
     await writeFile(temporary, JSON.stringify(saved, null, 2) + "\n", { mode: 0o600 });
-    await rename(temporary, file);
+    // Herdr Settings writes this file under the same lock.
+    await withFileLock(file, () => rename(temporary, file));
   } finally {
     await rm(temporary, { force: true });
   }
