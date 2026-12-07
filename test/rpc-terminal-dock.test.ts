@@ -40,7 +40,7 @@ describe("terminal dock text", () => {
   });
 
   test("a PowerShell prompt is PS>, any other shell $", () => {
-    expect(["pwsh", "powershell", "PowerShell 7"].map(promptGlyph)).toEqual(["PS>", "PS>", "PS>"]);
+    expect(["pwsh", "powershell", "PowerShell 7", "Windows PowerShell over SSH"].map(promptGlyph)).toEqual(["PS>", "PS>", "PS>", "PS>"]);
     expect(["bash", "zsh", "sh", "ssh bash"].map(promptGlyph)).toEqual(["$", "$", "$", "$"]);
   });
 

@@ -16,6 +16,8 @@ import { createBoundedImageStore } from "./image-pruner.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { RpcPreviewView } from "./rpc-preview-view.js";
 import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
+import { TerminalPopup } from "./rpc-terminal-popup.js";
+import { terminalPopupClosed, terminalPopupHost } from "./rpc-terminal-popup-host.js";
 import * as hostApi from "herdr";
 import { createTreePanels } from "./tree-panel.js";
 import { replaySpawn } from "./replay-stream.js";
@@ -311,6 +313,16 @@ export default class StereoView extends View {
           if (this.toolImageCloseFocus === focus) focus.focus();
         });
       }
+      return;
+    }
+    if (props()?.overlay && props()?.terminalPopup) {
+      // The terminal popup (LPT-2254): an overlay copy of the mod, fed by the chat view that opened it.
+      const { id, opener } = props().terminalPopup;
+      const host = terminalPopupHost();
+      if (!host) { hostApi.closeOverlay(props().overlay); return; }
+      this.terminalPopup = new TerminalPopup({ cx, id, overlay: props().overlay, store: host.store, client: host.client(),
+        typography: host.typography, onClosed: () => { terminalPopupClosed(); host.restoreFocus(opener); } });
+      if (!checking()) this.terminalPopup.start(cx);
       return;
     }
     if (props()?.rpcSocket !== undefined) {
@@ -2010,12 +2022,18 @@ export default class StereoView extends View {
   close() {
     this.toolImageCloseFocus?.release();
     this.toolImageCloseFocus = undefined;
+    if (this.terminalPopup) {
+      this.terminalPopup.dispose();
+      this.terminalPopup.release();
+      this.terminalPopup = undefined;
+    }
     this.rpcPreview?.close();
   }
 
   render() {
     const current = props();
     if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
+    if (current?.overlay && current?.terminalPopup) return this.terminalPopup?.renderPanel() ?? div().size_full();
     if (this.rpcPreview) return this.rpcPreview.render();
     this.visibleHistoryPanels = new Set();
     this.trees?.setVisibleLivePanes(this.visibleHistoryPanels);

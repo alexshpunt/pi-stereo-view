@@ -1,98 +1,74 @@
-// LPT-2252 spike: the interactive terminal popup on native primitives only.
+// The interactive terminal popup (mockup preset 2 of background-terminals): a Herdr overlay dialog over the chat.
 //
-// The popup is a Herdr overlay (`openOverlay({ mod, kind: "dialog" })`): the overlay's view builds a TerminalPopup and
-// renders `renderPanel()`. `window.open_dialog` is not available in the App's main window (it needs a ShellRoot root view),
-// so the overlay is the supported way to get a modal. Transcript rows are painted by AnsiRows inside a v_virtual_list
-// driven by a VirtualListScrollHandle, with a paired Scrollbar. The popup reads its data through a source object (see
-// rpc-terminal-fixture-source.js) and reports what happens through `hooks.event(name, data)`: never terminal text.
-import { div } from "gpui-kit";
+// Data: a TerminalFeed (bridge watch/read, live records, input, key, stop) and the shared TerminalStore. Decisions: the
+// TerminalPopupModel (confirm, Send, Ctrl+C, Copy, notices). This class is the view: it paints the model, owns the scroll
+// state of the transcript and forwards keys. Transcript rows are AnsiRows inside a v_virtual_list driven by a
+// VirtualListScrollHandle (LPT-2252 spike: follow detection by the gap to the bottom, anchoring when older pages are
+// prepended, width from a hidden probe row). Nothing here logs terminal text, commands or input.
+import { div, svg } from "gpui-kit";
 import { AnsiRows, Button, Input, InputState, Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { closeOverlay, settings, theme } from "herdr";
+import { closeOverlay, theme } from "herdr";
 import { TerminalTranscript } from "./rpc-terminal-lines.js";
+import { TerminalFeed } from "./rpc-terminal-feed.js";
+import { TerminalPopupModel } from "./rpc-terminal-popup-model.js";
+import { terminalLabel } from "./rpc-terminal-store.js";
+import { promptGlyph } from "./rpc-terminal-dock.js";
+import { rpcActionLayers, rpcDividerColor, rpcRowSurface, rpcSignalColor } from "./rpc-turn-colors.js";
 
-const CONTEXT = "TerminalPopup";
+export const CONTEXT = "TerminalPopup";
 const KEYS = [["ctrl-c", "interrupt"], ["ctrl-end", "latest"], ["pageup", "page-up"], ["pagedown", "page-down"], ["ctrl-home", "top"],
-  ["tab", "focus-next"], ["shift-tab", "focus-prev"]];
+  ["tab", "focus-next"], ["shift-tab", "focus-prev"], ["escape", "escape"]];
 const PAD = 12;
 const GAP = 8;
 const BUTTON_H = 28;
+const ICON = 14;
+const RADIUS = 8;
 const TICK_MS = 100;
 const LOAD_OLDER_ROWS = 12; // Ask for the previous page when the viewport is this close to the top.
 const PROBE_CHARS = 40;
 const SCROLLBAR = 14;
+const LINE_RATIO = 1.5;
 const FOLLOW_SLACK = 8; // px: a layout change (a focus border) moves the bottom a little; a wheel notch is ~57 px.
+const MAX_ROWS_CHARS = 2_000_000;
+const KEY_ACTIONS = { d: "ask-stop", i: "focus-input", y: "confirm-stop", n: "cancel-stop" };
 
 let keysBound = false;
-// Date.now gives whole milliseconds when the runtime has no `performance`; enough for the coarse totals.
-const performance = globalThis.performance ?? { now: () => Date.now() };
-
-/**
- * FNV-1a over a strided sample of UTF-16 units plus the length: identifies a text without keeping or logging it.
- * Sampled because the mod runtime is an interpreter: hashing every unit of 1 MiB costs more than an event may run.
- */
-export function hashText(text) {
-  const stride = Math.max(1, Math.floor(text.length / 20000));
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += stride) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  h ^= text.length; h = Math.imul(h, 0x01000193) >>> 0;
-  return h.toString(16).padStart(8, "0");
-}
-
-/** Rolling duration statistics, in milliseconds. */
-export class Stat {
-  constructor() { this.n = 0; this.sum = 0; this.max = 0; this.samples = []; }
-  add(ms) {
-    this.n++; this.sum += ms; if (ms > this.max) this.max = ms;
-    if (this.samples.length < 2000) this.samples.push(ms); else this.samples[this.n % 2000] = ms;
-  }
-  summary() {
-    const sorted = this.samples.slice().sort((a, b) => a - b);
-    const at = q => sorted.length ? Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] * 100) / 100 : 0;
-    return { n: this.n, mean: this.n ? Math.round(this.sum / this.n * 100) / 100 : 0, p50: at(0.5), p95: at(0.95), max: Math.round(this.max * 100) / 100 };
-  }
-}
 
 export class TerminalPopup {
   /**
-   * @param {{ cx: any, source: any, overlay: string, opener?: any, hooks?: { event?: (name: string, data?: object) => void },
-   *   rowKind?: "ansi" | "text", maxChars?: number }} options
+   * @param {{ cx: any, id: string, overlay: string, store: import("./rpc-terminal-store.js").TerminalStore, client: any,
+   *   typography: () => { ui: string, mono: string, uiSize: number, monoSize: number }, onClosed?: () => void }} options
    */
-  constructor({ cx, source, overlay, opener, hooks = {}, rowKind = "ansi", maxChars = 1_000_000 }) {
-    this.source = source;
+  constructor({ cx, id, overlay, store, client, typography, onClosed }) {
+    this.cx = cx;
+    this.id = id;
     this.overlay = overlay;
-    this.opener = opener;
-    this.hooks = hooks;
-    this.rowKind = rowKind;
-    this.transcript = new TerminalTranscript({ maxChars });
+    this.store = store;
+    this.typography = typography;
+    this.onClosed = onClosed;
+    this.transcript = new TerminalTranscript({ maxChars: MAX_ROWS_CHARS });
+    this.feed = new TerminalFeed({ id, store, client, onOutput: ({ text, skipped }) => this.receive(text, skipped) });
+    this.model = new TerminalPopupModel({ id, feed: this.feed, store, changed: () => { this.dirty = true; } });
     this.handle = VirtualListScrollHandle.new();
     this.input = InputState.new({ placeholder: "Type input…" });
-    this.focus = {
-      root: cx.focus_handle(), region: cx.focus_handle(), jump: cx.focus_handle(), copy: cx.focus_handle(),
-      stop: cx.focus_handle(), close: cx.focus_handle(), send: cx.focus_handle(), cancelStop: cx.focus_handle(), confirmStop: cx.focus_handle(),
-    };
+    this.focus = Object.fromEntries(["root", "region", "jump", "copy", "stop", "close", "send", "cancelStop", "confirmStop"]
+      .map(name => [name, cx.focus_handle()]));
     this.open = false;
-    this.following = true;
     this.settle = 0;
     this.pending = "";
-    this.ended = undefined;
     this.olderCursor = undefined;
     this.loadingOlder = false;
-    this.cellW = undefined; // Measured with a probe row; until then a ratio of the font size.
+    this.loaded = false;
+    this.loadError = "";
+    this.cellW = undefined;
     this.regionW = 640;
     this.cols = 80;
-    this.rowH = this.typography.lineHeight;
-    this.copyState = "";
-    this.confirmStop = false;
-    this.status = "";
+    this.rowH = 18;
     this.dirty = true;
-    this.stats = { tick: new Stat(), panel: new Stat(), rows: new Stat(), append: new Stat() };
-    this.frames = 0;
-    this.rowCalls = 0;
     this.inputFocused = false;
-    this.trace = [];
-    this.input.on("submit", (_event, cx) => this.send(cx));
-    this.input.on("focus", (_event, cx) => { this.inputFocused = true; this.dirty = true; });
-    this.input.on("blur", (_event, cx) => { this.inputFocused = false; this.dirty = true; });
+    this.input.on("submit", () => this.send());
+    this.input.on("focus", () => { this.inputFocused = true; this.dirty = true; });
+    this.input.on("blur", () => { this.inputFocused = false; this.dirty = true; });
     if (!keysBound) {
       keysBound = true;
       cx.bind_keys([
@@ -103,25 +79,21 @@ export class TerminalPopup {
     }
   }
 
-  get typography() {
-    const { font, font_size: size } = settings();
-    const fontSize = typeof size === "number" && size > 0 ? size : 12;
-    return { fontFamily: typeof font === "string" && font ? font : "JetBrains Mono", fontSize, lineHeight: Math.round(fontSize * 1.32 * 10) / 10 };
-  }
-
   /** Subscribe, load the newest page, follow the live tail. Called once from the overlay view's init. */
   start(cx) {
     this.open = true;
-    this.hooks.event?.("open");
-    this.unsubscribe = this.source.subscribe(text => this.receive(text), info => { this.ended = info; this.dirty = true; this.hooks.event?.("ended", info); });
-    cx.timer.after(0, () => { this.focus.root.focus(); this.input.focus(); });
+    cx.timer.after(0, () => { this.focus.root.focus(); if (this.model.state().canInput) this.input.focus(); });
     cx.timer.every(TICK_MS, cx => this.#tick(cx));
     cx.spawn(async () => {
-      const page = await this.source.read({ limit: 2 });
-      this.transcript.append(page.text);
-      this.olderCursor = page.nextBefore;
-      if (page.ended && !this.ended) this.ended = { status: "ended" };
-      this.following = true;
+      const page = await this.feed.open();
+      if (!this.open) return;
+      if (page.ok) {
+        this.transcript.append(page.text);
+        this.olderCursor = page.nextBefore;
+      } else if (page.code === "expired") this.model.markExpired();
+      else this.loadError = page.message;
+      this.loaded = true;
+      this.model.following = true;
       this.handle.scroll_to_bottom();
       this.settle = 3;
       this.dirty = true;
@@ -132,89 +104,71 @@ export class TerminalPopup {
   dispose() {
     if (!this.open) return;
     this.open = false;
-    this.unsubscribe?.();
-    this.unsubscribe = undefined;
+    this.model.dispose();
     try { this.last = this.#read(); } catch { /* handles already released */ }
-    this.hooks.event?.("closed");
-    // Whatever the App did, leave the keyboard where the popup came from.
-    try { this.opener?.focus(); this.hooks.event?.("focus-restore-called"); } catch (error) { this.hooks.event?.("focus-restore-error", { message: String(error.message ?? error).slice(0, 200) }); }
+    this.onClosed?.();
   }
 
   close() { closeOverlay(this.overlay); }
 
-  /** Text from the live subscription. Bounded: a burst larger than the retained budget keeps only its tail. */
-  receive(text) {
+  /** Live text. Bounded: a burst larger than the retained budget keeps only its tail. */
+  receive(text, skipped = 0) {
+    if (skipped > 0) this.pending += `\n… ${skipped} bytes of output were not shown …\n`;
     this.pending += text;
     const limit = this.transcript.maxChars;
     if (this.pending.length > limit) this.pending = this.pending.slice(-limit);
   }
 
-  atBottom() {
-    const o = this.handle.offset().y, v = this.handle.viewport_size().height, c = this.handle.content_size().height;
-    return o + v >= c - 1;
-  }
-
   #tick(cx) {
     if (!this.open) return;
-    const started = performance.now();
     let changed = false;
-    // Follow state first, from the layout of the last frame, before this tick moves anything: while data keeps arriving
-    // the view is pinned to the bottom every tick, so a user's scroll shows up here as a gap to the bottom.
     if (this.settle > 0) this.settle--;
     else if (this.handle.viewport_size().height > 0) {
       const gap = this.handle.content_size().height - (this.handle.offset().y + this.handle.viewport_size().height);
-      this.trace.push([Math.round(gap), this.following ? 1 : 0, this.pending ? 1 : 0, Math.round(this.handle.offset().y)]);
-      if (this.trace.length > 40) this.trace.shift();
-      if (this.following && gap > FOLLOW_SLACK) { this.following = false; changed = true; this.hooks.event?.("follow-off", { reason: "moved", gapPx: Math.round(gap) }); }
-      else if (!this.following && gap <= 1) { this.following = true; changed = true; this.hooks.event?.("follow-on", { reason: "reached-bottom" }); }
+      if (this.model.following && gap > FOLLOW_SLACK) { this.model.setFollowing(false); changed = true; }
+      else if (!this.model.following && gap <= 1) { this.model.setFollowing(true); changed = true; }
     }
     if (this.pending) {
       const text = this.pending;
       this.pending = "";
       this.transcript.rowCount(this.cols); // Keep the wrap cache alive, so an eviction can say how many rows it removed.
       const evictedBefore = this.transcript.droppedRows;
-      const t0 = performance.now();
       this.transcript.append(text);
-      this.stats.append.add(performance.now() - t0);
       changed = true;
-      if (this.following) this.handle.scroll_to_bottom();
+      if (this.model.following) this.handle.scroll_to_bottom();
       else if (this.transcript.droppedRows > evictedBefore) {
-        // The oldest rows went away: move up by as many, so the rows the user is reading stay put (or stop at the top).
         const evicted = this.transcript.droppedRows - evictedBefore;
         this.handle.scroll_to_offset(Math.max(0, this.handle.offset().y - evicted * this.rowH));
-        this.hooks.event?.("evicted-while-scrolled", { rows: evicted });
       }
     }
-    if (this.anchor && --this.anchor.wait <= 0) {
-      const offset = this.handle.offset().y;
-      const row = Math.floor(offset / this.rowH);
-      this.hooks.event?.("anchor-check", { added: this.anchor.added, sameRow: hashText(this.transcript.rowAt(row, this.cols) ?? "") === this.anchor.hash, fracDelta: Math.round((offset - row * this.rowH - this.anchor.frac) * 100) / 100 });
-      this.anchor = undefined;
-    }
+    this.model.sync();
+    // The log may have been dropped while the popup was open: older pages can no longer load.
+    this.feed.resync().catch(() => {});
     this.#maybeLoadOlder(cx);
-    this.stats.tick.add(performance.now() - started);
     if (changed || this.dirty) { this.dirty = false; cx.notify(); }
   }
 
   #maybeLoadOlder(cx) {
-    if (this.loadingOlder || this.olderCursor === undefined) return;
+    if (this.loadingOlder || this.olderCursor === undefined || this.model.expired) return;
     if (this.handle.offset().y > this.rowH * LOAD_OLDER_ROWS || this.handle.content_size().height === 0) return;
     this.loadingOlder = true;
+    const cursor = this.olderCursor;
     cx.spawn(async () => {
       try {
-        const page = await this.source.read({ before: this.olderCursor, limit: 1 });
+        const page = await this.feed.older(cursor);
+        if (!this.open) return;
+        if (!page.ok) {
+          if (page.code === "expired") { this.olderCursor = undefined; this.model.markExpired(); }
+          else this.model.notice = page.message;
+          this.dirty = true;
+          return;
+        }
         const offset = this.handle.offset().y;
-        const topRow = Math.floor(offset / this.rowH);
-        const before = { hash: hashText(this.transcript.rowAt(topRow, this.cols) ?? ""), frac: offset - topRow * this.rowH };
-        const t0 = performance.now();
         const added = this.transcript.prepend(page.text, this.cols);
-        this.anchor = { ...before, added, wait: 4 };
-        this.stats.append.add(performance.now() - t0);
         this.olderCursor = page.nextBefore;
         // Keep the rows on screen where they are: the added rows now sit above them.
         this.handle.scroll_to_offset(offset + added * this.rowH);
         this.settle = 3;
-        this.hooks.event?.("older-page", { rows: added, more: page.nextBefore !== undefined, offsetBefore: Math.round(offset), offsetAfter: Math.round(offset + added * this.rowH) });
         this.dirty = true;
       } finally { this.loadingOlder = false; }
     });
@@ -222,164 +176,196 @@ export class TerminalPopup {
 
   /** A resize or re-wrap moves the bottom without the user scrolling: keep following, and do not read it as a scroll. */
   #repin() {
-    if (!this.following) return;
+    if (!this.model.following) return;
     this.handle.scroll_to_bottom();
     this.settle = 3;
   }
 
-  jumpToLatest(cx) {
-    this.following = true;
+  jumpToLatest() {
+    this.model.following = true;
     this.handle.scroll_to_bottom();
     this.settle = 3;
-    this.hooks.event?.("follow-on", { reason: "jump" });
     this.dirty = true;
-    cx?.notify();
   }
 
-  scrollBy(rows, cx) {
+  scrollBy(rows) {
     const max = Math.max(0, this.handle.content_size().height - this.handle.viewport_size().height);
     this.handle.scroll_to_offset(Math.max(0, Math.min(max, this.handle.offset().y + rows * this.rowH)));
     this.settle = 0;
-    cx.notify();
-  }
-
-  async send(cx) {
-    const value = this.input.value();
-    if (this.ended) return;
-    this.input.set_value("");
-    this.hooks.event?.("send", { length: value.length });
-    try { await this.source.input(`${value}\n`); this.status = ""; }
-    catch (error) { this.status = `Input was not delivered: ${error.message}`; }
     this.dirty = true;
   }
 
-  copyAll(cx) {
-    const tText = performance.now();
-    const text = this.transcript.text();
-    const textMs = performance.now() - tText;
-    const t0 = performance.now();
-    cx.write_to_clipboard(text);
-    const ms = performance.now() - t0;
-    this.copyState = `Copied ${(text.length / 1024).toFixed(0)} KB`;
-    this.hooks.event?.("copy", { length: text.length, textMs: Math.round(textMs * 10) / 10, ms: Math.round(ms * 10) / 10, hash: hashText(text), readBack: this.#readBack(cx, text) });
-    cx.timer.after(1500, cx => { this.copyState = ""; cx.notify(); });
-    cx.notify();
+  async send() {
+    const value = this.input.value();
+    if (!this.model.state().canInput) return;
+    this.input.set_value("");
+    const result = await this.model.send(value);
+    // Keep what was typed when it did not arrive for certain, unless the reader has started something new.
+    if (!result.ok && this.open && this.input.value() === "") this.input.set_value(value);
   }
 
-  #readBack(cx, text) {
-    try { const back = cx.read_from_clipboard(); return { length: back?.length ?? null, match: back === text }; }
-    catch (error) { return { error: String(error.message ?? error).slice(0, 160) }; }
+  copy(cx) {
+    this.model.copy({
+      write: text => cx.write_to_clipboard(text),
+      loaded: () => this.transcript.text(),
+      yieldTurn: () => new Promise(resolve => cx.timer.after(0, resolve)),
+    });
   }
 
-  /** Tab order inside the popup. The App's own Tab walks every tab stop of the window, including the views behind the overlay. */
+  /** The order of Tab inside the popup; the App's own Tab walks every tab stop of the window, including the chat behind it. */
   cycleFocus(step) {
-    const order = [["input", null], ["region", this.focus.region]];
-    if (!this.following) order.push(["jump", this.focus.jump]);
+    const view = this.model.view();
+    const canInput = view.state.canInput;
+    const order = [];
+    if (canInput) order.push(["input", null]);
+    order.push(["region", this.focus.region]);
+    if (!view.following) order.push(["jump", this.focus.jump]);
     order.push(["copy", this.focus.copy]);
-    if (!this.ended) order.push(["stop", this.focus.stop]);
-    if (this.confirmStop) order.push(["cancelStop", this.focus.cancelStop], ["confirmStop", this.focus.confirmStop]);
-    if (!this.ended) order.push(["send", this.focus.send]);
+    if (view.confirming) order.push(["cancelStop", this.focus.cancelStop], ["confirmStop", this.focus.confirmStop]);
+    else if (view.state.canStop) order.push(["stop", this.focus.stop]);
+    if (canInput) order.push(["send", this.focus.send]);
     order.push(["close", this.focus.close]);
     let at = order.findIndex(([name, handle]) => name !== "input" && handle.is_focused());
-    if (this.lastCycle === "input" && this.inputFocused) at = 0;
-    else if (at < 0) at = this.inputFocused ? 0 : (step > 0 ? -1 : 0);
-    this.lastCycle = order[(at + step + order.length) % order.length][0];
+    if (at < 0) at = this.inputFocused && canInput ? 0 : (step > 0 ? -1 : 0);
     const [name, handle] = order[(at + step + order.length) % order.length];
     if (name === "input") this.input.focus(); else handle.focus();
-    this.hooks.event?.("focus-cycle", { to: name });
   }
 
   action(name, cx) {
+    const m = this.model;
     if (name === "focus-next") this.cycleFocus(1);
     else if (name === "focus-prev") this.cycleFocus(-1);
-    else if (name === "interrupt") { this.hooks.event?.("interrupt"); this.source.key("interrupt"); }
-    else if (name === "latest") this.jumpToLatest(cx);
-    else if (name === "top") { this.handle.scroll_to_offset(0); this.following = false; this.hooks.event?.("follow-off", { reason: "top" }); }
-    else if (name === "page-up") this.scrollBy(-Math.max(1, Math.floor(this.handle.viewport_size().height / this.rowH) - 1), cx);
-    else if (name === "page-down") this.scrollBy(Math.max(1, Math.floor(this.handle.viewport_size().height / this.rowH) - 1), cx);
+    else if (name === "interrupt") m.interrupt();
+    else if (name === "latest") this.jumpToLatest();
+    else if (name === "top") { this.handle.scroll_to_offset(0); m.setFollowing(false); }
+    else if (name === "page-up") this.scrollBy(-Math.max(1, Math.floor(this.handle.viewport_size().height / this.rowH) - 1));
+    else if (name === "page-down") this.scrollBy(Math.max(1, Math.floor(this.handle.viewport_size().height / this.rowH) - 1));
+    else if (name === "escape") { if (!m.cancelStop()) this.close(); }
+    else if (name === "ask-stop") { if (m.askStop()) this.focus.cancelStop.focus(); }
+    else if (name === "cancel-stop") { if (m.cancelStop()) this.focus.stop.focus(); }
+    else if (name === "confirm-stop") { m.confirmStop(); this.focus.root.focus(); }
+    else if (name === "focus-input") { if (m.state().canInput) this.input.focus(); }
     else return;
-    cx.stop_propagation();
+    cx?.stop_propagation?.();
+  }
+
+  /** Mockup shortcuts D, I, Y, N: only while typing is not going to the input, and without modifiers. */
+  #key(event, cx) {
+    const key = event?.keystroke;
+    if (this.inputFocused || typeof key !== "string" || !(key in KEY_ACTIONS)) return;
+    const confirming = this.model.view().confirming;
+    const name = KEY_ACTIONS[key];
+    if ((name === "confirm-stop" || name === "cancel-stop") && !confirming) return;
+    if (name === "ask-stop" && confirming) return;
+    this.action(name, cx);
   }
 
   /** The overlay view's render(). Runs again on every cx.notify(). */
   renderPanel() {
-    const started = performance.now();
-    this.frames++;
     const t = theme();
-    const { fontFamily, fontSize, lineHeight } = this.typography;
+    const view = this.model.view();
+    const { state, item } = view;
+    const { mono, ui, uiSize, monoSize } = this.typography();
+    const lineHeight = Math.round(monoSize * LINE_RATIO);
     this.rowH = lineHeight;
-    this.cols = Math.max(10, Math.floor((this.regionW - 16 - SCROLLBAR) / (this.cellW ?? fontSize * 0.6)));
+    this.cols = Math.max(10, Math.floor((this.regionW - 2 * PAD - SCROLLBAR) / (this.cellW ?? monoSize * 0.6)));
     const rowCount = this.transcript.rowCount(this.cols);
     if (this.cols !== this.lastCols) {
-      // A new width re-wraps everything: the bottom is somewhere else now. Ask for the pin in the frame that has the new
-      // rows, and do not let the follow check read the jump as the user scrolling.
       this.lastCols = this.cols;
-      if (this.following) { this.handle.scroll_to_bottom(); this.settle = 3; }
+      if (this.model.following) { this.handle.scroll_to_bottom(); this.settle = 3; }
     }
+    const plate = rpcRowSurface(t, t.surface ?? t.background);
+    const divider = rpcDividerColor(t, "shadow", false);
+    const layers = rpcActionLayers(t, t.surface ?? t.background);
+    const tone = { ok: t.ansi2 ?? t.done, warn: t.ansi3 ?? t.working ?? t.accent, bad: t.danger ?? t.ansi1 ?? t.error, muted: t.muted }[state.tone];
+    const toneColor = state.tone === "muted" ? t.muted : rpcSignalColor(t, tone);
     const ansi = {
       foreground: t.foreground, palette: Array.from({ length: 16 }, (_, i) => t[`ansi${i}`] ?? t.foreground),
-      inverseBackground: t.background, fontFamily, fontSize, lineHeight,
+      inverseBackground: t.background, fontFamily: mono, fontSize: monoSize, lineHeight,
     };
-    const button = (id, label, handle, onClick, disabled = false) => Button.new(`tp-${id}`).h(BUTTON_H).px(PAD).rounded(6)
-      .border_1().border_color(t.border).track_focus(handle).tab_stop(true).disabled(disabled).cursor_pointer()
-      .hover(s => s.bg(t.hover)).focus(s => s.border_2().border_color(t.accent)).on_click((_e, cx) => onClick(cx)).child(label);
-    const list = v_virtual_list("tp-rows", rowCount, this.rowH, i => String(i), (range) => {
-      const t0 = performance.now();
+    const icon = (name, color) => svg(`mods/stereo-view/icons/${name}.svg`).size(ICON).flex_none().text_color(color);
+    const button = ({ id, label, iconName, handle, click, disabled = false, danger = false, solid = false }) => {
+      const ink = disabled ? t.dim ?? t.muted : danger ? rpcSignalColor(t, t.danger ?? t.ansi1) : t.foreground;
+      const b = Button.new(`tp-${id}`).h(BUTTON_H).flex_none().px(10).rounded(6).gap(6).cursor_pointer()
+        .text_size(uiSize).font_family(ui).text_color(ink).disabled(disabled).tab_stop(!disabled)
+        .when(solid, el => el.bg(layers.hot))
+        .hover(el => el.bg(layers.hot)).focus(el => el.border_2().border_color(t.accent))
+        .on_click(() => click());
+      if (handle && !disabled) b.track_focus(handle);
+      b.accessibility_label(label ?? id);
+      if (iconName) b.child(icon(iconName, ink));
+      if (label) b.child(label);
+      return b;
+    };
+
+    const list = v_virtual_list("tp-rows", rowCount, this.rowH, i => String(i), range => {
       const out = [];
       for (let i = range.start; i < range.end; i++) {
-        const text = this.transcript.rowAt(i, this.cols);
-        out.push(div().h(this.rowH).w_full().flex_none().overflow_hidden().px(8).child(
-          this.rowKind === "text" ? div().whitespace_nowrap().font_family(fontFamily).text_size(fontSize).line_height(lineHeight).child(text)
-            : AnsiRows([text], ansi)));
+        out.push(div().h(this.rowH).w_full().flex_none().overflow_hidden().px(PAD).child(AnsiRows([this.transcript.rowAt(i, this.cols)], ansi)));
       }
-      this.rowCalls++;
-      this.stats.rows.add(performance.now() - t0);
       return out;
     }, { content_key: `${this.transcript.revision}:${this.cols}:${this.rowH}:${rowCount}` }).track_scroll(this.handle).size_full();
     const probe = div().id("tp-probe").absolute().top(-200).left(0).flex_none().on_size_change(size => {
       const cell = size.width / PROBE_CHARS;
-      if (cell > 1 && (!this.cellW || Math.abs(this.cellW - cell) > 0.01)) { this.cellW = cell; this.hooks.event?.("cell-width", { px: Math.round(cell * 100) / 100 }); this.dirty = true; this.#repin(); }
+      if (cell > 1 && (!this.cellW || Math.abs(this.cellW - cell) > 0.01)) { this.cellW = cell; this.dirty = true; this.#repin(); }
     }).child(AnsiRows(["0".repeat(PROBE_CHARS)], ansi));
-    const region = v_flex().id("tp-region").relative().w_full().flex_1().min_h(0).overflow_hidden().rounded(8)
-      .bg(t.background).border_1().border_color(t.border).track_focus(this.focus.region).tab_stop(true)
-      .focus(s => s.border_2().border_color(t.accent))
+    const empty = rowCount === 0 || (rowCount === 1 && this.transcript.rowAt(0, this.cols) === "");
+    const transcript = v_flex().id("tp-region").relative().w_full().flex_1().min_h(0).overflow_hidden().rounded_b(RADIUS)
+      .track_focus(this.focus.region).tab_stop(true).focus(s => s.border_2().border_color(t.accent))
       .on_size_change(size => {
         if (Math.abs(size.width - this.regionW) > 0.5 || Math.abs(size.height - (this.regionH ?? 0)) > 0.5) {
           this.regionW = size.width; this.regionH = size.height; this.dirty = true; this.#repin();
         }
       })
-      .on_scroll_wheel(() => { this.settle = 0; this.hooks.event?.("wheel"); })
-      .child(probe).child(list).child(Scrollbar.vertical("tp-rows").absolute().inset_0());
-    if (!this.following) {
-      region.child(Button.new("tp-jump-overlay").absolute().bottom(8).right(22).h(BUTTON_H).px(PAD).rounded(14).bg(t.accent).text_color(t.accent_foreground)
-        .cursor_pointer().on_click((_e, cx) => this.jumpToLatest(cx)).child("↓ Jump to latest"));
-    }
-    const header = h_flex().items_center().gap(6).child(div().text_color(t.muted).child("▸")).child(div().font_semibold().flex_1().truncate().child("bash · synthetic build"))
-      .child(div().text_color(this.ended ? t.muted : t.accent).child(this.ended ? `● ended${this.ended.exitCode === undefined || this.ended.exitCode === null ? "" : ` · exit ${this.ended.exitCode}`}` : "● running"))
-      .child(button("close", "✕", this.focus.close, () => this.close()));
-    const actions = h_flex().items_center().justify_between().gap(4)
-      .child(button("jump", this.following ? "Following" : "Jump to latest", this.focus.jump, cx => this.jumpToLatest(cx), this.following))
+      .on_scroll_wheel(() => { this.settle = 0; })
+      .child(probe)
+      .child(empty ? div().px(PAD).py(6).font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`).text_color(t.dim ?? t.muted)
+        .child(this.loaded ? (this.loadError || (this.model.expired ? "The output of this terminal is no longer kept." : "Waiting for output…")) : "Loading…") : list)
+      .child(Scrollbar.vertical("tp-rows").absolute().inset_0());
+
+    const title = item ? terminalLabel(item) : "Terminal";
+    const bar = h_flex().items_center().gap(8).h(BUTTON_H).flex_none()
+      .child(icon("terminal", t.muted))
+      .child(div().flex_1().min_w(0).truncate().text_size(uiSize).font_family(ui).font_semibold().text_color(t.foreground).child(title))
+      .child(h_flex().flex_none().items_center().gap(6).text_size(uiSize).font_family(ui).text_color(toneColor)
+        .child(div().flex_none().size(6).rounded_full().bg(toneColor)).child(state.label))
+      .child(button({ id: "close", iconName: "rpc-close", label: "", handle: this.focus.close, click: () => this.close() }).w(BUTTON_H).px(0).justify_center()
+        .accessibility_label("Close terminal"));
+    const cwd = div().flex_none().truncate().font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`).text_color(t.muted)
+      .child(`cwd: ${item?.cwd ?? ""}`);
+    const prompt = h_flex().flex_none().w_full().px(PAD).py(6).font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`)
+      .border_b_1().border_color(divider)
+      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${item ? promptGlyph(item.shell) : "$"} `))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(item?.command ?? ""));
+    const body = v_flex().w_full().flex_1().min_h(0).rounded(RADIUS).overflow_hidden().bg(plate).child(prompt).child(transcript);
+
+    const actions = h_flex().flex_none().items_center().justify_between().gap(GAP)
+      .child(button({ id: "jump", label: view.following ? "Following" : "Jump to latest", iconName: "latest", handle: this.focus.jump,
+        click: () => this.jumpToLatest(), disabled: view.following }))
       .child(h_flex().gap(4)
-        .child(button("copy", this.copyState || "Copy output", this.focus.copy, cx => this.copyAll(cx)))
-        .child(button("stop", "Stop", this.focus.stop, cx => { this.confirmStop = true; cx.notify(); }, !!this.ended)));
-    const confirm = this.confirmStop ? h_flex().items_center().gap(8).child(div().text_color(t.muted).child("Stop this terminal?"))
-      .child(button("cancel-stop", "Cancel", this.focus.cancelStop, cx => { this.confirmStop = false; cx.notify(); }))
-      .child(button("confirm-stop", "Stop terminal", this.focus.confirmStop, cx => { this.confirmStop = false; this.source.stop(); cx.notify(); })) : undefined;
-    const inputRow = h_flex().items_center().gap(4)
-      .child(div().flex_1().min_w(0).h(BUTTON_H).rounded(6).border_1().border_color(this.inputFocused ? t.accent : t.border).px(6)
-        .child(Input.new(this.input).size_full().font_family(fontFamily).text_size(fontSize)))
-      .child(button("send", "Send", this.focus.send, cx => this.send(cx), !!this.ended));
+        .child(button({ id: "copy", label: view.copyLabel, iconName: view.copyLabel === "Copied" ? "check" : "copy", handle: this.focus.copy,
+          click: () => this.copy(this.cx), disabled: view.copyBusy }))
+        .child(button({ id: "stop", label: "Stop", iconName: "stop", handle: this.focus.stop, click: () => this.action("ask-stop"),
+          disabled: !state.canStop || view.confirming })));
+    const confirm = view.confirming ? h_flex().flex_none().items_center().gap(GAP).child(div().flex_1().text_size(uiSize).font_family(ui).text_color(t.foreground).child("Stop this terminal?"))
+      .child(button({ id: "cancel-stop", label: "Cancel", handle: this.focus.cancelStop, click: () => this.action("cancel-stop") }))
+      .child(button({ id: "confirm-stop", label: "Stop terminal", handle: this.focus.confirmStop, click: () => this.action("confirm-stop"), danger: true, solid: true })) : undefined;
+    const canInput = state.canInput;
+    const input = Input.new(this.input).size_full().font_family(mono).text_size(monoSize);
+    if (typeof input.disabled === "function") input.disabled(!canInput);
+    this.input.set_placeholder?.(view.placeholder);
+    const inputRow = h_flex().flex_none().items_center().gap(4)
+      .child(div().flex_1().min_w(0).h(BUTTON_H).rounded(6).bg(plate).border_2().border_color(this.inputFocused && canInput ? t.accent : plate).px(6).child(input))
+      .child(button({ id: "send", label: "Send", handle: this.focus.send, click: () => this.send(), disabled: !canInput }));
+
     const panel = v_flex().id("terminal-popup").key_context(CONTEXT).track_focus(this.focus.root).size_full()
-      .p(PAD).gap(GAP).text_size(fontSize).text_color(t.foreground)
-      .on_key_down((event) => { this.hooks.event?.("key", { key: event.keystroke }); })
-      .child(header)
-      .child(div().text_color(t.muted).truncate().child(`~/synthetic · ${rowCount} rows · ${this.cols} cols`))
-      .child(region).child(actions);
+      .p(PAD).gap(GAP).text_size(uiSize).font_family(ui).text_color(t.foreground)
+      .on_key_down((event, cx) => this.#key(event, cx))
+      .child(bar).child(cwd).child(body).child(actions);
     for (const [, action] of KEYS) panel.on_action(`${CONTEXT}:${action}`, (_e, cx) => this.action(action, cx));
     if (confirm) panel.child(confirm);
     panel.child(inputRow);
-    if (this.status) panel.child(div().text_color(t.muted).child(this.status));
-    this.stats.panel.add(performance.now() - started);
+    if (view.notice) panel.child(div().flex_none().text_size(uiSize).text_color(rpcSignalColor(t, t.danger ?? t.ansi1)).child(view.notice));
     return panel;
   }
 
@@ -395,14 +381,14 @@ export class TerminalPopup {
   }
 
   #read() {
+    const view = this.model.view();
     return {
-      open: this.open, following: this.following, rows: this.transcript.rowCount(this.cols), cols: this.cols, cellW: this.cellW, regionW: this.regionW,
-      lines: this.transcript.lineCount, dropped: this.transcript.dropped, chars: this.transcript.chars,
-      offset: this.handle.offset().y, content: this.handle.content_size().height, viewport: this.handle.viewport_size().height,
-      atBottom: this.atBottom(), frames: this.frames, rowCalls: this.rowCalls,
-      focus: { ...Object.fromEntries(Object.entries(this.focus).map(([name, handle]) => [name, handle.is_focused()])), input: this.inputFocused },
-      stats: Object.fromEntries(Object.entries(this.stats).map(([name, stat]) => [name, stat.summary()])),
-      ended: this.ended, olderCursor: this.olderCursor, trace: this.trace,
+      open: this.open, id: this.id, status: view.state.label, following: view.following, confirming: view.confirming, notice: view.notice,
+      copyLabel: view.copyLabel, canInput: view.state.canInput, canStop: view.state.canStop,
+      rows: this.transcript.rowCount(this.cols), cols: this.cols, offset: this.handle.offset().y,
+      content: this.handle.content_size().height, viewport: this.handle.viewport_size().height,
+      olderCursor: this.olderCursor, expired: this.model.expired, inputFocused: this.inputFocused,
+      focus: Object.fromEntries(Object.entries(this.focus).map(([name, handle]) => [name, handle.is_focused()])),
     };
   }
 

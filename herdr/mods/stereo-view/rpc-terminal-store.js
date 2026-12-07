@@ -175,6 +175,13 @@ export class TerminalStore {
 
   get(id) { return this.items.get(id); }
 
+  /** The terminal that a tool call started (its Activity row links to it), or undefined. */
+  byToolCall(callId) {
+    if (!callId) return undefined;
+    for (const item of this.items.values()) if (item.origin?.toolCallId === callId) return item;
+    return undefined;
+  }
+
   /** Every item, in start order. */
   all() { return [...this.items.values()].sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1)); }
 

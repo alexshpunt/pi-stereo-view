@@ -28,7 +28,8 @@ export function formatElapsed(ms) {
 
 /** The prompt glyph of a shell: `PS>` for PowerShell, `$` for the rest. */
 export function promptGlyph(shell) {
-  return /^(pwsh|powershell)/i.test(shell) ? "PS>" : "$";
+  // "Windows PowerShell over SSH" and "PowerShell 7" both count.
+  return /powershell|pwsh/i.test(shell) ? "PS>" : "$";
 }
 
 export function dockCount(count) { return `${count} active`; }
@@ -41,11 +42,13 @@ export function stateText(item, elapsedMs) {
 export class TerminalDock {
   /**
    * @param {{ store: import("./rpc-terminal-store.js").TerminalStore, onOpen?: (item: object) => void,
-   *   now?: () => number }} options
+   *   focusHandle?: (id: string) => any, now?: () => number }} options
    */
-  constructor({ store, onOpen, now = () => Date.now() }) {
+  constructor({ store, onOpen, focusHandle, now = () => Date.now() }) {
     this.store = store;
     this.onOpen = onOpen;
+    /** The view keeps one focus handle per item, so the keyboard can return to the item that opened the popup. */
+    this.focusHandle = focusHandle;
     this.now = now;
     this.id = TERMINAL_DOCK_ID;
     this.order = 0;
@@ -117,8 +120,11 @@ export class TerminalDock {
     const card = v_flex().id(`rpc-terminal-${item.id}`).w_full().min_w(0).border_t_1().border_color(t.border)
       .accessibility_label(`${item.shell} ${label}, ${state}`);
     if (!this.onOpen) return card.child(body);
+    const handle = this.focusHandle?.(item.id);
     return card.child(Button.new(`rpc-terminal-open-${item.id}`).w_full().p(0).cursor_pointer().justify_start()
       .hover(style => style.bg(t.hover)).focus(style => style.border_2().border_color(t.accent))
+      .when(!!handle, el => el.track_focus(handle).tab_stop(true))
+      .accessibility_label(`Open ${item.shell} ${label}`)
       .on_click(() => this.onOpen(item)).child(body));
   }
 }

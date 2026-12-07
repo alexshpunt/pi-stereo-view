@@ -42,6 +42,7 @@ export class TerminalStore {
   receive(record: unknown): boolean;
   watch(id: string, listener: (record: TerminalOutput) => void): () => void;
   get(id: string): TerminalItem | undefined;
+  byToolCall(callId: string | undefined): TerminalItem | undefined;
   all(): TerminalItem[];
   dock(): TerminalItem[];
   elapsed(item: TerminalItem, now?: number): number;
