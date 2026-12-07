@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { preservesStartupLeaf, sessionBoundary } from "../src/rpc-pane-checkpoint.ts";
+import { preservesStartupLeaf, savedSessionPosition, sessionBoundary } from "../src/rpc-pane-checkpoint.ts";
 import type { Entry } from "../src/rpc-preview-history.ts";
 
 const header = { type: "session", version: 3, id: "original-session" };
@@ -25,6 +25,25 @@ describe("the saved pane checkpoint", () => {
     boundary = sessionBoundary(file);
   });
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+  it("reads where the saved session ends now, after turns were added since the plan was staged", () => {
+    expect(savedSessionPosition(file)).toEqual({ leafId: anchor.id, sessionBoundary: boundary });
+    const reply = { type: "message", id: "reply", parentId: anchor.id, message: { role: "assistant", content: [] } };
+    appendFileSync(file, jsonl(reply));
+    const now = savedSessionPosition(file);
+    expect(now.leafId).toBe("reply");
+    expect(now.sessionBoundary.size).toBeGreaterThan(boundary.size);
+    // The refreshed position is what a recovered broker compares Pi's startup against: bookkeeping appended at startup passes.
+    appendFileSync(file, jsonl({ ...checkpoint, id: "startup", parentId: "reply" }));
+    expect(preservesStartupLeaf(file, now.sessionBoundary, now.leafId, { entries: [anchor, reply, { ...checkpoint, id: "startup", parentId: "reply" }] as Entry[], leafId: "startup" })).toBe(true);
+  });
+
+  it("reads an empty session and refuses one that ends in a broken line", () => {
+    writeFileSync(file, jsonl(header));
+    expect(savedSessionPosition(file).leafId).toBeNull();
+    appendFileSync(file, '{"type":"message","id":"half');
+    expect(() => savedSessionPosition(file)).toThrow();
+  });
 
   it("reopens the original leaf when startup did not append anything", () => {
     expect(matches([anchor], anchor.id)).toBe(true);
