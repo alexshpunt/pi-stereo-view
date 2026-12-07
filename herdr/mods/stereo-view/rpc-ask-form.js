@@ -100,7 +100,10 @@ export class AskFormOccupant {
       // Track first, then the tab stop: the order the terminal dock uses, and the one that makes the handle a tab stop.
       return element.track_focus(handle).tab_stop(true);
     };
-    const ctx = { ...base, palette, ring: { accent: palette.focus }, track };
+    // A step change redraws the body, and the control that had focus (Next, a Review row) may be gone: keyboard focus then stays
+    // on the header's Next question arrow, which every step has, so Tab keeps walking from inside the form.
+    const stepTo = change => { change(); base.focusHandle?.("rpc-ask-next")?.focus(); };
+    const ctx = { ...base, palette, ring: { accent: palette.focus }, track, stepTo };
     const size = typography.uiSize;
     const text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
     const stale = controller.stale;
@@ -160,8 +163,8 @@ export class AskFormOccupant {
       const handled = () => { click?.stop_propagation?.(); };
       if (!active) return;
       if (stroke === "escape") { handled(); controller.dismiss(); return; }
-      if (stroke === "left") { handled(); controller.back(); return; }
-      if (stroke === "right") { handled(); controller.next(); return; }
+      if (stroke === "left") { handled(); ctx.stepTo(() => controller.back()); return; }
+      if (stroke === "right") { handled(); ctx.stepTo(() => controller.next()); return; }
       if ((stroke === "up" || stroke === "down") && optionIndex !== undefined) {
         handled();
         const to = (optionIndex + (stroke === "down" ? 1 : count - 1)) % count;
@@ -246,7 +249,7 @@ export class AskFormOccupant {
         .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)), editId), ctx.ring)
         .on_key_down(ctx.keys())
         .accessibility_label(`${question.label}, ${state}, edit`)
-        .on_click(() => controller.go(index))
+        .on_click(() => ctx.stepTo(() => controller.go(index)))
         .child(h_flex().items_center().gap(4)
           .child(text().font_semibold().text_color(t.foreground).child(question.label))
           .child(text().text_color(t.muted).child(`· ${state}`)));
@@ -281,7 +284,7 @@ export class AskFormOccupant {
         .child(div().flex_1())
         .child(button("rpc-ask-submit", submit, () => controller.review("submit"), { primary: true, enabled: controller.canSubmit(form) }));
     } else {
-      actions.child(div().flex_1()).child(button("rpc-ask-continue", "Next", () => controller.next(), { primary: true }));
+      actions.child(div().flex_1()).child(button("rpc-ask-continue", "Next", () => ctx.stepTo(() => controller.next()), { primary: true }));
     }
     const status = this.status(form, ctx, text);
     const foot = v_flex().id("rpc-ask-footer").w_full().flex_none().min_w(0)
