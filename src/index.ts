@@ -12,10 +12,10 @@ import { beforeFirstFrame } from "./startup.ts";
 import { observeNativeEditor } from "./native-editor.ts";
 import { NestedCalls } from "./nested-calls.ts";
 import { ProblemReporter } from "./report.ts";
-import { startGuiBridge } from "./gui-bridge.ts";
-import { LivePageSession } from "./gui-live-page-session.ts";
-import { GuiReplyInstruction } from "./gui-reply-instruction.ts";
-import { GuiHold, HOLD_LABEL, publishTerminalLabel } from "./gui-hold.ts";
+// The GUI bridge loads only in a Herdr terminal (HC_TERMINAL_ID); plain Pi never reads these modules.
+import type { LivePageSession } from "./gui-live-page-session.ts";
+import type { GuiReplyInstruction } from "./gui-reply-instruction.ts";
+import type { GuiHold } from "./gui-hold.ts";
 
 const DELAYS = [1, 2, 3, 5, 10, 30];
 /**
@@ -61,7 +61,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   let stopGuiBridge: (() => Promise<void>) | undefined;
   let livePageSession: LivePageSession | undefined;
   let guiHold: GuiHold | undefined;
-  const guiReply = new GuiReplyInstruction();
+  let guiReply: GuiReplyInstruction | undefined;
   let writes = Promise.resolve();
   let preferences: Preferences = { ...defaults };
   const file = path.join(getAgentDir(), "transcript.json");
@@ -398,12 +398,22 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       onHandle: () => finish(),
     });
     const terminal = process.env.HC_TERMINAL_ID;
-    if (terminal && process.platform !== "win32") livePageSession = new LivePageSession(ctx.sessionManager);
-    if (!stopGuiBridge && terminal && livePageSession) {
+    if (terminal && process.platform !== "win32") {
       try {
+        const [{ LivePageSession }, { GuiReplyInstruction }] = await Promise.all([
+          import("./gui-live-page-session.ts"), import("./gui-reply-instruction.ts")]);
+        livePageSession = new LivePageSession(ctx.sessionManager);
+        guiReply ??= new GuiReplyInstruction();
+      } catch (error) { ctx.ui.notify("Native Stereo View is unavailable: " + String(error), "warning"); }
+    }
+    if (!stopGuiBridge && terminal && livePageSession && guiReply) {
+      try {
+        const reply = guiReply;
+        const [{ startGuiBridge }, { GuiHold, HOLD_LABEL, publishTerminalLabel }] = await Promise.all([
+          import("./gui-bridge.ts"), import("./gui-hold.ts")]);
         stopGuiBridge = await startGuiBridge(terminal, () => layout?.guiIndex(), undefined, () => {
           const current = layout;
-          return current ? { state: () => current.guiState(), richReply: ready => guiReply.report(ready),
+          return current ? { state: () => current.guiState(), richReply: ready => reply.report(ready),
             action: action => current.guiAction(action),
             setting: setting => current.guiSetting(setting), renderer: () => current.guiRenderer(),
             surface: target => current.guiSurface(target), overlays: () => current.guiOverlays(),
@@ -419,7 +429,8 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
         // Leave the current tab alone until the App can verify the caller.
       } catch (error) { ctx.ui.notify("Native Stereo View is unavailable: " + String(error), "warning"); }
     }
-    stopWatchingPreferences ??= watchPreferences(file, next => {
+    // Only the Herdr Settings surface writes transcript.json from outside this process.
+    if (terminal) stopWatchingPreferences ??= watchPreferences(file, next => {
       if (layout) layout.applyPreferences(next);
       else preferences = next;
     });
@@ -435,7 +446,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   pi.on("before_agent_start", async (event, ctx) => {
     const terminal = process.env.HC_TERMINAL_ID;
     if (ctx.mode !== "tui" || !terminal || !stopGuiBridge) return;
-    const systemPrompt = await guiReply.prompt(event.systemPrompt, terminal, () => preferences.advancedRendering);
+    const systemPrompt = await guiReply?.prompt(event.systemPrompt, terminal, () => preferences.advancedRendering);
     if (systemPrompt !== undefined) return { systemPrompt };
   });
   pi.on("message_start", event => {
@@ -489,7 +500,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     await stopGuiBridge?.();
     stopGuiBridge = undefined;
     livePageSession = undefined;
-    guiReply.report(false);
+    guiReply?.report(false);
     releaseStartup();
     nativeEditor.dispose();
     closeSearch();

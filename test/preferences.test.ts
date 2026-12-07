@@ -23,6 +23,19 @@ test("watches an atomic edit to shared turn and gap preferences", async () => {
     expect(await changed).toMatchObject({ activitySideGap: 23, goTo: "clock", turnClock: false, turnStripeWidth: 5 });
   } finally { stop(); await rm(directory, { recursive: true, force: true }); }
 });
+test("keeps settings only the Herdr GUI reads out of the saved file until they leave their default", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  const keys = ["activitySideGap", "advancedRendering", "turnStripeWidth"];
+  try {
+    await savePreferences(file, defaults);
+    const plain = JSON.parse(await readFile(file, "utf8"));
+    for (const key of keys) expect(plain).not.toHaveProperty(key);
+    expect(await loadPreferences(file)).toEqual(defaults);
+    await savePreferences(file, { ...defaults, activitySideGap: 20, advancedRendering: true, turnStripeWidth: 5 });
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ activitySideGap: 20, advancedRendering: true, turnStripeWidth: 5 });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test.each(["chat", "activity", null] as const)("ignores legacy temporary state with %s zoom without losing the saved arrangement", async zoom => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));

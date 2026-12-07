@@ -8,9 +8,8 @@ import { replyDiagrams } from "./gui-reply-diagrams.ts";
 import type { LivePageSession } from "./gui-live-page-session.ts";
 import { readReplyLivePage, withReplyFont } from "./gui-live-pages.ts";
 
-/** Streams wake on any change of the transcript; Pi calls `notifyGuiChange` where it invalidates the GUI. */
-const listeners = new Set<() => void>();
-export function notifyGuiChange(): void { for (const listener of listeners) listener(); }
+import { listeners } from "./gui-notify.ts";
+export { notifyGuiChange } from "./gui-notify.ts";
 
 const COALESCE_MS = 16;
 const LINE_LIMIT = 64 * 1024;

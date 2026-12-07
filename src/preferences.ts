@@ -200,7 +200,11 @@ export async function savePreferences(file: string, preferences: Preferences): P
       turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows } = preferences;
     const saved = { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
       turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows };
-    await writeFile(temporary, JSON.stringify(saved, null, 2) + "\n", { mode: 0o600 });
+    // Settings that only the Herdr GUI reads are written once they differ from their default, so a file saved by
+    // the terminal alone stays what it was before the GUI existed and an older release still reads it unchanged.
+    const written: Record<string, unknown> = { ...saved };
+    for (const key of ["activitySideGap", "advancedRendering", "turnStripeWidth"] as const) if (saved[key] === defaults[key]) delete written[key];
+    await writeFile(temporary, JSON.stringify(written, null, 2) + "\n", { mode: 0o600 });
     // Herdr Settings writes this file under the same lock.
     await withFileLock(file, () => rename(temporary, file));
   } finally {

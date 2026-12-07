@@ -10,7 +10,7 @@ import { contains, GuiSurface } from "./gui-surface.ts";
 import { GuiOverlays } from "./gui-overlays.ts";
 import { GuiCombinedDocument } from "./gui-combined.ts";
 import { GuiHistorySearch } from "./gui-search.ts";
-import { notifyGuiChange } from "./gui-stream.ts";
+import { notifyGuiChange } from "./gui-notify.ts";
 import { parseHex, turnColor, pointerMotionAvailable, type TurnMix } from "./turns.ts";
 import { NativeContentIndex } from "./content.ts";
 import { NestedCalls } from "./nested-calls.ts";
