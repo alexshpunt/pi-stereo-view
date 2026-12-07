@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { Entries } from "./rpc-preview-history.ts";
 
 export type SessionBoundary = { dev: number; ino: number; size: number };
@@ -6,6 +6,23 @@ export type SessionBoundary = { dev: number; ino: number; size: number };
 export function sessionBoundary(file: string): SessionBoundary {
   const { dev, ino, size } = statSync(file);
   return { dev, ino, size };
+}
+
+/**
+ * Where the saved session ends now: its last entry and the file's identity. A recovered pane reopens the file after
+ * the writer that staged the plan has added turns to it, so the plan's own boundary is out of date by then.
+ */
+export function savedSessionPosition(file: string): { leafId: string | null; sessionBoundary: SessionBoundary } {
+  const { dev, ino } = statSync(file);
+  const bytes = readFileSync(file);
+  // The size is that of the bytes read, so a writer appending meanwhile is caught by the broker's own comparison.
+  const sessionBoundary = { dev, ino, size: bytes.length };
+  const lines = bytes.toString("utf8").split("\n").filter(line => line.trim());
+  const last = lines.at(-1);
+  if (!last || lines.length < 2) return { leafId: null, sessionBoundary };
+  const id = (JSON.parse(last) as { id?: unknown }).id;
+  if (typeof id !== "string" || !id) throw new Error("The saved session does not end with an entry.");
+  return { leafId: id, sessionBoundary };
 }
 
 /** Pi 1.8 appends plain custom entries without adding them to the model context. */
