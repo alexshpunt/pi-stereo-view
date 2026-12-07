@@ -60,3 +60,11 @@ done
 "$runtime/bin/hc" server start
 "$python" "$(wslpath -w "$here/native_spike.py")" "$(wslpath -w "$app")" "$(wslpath -w "$out")" "$runtime" "Ubuntu" \
   --scenarios "$scenarios" --themes "$themes" --sizes "$sizes" </dev/null
+
+# 1:1 crops of the popup from the native shots (no scaling).
+if [[ -f $out/native/crops.tsv ]]; then
+  mkdir -p -- "$out/crops"
+  while IFS=$'\t' read -r name w h x y; do
+    convert "$out/native/$name" -crop "${w}x${h}+${x}+${y}" +repage "$out/crops/$name"
+  done < "$out/native/crops.tsv"
+fi

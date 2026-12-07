@@ -16,7 +16,7 @@ export default function spikeProvider(pi: ExtensionAPI): void {
     models: [{ id: "spike", name: "Spike", reasoning: false, input: ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32_000, maxTokens: 4096 }],
     streamSimple(model, context) {
-      if (process.env.SPIKE_REQUEST_LOG) appendFileSync(process.env.SPIKE_REQUEST_LOG, `${Date.now()}\n`);
+      if (process.env.SPIKE_REQUEST_LOG) appendFileSync(process.env.SPIKE_REQUEST_LOG, `${Date.now()} ${context.messages.slice(-3).map(m => m.role).join(",")}\n`);
       const stream = createAssistantMessageEventStream();
       const last = context.messages.at(-1);
       let call: ToolCall | undefined;

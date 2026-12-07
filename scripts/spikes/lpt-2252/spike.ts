@@ -184,7 +184,7 @@ async function main(): Promise<void> {
       const before = requests();
       const reply = await view.request({ op: "prompt", message: `tool ${name} ${JSON.stringify(args)}` });
       if (reply?.error) throw new Error(`The prompt was refused: ${reply.error}`);
-      await view.until(() => requests() >= before + 2, 20_000, () => `tool ${name} turn (requests ${requests() - before}, busy ${view.busy}, connected ${view.connected}) ${view.describeRows()}`);
+      await view.until(() => requests() >= before + 2, 20_000, () => `tool ${name} turn (requests ${requests() - before}, busy ${view.busy}, connected ${view.connected}) ${view.describeRows()} log ${JSON.stringify(readFileSync(requestLog, "utf8").split("\n").slice(-5))}`);
       await quiet();
     }
 

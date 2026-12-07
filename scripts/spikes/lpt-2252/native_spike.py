@@ -253,6 +253,16 @@ class Spike:
             header = png.read(24)
         width, height = struct.unpack(">II", header[16:24])
         print(f"shot {target.name} {width}x{height}", flush=True)
+        if name not in ("failure",):
+            # The popup is centred in the window: record its native pixel rectangle (plus a margin) for a 1:1 crop.
+            win_w, win_h = SIZES[self.size]
+            scale = self.window.dpi / 96
+            pw, ph = min(720, win_w - 48) * scale, min(548, win_h - 48) * scale
+            margin = 24
+            x, y = max(0, round((width - pw) / 2 - margin)), max(0, round((height - ph) / 2 - margin))
+            w, h = min(width - x, round(pw + 2 * margin)), min(height - y, round(ph + 2 * margin))
+            with (self.shots / "crops.tsv").open("a", encoding="utf-8") as crops:
+                crops.write(f"{target.name}\t{w}\t{h}\t{x}\t{y}\n")
         return target
 
     def events(self, name: str) -> list[dict[str, Any]]:
@@ -271,14 +281,347 @@ def scenario(fn):
     return fn
 
 
+def clipboard_text() -> str | None:
+    user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user.OpenClipboard.argtypes = [wintypes.HWND]
+    user.GetClipboardData.argtypes = [wintypes.UINT]
+    user.GetClipboardData.restype = wintypes.HANDLE
+    kernel.GlobalLock.argtypes = [wintypes.HANDLE]
+    kernel.GlobalLock.restype = ctypes.c_void_p
+    kernel.GlobalUnlock.argtypes = [wintypes.HANDLE]
+    for _ in range(40):
+        if user.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return None
+    try:
+        handle = user.GetClipboardData(13)  # CF_UNICODETEXT
+        if not handle:
+            return None
+        pointer = kernel.GlobalLock(handle)
+        try:
+            return ctypes.wstring_at(pointer)
+        finally:
+            kernel.GlobalUnlock(handle)
+    finally:
+        user.CloseClipboard()
+
+
+def set_clipboard_text(text: str) -> None:
+    user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user.OpenClipboard.argtypes = [wintypes.HWND]
+    user.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    kernel.GlobalAlloc.restype = wintypes.HANDLE
+    kernel.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel.GlobalLock.argtypes = [wintypes.HANDLE]
+    kernel.GlobalLock.restype = ctypes.c_void_p
+    data = (text + "\0").encode("utf-16-le", "surrogatepass")
+    for _ in range(40):
+        if user.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return
+    try:
+        user.EmptyClipboard()
+        handle = kernel.GlobalAlloc(2, len(data))
+        ctypes.memmove(kernel.GlobalLock(handle), data, len(data))
+        kernel.GlobalUnlock(handle)
+        user.SetClipboardData(13, handle)
+    finally:
+        user.CloseClipboard()
+
+
+def fnv(text: str) -> str:
+    """The popup's hashText: FNV-1a over UTF-16 code units."""
+    data = text.encode("utf-16-le", "surrogatepass")
+    h = 0x811C9DC5
+    for unit in struct.unpack(f"<{len(data) // 2}H", data):
+        h = ((h ^ unit) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def popup_geometry(app: Spike) -> dict[str, float]:
+    """The overlay dialog's size in DIP, and offsets of its parts from the window centre (DIP)."""
+    win_w, win_h = SIZES[app.size]
+    pw, ph = min(720, win_w - 48), min(548, win_h - 48)
+    return {"pw": pw, "ph": ph, "jump_x": pw / 2 - 104, "jump_y": ph / 2 - 107, "copy_x": pw / 2 - 114, "actions_y": ph / 2 - 63,
+            "close_x": pw / 2 - 31, "close_y": -ph / 2 + 27, "send_x": pw / 2 - 40, "send_y": ph / 2 - 27, "follow_x": -pw / 2 + 51,
+            "wheel_y": -20}
+
+
+def dip(app: Spike, x: float, y: float) -> tuple[int, int]:
+    scale = app.window.dpi / 96
+    width, height = app.window.client()
+    return int(width / 2 + x * scale), int(height / 2 + y * scale)
+
+
+def popup(app: Spike) -> dict[str, Any]:
+    return (app.state() or {}).get("popup") or {}
+
+
+def events_since(app: Spike, since: int, name: str | None = None) -> list[dict[str, Any]]:
+    return [e for e in (app.state() or {}).get("events", []) if e["t"] > since and (name is None or e["name"] == name)]
+
+
+def wait_event(app: Spike, since: int, name: str, timeout: float = 15) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        found = events_since(app, since, name)
+        if found:
+            return found[-1]
+        time.sleep(0.15)
+    raise RuntimeError(f"Timed out waiting for event {name}")
+
+
+def open_popup(app: Spike, backlog: int = 1_000_000, rate: int = 0, tick: int = 100, row_kind: str = "ansi") -> None:
+    if popup(app).get("open"):
+        app.control("close")
+        app.wait(lambda s: not (s.get("popup") or {}).get("open"), "the popup to close")
+        time.sleep(0.4)
+    app.control("open", backlogChars=backlog, rate=rate, tickMs=tick, rowKind=row_kind)
+    app.wait(lambda s: (s.get("popup") or {}).get("open") and s["popup"]["viewport"] > 0 and s["popup"]["rows"] > 20
+             and s["popup"]["atBottom"], "the popup to open at the bottom")
+    time.sleep(0.8)
+
+
+def dismiss_toast(app: Spike) -> None:
+    scale = app.window.dpi / 96
+    width, height = app.window.client()
+    app.window.click(int(width - 35 * scale), int(height - 32 * scale))
+    time.sleep(0.5)
+
+
 @scenario
 def open(app: Spike, report: dict[str, Any]) -> None:
-    app.control("open", backlogChars=1_000_000, rate=0)
-    state = app.wait(lambda s: s.get("popup", {}).get("open") and s["popup"]["rows"] > 1000 and s["popup"]["viewport"] > 0
-                     and s["popup"]["atBottom"], "the popup to open at the bottom")
-    time.sleep(1.0)
+    open_popup(app)
     report["open"] = app.state()
     app.shot("open-follow")
+
+
+@scenario
+def scroll(app: Spike, report: dict[str, Any]) -> None:
+    geo = popup_geometry(app)
+    result: dict[str, Any] = {}
+    report["scroll"] = result
+    open_popup(app)
+    start = popup(app)
+    result["start"] = {k: start[k] for k in ("rows", "offset", "content", "viewport", "following", "cols", "cellW")}
+    wx, wy = dip(app, 0, geo["wheel_y"])
+    app.window.wheel(wx, wy, 5)
+    after = app.wait(lambda s: not s["popup"]["following"], "follow-latest to turn off after the wheel")["popup"]
+    result["wheel5"] = {"offsetBefore": start["offset"], "offsetAfter": after["offset"], "pxPerNotch": (start["offset"] - after["offset"]) / 5}
+    t0 = now_ms()
+    app.window.wheel(wx, wy, 12)
+    time.sleep(1.2)
+    mid = popup(app)
+    result["mid"] = {"offset": mid["offset"], "following": mid["following"], "atBottom": mid["atBottom"]}
+    app.shot("mid-scroll")
+    app.window.wheel(wx, wy, -3)  # back down a little: still not following
+    time.sleep(0.8)
+    result["wheelDown3"] = {"offset": popup(app)["offset"], "following": popup(app)["following"]}
+    jx, jy = dip(app, geo["jump_x"], geo["jump_y"])
+    app.window.click(jx, jy)
+    try:
+        app.wait(lambda s: s["popup"]["following"] and s["popup"]["atBottom"], "Jump to latest", timeout=6)
+        result["jumpClick"] = "ok"
+    except RuntimeError as error:
+        result["jumpClick"] = f"failed: {str(error)[:200]}"
+        app.shot("jump-click-failed")
+    time.sleep(0.8)
+    app.shot("follow-after-jump")
+    result["afterJump"] = {k: popup(app)[k] for k in ("offset", "following", "atBottom")}
+    result["events"] = [e["name"] for e in events_since(app, t0)][:30]
+
+
+@scenario
+def prepend(app: Spike, report: dict[str, Any]) -> None:
+    geo = popup_geometry(app)
+    result: dict[str, Any] = {}
+    report["prepend"] = result
+    open_popup(app)
+    t0 = now_ms()
+    wx, wy = dip(app, 0, geo["wheel_y"])
+    for _ in range(200):
+        app.window.wheel(wx, wy, 60)
+        time.sleep(0.25)
+        if popup(app).get("olderCursor") is None and popup(app)["offset"] <= 1:
+            break
+    time.sleep(1.0)
+    st = popup(app)
+    older = events_since(app, t0, "older-page")
+    checks = events_since(app, t0, "anchor-check")
+    result.update(pages=len(older), rowsAdded=[e["rows"] for e in older], checks=len(checks), sameRow=sum(1 for e in checks if e["sameRow"]),
+                  fracDeltaMax=max((abs(e["fracDelta"]) for e in checks), default=None), rowsNow=st["rows"], chars=st["chars"], lines=st["lines"],
+                  offsetNow=st["offset"], olderCursor=st["olderCursor"])
+    app.shot("top-of-transcript")
+
+
+@scenario
+def wrap(app: Spike, report: dict[str, Any]) -> None:
+    open_popup(app, backlog=2000)
+    chunks = [
+        "=== line model ===\n",
+        "progress 10%\rprogress 55%\rprogress 100% done\n",
+        "abc\tdef\tghi\tjkl\tmno\n",
+        "backspace\b\b\bXYZ end\n",
+        "\u6f22\u5b57\u304b\u306a\u4ea4\u3058\u308a\u6587 \uff71\uff72\uff73 emoji \U0001f600\U0001f680\U0001f468\u200d\U0001f469\u200d\U0001f467 e\u0301 \u041f\u0440\u0438\u0432\u0435\u0442\n",
+        "lone high [\ud800] lone low [\udc00] after\n",
+        "split pair [\ud83d",
+        "\ude00] joined\n",
+        "L" * 300 + " end-of-300\n",
+        "tail line after the long one\n",
+    ]
+    for chunk in chunks:
+        app.control("emit", text=chunk)
+        time.sleep(0.35)
+    time.sleep(1.2)
+    report["wrap"] = {"popup": popup(app)}
+    app.shot("line-model")
+
+
+@scenario
+def perf(app: Spike, report: dict[str, Any]) -> None:
+    geo = popup_geometry(app)
+    result: dict[str, Any] = {}
+    report["perf"] = result
+    for label, rate, kind in (("r2000-ansi", 2000, "ansi"), ("r2000-text", 2000, "text"), ("r10000-ansi", 10000, "ansi")):
+        case: dict[str, Any] = {}
+        result[label] = case
+        open_popup(app, backlog=300_000, rate=rate, row_kind=kind)
+        first = popup(app)
+        samples = []
+        for _ in range(24):
+            time.sleep(0.5)
+            p = popup(app)
+            samples.append(p["atBottom"] and p["following"])
+        last = popup(app)
+        case.update(seconds=12, framesPerSec=(last["frames"] - first["frames"]) / 12, rowCalls=last["rowCalls"] - first["rowCalls"],
+                    tailFollowedFraction=sum(samples) / len(samples), chars=last["chars"], dropped=last["dropped"], rows=last["rows"],
+                    stats=last["stats"])
+        if label == "r2000-ansi":
+            app.shot("append-2000")
+            wx, wy = dip(app, 0, geo["wheel_y"])
+            app.window.wheel(wx, wy, 8)
+            time.sleep(1.0)
+            o1 = popup(app)
+            time.sleep(2.5)
+            o2 = popup(app)
+            case["scrolledUp"] = {"following": o2["following"], "offsetStable": abs(o1["offset"] - o2["offset"]) < 1, "rowsGrew": o2["rows"] - o1["rows"]}
+            app.shot("append-scrolled-up")
+        app.control("rate", value=0)
+        time.sleep(0.5)
+    open_popup(app, backlog=300_000, rate=0)
+    t0 = now_ms()
+    app.control("burst", lines=20000)
+    time.sleep(4)
+    p = popup(app)
+    result["burst20000"] = {"event": (events_since(app, t0, "burst") or [None])[-1], "chars": p["chars"], "dropped": p["dropped"], "rows": p["rows"],
+                            "tickMax": p["stats"]["tick"]["max"], "appendMax": p["stats"]["append"]["max"], "following": p["following"], "atBottom": p["atBottom"]}
+
+
+@scenario
+def keyboard(app: Spike, report: dict[str, Any]) -> None:
+    geo = popup_geometry(app)
+    result: dict[str, Any] = {}
+    report["keyboard"] = result
+    app.control("focus", target="opener")
+    app.wait(lambda s: s["focus"]["opener"], "the opener button to take focus")
+    open_popup(app, backlog=20000)
+    result["hostFocusAfterOpen"] = app.state()["focus"]
+    t0 = now_ms()
+    app.window.type("echo hi")
+    time.sleep(0.5)
+    result["afterTyping"] = popup(app)["focus"]
+    app.shot("input-focus")
+    app.window.key("enter")
+    try:
+        result["send"] = wait_event(app, t0, "send", 5)
+    except RuntimeError as error:
+        result["send"] = str(error)
+    result["sourceInput"] = [e for e in events_since(app, t0) if e["name"].startswith("source-")]
+    t1 = now_ms()
+    try:
+        app.window.chord("ctrl", "c")
+        result["interrupt"] = wait_event(app, t1, "interrupt", 4)
+    except RuntimeError as error:
+        result["interrupt"] = str(error)
+    result["keyEventsAfterCtrlC"] = [e.get("key") for e in events_since(app, t1, "key")][:8]
+    order = []
+    for _ in range(12):
+        app.window.key("tab")
+        time.sleep(0.3)
+        s = app.state()
+        names = [k for k, v in (s["popup"]["focus"]).items() if v]
+        order.append({"popup": names, "opener": s["focus"]["opener"], "toggle": s["focus"]["toggle"]})
+    result["tabOrder"] = order
+    result["tabEscapedToHost"] = any(o["opener"] or o["toggle"] for o in order)
+    app.window.click(*dip(app, 0, geo["wheel_y"]))  # a click in the transcript
+    time.sleep(0.4)
+    result["afterClickTranscript"] = popup(app)["focus"]
+    t2 = now_ms()
+    app.window.key("escape")
+    try:
+        wait_event(app, t2, "closed", 5)
+        result["escape"] = "closed"
+    except RuntimeError as error:
+        result["escape"] = str(error)
+    time.sleep(0.6)
+    after = app.state()
+    result["afterEscape"] = {"hostFocus": after["focus"], "popupOpen": after["popup"]["open"],
+                             "events": [e["name"] for e in events_since(app, t2) if e["name"] not in ("key",)],
+                             "sendOrInterruptOrStop": [e["name"] for e in events_since(app, t2) if e["name"] in ("send", "interrupt", "source-stop")]}
+    # Backdrop click closes too, without side effects.
+    open_popup(app, backlog=20000)
+    t3 = now_ms()
+    app.window.click(*dip(app, -(geo["pw"] / 2 + 10), 0))
+    try:
+        wait_event(app, t3, "closed", 5)
+        result["backdropClick"] = "closed"
+    except RuntimeError as error:
+        result["backdropClick"] = str(error)
+    time.sleep(0.5)
+    result["afterBackdrop"] = {"hostFocus": app.state()["focus"], "sideEffects": [e["name"] for e in events_since(app, t3) if e["name"] in ("send", "interrupt", "source-stop")]}
+
+
+@scenario
+def clipboard(app: Spike, report: dict[str, Any]) -> None:
+    geo = popup_geometry(app)
+    result: dict[str, Any] = {}
+    report["clipboard"] = result
+    saved = clipboard_text()
+    try:
+        sizes = [1024, 65536, 262144, 1_000_000, 2_000_000, 4_000_000, 8_000_000, 16_000_000]
+        app.control("clipboard", sizes=sizes)
+        state = app.wait(lambda s: len(s.get("clipboard", [])) >= len(sizes), "the clipboard size sweep", timeout=180)
+        result["sweep"] = state["clipboard"]
+        text = clipboard_text()
+        result["windowsSideAfterSweep"] = {"length": None if text is None else len(text), "lastSize": sizes[-1]}
+        open_popup(app)
+        wx, wy = dip(app, 0, geo["wheel_y"])
+        for _ in range(200):
+            app.window.wheel(wx, wy, 80)
+            time.sleep(0.25)
+            if popup(app).get("olderCursor") is None:
+                break
+        time.sleep(1.0)
+        loaded = popup(app)
+        result["loaded"] = {k: loaded[k] for k in ("chars", "lines", "rows", "dropped", "olderCursor")}
+        t0 = now_ms()
+        app.window.click(*dip(app, geo["copy_x"], geo["actions_y"]))
+        copy = wait_event(app, t0, "copy", 10)
+        time.sleep(0.5)
+        text = clipboard_text()
+        result["copyAll"] = {"event": copy, "windowsLength": None if text is None else len(text), "windowsHashMatches": text is not None and fnv(text) == copy["hash"]}
+        app.shot("copy-done")
+    finally:
+        if saved is not None:
+            set_clipboard_text(saved)
 
 
 def main() -> None:
@@ -303,8 +646,18 @@ def main() -> None:
                 case["dpi"] = app.window.dpi
                 app.open_mod()
                 app.wait(lambda s: "seq" in s, "the spike mod to publish state")
+                time.sleep(1.5)
+                dismiss_toast(app)
                 for name in args.scenarios.split(","):
-                    SCENARIOS[name](app, case)
+                    try:
+                        SCENARIOS[name](app, case)
+                    except Exception as error:  # One failed scenario must not hide the others.
+                        case.setdefault("errors", {})[name] = str(error)[:600]
+                        print(f"FAILED {theme}-{size}/{name}: {str(error)[:300]}", flush=True)
+                        try:
+                            app.shot(f"failure-{name}")
+                        except Exception:
+                            pass
             except Exception as error:  # Keep the evidence of a failed case, then go on.
                 case["error"] = str(error)[:800]
                 print(f"FAILED {theme}-{size}: {error}", flush=True)
