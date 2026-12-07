@@ -9,6 +9,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
  */
 export default function spikeProvider(pi: ExtensionAPI): void {
   let calls = 0;
+  // Reloads extensions in this Pi process, as the user's /reload does.
+  pi.registerCommand("spike-reload", { description: "Reload extensions", handler: async (_args, ctx) => { await ctx.reload(); } });
   pi.registerProvider("spike", {
     name: "Spike", api: "openai-completions", apiKey: "spike", baseUrl: "http://127.0.0.1:1",
     models: [{ id: "spike", name: "Spike", reasoning: false, input: ["text"],

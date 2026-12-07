@@ -193,10 +193,13 @@ async function main(): Promise<void> {
     const busyBefore = requests();
     view.send({ op: "prompt", message: `tool bash ${JSON.stringify({ command: "sleep 6; echo foreground-done" })}` });
     await view.until(() => view.busy, 10_000, "an active tool");
+    // The foreground command's own terminal shows up while the launching tool call is still running.
+    await view.until(() => [...view.items.values()].some(item => item.command.includes("foreground-done") && item.status === "running"), 5000, "the running foreground terminal");
     const duringStart = view.changed;
     await view.call("input", { id: echoer.id, data: "during\n" });
     await view.until(() => view.byName("echoer")!.tail.some(line => line.includes("got:during")), 4000, "echo while a tool runs");
-    check("input and state updates work while a tool is running (agent turn busy)", view.busy && view.changed - duringStart >= 2, { busy: view.busy });
+    await view.until(() => view.changed - duringStart >= 3, 4000, "state updates during the tool");
+    check("the launching tool's terminal, input and state updates all work while the agent turn is busy", view.busy, { busy: view.busy });
     await view.until(() => !view.busy && requests() >= busyBefore + 2, 30_000, "the foreground tool to finish");
     check("no extra model request from control during the tool", requests() === busyBefore + 2, { delta: requests() - busyBefore });
 
@@ -245,7 +248,7 @@ async function main(): Promise<void> {
     await view.until(() => view.byName("interruptible") !== undefined, 5000, "interruptible");
     await view.call("key", { id: view.byName("interruptible")!.id, key: "interrupt" });
     await view.until(() => view.byName("interruptible")!.status !== "running", 8000, "interrupt");
-    check("Ctrl+C key interrupts the foreground process", view.byName("interruptible")!.status !== "running", { status: view.byName("interruptible")!.status, exitCode: view.byName("interruptible")!.exitCode });
+    check("Ctrl+C key interrupts the foreground process", view.byName("interruptible")!.status !== "running", { status: view.byName("interruptible")!.status, exitCode: view.byName("interruptible")!.exitCode, signal: view.byName("interruptible")!.signal });
 
     // --- limits -----------------------------------------------------------------------
     check("oversized input is refused", (await view.call("input", { id: echoer.id, data: "x".repeat(17 * 1024) })).error?.code === "too-large");
@@ -267,6 +270,14 @@ async function main(): Promise<void> {
     await view.until(() => view.connected && view.generation !== "" && view.generation !== generation, 10_000, "bridge to reconnect");
     check("plugin reconnect yields a new generation with the same terminal ids", JSON.stringify([...view.items.keys()].sort()) === JSON.stringify(idsBefore), { before: generation, after: view.generation });
     check("a terminal that ran across the reconnect keeps running", view.byName("ticker")!.status === "running");
+
+    // --- extension reload inside the same Pi process ------------------------------------
+    const beforeReload = view.generation;
+    const requestsBeforeReload = requests();
+    view.send({ op: "prompt", message: "/spike-reload" });
+    await view.until(() => view.generation !== beforeReload && view.connected, 30_000, "the bridge after a Pi reload");
+    await view.until(() => !view.busy, 10_000, "idle after reload");
+    check("a Pi extension reload reconnects the bridge with the same terminals still running", JSON.stringify([...view.items.keys()].sort()) === JSON.stringify(idsBefore) && view.byName("ticker")?.status === "running", { generation: view.generation, modelRequests: requests() - requestsBeforeReload });
     const second = open("second");
     await second.until(() => second.connected && second.items.size > 0, 5000, "second view snapshot");
     check("a new view receives the same items from the cached snapshot", JSON.stringify([...second.items.keys()].sort()) === JSON.stringify(idsBefore));
