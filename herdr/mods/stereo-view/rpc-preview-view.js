@@ -132,6 +132,8 @@ const SUMMARY_WIDTH_VARIANTS = 4;
 const TICK_MS = 100;
 /** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
 const DOCK_MAX_SHARE = 0.5;
+/** What the history keeps of the pane while a blocking form is open: the terminals strip, the form's gaps and some rows. */
+const DOCK_EXCLUSIVE_KEEP = 240;
 const RETRY_MS = 1500;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
@@ -751,6 +753,9 @@ export class RpcPreviewView {
    */
   dockMaxHeight(placement) {
     const pane = placement === "chat" ? this.height + this.dockMeasuredChat : this.height;
+    // A blocking form is what the reader has to deal with: it may take all but DOCK_EXCLUSIVE_KEEP of the pane, as the
+    // mockup's foreground form does (`max-height: min(100dvh - 200px, 650px)`); the form itself stops at 650.
+    if (this.dockHost.exclusiveShown) return Math.max(Math.floor(pane * DOCK_MAX_SHARE), Math.floor(pane - DOCK_EXCLUSIVE_KEEP));
     return Math.floor(pane * DOCK_MAX_SHARE);
   }
 

@@ -54,6 +54,11 @@ export class DockHost {
     });
   }
 
+  /** Whether a visible occupant is exclusive (a blocking form): the view then gives the stack more room. */
+  get exclusiveShown() {
+    return [...this.occupants.values()].some(occupant => occupant.priority === "exclusive" && occupant.visible());
+  }
+
   /** Whether anything is shown, so the view can skip its dock area. */
   get shown() { return this.resolve().some(({ mode }) => mode !== "hidden"); }
 

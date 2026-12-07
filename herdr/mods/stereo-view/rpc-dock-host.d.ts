@@ -36,6 +36,8 @@ export class DockHost {
   register(occupant: DockOccupant): () => void;
   resolve(): { occupant: DockOccupant; mode: DockMode; forced: boolean }[];
   readonly shown: boolean;
+  /** A visible occupant is exclusive (a blocking form), so the view gives the stack more room. */
+  readonly exclusiveShown: boolean;
   render(ctx: Partial<DockContext> & { placement: DockPlacement }): unknown;
   snapshotForProbe(): { occupants: Record<string, unknown>[] };
 }
