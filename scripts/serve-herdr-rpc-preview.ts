@@ -47,6 +47,7 @@ type RpcResponse = { success: boolean; data?: unknown; error?: string };
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
+  callId?: string;
 } & Partial<ToolCallHeader>;
 
 function receiveLines(stream: Readable, max: number, receive: (line: string) => void, invalid: () => void): void {
@@ -68,7 +69,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
   if (row.kind === "tool") {
     const owner = timestampLabel(row.ownerTimestamp);
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
-    return { id: row.id, kind: row.kind, name: row.name, turn: row.turn,
+    return { id: row.id, kind: row.kind, name: row.name, turn: row.turn, callId: row.callId,
       startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage,
       ...toolCallHeader(row), version };
   }
