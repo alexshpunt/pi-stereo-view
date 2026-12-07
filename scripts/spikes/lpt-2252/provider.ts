@@ -21,7 +21,13 @@ export default function spikeProvider(pi: ExtensionAPI): void {
       const last = context.messages.at(-1);
       let call: ToolCall | undefined;
       if (last?.role === "user") {
-        const source = typeof last.content === "string" ? last.content : last.content.map(block => block.type === "text" ? block.text : "").join("");
+        // A completion notice for a finished terminal can follow the prompt as another user message.
+        const trailing: string[] = [];
+        for (let i = context.messages.length - 1; i >= 0 && context.messages[i]!.role === "user"; i--) {
+          const content = context.messages[i]!.content;
+          trailing.unshift(typeof content === "string" ? content : content.map(block => block.type === "text" ? block.text : "").join(""));
+        }
+        const source = trailing.find(text => /^tool \w+ \{/u.test(text)) ?? "";
         const match = /tool (\w+) (\{[\s\S]*\})\s*$/u.exec(source);
         if (match) call = { type: "toolCall", id: `spike-${Date.now().toString(36)}-${++calls}`, name: match[1]!, arguments: JSON.parse(match[2]!) };
       }
