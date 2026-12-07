@@ -181,18 +181,34 @@ export class AskFormOccupant {
     };
   }
 
+  /** One question of the compact form: prompt, context peek, the choice mode and the options. The parts are shared with the page layout (rpc-ask-page.js). */
   question(question, form, ctx, text) {
-    const { controller } = this;
+    const column = v_flex().w_full().min_w(0).child(this.prompt(question, ctx, text));
+    const peek = this.peek(question, ctx, text);
+    if (peek) column.child(peek);
+    return column.child(this.modeRow(question, ctx, text)).child(this.choices(question, form, ctx, text));
+  }
+
+  /** The prompt, in the row that keeps the height of the note button slice Q adds to it. */
+  prompt(question, ctx, text) {
+    return h_flex().w_full().min_w(0).min_h(PROMPT_ROW).items_start().pt(PROMPT_TOP).mb(8)
+      .child(text().flex_1().min_w(0).whitespace_normal().font_semibold().text_color(ctx.t.foreground).child(question.prompt));
+  }
+
+  /** "Choose one" or "Choose any". */
+  modeRow(question, ctx, text) {
+    return h_flex().w_full().min_h(SMALL_CONTROL).items_center().mb(2).px(4)
+      .child(text().text_color(ctx.t.muted).child(question.type === "multi" ? "Choose any" : "Choose one"));
+  }
+
+  /**
+   * The options of a question. `optionId(index)` names each control and `pick(index)` presses it: the compact form shows one
+   * question and uses the defaults; the page layout shows every question and scopes both to the question.
+   */
+  choices(question, form, ctx, text, { optionId = index => `rpc-ask-option-${index}`, pick = index => this.controller.pick(index), keys = ctx.keys } = {}) {
     const { t } = ctx;
     const multi = question.type === "multi";
     const selected = new Set(form.answers[question.id]?.values ?? []);
-    const prompt = h_flex().w_full().min_w(0).min_h(PROMPT_ROW).items_start().pt(PROMPT_TOP).mb(8)
-      .child(text().flex_1().min_w(0).whitespace_normal().font_semibold().text_color(t.foreground).child(question.prompt));
-    const column = v_flex().w_full().min_w(0).child(prompt);
-    const peek = this.peek(question, ctx, text);
-    if (peek) column.child(peek);
-    column.child(h_flex().w_full().min_h(SMALL_CONTROL).items_center().mb(2).px(4)
-      .child(text().text_color(t.muted).child(multi ? "Choose any" : "Choose one")));
     const list = v_flex().w_full().min_w(0).gap(2);
     question.options.forEach((option, index) => {
       const on = selected.has(option.value);
@@ -205,16 +221,16 @@ export class AskFormOccupant {
       // One line under the label, as the mockup's: "Recommended · one per tray" (the mark and the option's own description).
       if (option.recommended) label.child(text().whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
       else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
-      const id = `rpc-ask-option-${index}`;
+      const id = optionId(index);
       list.child(focusRing(ctx.track(Button.new(id).w_full().p(0).justify_start().rounded(8).border_1()
         .border_color(on ? palette.selectionBorder : CLEAR).bg(on ? palette.selection : CLEAR).cursor_pointer().tab_stop(true)
         .hover(style => style.bg(on ? palette.selection : t.hover)), id), ctx.ring)
-        .on_key_down(ctx.keys(index))
+        .on_key_down(keys(index))
         .accessibility_label(`${option.label}${on ? ", selected" : ""}`)
-        .on_click(() => controller.pick(index))
+        .on_click(() => pick(index))
         .child(h_flex().w_full().min_w(0).items_start().gap(8).px(6).py(5).child(mark).child(label)));
     });
-    return column.child(list);
+    return list;
   }
 
   /** The context's first lines, always visible (mockup `contextPeek`); opening it in full is slice C's. */
