@@ -8,6 +8,8 @@ export interface DockContext {
   placement: DockPlacement;
   width: number;
   wake(): void;
+  /** A stable focus handle for a key (created on first use), so an occupant can move focus between its own controls. */
+  focusHandle?(key: string): { focus(): void } | undefined;
   /** The Activity rows' fold glyph, open (down) or closed (right), in a given color. */
   fold(open: boolean, color: string): unknown;
   /** The view's budget for the whole stack, in logical pixels; the host turns it into `height`. */

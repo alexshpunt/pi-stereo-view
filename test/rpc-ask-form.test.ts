@@ -105,6 +105,32 @@ describe("the ask_user form as a dock occupant", () => {
     expect(texts(tree.byId("rpc-ask-form"))).toContain("Next");
     expect(controller.form().step).toBe(0);
   });
+  test("keyboard: a number picks that option, Up and Down move focus between options, Right goes on", async () => {
+    const { draw, controller, settle } = form();
+    const stop = vi.fn();
+    const key = (id: string, keystroke: string) => draw().byId(id).fire("on_key_down", { keystroke }, { stop_propagation: stop });
+    key("rpc-ask-option-0", "2");
+    await settle();
+    expect(label(draw(), "rpc-ask-option-1")).toBe("24 labels, selected");
+    expect(controller.form().step).toBe(0);
+    key("rpc-ask-option-1", "9"); // no ninth option: nothing happens
+    expect(label(draw(), "rpc-ask-option-1")).toBe("24 labels, selected");
+    expect(stop).toHaveBeenCalled();
+    key("rpc-ask-option-0", "right");
+    expect(controller.form().step).toBe(1); // Review
+  });
+
+  test("keyboard: Escape asks to confirm when something is chosen, a second Escape cancels", async () => {
+    const { draw, controller, calls, settle } = form();
+    draw().byId("rpc-ask-option-0").fire("on_click");
+    await settle();
+    draw().byId("rpc-ask-option-0").fire("on_key_down", { keystroke: "escape" }, { stop_propagation: () => {} });
+    expect(calls.filter(call => call.name === "cancel")).toHaveLength(0);
+    expect(controller.form().guard).not.toBe("");
+    draw().byId("rpc-ask-option-0").fire("on_key_down", { keystroke: "escape" }, { stop_propagation: () => {} });
+    await settle();
+    expect(calls.filter(call => call.name === "cancel")).toHaveLength(1);
+  });
 
   test("Next leads to Review; Submit answers needs a second press, and answers once", async () => {
     const { draw, calls, settle, controller } = form();

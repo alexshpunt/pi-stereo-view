@@ -41,6 +41,26 @@ const MIN_HEIGHT = 140;
 const STALE_OPACITY = 0.55;
 const CLEAR = "#00000000";
 
+/**
+ * The form's soft palette: variant F's own tokens (mockup `styles.css`, Paper and Ink). The accent of the App theme is a
+ * saturated blue that would turn the chosen row into a strong band, so the form takes the mint tint and the green primary
+ * button from the mockup. `selectionBorder` is `color-mix(in srgb, accent 18%, line)`.
+ */
+export const ASK_PALETTES = {
+  light: { selection: "#eaf3f0", selectionBorder: "#bdc4c4", accent: "#284e46", solid: "#36594f", solidHover: "#284e46", solidText: "#ffffff",
+    gold: "#785516", danger: "#923e4a", icon: "#727278", line: "#dedee0", focus: "#546d9a" },
+  dark: { selection: "#203632", selectionBorder: "#4c595f", accent: "#afdbcb", solid: "#b3daca", solidHover: "#c6e6d7", solidText: "#172720",
+    gold: "#e5c884", danger: "#f0aab3", icon: "#a0a9b5", line: "#363d47", focus: "#9fb9e5" },
+};
+
+/** Paper or Ink palette by the lightness of the theme's page. */
+export function askPalette(t) {
+  const hex = /^#([0-9a-f]{6})/i.exec(t.background ?? "")?.[1];
+  const channel = (at) => Number.parseInt(hex.slice(at, at + 2), 16);
+  const lightness = hex ? (0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)) / 255 : 1;
+  return lightness < 0.5 ? ASK_PALETTES.dark : ASK_PALETTES.light;
+}
+
 const line = size => Math.round(size * LINE_RATIO);
 
 export class AskFormOccupant {
@@ -56,11 +76,14 @@ export class AskFormOccupant {
 
   probe() { return this.controller.probe(); }
 
-  render(_mode, ctx) {
+  render(_mode, base) {
     const { controller } = this;
     const flow = controller.flow();
     const form = controller.form();
-    const { t, typography } = ctx;
+    const { t, typography } = base;
+    const palette = askPalette(t);
+    // focusRing reads only `accent`: the form rings with the mockup's `--focus`, drawn for keyboard focus only.
+    const ctx = { ...base, palette, ring: { accent: palette.focus } };
     const size = typography.uiSize;
     const text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
     const stale = controller.stale;
@@ -70,9 +93,12 @@ export class AskFormOccupant {
     const question = onReview ? undefined : flow.questions[form.step];
     const ink = rpcActionColor(t);
 
+    const keys = this.keyHandler(question, form, ctx, active);
+    ctx.keys = keys;
     const iconButton = (id, name, label, onClick, width = CONTROL) => focusRing(
-      Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer()
-        .hover(style => style.bg(t.hover)), t)
+      Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
+        .hover(style => style.bg(t.hover)), ctx.ring)
+      .on_key_down(keys())
       .accessibility_label(label)
       .on_click(() => { if (active) onClick(); })
       .child(ctx.icon(name, ink).size(ICON));
@@ -103,6 +129,38 @@ export class AskFormOccupant {
       .child(header).child(scroll).child(this.footer(form, onReview, ctx, text, active));
   }
 
+  /**
+   * Keyboard for every control of the form (the mockup's `formKey`): Escape cancels (asks again when something is chosen),
+   * Up and Down move focus through the options, Left and Right go to the previous or next question, 1-9 pick that option
+   * (on Review, 1 submits and 2 cancels, each with its second press). Enter and Space on a focused control press it.
+   * Returns a factory: `keys(optionIndex)` is the handler of one control.
+   */
+  keyHandler(question, form, ctx, active) {
+    const { controller } = this;
+    const count = question?.options.length ?? 0;
+    return optionIndex => (event, click) => {
+      const stroke = String(event.keystroke ?? event.key ?? "");
+      const handled = () => { click?.stop_propagation?.(); };
+      if (!active) return;
+      if (stroke === "escape") { handled(); controller.dismiss(); return; }
+      if (stroke === "left") { handled(); controller.back(); return; }
+      if (stroke === "right") { handled(); controller.next(); return; }
+      if ((stroke === "up" || stroke === "down") && optionIndex !== undefined) {
+        handled();
+        const to = (optionIndex + (stroke === "down" ? 1 : count - 1)) % count;
+        ctx.focusHandle?.(`ask-option-${to}`)?.focus();
+        return;
+      }
+      if (/^[1-9]$/.test(stroke)) {
+        handled();
+        const n = Number(stroke);
+        if (question) { if (n <= count) controller.pick(n - 1); }
+        else if (n === 1) controller.review("submit");
+        else if (n === 2) controller.review("cancel");
+      }
+    };
+  }
+
   question(question, form, ctx, text) {
     const { controller } = this;
     const { t } = ctx;
@@ -118,16 +176,21 @@ export class AskFormOccupant {
     const list = v_flex().w_full().min_w(0).gap(2);
     question.options.forEach((option, index) => {
       const on = selected.has(option.value);
-      const mark = div().size(13).flex_none().mt(3).rounded(multi ? 4 : 999).border_1()
-        .border_color(on ? t.accent : t.muted).items_center().justify_center()
-        .child(on ? (multi ? ctx.icon("check", t.accent).size(11) : div().size(5).rounded_full().bg(t.accent)) : div().size(5));
+      // A ring and, when chosen, a filled inner dot (a check mark for "any") in the form's green; centered by a flex box.
+      const palette = ctx.palette;
+      const mark = h_flex().size(13).flex_none().mt(3).rounded(multi ? 4 : 999).border_1()
+        .border_color(on ? palette.accent : palette.icon).items_center().justify_center()
+        .child(on ? (multi ? ctx.icon("check", palette.accent).size(11) : div().size(7).rounded_full().bg(palette.accent)) : div().size(7));
       const label = v_flex().flex_1().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(option.label));
       // One line under the label, as the mockup's: "Recommended · one per tray" (the mark and the option's own description).
-      if (option.recommended) label.child(text().whitespace_normal().text_color(t.working ?? t.muted).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
+      if (option.recommended) label.child(text().whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
       else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
+      const handle = ctx.focusHandle?.(`ask-option-${index}`);
       list.child(focusRing(Button.new(`rpc-ask-option-${index}`).w_full().p(0).justify_start().rounded(8).border_1()
-        .border_color(on ? t.border : CLEAR).bg(on ? t.selection : CLEAR).cursor_pointer()
-        .hover(style => style.bg(on ? t.selection : t.hover)), t)
+        .border_color(on ? palette.selectionBorder : CLEAR).bg(on ? palette.selection : CLEAR).cursor_pointer().tab_stop(true)
+        .hover(style => style.bg(on ? palette.selection : t.hover)), ctx.ring)
+        .when(!!handle, el => el.track_focus(handle))
+        .on_key_down(ctx.keys(index))
         .accessibility_label(`${option.label}${on ? ", selected" : ""}`)
         .on_click(() => controller.pick(index))
         .child(h_flex().w_full().min_w(0).items_start().gap(8).px(6).py(5).child(mark).child(label)));
@@ -141,14 +204,16 @@ export class AskFormOccupant {
     const lines = (question.context ?? "").split("\n").filter(item => item.trim()).slice(0, PEEK_LINES);
     if (!lines.length) return null;
     const lineHeight = line(ctx.typography.uiSize);
-    const head = h_flex().w_full().min_h(28).items_center().px(8).py(3).border_b_1().border_color(t.border)
+    const head = h_flex().w_full().min_h(28).items_center().px(8).py(3)
       .child(text().font_semibold().text_color(t.foreground).child("Context"));
+    // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
+    const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
     const content = div().w_full().min_w(0).max_h(lineHeight * PEEK_LINES).overflow_hidden()
       .child(text().whitespace_normal().text_color(t.muted).child(lines.join("\n")));
     // The mockup's `.peek` wrapper (padding 4px 8px) insets the bordered box, so the context text starts 17 px right of the prompt.
-    const box = v_flex().id("rpc-ask-context").w_full().min_w(0).rounded(8).border_1().border_color(t.border).overflow_hidden()
+    const box = v_flex().id("rpc-ask-context").w_full().min_w(0).rounded(8).border_1().border_color(ctx.palette.line).overflow_hidden()
       .bg(t.background).accessibility_label("Question context")
-      .child(head).child(v_flex().w_full().min_w(0).px(8).pt(6).pb(8).child(content));
+      .child(head).child(divider).child(v_flex().w_full().min_w(0).px(8).pt(6).pb(8).child(content));
     return v_flex().w_full().min_w(0).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
   }
 
@@ -161,15 +226,16 @@ export class AskFormOccupant {
       const chosen = values.map(value => question.options.find(option => option.value === value)?.label ?? value);
       const state = values.length ? "Answered" : "Unanswered";
       const heading = focusRing(Button.new(`rpc-ask-edit-${index}`).p(0).px(4).min_h(SMALL_CONTROL).rounded(6).justify_start()
-        .cursor_pointer().hover(style => style.bg(t.hover)), t)
+        .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)), ctx.ring)
+        .on_key_down(ctx.keys())
         .accessibility_label(`${question.label}, ${state}, edit`)
         .on_click(() => controller.go(index))
         .child(h_flex().items_center().gap(4)
           .child(text().font_semibold().text_color(t.foreground).child(question.label))
           .child(text().text_color(t.muted).child(`· ${state}`)));
-      const item = v_flex().w_full().min_w(0).border_l_2().border_color(t.accent).pl(8).child(heading)
+      const item = v_flex().w_full().min_w(0).border_l_2().border_color(ctx.palette.line).pl(8).child(heading)
         .child(text().whitespace_normal().text_color(t.muted).child(question.prompt));
-      for (const label of chosen) item.child(text().whitespace_normal().text_color(t.accent).child(`↳ ${label}`));
+      for (const label of chosen) item.child(text().whitespace_normal().text_color(t.foreground).child(`↳ ${label}`));
       if (!chosen.length) item.child(text().text_color(t.muted).child("↳ Unanswered"));
       list.child(item);
     });
@@ -180,11 +246,14 @@ export class AskFormOccupant {
     const { controller } = this;
     const { t } = ctx;
     const button = (id, label, onClick, { primary = false, danger = false, enabled = active } = {}) => {
-      let el = Button.new(id).h(CONTROL).flex_none().px(8).rounded(6).items_center().justify_center();
-      if (enabled) el = el.cursor_pointer().hover(style => style.bg(primary ? t.foreground : t.hover));
-      el = focusRing(el, t).accessibility_label(enabled ? label : `${label}, unavailable`).on_click(() => { if (enabled) onClick(); });
-      if (primary) el = el.bg(enabled ? t.foreground : t.hover);
-      const color = primary ? (enabled ? t.background : t.dim ?? t.muted) : danger ? t.blocked : t.muted;
+      const { palette } = ctx;
+      let el = Button.new(id).h(CONTROL).flex_none().px(8).rounded(6).items_center().justify_center().tab_stop(true);
+      if (enabled) el = el.cursor_pointer().hover(style => style.bg(primary ? palette.solidHover : t.hover));
+      el = focusRing(el, ctx.ring).on_key_down(ctx.keys()).accessibility_label(enabled ? label : `${label}, unavailable`)
+        .on_click(() => { if (enabled) onClick(); });
+      // The primary action is F's green: dark green with white text in Paper, mint with dark text in Ink.
+      if (primary) el = el.bg(enabled ? palette.solid : t.hover);
+      const color = primary ? (enabled ? palette.solidText : t.dim ?? t.muted) : danger ? palette.danger : t.muted;
       return el.child(text().whitespace_nowrap().text_color(color).when(primary, node => node.font_semibold()).child(label));
     };
     const actions = h_flex().w_full().min_w(0).items_center().gap(4);
@@ -215,7 +284,7 @@ export class AskFormOccupant {
     else if (form.phase === "checking") { message = "Checking whether Pi received your answer…"; warn = true; }
     else if (form.notice) { message = form.notice; warn = Boolean(form.guard); }
     if (!message) return null;
-    return text().id("rpc-ask-status").flex_1().min_w(0).whitespace_normal().text_color(warn ? t.working ?? t.muted : t.muted)
+    return text().id("rpc-ask-status").flex_1().min_w(0).whitespace_normal().text_color(warn ? ctx.palette.gold : t.muted)
       .accessibility_label(message).child(message);
   }
 }

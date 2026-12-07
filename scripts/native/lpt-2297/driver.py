@@ -136,6 +136,7 @@ class Case:
         for directory in (self.shots, self.crops):
             directory.mkdir(exist_ok=True)
         self.app = capture.NativeApp(args.app, self.dir, Path(args.runtime).name)
+        self.app.env["HERDR_TEST_INPUT"] = "1"   # the App's gated test surface (ui.key, ui.tree): real key input without the desktop lock
         self.pane = self.terminal = ""
         self.probe_log = f"{args.guest_output}/{self.name}-hub.jsonl"
         self.probe_pid: int | None = None
@@ -431,6 +432,26 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
         self.app.window.click(((box["left"] + box["right"]) // 2, (box["top"] + box["bottom"]) // 2))
         return box
 
+    def key(self, keys: str) -> None:
+        """Keys through the App's test surface (`ui.key`, keys.json syntax): the same dispatch as OS key messages."""
+        self.app.do("ui.key", keys=keys, settle_ms=350)
+
+    def focused_label(self) -> str:
+        """The accessible label of the element that has keyboard focus ('' when none), from the App's accessibility tree."""
+        tree = self.app.do("ui.tree")
+        return next((str(node.get("label") or "") for node in tree.get("nodes", []) if node.get("focused")), "")
+
+    def tab_to(self, prefix: str, limit: int = 14, exact: bool = False) -> list[str]:
+        """Press Tab until the focused element's label starts with `prefix` (is `prefix`, with `exact`); returns the labels visited."""
+        trail: list[str] = []
+        for _ in range(limit):
+            self.key("tab")
+            label = self.focused_label()
+            trail.append(label)
+            if label == prefix if exact else label.startswith(prefix):
+                break
+        return trail
+
     def post_key(self, vk: int) -> None:
         window = self.app.window
         scan = window.user.MapVirtualKeyW(vk, 0)
@@ -527,15 +548,27 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
     check_no_overflow(case, title, probe)
     if frames:
         case.shot("question")
-    case.click_named("24 labels*")
-    probe = case.wait_probe(lambda p: ask_state(p).get("answered") == 1, "the pick to register", 10)
-    check(f"[{case.name}] [{title}] a pick selects and does not advance", ask_state(probe).get("step") == 0, ask_state(probe))
-    check(f"[{case.name}] [{title}] the selected option says so to the accessibility tree", len(case.uia_retry("24 labels, selected", bool, 8)) == 1)
+    # Keyboard (real key input through the App's test surface): Tab reaches the first option and rings it, Down moves to the
+    # next, Enter and Space pick without advancing.
+    trail = case.tab_to("12 labels")
+    check(f"[{case.name}] [{title}] Tab reaches the first option (keyboard focus)", bool(trail) and trail[-1].startswith("12 labels"), {"trail": trail})
     if frames:
-        # The focus frame: the picked option has focus (the released App rings any focus, so a click shows the ring; keys posted
-        # to the window do not move GPUI's focus, so a Tab-driven frame is not possible in this harness).
-        time.sleep(0.4)
         case.shot("focus")
+    case.key("down")
+    check(f"[{case.name}] [{title}] Down moves focus to the next option", case.focused_label().startswith("24 labels"), {"focused": case.focused_label()})
+    case.key("enter")
+    probe = case.wait_probe(lambda p: ask_state(p).get("answered") == 1, "the Enter pick to register", 10)
+    check(f"[{case.name}] [{title}] Enter picks the focused option and does not advance", ask_state(probe).get("step") == 0
+          and len(case.uia_retry("24 labels, selected", bool, 8)) == 1, ask_state(probe))
+    case.key("up")
+    case.key("space")
+    case.wait_probe(lambda p: len(case.uia_retry("12 labels, selected", bool, 2)) == 1, "the Space pick to register", 10)
+    check(f"[{case.name}] [{title}] Up then Space picks the first option (single choice: the other is cleared)",
+          len(case.uia_retry("12 labels, selected", bool, 4)) == 1 and not case.uia_retry("24 labels, selected", bool, 1), None)
+    # Pointer: a click picks too, and leaves no focus ring behind (the ring is for the keyboard).
+    case.click_named("24 labels*")
+    probe = case.wait_probe(lambda p: len(case.uia_retry("24 labels, selected", bool, 2)) == 1, "the pick to register", 10)
+    check(f"[{case.name}] [{title}] a click picks and does not advance", ask_state(probe).get("step") == 0, ask_state(probe))
     case.click_named("12 labels*")
     case.wait_probe(lambda p: (ask_state(p).get("draftRevision") or 0) >= 3 and ask_state(p).get("draftDirty") is False, "the draft to be written twice", 15)
     flow = case.hub_flow(title)
@@ -621,6 +654,7 @@ def run_chain(theme: str, size: str, first: bool) -> None:
         if wide:
             run_hidden(case)
         if first:
+            run_keyboard(case)
             run_cut(case)
         capture.json_file(case.dir / "final-probe.json", case.probe())
     except Exception as error:  # Keep the evidence of a failed case, then go on.
@@ -668,6 +702,59 @@ def run_hidden(case: Case) -> None:
             break
         time.sleep(0.4)
     check(f"[{case.name}] [{title}] Cancel (confirmed) closes the flow as cancelled, once", len(closed) == 1 and closed[0].get("outcome") == "cancelled", closed)
+    case.settle_agent()
+
+
+def wait_cancelled(case: Case, title: str) -> list[dict[str, Any]]:
+    flow = case.hub_flow(title)
+    deadline = time.monotonic() + 25
+    closed: list[dict[str, Any]] = []
+    while time.monotonic() < deadline and flow:
+        closed = case.hub_closed(flow["flowId"])
+        if closed:
+            break
+        time.sleep(0.4)
+    return closed
+
+
+def run_keyboard(case: Case) -> None:
+    """The whole form by keyboard only, through the App's test surface: Tab, Down, Enter, Space, Escape."""
+    title = "Keyboard check"
+    facts = {"requests0": case.requests(), "results0": len(case.ask_results()), "users0": case.user_messages()}
+    case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
+    case.wait_probe(form_open, "the form to open", 25)
+    time.sleep(0.8)
+    trail = case.tab_to("12 labels")
+    check(f"[{case.name}] [{title}] Tab reaches the first option", trail[-1:] and trail[-1].startswith("12 labels"), {"trail": trail})
+    case.key("down")
+    case.key("enter")
+    case.wait_probe(lambda p: ask_state(p).get("answered") == 1, "the Enter pick", 10)
+    check(f"[{case.name}] [{title}] Down, Enter: the second option is picked, still on the first question",
+          ask_state(case.probe()).get("step") == 0 and len(case.uia_retry("24 labels, selected", bool, 6)) == 1)
+    trail = case.tab_to("Next", exact=True)
+    check(f"[{case.name}] [{title}] Tab reaches Next", trail[-1:] == ["Next"], {"trail": trail})
+    case.key("enter")
+    case.wait_probe(lambda p: ask_state(p).get("step") == 1, "Review", 10)
+    trail = case.tab_to("Submit answers")
+    check(f"[{case.name}] [{title}] on Review, Tab reaches Submit answers", trail[-1:] and trail[-1].startswith("Submit answers"), {"trail": trail})
+    case.key("enter")
+    case.wait_probe(lambda p: ask_state(p).get("guard") == "review:submit", "the confirmation prompt", 10)
+    time.sleep(0.5)
+    check(f"[{case.name}] [{title}] the first Enter on Submit sends nothing",
+          case.hub_flow(title) is not None and not case.hub_closed(case.hub_flow(title)["flowId"]))
+    if not case.focused_label().startswith("Confirm submit"):
+        case.tab_to("Confirm submit")
+    case.key("enter")
+    assert_answered(case, title, "24", facts)
+    # Escape with nothing chosen cancels at once.
+    title = "Keyboard cancel"
+    case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
+    case.wait_probe(form_open, "the form to open", 25)
+    time.sleep(0.8)
+    case.tab_to("12 labels")
+    case.key("escape")
+    closed = wait_cancelled(case, title)
+    check(f"[{case.name}] [{title}] Escape with nothing chosen cancels the form, once", len(closed) == 1 and closed[0].get("outcome") == "cancelled", closed)
     case.settle_agent()
 
 

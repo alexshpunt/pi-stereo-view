@@ -239,6 +239,8 @@ export class RpcPreviewView {
     this.dockHost = new DockHost();
     /** One focus handle per dock item, and the opener that the keyboard returns to when the popup closes. */
     this.dockItemFocus = new Map();
+    /** Focus handles of the dock's occupants by key (the ask form's options, so arrow keys can move focus between them). */
+    this.dockFocus = new Map();
     this.popupRestore = undefined;
     this.terminalDock = new TerminalDock({
       store: this.terminals,
@@ -764,6 +766,12 @@ export class RpcPreviewView {
       // `width` is the width of the column the dock sits in (the Activity column, or the whole pane above the composer).
       t, typography: this.typography(), placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
       wake: () => this.wake(false),
+      // A stable focus handle per key, created on first use.
+      focusHandle: key => {
+        let handle = this.dockFocus.get(key);
+        if (!handle) { handle = this.cx.focus_handle(); this.dockFocus.set(key, handle); }
+        return handle;
+      },
       // A mod icon by file name, tinted like the action icons.
       icon: (name, color) => this.actionIcon(name, color),
       maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,
