@@ -191,7 +191,12 @@ export class TerminalBridgeHub {
 
   /** Register a view socket; it gets the current state and then every change. */
   subscribe(view: Socket): void {
-    if (this.views.has(view)) return;
+    if (this.views.has(view)) {
+      // Subscribing again is how a view that saw a gap asks for a fresh picture.
+      this.sendTo(view, { type: "terminal.state", connected: this.connected }, true);
+      this.sendSnapshot(view);
+      return;
+    }
     this.views.set(view, { stale: false, watching: new Set() });
     view.once("close", () => this.drop(view));
     this.sendTo(view, { type: "terminal.state", connected: this.connected });
@@ -225,7 +230,8 @@ export class TerminalBridgeHub {
       view.once("drain", () => { state.stale = false; this.sendSnapshot(view); });
       return;
     }
-    view.write(JSON.stringify({ v: 1, ...event }) + "\n");
+    // `at` is this host's clock: the view corrects for any clock difference when it shows an item's elapsed time.
+    view.write(JSON.stringify({ v: 1, at: Date.now(), ...event }) + "\n");
   }
 
   /** Forward one view request to the plugin. The reply is the plugin's result or `{ error }`. */

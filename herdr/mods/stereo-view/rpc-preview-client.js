@@ -15,12 +15,14 @@ socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
 
 /** A view owns only its relay, never the Pi process or the session file. */
 export class RpcPreviewClient {
-  constructor(spawnStream, cx, { socket, machine }, changed, lost, notice) {
+  constructor(spawnStream, cx, { socket, machine }, changed, lost, notice, terminal) {
     if (!SOCKET.test(socket)) throw new Error("Invalid preview socket");
     this.cx = cx;
     this.changed = changed;
     this.lost = lost;
     this.notice = notice;
+    /** Receives the hub's `terminal.*` records; see the terminal store. */
+    this.onTerminal = terminal;
     this.rows = [];
     this.pending = new Map();
     this.sequence = 0;
@@ -38,7 +40,21 @@ export class RpcPreviewClient {
     this.subscribe();
   }
 
-  subscribe() { this.stream.write(JSON.stringify({ op: "subscribe", writable: true })); }
+  subscribe() {
+    this.stream.write(JSON.stringify({ op: "subscribe", writable: true }));
+    if (this.onTerminal) this.subscribeTerminals();
+  }
+
+  /** Ask the hub for the terminal picture. Sent again, it makes the hub send a fresh snapshot (a gap was seen). */
+  subscribeTerminals() {
+    if (!this.closed) this.stream.write(JSON.stringify({ op: "terminal-subscribe" }));
+  }
+
+  /**
+   * One terminal bridge call: `read`, `watch`, `unwatch`, `input`, `key` or `stop`, answered by the plugin's result or
+   * `{ error: { code, message } }`. Input, key and stop are accepted only from the view that owns the composer.
+   */
+  terminal(call, fields) { return this.request("terminal", { call, ...fields }); }
 
   receive(packet) {
     if (packet.type === "reset") this.staged = [];
@@ -56,6 +72,9 @@ export class RpcPreviewClient {
       this.rows = rows;
       this.staged = undefined;
       this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog, packet.display);
+    } else if (typeof packet.type === "string" && packet.type.startsWith("terminal.")) {
+      // The terminal picture must never take the history connection down with it.
+      try { this.onTerminal?.(packet); } catch { /* A bad terminal record is dropped. */ }
     } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);
     else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
   }

@@ -11,6 +11,9 @@ import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextView, v_flex, v_
 import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
+import { DockHost } from "./rpc-dock-host.js";
+import { TerminalDock } from "./rpc-terminal-dock.js";
+import { TerminalStore } from "./rpc-terminal-store.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
@@ -207,6 +210,16 @@ export class RpcPreviewView {
       if (!result || result.error) throw new Error(result?.error ?? "Pi did not confirm the answer.");
     }, () => this.shown() && focused()?.pane === props()?.pane, () => this.composer?.input.focus());
     this.renderReply = createReplyRenderer({ div, h_flex, v_flex, TextView }, { liveBrowser: () => this.browser });
+    // The pinned dock below Activity: the host stacks occupants, the terminals occupant reads the store the hub feeds.
+    this.terminals = new TerminalStore({
+      onChange: () => this.wake(false),
+      onResync: () => this.client?.subscribeTerminals(),
+    });
+    this.dockHost = new DockHost();
+    this.dockHost.register(new TerminalDock({ store: this.terminals }));
+    this.dockMeasured = 0;
+    this.dockWasShown = false;
+    this.dockSecond = 0;
     this.connect();
     cx.spawn(async next => {
       try {
@@ -288,13 +301,16 @@ export class RpcPreviewView {
     try {
       this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
         (rows, busy, failure, composer, dialog, display) => this.updateRows(rows, busy, failure, composer, dialog, display), note => {
+          this.terminals.reset();
           this.failure = note;
           this.retryAt = Date.now() + RETRY_MS;
           this.wake();
         }, note => {
           this.notice = note;
           this.wake();
-        });
+        }, this.activity ? record => this.terminals.receive(record) : undefined);
+      // A new relay means a new picture: the hub sends the state and a snapshot when this client subscribes.
+      this.terminals.reset();
       this.sessionRevision++;
       this.diagrams = new ReplyDiagrams(this.client, () => this.wakeRich());
       this.livePages?.hide(true);
@@ -517,7 +533,7 @@ export class RpcPreviewView {
         const headerOffset = top + this.turnGap(column, index) + (index === 0 ? GAP : 0);
         const { offset } = rpcJumpLayout({
           start: starts[index], headerOffset, topInset: Math.ceil(this.typography().uiSize * NATIVE_LINE_RATIO),
-          extent: starts.at(-1), viewport: this.height,
+          extent: starts.at(-1), viewport: this.viewportHeight(column),
         });
         if (anchor.offset !== offset) {
           anchor.offset = offset;
@@ -566,6 +582,7 @@ export class RpcPreviewView {
     if (this.shown()) {
       if (this.retryAt && Date.now() >= this.retryAt) this.connect();
       this.composer?.tickUi(this.cx);
+      this.syncDock();
       for (const column of this.visibleColumns()) {
         const offset = column.scroll.offset().y;
         // A wheel packet consumed by an inner viewport never reaches this
@@ -596,6 +613,62 @@ export class RpcPreviewView {
       this.syncVisible();
     } else if (this.livePages?.hide()) this.wakeRich();
     this.cx.timer.after(TICK_MS, () => this.tick());
+  }
+
+  /** Height of the dock below Activity, in logical pixels; 0 when it is not shown or sits above the composer. */
+  dockHeight() {
+    return this.activity && this.dockPlacement() === "activity" && this.dockHost.shown ? this.dockMeasured : 0;
+  }
+
+  /** Where the dock is drawn: below Activity while Activity is open, above the composer in Chat otherwise. */
+  dockPlacement() { return this.splitLayout().open ? "activity" : "chat"; }
+
+  /** The visible height of one history list. The dock takes its share from Activity only. */
+  viewportHeight(column) {
+    return column === this.activity ? Math.max(0, this.height - this.dockHeight()) : this.height;
+  }
+
+  /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
+  syncDock() {
+    if (!this.activity) return;
+    const shown = this.dockHost.shown;
+    if (shown !== this.dockWasShown) {
+      this.dockWasShown = shown;
+      if (!shown) this.dockMeasured = 0;
+      this.wake();
+      return;
+    }
+    if (!shown) return;
+    const second = Math.floor(Date.now() / 1000);
+    if (second === this.dockSecond) return;
+    this.dockSecond = second;
+    this.wake(false);
+  }
+
+  dockContext(placement, t) {
+    return {
+      t, typography: this.typography(), placement, width: this.width, wake: () => this.wake(false),
+      // The same fold glyphs as the Activity rows, so the dock header reads like a row.
+      fold: (open, color) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
+        .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
+          .w(open ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(open ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR).flex_none()),
+    };
+  }
+
+  /** The dock for one placement, wrapped so its measured height can shrink Activity; null when nothing is shown. */
+  renderDock(placement, t) {
+    const stack = this.dockHost.render(this.dockContext(placement, t));
+    if (!stack) return null;
+    return div().id(`rpc-dock-${placement}`).flex_none().w_full().min_w(0).on_size_change(size => {
+      if (placement !== "activity") return;
+      const height = size.height / (settings().zoom || 1);
+      if (this.dockMeasured === height) return;
+      this.dockMeasured = height;
+      const column = this.activity;
+      if (column.follow) this.scrollEnd(column);
+      else if (column.anchor) this.rebuildPositions(column);
+      this.wake();
+    }).child(stack);
   }
 
   visibleRows(column) {
@@ -1938,13 +2011,13 @@ export class RpcPreviewView {
   jumpState(column) {
     if (!column.rows.length || (!this.activity && column.follow)) return undefined;
     const atEnd = column.pendingScroll && column.anchor?.offset !== undefined
-      ? column.anchor.offset + this.height >= column.starts.at(-1) - END_SLOP
+      ? column.anchor.offset + this.viewportHeight(column) >= column.starts.at(-1) - END_SLOP
       : nearEnd(column.scroll);
     if (atEnd) return undefined;
     const height = Math.max(JUMP_HEIGHT, this.metadataSize() + JUMP_GUTTER * 2);
     const gap = this.activity ? JUMP_COMPOSER_GAP : JUMP_GUTTER;
     const band = height + JUMP_GUTTER + gap;
-    return this.height > band ? { height, gap, band } : undefined;
+    return this.viewportHeight(column) > band ? { height, gap, band } : undefined;
   }
 
   jumpControl(column, t, jump) {
@@ -1962,7 +2035,8 @@ export class RpcPreviewView {
       .child(typeof pill.focus_visible === "function" ? pill.focus_visible(ring) : pill.focus(ring));
   }
 
-  historyFade(t) {
+  /** The fade above the composer. With the dock below Activity, Chat and Activity get their own, each above its bottom edge. */
+  historyFade(t, left = 0, width = undefined, bottom = 0) {
     const height = Math.min(this.height, SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP);
     const gap = Math.min(HISTORY_COMPOSER_GAP, height / 2);
     const transparent = `${t.background.slice(0, 7)}00`;
@@ -1970,7 +2044,11 @@ export class RpcPreviewView {
       Background.stop(t.background, (height - gap) / height));
     // Native paint paths have no hitbox. Draw after both scrollbars and the
     // divider, and before the independent Jump to latest controls.
-    return window.paint_path(RECT_SHAPE, background).absolute().bottom_0().left_0().w_full().h(height);
+    const fade = window.paint_path(RECT_SHAPE, background).absolute();
+    if (bottom) fade.bottom(bottom); else fade.bottom_0();
+    if (left) fade.left(left); else fade.left_0();
+    if (width === undefined) fade.w_full(); else fade.w(width);
+    return fade.h(height);
   }
 
   topHistoryFade(t) {
@@ -2057,7 +2135,7 @@ export class RpcPreviewView {
     if (rows.length && this.height > 0) {
       // In GUI v2 Jump overlays the viewport. It must not change the
       // geometry that decides whether the list is at the bottom.
-      const viewportHeight = this.activity ? this.height : this.height - (jump?.band ?? 0);
+      const viewportHeight = this.activity ? this.viewportHeight(column) : this.height - (jump?.band ?? 0);
       const viewport = div().relative().w_full().h(viewportHeight)
         .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
           range => rows.slice(range.start, range.end).map(row => this.row(column, row, t)),
@@ -2134,6 +2212,7 @@ export class RpcPreviewView {
       });
     const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.activity ? this.typography() : undefined) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(this.metadataSize())
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
+    let chatDock = null;
     if (!this.activity) {
       area.child(this.renderColumn(this.chat, t));
     } else if (this.width > 0) {
@@ -2141,18 +2220,32 @@ export class RpcPreviewView {
       const { chatWidth } = split;
       const chatJump = this.jumpState(this.chat);
       const activityJump = split.open ? this.jumpState(this.activity) : undefined;
+      // The dock is pinned below Activity while Activity is open, and above the composer in Chat when it is hidden.
+      const activityDock = split.open ? this.renderDock("activity", t) : null;
+      chatDock = split.open ? null : this.renderDock("chat", t);
       const history = h_flex().size_full().min_w(0).min_h(0)
         .child(div().w(chatWidth).h_full().flex_none().child(this.renderColumn(this.chat, t, chatJump)));
-      if (split.open) history.child(this.divider(t))
-        .child(div().flex_1().min_w(0).h_full().child(this.renderColumn(this.activity, t, activityJump)));
+      if (split.open) {
+        const activityColumn = this.renderColumn(this.activity, t, activityJump);
+        history.child(this.divider(t)).child(activityDock
+          ? v_flex().flex_1().min_w(0).h_full()
+            .child(div().flex_1().min_w(0).min_h(0).w_full().overflow_hidden().child(activityColumn)).child(activityDock)
+          : div().flex_1().min_w(0).h_full().child(activityColumn));
+      }
       area.child(history);
-      if (footer !== null && this.height > 0) area.child(this.historyFade(t));
+      if (footer !== null && this.height > 0) {
+        if (activityDock) {
+          area.child(this.historyFade(t, 0, chatWidth + DIVIDER_WIDTH));
+          area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
+        } else area.child(this.historyFade(t));
+      }
       if (chatJump) area.child(div().absolute().bottom_0().left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
-      if (activityJump) area.child(div().absolute().bottom_0().left(chatWidth + DIVIDER_WIDTH).right_0()
-        .child(this.jumpControl(this.activity, t, activityJump)));
+      if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
+        .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
       if (split.canOpen) area.child(this.activityToggle(t, split));
     }
-    return app.when(header !== null, el => el.child(header)).child(area).when(footer !== null, el => el.child(footer));
+    return app.when(header !== null, el => el.child(header)).child(area).when(!!chatDock, el => el.child(chatDock))
+      .when(footer !== null, el => el.child(footer));
   }
 }

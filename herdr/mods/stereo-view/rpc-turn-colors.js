@@ -309,6 +309,15 @@ export function rpcStatusColor(theme, status) {
   return metadata && ink ? hex(mix(metadata, ink, 0.22)) : theme.muted;
 }
 
+/** A signal such as a running dot or a prompt: clearly hued, but still tied to the text ink so it never shouts.
+ * @param {{foreground: string, muted: string}} theme @param {string} [signal]
+ */
+export function rpcSignalColor(theme, signal) {
+  const ink = rgb(theme.foreground);
+  const hue = signal && rgb(signal);
+  return ink && hue ? hex(mix(ink, hue, 0.62)) : theme.muted;
+}
+
 /** Keep a card distinct over the actual row beneath it, including on hover.
  * @param {NativeTheme} theme @param {string} [color] @param {string} [parent]
  */
