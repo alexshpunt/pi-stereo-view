@@ -28,7 +28,7 @@ replaceOnce('import { DockHost } from "./rpc-dock-host.js";',
 replaceOnce("this.dockHost.register(new TerminalDock({ store: this.terminals }));",
   "this.dockHost.register(new TerminalDock({ store: this.terminals }));\n" +
   "    this.dockHost.register(new FormFixtureOccupant({ plate: fixtureSurface, isOpen: () => this.terminals.all()\n" +
-  '      .some(item => item.name === "ask-fixture" && (item.status === "running" || item.status === "stopping")) }));');
+  '      .some(item => (item.name ?? "").startsWith("ask-fixture") && (item.status === "running" || item.status === "stopping")) }));');
 replaceOnce("dockHeight: safe(() => this.dockHeight?.()),",
   "dockHeight: safe(() => this.dockHeight?.()),\n          placement: safe(() => this.dockPlacement?.()),\n          dockMeasuredChat: safe(() => this.dockMeasuredChat),\n" +
   "          paneHeight: safe(() => this.height),");

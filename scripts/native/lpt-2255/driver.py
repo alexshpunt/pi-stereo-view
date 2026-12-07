@@ -477,8 +477,9 @@ def run_chain(theme: str, size: str) -> None:
         time.sleep(0.6)
         case.shot("strip")
         wsl("rm", "-f", f"{args.runtime}/work/preview/form-close")
-        case.trigger("bash", {"command": "while [ ! -e form-close ]; do sleep 1; done; echo closed", "name": FORM_NAME},
-                     lambda: any(i.get("name") == FORM_NAME and i.get("status") == "running" for i in case.hub_items().values()), "the form terminal again")
+        # A new name: the manager may refuse a name that a finished session still holds.
+        case.trigger("bash", {"command": "while [ ! -e form-close ]; do sleep 1; done; echo closed", "name": FORM_NAME + "-2"},
+                     lambda: any(i.get("name") == FORM_NAME + "-2" and i.get("status") == "running" for i in case.hub_items().values()), "the form terminal again")
         probe = case.wait_probe(lambda p: form_state(p).get("visible") is True, "the form to open again", 20)
         check(f"[{case.name}] collapsed by the reader, then a form: still a strip", terminals_state(probe).get("mode") == "strip", terminals_state(probe))
         write_wsl(f"{args.runtime}/work/preview/form-close", "")
