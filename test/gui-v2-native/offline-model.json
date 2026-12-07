@@ -1,0 +1,18 @@
+{
+  "providers": {
+    "rpc-preview-fixture": {
+      "baseUrl": "http://127.0.0.1:1",
+      "api": "openai-completions",
+      "apiKey": "offline-fixture",
+      "models": [
+        {
+          "id": "fixture",
+          "name": "Fixture",
+          "contextWindow": 262144,
+          "maxTokens": 4096,
+          "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+        }
+      ]
+    }
+  }
+}

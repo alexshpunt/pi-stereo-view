@@ -2,15 +2,27 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { defaults, loadPreferences, savePreferences, type Preferences } from "../src/preferences.ts";
+import { defaults, loadPreferences, savePreferences, watchPreferences, type Preferences } from "../src/preferences.ts";
 
 const arrangement = {
-  side: "right", chatWidth: 73, layout: "rows", chatHeight: 17,
+  side: "right", chatWidth: 73, layout: "rows", chatHeight: 17, activitySideGap: 16,
   showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32,
   showTimestamps: false, showCopyButtons: false, showToolDurations: true, showModelUsage: false, compactTools: true, groupTools: false, nestedTree: false, streamTools: true, streamDelay: 8, buttonStyle: "icons",
-  turns: true, turnClock: false, turnStripe: "line", turnBackground: true, turnSeparator: true, turnClockMix: 20, turnStripeMix: 50,
+  turns: true, turnClock: false, turnStripe: "line", turnStripeWidth: 4, turnBackground: true, turnSeparator: true, turnClockMix: 20, turnStripeMix: 50,
   turnBackgroundMix: 3, turnHoverMix: 40, turnHoverColor: "#3b82f6", turnHover: false, goTo: "button", piWindows: "maximize",
 } as const;
+
+test("watches an atomic edit to shared turn and gap preferences", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  let stop = () => {};
+  try {
+    await savePreferences(file, defaults);
+    const changed = new Promise<Preferences>(resolve => { stop = watchPreferences(file, resolve); });
+    await savePreferences(file, { ...defaults, activitySideGap: 23, goTo: "clock", turnClock: false, turnStripeWidth: 5 });
+    expect(await changed).toMatchObject({ activitySideGap: 23, goTo: "clock", turnClock: false, turnStripeWidth: 5 });
+  } finally { stop(); await rm(directory, { recursive: true, force: true }); }
+});
 
 test.each(["chat", "activity", null] as const)("ignores legacy temporary state with %s zoom without losing the saved arrangement", async zoom => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
@@ -18,7 +30,7 @@ test.each(["chat", "activity", null] as const)("ignores legacy temporary state w
   try {
     for (const mode of ["split", "combined"]) {
       await writeFile(file, JSON.stringify({ ...arrangement, mode, zoom }));
-      expect(await loadPreferences(file)).toEqual({ ...arrangement, mode: "split", zoom: null });
+      expect(await loadPreferences(file)).toEqual({ ...arrangement, mode: "split", zoom: null, advancedRendering: false });
     }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
@@ -27,11 +39,12 @@ test.each(["columns", "rows"] as const)("saves the %s arrangement without tempor
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");
   try {
-    const state: Preferences = { ...arrangement, layout, mode: "combined", zoom: "activity" };
+    const saved = { ...arrangement, layout, advancedRendering: true };
+    const state: Preferences = { ...saved, mode: "combined", zoom: "activity" };
     await savePreferences(file, state);
-    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ ...arrangement, layout });
-    expect(state).toEqual({ ...arrangement, layout, mode: "combined", zoom: "activity" });
-    expect(await loadPreferences(file)).toEqual({ ...arrangement, layout, mode: "split", zoom: null });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual(saved);
+    expect(state).toEqual({ ...saved, mode: "combined", zoom: "activity" });
+    expect(await loadPreferences(file)).toEqual({ ...saved, mode: "split", zoom: null });
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -49,11 +62,11 @@ test("files saved before turn settings get the default turn marks, on", async ()
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");
   try {
-    const { turns: _turns, turnClock: _clock, turnStripe: _stripe, turnBackground: _background, turnSeparator: _separator, turnClockMix: _clockMix,
+    const { turns: _turns, turnClock: _clock, turnStripe: _stripe, turnStripeWidth: _stripeWidth, turnBackground: _background, turnSeparator: _separator, turnClockMix: _clockMix,
       turnStripeMix: _stripeMix, turnBackgroundMix: _backgroundMix, turnHoverMix: _hoverMix, turnHoverColor: _hoverColor, turnHover: _hover, goTo: _goTo, ...older } = arrangement;
     await writeFile(file, JSON.stringify(older));
     expect(await loadPreferences(file)).toMatchObject({
-      turns: true, turnClock: true, turnStripe: "block", turnBackground: false, turnSeparator: true, turnClockMix: 10, turnStripeMix: 20,
+      turns: true, turnClock: true, turnStripe: "block", turnStripeWidth: 7, turnBackground: false, turnSeparator: true, turnClockMix: 10, turnStripeMix: 20,
       turnBackgroundMix: 8, turnHoverMix: 10, turnHoverColor: "#808080", turnHover: true, goTo: "both",
     });
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -169,7 +182,7 @@ test.each([{ showToolDurations: "on" }, { showModelUsage: null }])("rejects an i
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test.each([{ turns: "on" }, { turnHoverMix: 200 }, { turnHoverColor: "blue" }, { turnHoverColor: "#12345" }, { turnClock: "yes" }, { turnStripe: "rainbow" }, { turnBackground: 1 }, { turnSeparator: "on" }, { turnClockMix: 0 }, { turnStripeMix: 101 }, { turnBackgroundMix: 2.5 }, { turnHover: "yes" }, { goTo: "elsewhere" }])("rejects an invalid turn setting %o", async invalid => {
+test.each([{ turns: "on" }, { turnHoverMix: 200 }, { turnHoverColor: "blue" }, { turnHoverColor: "#12345" }, { turnClock: "yes" }, { turnStripe: "rainbow" }, { turnStripeWidth: 1 }, { turnStripeWidth: 9 }, { turnStripeWidth: 5.5 }, { turnStripeWidth: "7" }, { turnBackground: 1 }, { turnSeparator: "on" }, { turnClockMix: 0 }, { turnStripeMix: 101 }, { turnBackgroundMix: 2.5 }, { turnHover: "yes" }, { goTo: "elsewhere" }])("rejects an invalid turn setting %o", async invalid => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");
   try {

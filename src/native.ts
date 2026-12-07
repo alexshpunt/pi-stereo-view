@@ -11,7 +11,7 @@ import { toolGroups, groupSummary, type ToolGroup } from "./tool-groups.ts";
 import { ToolIndent } from "./tool-indent.ts";
 import { NestedTree, type NativeTreeBody } from "./nested-tree.ts";
 import { pushShellInputs, sameValues } from "./render-cache.ts";
-import { decorateLine, decorateLines, type TurnColor, type TurnLayers, type TurnMix } from "./turns.ts";
+import { decorateLine, decorateLines, guiTurnStyle, type GuiTurnStyle, type TurnColor, type TurnLayers, type TurnMix } from "./turns.ts";
 import type { TurnStripe, GoTo } from "./preferences.ts";
 import { dispatchMouseEvent } from "./mouse-dispatch.ts";
 import { durationLabel, usageLabel, type MetricDisplay } from "./recorded-metrics.ts";
@@ -100,12 +100,26 @@ class TurnRule implements Component {
 /** Offscreen entries checked for native changes per frame, in rotation. */
 const SWEEP_ENTRIES = 64;
 
+/** A node emitted by the same decisions that build a terminal segment. */
+export interface NativeProjectionNode {
+  kind: "group" | "tool" | "body" | "native" | "tree" | "separator" | "gap" | "excerpt";
+  source: Component;
+  entry: ContentEntry;
+  component: Component;
+  depth: number;
+  turn: number;
+  version?: number;
+  /** Native turn colors in both pointer states, so GUI hover never waits on Pi. */
+  turnStyle?: GuiTurnStyle;
+}
+
 /** One projected entry's rows, the components that produced them, and the inputs they depend on. */
 interface Segment {
   source: Component;
   /** The entry's turn when the segment was last placed, so pointer moves need not read the index. */
   turn: number;
   components: Component[];
+  projection: NativeProjectionNode[];
   heights: number[];
   lines: string[];
   width: number;
@@ -205,6 +219,8 @@ export class NativeDocument extends Container {
   private viewport?: () => DocumentViewport | undefined;
   private requestRender?: () => void;
   private followUp = false;
+  private lazyBudget = LAZY_BUDGET_MS;
+  private unsettled = false;
   private readonly print: unknown[] = [];
   private readonly annotations = new WeakMap<Component, BlockAnnotation>();
 
@@ -232,6 +248,33 @@ export class NativeDocument extends Container {
     if (streaming) this.streamer = new ToolStreaming(() => streaming.delay(), () => streaming.changed());
   }
   private readonly streamer?: ToolStreaming;
+  private projectionListener?: () => void;
+  onProjectionChanged(listener: () => void): void { this.projectionListener = listener; }
+  hasProjection(): boolean { return this.built !== undefined; }
+  /** The nodes from measured segments in the last built document, in terminal order. */
+  projection(): readonly NativeProjectionNode[] {
+    if (!this.built) return [];
+    const turns = this.turns;
+    const theme = this.theme();
+    const backgrounds = typeof theme.getBgAnsi === "function" ? {
+      user: theme.getBgAnsi("userMessageBg"), toolPending: theme.getBgAnsi("toolPendingBg"),
+      toolSuccess: theme.getBgAnsi("toolSuccessBg"), toolError: theme.getBgAnsi("toolErrorBg"),
+    } : {};
+    const styles = new Map<number, GuiTurnStyle>();
+    const style = (turn: number): GuiTurnStyle | undefined => {
+      if (!turns) return undefined;
+      let result = styles.get(turn);
+      if (!result) {
+        const background = turns.background();
+        result = guiTurnStyle(turns.stripe(), turns.clock(),
+          turns.color(turn, { background, hover: false }), turns.color(turn, { background, hover: true }),
+          turns.color(turn), theme.getColorMode(), backgrounds);
+        styles.set(turn, result);
+      }
+      return result;
+    };
+    return this.built.order.flatMap(segment => segment.projection.map(node => ({ ...node, turn: segment.turn, turnStyle: style(segment.turn) })));
+  }
   /** Calls still shown as separate full cards, although Compact or Group would hide them. */
   private live(source: Component): boolean { return this.streamActive && this.streamer?.isLive(source) === true; }
   private streamActive = false;
@@ -274,6 +317,12 @@ export class NativeDocument extends Container {
     this.viewport = provider;
     this.requestRender = requestRender;
   }
+
+  /** Time per frame for measuring offscreen entries. A panel that shows the document in a GUI raises it while the width changes. */
+  setLazyBudget(milliseconds: number): void { this.lazyBudget = milliseconds; }
+
+  /** Whether the last render left offscreen entries unmeasured, so the row count can still change. */
+  get settling(): boolean { return this.unsettled; }
 
   /** Rows entries above the viewport grew by since the last call; the panel adds them to keep its content in place. */
   takeScrollShift(): number {
@@ -660,6 +709,7 @@ export class NativeDocument extends Container {
     this.renderActs = turns;
     const chat = this.source.children[2] as Container;
     this.timestamps.prepare(chat.children);
+    const previousWidth = this.lastWidth;
     this.lastWidth = width;
     this.positions.clear();
     if (this.excerpt && !this.index.contains(this.excerpt.entry.source, this.pane)) this.excerpt = undefined;
@@ -685,7 +735,7 @@ export class NativeDocument extends Container {
     const virtual = view !== undefined && view.height > 0 && this.built !== undefined;
     const mix = this.turns?.mix();
     const hoverColor = mix?.hoverColor && `${mix.hoverColor.r},${mix.hoverColor.g},${mix.hoverColor.b}`;
-    const presentation = [theme, stripe, tint, separator, this.turns?.clock(), mix?.clock, mix?.stripe, mix?.background, mix?.hover, hoverColor,
+    const presentation = [theme, theme.colors, theme.appearance, typeof theme.getColorMode === "function" ? theme.getColorMode() : undefined, stripe, tint, separator, this.turns?.clock(), mix?.clock, mix?.stripe, mix?.background, mix?.hover, hoverColor,
       display.compact, display.group, this.index.nestedTrees(), this.streamActive, this.showTimestamps(),
       this.showCopy(), this.buttonStyle(), this.turns?.goTo(), this.timestampGutter(), this.metrics?.durations(), this.metrics?.usage(), this.invalidations];
     if (!sameValues(presentation, this.presentation)) {
@@ -699,9 +749,12 @@ export class NativeDocument extends Container {
     // A following panel shows the end; find the entries of its last rows from cached heights.
     let tail = 0;
     if (virtual && view.following) {
+      // Cached heights are from the previous width. A wider panel wraps into fewer rows, so ask for proportionally more
+      // rows: the last rows of the panel must be measured, never estimates, whatever the width changed from.
+      const wanted = Math.ceil((view.height + margin) * Math.max(1, previousWidth / width) * 1.25);
       let rows = 0;
       tail = entries.length;
-      while (tail > 0 && rows < view.height + margin) rows += this.segments.get(entries[--tail].source)?.lines.length ?? 1;
+      while (tail > 0 && rows < wanted) rows += this.segments.get(entries[--tail].source)?.lines.length ?? 1;
     }
     const sweep = entries.length ? this.sweep % entries.length : 0;
     this.sweep = sweep + SWEEP_ENTRIES;
@@ -710,11 +763,18 @@ export class NativeDocument extends Container {
     let pending = false;
     let lastAct = 0;
     const order: Segment[] = [];
+    let projectionChanged = false;
     // `rule` is the turn above the separator this entry starts with, when it starts one.
     const renderEntry = (entry: ContentEntry, rowed: boolean, tree: NestedTree | undefined, turn: number, rule: number | undefined): Segment => {
       const component = entry.source;
       const routed = entry.component;
       const result: Component[] = [];
+      const projection: NativeProjectionNode[] = [];
+      const projectedAt: number[] = [];
+      const project = (kind: NativeProjectionNode["kind"], component: Component, depth = 0): void => {
+        projection.push({ kind, component, source: entry.source, entry, depth, turn });
+        projectedAt.push(result.length - 1);
+      };
       const visibleIn = visibleBlock;
       const toolRunIn = toolRun;
       if (rule !== undefined) {
@@ -722,6 +782,7 @@ export class NativeDocument extends Container {
         // The rule stands between turns, outside the layers of either: hover and backgrounds leave it unchanged.
         if (!turnRule) this.rules.set(turn, turnRule = new TurnRule(() => this.turns?.color(turn)?.line));
         result.push(turnRule);
+        project("separator", turnRule);
         // The rule takes the place of the blank row that separates blocks, so the block below adds none.
         toolRun = false;
         visibleBlock = false;
@@ -739,9 +800,9 @@ export class NativeDocument extends Container {
         if (entry.tool) {
           const row = members && rowed;
           // Only header rows need this separator; a member's full card brings its own.
-          if (visibleBlock && !toolRun && (head || row)) result.push(new Spacer(1));
-          if (head) result.push(this.groupRow(group));
-          if (row) result.push(this.indent(this.compactRow(entry), grouped ? 1 : 0));
+          if (visibleBlock && !toolRun && (head || row)) { const gap = new Spacer(1); result.push(gap); project("gap", gap); }
+          if (head) { const component = this.groupRow(group); result.push(component); project("group", component); }
+          if (row) { const component = this.compactRow(entry); result.push(this.indent(component, grouped ? 1 : 0)); project("tool", component, grouped ? 1 : 0); }
           toolRun = true;
           visibleBlock = true;
         }
@@ -754,21 +815,26 @@ export class NativeDocument extends Container {
       let treeOffset = 0;
       if (nativeBody && tree) {
         // Native blocks bring their own separator; a tree needs one to stand apart from the block above.
-        if (separate) { result.push(new Spacer(1)); treeOffset = 1; }
+        if (separate) { const gap = new Spacer(1); result.push(gap); project("gap", gap); treeOffset = 1; }
         const panels = entries.filter(panel => panel.owner === component && panel.source !== component);
         tree.setBodies(this.treeBody(entry), panels.map(panel => this.treeBody(panel)), this.searchAnchor?.entry.source, !rowed ? entry.tool?.() : undefined);
         result.push(tree);
+        project("tree", tree, bodyDepth);
         if (!rowed) toolRun = false;
         visibleBlock = true;
       } else if (nativeBody && !entry.compact) {
         toolRun = false;
         // Pi's own spacing separates this block from the one above; a rule already does.
-        result.push(...(rule === undefined ? entry.spacing : []), routed);
+        const spacing = rule === undefined ? entry.spacing : [];
+        for (const gap of spacing) { result.push(gap); project("gap", gap); }
+        result.push(routed);
+        project("native", routed, bodyDepth);
       } else if (nativeBody) {
         if (!rowed) toolRun = false;
         const stamped = this.nativeBlock(entry, !rowed);
         visibleBlock = stamped.prepare(bodyWidth, separate) || visibleBlock;
         result.push(stamped);
+        project("body", stamped, bodyDepth);
         clock = stamped.searchClock();
       }
       if (!tree && this.searchAnchor?.entry.source === component && !this.excerpt && result.length > 0) {
@@ -781,12 +847,15 @@ export class NativeDocument extends Container {
         let excerptRow: number | undefined;
         if (this.excerpt?.entry.source === component) {
           if (!lines.length && visibleIn) {
-            result.push(new Spacer(1));
+            const gap = new Spacer(1);
+            result.push(gap);
+            project("gap", gap);
             lines.push("");
           }
           excerptRow = row + lines.length;
           const decorated = this.searchExcerpt();
           result.push(decorated);
+          project("excerpt", decorated, bodyDepth);
           lines.push(...decorated.render(bodyWidth));
           visibleBlock = true;
         }
@@ -817,11 +886,19 @@ export class NativeDocument extends Container {
         heights.push(childLines.length);
         for (const line of childLines) lines.push(line);
       }
+      // Native components that render no rows have no corresponding GUI item.
+      const visibleProjection = projection.filter((_node, index) => heights[projectedAt[index]] > 0);
+      for (const node of visibleProjection) if (node.component instanceof NestedTree) node.version = node.component.revision;
+      const oldProjection = this.segments.get(component)?.projection ?? [];
+      if (oldProjection.length !== visibleProjection.length || visibleProjection.some((node, index) => {
+        const old = oldProjection[index];
+        return !old || old.kind !== node.kind || (node.kind !== "gap" && old.component !== node.component) || old.depth !== node.depth || old.turn !== node.turn || old.version !== node.version;
+      })) projectionChanged = true;
       const print: unknown[] = [];
       this.fingerprint(entry, rowed, tree, print);
       let segment = this.segments.get(component);
       if (!segment) {
-        segment = { source: component, turn, components: result, heights, lines, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn,
+        segment = { source: component, turn, components: result, projection: visibleProjection, heights, lines, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn,
           ruleIn: rule, visibleOut: visibleBlock, toolRunOut: toolRun, print, start: row, build };
         this.segments.set(component, segment);
         return segment;
@@ -829,7 +906,7 @@ export class NativeDocument extends Container {
       // Keep unchanged arrays, so the document can reuse the rows before the first changed entry.
       if (segment.estimate || !sameValues(segment.lines, lines)) segment.lines = lines;
       if (!sameValues(segment.components, result)) segment.components = result;
-      Object.assign(segment, { heights, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn, ruleIn: rule,
+      Object.assign(segment, { projection: visibleProjection, heights, width, epoch: this.epoch, estimate: false, visibleIn, toolRunIn, ruleIn: rule,
         visibleOut: visibleBlock, toolRunOut: toolRun, print });
       return segment;
     };
@@ -860,7 +937,7 @@ export class NativeDocument extends Container {
             (index >= sweep && index < sweep + SWEEP_ENTRIES) || index + entries.length < sweep + SWEEP_ENTRIES;
           if (measured && swept) this.fingerprint(entry, rowed, tree, this.print);
           if (!measured || (swept && !sameValues(segment!.print, this.print))) {
-            if (performance.now() < started + LAZY_BUDGET_MS) render = true;
+            if (performance.now() < started + this.lazyBudget) render = true;
             // Native changes request their own frames; only unmeasured layout needs follow-up frames.
             // This also keeps an unstable fingerprint from scheduling frames forever.
             else if (!measured) pending = true;
@@ -874,7 +951,7 @@ export class NativeDocument extends Container {
       }
       else {
         if (!segment) {
-          segment = { source: component, turn: 0, components: [], heights: [], lines: blankLines(1), width, epoch: -1, estimate: true, visibleIn: visibleBlock,
+          segment = { source: component, turn: 0, components: [], projection: [], heights: [], lines: blankLines(1), width, epoch: -1, estimate: true, visibleIn: visibleBlock,
             toolRunIn: toolRun, ruleIn: undefined, visibleOut: visibleBlock, toolRunOut: toolRun, print: [], start: row, build };
           this.segments.set(component, segment);
         } else if (segment.width !== width && !segment.estimate) {
@@ -896,6 +973,8 @@ export class NativeDocument extends Container {
       order.push(segment);
       row += segment.lines.length;
     }
+    const oldOrder = this.built?.order;
+    if (!oldOrder || oldOrder.length !== order.length || order.some((segment, index) => oldOrder[index] !== segment)) projectionChanged = true;
     const built = this.document(order);
     if (entries !== this.segmentsFor) {
       this.segmentsFor = entries;
@@ -916,7 +995,9 @@ export class NativeDocument extends Container {
     this.children = children;
     this.frameWidth = outer;
     this.frameLines = lines;
+    this.unsettled = pending;
     if (pending) this.scheduleFollowUp();
+    if (projectionChanged) this.projectionListener?.();
     return lines;
   }
 

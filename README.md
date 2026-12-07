@@ -75,6 +75,16 @@ Split history needs Pi's **fullscreen** mode. Choose it in `/settings`, or start
 pi --tui-mode fullscreen
 ```
 
+## Experimental Herdr view
+
+The experimental branch includes a Herdr mod in `herdr/mods/stereo-view`. Copy that folder into the Herdr app's `mods` directory. In Herdr versions with pane views, switch the running Pi terminal pane to GUI to see Stereo View, or back to TUI to see Pi's terminal. Older versions can open **Stereo View** as an app tab and use **Terminal** to return. The two native panels scroll independently. The normal terminal view remains unchanged without Herdr.
+
+The mod renders Pi's native history, including colors and images, and forwards supported history controls to the live components. The panels support selection, copying, search and independent scrolling. It fetches visible pages rather than eagerly drawing the full history, including within long entries. The bridge requires a Unix socket and Node on the terminal's machine; native Windows Pi is not supported. Automatic app-tab opening is disabled because the running App cannot yet report whether pane views are supported. See the [mod README](herdr/mods/stereo-view/README.md) for the protocol and other limits.
+
+**Advanced rendering** under **Stereo View settings → Blocks** is off by default. Turn it on to show agent replies as proportional Markdown with tables, links, images and highlighted code in the Herdr GUI. The existing message actions and history scrollbar still work. Your messages, Activity and the TUI do not change. Find temporarily uses the terminal rendering so it can highlight and navigate matches.
+
+Put an image in its own Markdown paragraph. A PNG or JPEG can come from the session workspace (for example `![Chart](./out/chart.png)`) or an embedded `data:` URL. Web images appear as links and are not downloaded while you read. Missing or unsupported images retain their description.
+
 ## Use it
 
 Click the toolbar and the buttons in each panel's header. Buttons use text labels by default. To use icons instead, open **Stereo View settings** with `[Settings]` or `/stereo-view settings`, then set **Button labels** to `icons`. The choice survives restart. The toolbar uses icons when the text buttons would not fit in one row. Settings are grouped under **Blocks**, **Activity tools**, **Layout** and **Turns**.

@@ -1,0 +1,751 @@
+diff --git a/crates/herdr-shell/src/materialize/ansi_rows.rs b/crates/herdr-shell/src/materialize/ansi_rows.rs
+index 987eff7..d0e113a 100644
+--- a/crates/herdr-shell/src/materialize/ansi_rows.rs
++++ b/crates/herdr-shell/src/materialize/ansi_rows.rs
+@@ -7,8 +7,8 @@ use std::{
+ };
+
+ use gpui::{
+-    App, Div, Font, FontStyle, FontWeight, Hsla, ParentElement, SharedString, Styled,
+-    StyledText, TextRun, UnderlineStyle, div, font, px, rgb,
++    App, Div, Font, FontStyle, FontWeight, Hsla, ParentElement, SharedString, Styled, StyledText,
++    TextRun, UnderlineStyle, div, font, px, rgb,
+ };
+
+ use crate::{spec::AnsiRowsSpec, value::scaled_px};
+@@ -32,6 +32,8 @@ pub(crate) fn inspect(line: String) -> (SharedString, Option<AnsiColor>) {
+ }
+
+ pub(super) fn render(spec: AnsiRowsSpec, _cx: &mut App) -> Div {
++    let mut bench = gpui::benchmark_trace::Scope::begin("ansi_rows");
++    bench.annotate(|| gpui::benchmark_trace::json!({ "rows": spec.lines.len() }));
+     let font = font(spec.font_family.clone());
+     let line_height = scaled_px(spec.line_height);
+     let mut group = div()
+diff --git a/crates/herdr-shell/src/materialize/components/virtual_list.rs b/crates/herdr-shell/src/materialize/components/virtual_list.rs
+index 5a5412a..b850cbf 100644
+--- a/crates/herdr-shell/src/materialize/components/virtual_list.rs
++++ b/crates/herdr-shell/src/materialize/components/virtual_list.rs
+@@ -275,6 +275,7 @@ pub(in crate::materialize) fn virtual_list(
+     let sizes = spec.sizes().clone();
+     // The constructor's renderer is replaced below so the script also receives
+     // the exact positions used by base during prepaint.
++    let bench_list = gpui::benchmark_trace::stereo_list(&identity);
+     let empty = |_: &mut VirtualItems,
+                  _: Range<usize>,
+                  _: &mut Window,
+@@ -284,41 +285,60 @@ pub(in crate::materialize) fn virtual_list(
+         Axis::Horizontal => h_virtual_list(host, identity, sizes, empty),
+     }
+     .with_geometry_and_cross_size_renderer(move |range, geometry, cross_size, window, cx| {
+-        if let (Some(id), Some(runtime)) = (item_cache, weak.upgrade()) {
+-            let Some(keys) =
+-                runtime.virtual_item_cache_keys(id, range.clone(), geometry, window, cx)
+-            else {
+-                return Vec::new();
+-            };
+-            return render_cached_items(
+-                &runtime,
+-                &cache,
++        use gpui::benchmark_trace::{Scope, json};
++        let mut bench = bench_list.map(|_| Scope::begin("list_render_range"));
++        let first = range.start;
++        let end = range.end;
++        let items = (|| {
++            if let (Some(id), Some(runtime)) = (item_cache, weak.upgrade()) {
++                let Some(keys) = ({
++                    let _bench = Scope::begin("list_vm_cache_keys");
++                    runtime.virtual_item_cache_keys(id, range.clone(), geometry, window, cx)
++                }) else {
++                    return Vec::new();
++                };
++                return render_cached_items(
++                    &runtime,
++                    &cache,
++                    get_key,
++                    render_items,
++                    handlers,
++                    range,
++                    geometry,
++                    cross_size,
++                    axis,
++                    &cache_sizes,
++                    keys,
++                    window,
++                    cx,
++                );
++            }
++            render_range(
++                &weak,
+                 get_key,
+                 render_items,
+                 handlers,
+                 range,
+                 geometry,
+-                cross_size,
+-                axis,
+-                &cache_sizes,
+-                keys,
++                content_key
++                    .as_deref()
++                    .map(|content| (&cache, content, axis, &cache_sizes)),
+                 window,
+                 cx,
+-            );
++            )
++        })();
++        if let Some(bench) = bench.as_mut() {
++            bench.annotate(|| json!({
++                "list": bench_list,
++                "first": first,
++                "end": end,
++                "returned": items.len(),
++                "measuring": geometry.is_none(),
++                "cacheMode": if item_cache.is_some() { "item" } else if content_key.is_some() { "range" } else { "none" },
++                "crossSizePx": cross_size.map(f32::from),
++            }));
+         }
+-        render_range(
+-            &weak,
+-            get_key,
+-            render_items,
+-            handlers,
+-            range,
+-            geometry,
+-            content_key
+-                .as_deref()
+-                .map(|content| (&cache, content, axis, &cache_sizes)),
+-            window,
+-            cx,
+-        )
++        items
+     })
+     .track_scroll(&scroll);
+
+@@ -423,17 +443,16 @@ pub(in crate::materialize) fn render_range(
+                 .find(|(entry, _)| Some(entry) == key.as_ref())
+                 .map(|(_, items)| items.clone())
+         });
++        let mut bench = gpui::benchmark_trace::Scope::begin("list_cache_outcome");
++        bench.annotate(|| gpui::benchmark_trace::json!({ "enabled": key.is_some(), "hit": cached.is_some() }));
++        drop(bench);
+         let described = if let Some(items) = cached {
+             items
+         } else {
+-            let Some(items) = runtime.render_virtual_items(
+-                render_items,
+-                get_key,
+-                range.clone(),
+-                geometry,
+-                window,
+-                cx,
+-            ) else {
++            let Some(items) = ({
++                let _bench = gpui::benchmark_trace::Scope::begin("list_vm_describe");
++                runtime.render_virtual_items(render_items, get_key, range.clone(), geometry, window, cx)
++            }) else {
+                 return Vec::new();
+             };
+             let items = Rc::new(items);
+@@ -474,6 +493,8 @@ fn materialize_items(
+     window: &mut Window,
+     cx: &mut App,
+ ) -> Vec<AnyElement> {
++    let mut bench = gpui::benchmark_trace::Scope::begin("list_materialize");
++    bench.annotate(|| gpui::benchmark_trace::json!({ "roots": described.roots().len(), "keys": described.keys().len() }));
+     described
+         .roots()
+         .iter()
+@@ -549,14 +570,10 @@ fn render_cached_items(
+                 Some(items) => items,
+                 None => {
+                     let item_geometry = geometry.and_then(|all| all.get(position..position + 1));
+-                    let Some(items) = runtime.render_virtual_items(
+-                        render_items,
+-                        get_key,
+-                        index..index + 1,
+-                        item_geometry,
+-                        window,
+-                        cx,
+-                    ) else {
++                    let Some(items) = ({
++                        let _bench = gpui::benchmark_trace::Scope::begin("list_vm_describe");
++                        runtime.render_virtual_items(render_items, get_key, index..index + 1, item_geometry, window, cx)
++                    }) else {
+                         rendered.push(div().into_any_element());
+                         continue;
+                     };
+diff --git a/vendor/gpui-kit/crates/base/src/virtual_list.rs b/vendor/gpui-kit/crates/base/src/virtual_list.rs
+index 2aabd42..b0480d5 100644
+--- a/vendor/gpui-kit/crates/base/src/virtual_list.rs
++++ b/vendor/gpui-kit/crates/base/src/virtual_list.rs
+@@ -533,7 +533,24 @@ impl Element for VirtualList {
+         } else {
+             None
+         };
+-        let longest_item_size = self.measure_item(list_width, window, cx);
++        let longest_item_size = {
++            use gpui::benchmark_trace::{Scope, json, stereo_list};
++            let mut bench = stereo_list(&self.id).map(|name| (name, Scope::begin("list_measure")));
++            let measured = self.measure_item(list_width, window, cx);
++            if let Some((name, bench)) = &mut bench {
++                bench.annotate(|| {
++                    json!({
++                        "list": name,
++                        "itemCount": self.items_count,
++                        "index": self.item_to_measure_index,
++                        "widthPx": list_width.map(f32::from),
++                        "measuredWidthPx": f32::from(measured.width),
++                        "measuredHeightPx": f32::from(measured.height),
++                    })
++                });
++            }
++            measured
++        };
+
+         let layout_id = self.base.interactivity().request_layout(
+             global_id,
+@@ -688,6 +705,9 @@ impl Element for VirtualList {
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Self::PrepaintState {
++        use gpui::benchmark_trace::{Scope, json, stereo_list};
++        let list = stereo_list(&self.id);
++        let mut bench = list.map(|_| Scope::begin("list_prepaint"));
+         layout.size_layout.last_layout_bounds = bounds;
+
+         let style = self
+@@ -733,6 +753,7 @@ impl Element for VirtualList {
+         }
+
+         let mut scroll_offset = self.scroll_handle.offset();
++        let initial_offset = scroll_offset.along(axis);
+         if let Some(offset) = scroll_state.deferred_scroll_to_offset.take() {
+             let offset = -px((offset * f64::from(scroll_state.scroll_offset_scale))
+                 .min(f64::from(f32::MAX)) as f32);
+@@ -800,7 +821,7 @@ impl Element for VirtualList {
+                                 ..-scroll_offset.y + content_bounds.size.height
+                         }
+                     };
+-                    let visible_range = visible_range(item_origins, item_sizes, viewport);
++                    let visible_range = visible_range(item_origins, item_sizes, viewport.clone());
+
+                     let geometry: Vec<_> = visible_range
+                         .clone()
+@@ -822,6 +843,8 @@ impl Element for VirtualList {
+                         cx,
+                     );
+
++                    let returned = items.len();
++                    let mut bench_children = list.map(|_| Scope::begin("list_children_layout_prepaint"));
+                     let content_mask = ContentMask { bounds };
+                     window.with_content_mask(Some(content_mask), |window| {
+                         for (mut item, ix) in items.into_iter().zip(visible_range.clone()) {
+@@ -852,6 +875,30 @@ impl Element for VirtualList {
+                             layout.items.push(item);
+                         }
+                     });
++                    if let Some(bench_children) = bench_children.as_mut() {
++                        bench_children.annotate(|| json!({ "list": list, "placed": layout.items.len() }));
++                    }
++                    drop(bench_children);
++                    if let Some(bench) = bench.as_mut() {
++                        bench.annotate(|| json!({
++                            "list": list,
++                            "first": visible_range.start,
++                            "end": visible_range.end,
++                            "itemCount": self.items_count,
++                            "returned": returned,
++                            "placed": layout.items.len(),
++                            "viewportStartPx": f32::from(viewport.start),
++                            "viewportEndPx": f32::from(viewport.end),
++                            "contentLengthPx": f32::from(layout.size_layout.content_size.along(axis)),
++                            "crossSizePx": f32::from(if axis.is_vertical() { content_bounds.size.width } else { content_bounds.size.height }),
++                            "beforeOffsetPx": f32::from(initial_offset),
++                            "offsetPx": f32::from(scroll_offset.along(axis)),
++                            "firstOriginPx": geometry.first().map(|(origin, _)| f32::from(*origin)),
++                            "lastEndPx": geometry.last().map(|(origin, size)| f32::from(*origin + *size)),
++                        }));
++                    }
++                } else if let Some(bench) = bench.as_mut() {
++                    bench.annotate(|| json!({ "list": list, "first": 0, "end": 0, "itemCount": 0, "returned": 0, "placed": 0 }));
+                 }
+
+                 hitbox
+@@ -869,6 +916,11 @@ impl Element for VirtualList {
+         window: &mut Window,
+         cx: &mut App,
+     ) {
++        use gpui::benchmark_trace::{Scope, json, stereo_list};
++        let mut bench = stereo_list(&self.id).map(|list| (list, Scope::begin("list_paint")));
++        if let Some((list, bench)) = &mut bench {
++            bench.annotate(|| json!({ "list": list, "items": layout.items.len() }));
++        }
+         self.base.interactivity().paint(
+             global_id,
+             inspector_id,
+@@ -1156,7 +1208,10 @@ mod tests {
+
+         cx.update(|window, cx| window.draw(cx).clear(cx));
+         assert!(
+-            visible_ranges.borrow().last().is_some_and(|r| r.contains(&19)),
++            visible_ranges
++                .borrow()
++                .last()
++                .is_some_and(|r| r.contains(&19)),
+             "expected last initial row (19) visible, got {:?}",
+             visible_ranges.borrow()
+         );
+@@ -1171,7 +1226,10 @@ mod tests {
+             window.draw(cx).clear(cx);
+         });
+         assert!(
+-            visible_ranges.borrow().last().is_some_and(|r| r.contains(&29)),
++            visible_ranges
++                .borrow()
++                .last()
++                .is_some_and(|r| r.contains(&29)),
+             "expected newly appended last row (29) visible, got {:?}",
+             visible_ranges.borrow()
+         );
+diff --git a/vendor/gpui-pre/src/benchmark_trace.rs b/vendor/gpui-pre/src/benchmark_trace.rs
+new file mode 100644
+index 0000000..46feb74
+--- /dev/null
++++ b/vendor/gpui-pre/src/benchmark_trace.rs
+@@ -0,0 +1,311 @@
++//! Opt-in Windows UI-thread tracing for the Stereo View benchmark.
++
++#[cfg(not(windows))]
++mod platform {
++    pub struct Frame;
++    impl Frame {
++        pub fn begin(_: impl FnOnce() -> String) -> Self {
++            Self
++        }
++        pub fn status(&self, _: &'static str) {}
++    }
++
++    pub struct Scope;
++    impl Scope {
++        pub fn begin(_: &'static str) -> Self {
++            Self
++        }
++        pub fn annotate(&mut self, _: impl FnOnce() -> serde_json::Value) {}
++    }
++}
++
++#[cfg(windows)]
++mod platform {
++    use std::{
++        cell::RefCell,
++        fs::OpenOptions,
++        io::{BufWriter, Write},
++        path::PathBuf,
++        sync::{
++            OnceLock,
++            atomic::{AtomicU64, Ordering},
++            mpsc::{SyncSender, TrySendError, sync_channel},
++        },
++        time::{Instant, SystemTime, UNIX_EPOCH},
++    };
++
++    use serde_json::{Value, json};
++
++    thread_local! {
++        static CURRENT: RefCell<Option<Sample>> = const { RefCell::new(None) };
++    }
++
++    static WRITER: OnceLock<Option<SyncSender<Sample>>> = OnceLock::new();
++    static NEXT_FRAME: AtomicU64 = AtomicU64::new(1);
++    static DROPPED: AtomicU64 = AtomicU64::new(0);
++
++    #[repr(C)]
++    #[derive(Default)]
++    struct FileTime {
++        low: u32,
++        high: u32,
++    }
++
++    impl FileTime {
++        fn ticks(&self) -> u64 {
++            u64::from(self.high) << 32 | u64::from(self.low)
++        }
++    }
++
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn GetCurrentThread() -> isize;
++        fn GetThreadTimes(
++            thread: isize,
++            creation: *mut FileTime,
++            exit: *mut FileTime,
++            kernel: *mut FileTime,
++            user: *mut FileTime,
++        ) -> i32;
++        fn QueryThreadCycleTime(thread: isize, cycles: *mut u64) -> i32;
++    }
++
++    struct Clock {
++        at: Instant,
++        cycles: Option<u64>,
++        cpu_ticks: Option<u64>,
++    }
++
++    impl Clock {
++        fn read() -> Self {
++            let at = Instant::now();
++            let mut cycles = 0;
++            let mut creation = FileTime::default();
++            let mut exit = FileTime::default();
++            let mut kernel = FileTime::default();
++            let mut user = FileTime::default();
++            // SAFETY: this is the current thread's pseudo-handle. All outputs
++            // are writable and match the Windows types; there is no handle to close.
++            let (cycles_ok, times_ok) = unsafe {
++                let thread = GetCurrentThread();
++                (
++                    QueryThreadCycleTime(thread, &mut cycles) != 0,
++                    GetThreadTimes(thread, &mut creation, &mut exit, &mut kernel, &mut user) != 0,
++                )
++            };
++            Self {
++                at,
++                cycles: cycles_ok.then_some(cycles),
++                cpu_ticks: times_ok.then(|| kernel.ticks() + user.ticks()),
++            }
++        }
++    }
++
++    struct Span {
++        id: u64,
++        parent: u64,
++        name: &'static str,
++        start: Clock,
++        end: Clock,
++        detail: Value,
++    }
++
++    struct Sample {
++        id: u64,
++        window: String,
++        status: &'static str,
++        epoch_ms: f64,
++        start: Clock,
++        end: Option<Clock>,
++        spans: Vec<Span>,
++        current: u64,
++        next: u64,
++    }
++
++    pub struct Frame(bool);
++
++    impl Frame {
++        pub fn begin(window: impl FnOnce() -> String) -> Self {
++            if WRITER.get_or_init(open_writer).is_none() {
++                return Self(false);
++            }
++            CURRENT.with_borrow_mut(|current| {
++                if current.is_some() {
++                    return Self(false);
++                }
++                let epoch_ms = SystemTime::now()
++                    .duration_since(UNIX_EPOCH)
++                    .unwrap_or_default()
++                    .as_secs_f64()
++                    * 1_000.0;
++                *current = Some(Sample {
++                    id: NEXT_FRAME.fetch_add(1, Ordering::Relaxed),
++                    window: window(),
++                    status: "idle",
++                    epoch_ms,
++                    start: Clock::read(),
++                    end: None,
++                    spans: Vec::with_capacity(64),
++                    current: 0,
++                    next: 1,
++                });
++                Self(true)
++            })
++        }
++
++        pub fn status(&self, status: &'static str) {
++            if self.0 {
++                CURRENT.with_borrow_mut(|current| {
++                    if let Some(sample) = current {
++                        sample.status = status;
++                    }
++                });
++            }
++        }
++    }
++
++    impl Drop for Frame {
++        fn drop(&mut self) {
++            if !self.0 {
++                return;
++            }
++            let end = Clock::read();
++            if let Some(mut sample) = CURRENT.with_borrow_mut(Option::take) {
++                sample.end = Some(end);
++                if let Some(Some(sender)) = WRITER.get() {
++                    if let Err(TrySendError::Full(_)) = sender.try_send(sample) {
++                        DROPPED.fetch_add(1, Ordering::Relaxed);
++                    }
++                }
++            }
++        }
++    }
++
++    pub struct Scope(Option<(u64, u64, u64, &'static str, Clock, Value)>);
++
++    impl Scope {
++        pub fn begin(name: &'static str) -> Self {
++            Self(CURRENT.with_borrow_mut(|current| {
++                let sample = current.as_mut()?;
++                let id = sample.next;
++                sample.next += 1;
++                let parent = std::mem::replace(&mut sample.current, id);
++                Some((sample.id, id, parent, name, Clock::read(), Value::Null))
++            }))
++        }
++
++        pub fn annotate(&mut self, detail: impl FnOnce() -> Value) {
++            if let Some((_, _, _, _, _, value)) = self.0.as_mut() {
++                *value = detail();
++            }
++        }
++    }
++
++    impl Drop for Scope {
++        fn drop(&mut self) {
++            if let Some((frame, id, parent, name, start, detail)) = self.0.take() {
++                let end = Clock::read();
++                CURRENT.with_borrow_mut(|current| {
++                    if let Some(sample) = current.as_mut().filter(|sample| sample.id == frame) {
++                        sample.current = parent;
++                        sample.spans.push(Span {
++                            id,
++                            parent,
++                            name,
++                            start,
++                            end,
++                            detail,
++                        });
++                    }
++                });
++            }
++        }
++    }
++
++    impl Sample {
++        fn ms(&self, at: Instant) -> f64 {
++            self.epoch_ms + (at - self.start.at).as_secs_f64() * 1_000.0
++        }
++
++        fn timing(&self, start: &Clock, end: &Clock) -> Value {
++            json!({
++                "startMs": self.ms(start.at),
++                "endMs": self.ms(end.at),
++                "wallMs": (end.at - start.at).as_secs_f64() * 1_000.0,
++                "cpuCycles": end.cycles.zip(start.cycles).and_then(|(end, start)| end.checked_sub(start)),
++                "cpuMs": end.cpu_ticks.zip(start.cpu_ticks)
++                    .and_then(|(end, start)| end.checked_sub(start)).map(|ticks| ticks as f64 / 10_000.0),
++            })
++        }
++
++        fn write(&self, output: &mut impl Write) -> std::io::Result<()> {
++            let mut record = self.timing(&self.start, self.end.as_ref().expect("closed frame"));
++            record["type"] = json!("frame");
++            record["frame"] = json!(self.id);
++            record["window"] = json!(&self.window);
++            record["status"] = json!(self.status);
++            record["droppedFrames"] = json!(DROPPED.load(Ordering::Relaxed));
++            write_record(output, &record)?;
++            for span in &self.spans {
++                let mut record = self.timing(&span.start, &span.end);
++                record["type"] = json!("span");
++                record["frame"] = json!(self.id);
++                record["id"] = json!(span.id);
++                record["parent"] = json!(span.parent);
++                record["name"] = json!(span.name);
++                record["detail"] = span.detail.clone();
++                write_record(output, &record)?;
++            }
++            output.flush()
++        }
++    }
++
++    fn write_record(output: &mut impl Write, record: &Value) -> std::io::Result<()> {
++        serde_json::to_writer(&mut *output, record)?;
++        output.write_all(b"\n")
++    }
++
++    fn open_writer() -> Option<SyncSender<Sample>> {
++        let path = PathBuf::from(std::env::var_os("STEREO_BENCH_HOST_TRACE")?);
++        if !path.is_absolute() {
++            log::error!("STEREO_BENCH_HOST_TRACE must be an absolute path");
++            return None;
++        }
++        let file = match OpenOptions::new().create_new(true).write(true).open(path) {
++            Ok(file) => file,
++            Err(err) => {
++                log::error!("opening Stereo benchmark host trace: {err}");
++                return None;
++            }
++        };
++        let (sender, receiver) = sync_channel::<Sample>(256);
++        std::thread::Builder::new()
++            .name("stereo-benchmark-trace".into())
++            .spawn(move || {
++                let mut output = BufWriter::new(file);
++                for sample in receiver {
++                    if let Err(err) = sample.write(&mut output) {
++                        log::error!("writing Stereo benchmark host trace: {err}");
++                        break;
++                    }
++                }
++            })
++            .ok()?;
++        Some(sender)
++    }
++}
++
++pub use platform::{Frame, Scope};
++pub use serde_json::json;
++
++pub fn stereo_list(id: &crate::ElementId) -> Option<&'static str> {
++    match id {
++        crate::ElementId::Name(name) if name.as_ref() == "rpc-preview-history" => {
++            Some("rpc-preview-history")
++        }
++        crate::ElementId::Name(name) if name.as_ref() == "rpc-preview-activity" => {
++            Some("rpc-preview-activity")
++        }
++        _ => None,
++    }
++}
+diff --git a/vendor/gpui-pre/src/gpui.rs b/vendor/gpui-pre/src/gpui.rs
+index abd966d..ec170a0 100644
+--- a/vendor/gpui-pre/src/gpui.rs
++++ b/vendor/gpui-pre/src/gpui.rs
+@@ -20,6 +20,8 @@ pub extern crate subsecond;
+
+ extern crate self as gpui;
+
++#[doc(hidden)]
++pub mod benchmark_trace;
+ pub mod colors;
+ pub mod prelude;
+ pub mod profiler;
+diff --git a/vendor/gpui-pre/src/window.rs b/vendor/gpui-pre/src/window.rs
+index 99c421c..07a62f5 100644
+--- a/vendor/gpui-pre/src/window.rs
++++ b/vendor/gpui-pre/src/window.rs
+@@ -1967,6 +1967,8 @@ impl Window {
+                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
+                     return;
+                 }
++                let bench_frame =
++                    crate::benchmark_trace::Frame::begin(|| format!("{:?}", handle.window_id()));
+                 // Take the deferred flag first: `||` short-circuits, and leaving
+                 // the flag set when this request already forces a render would
+                 // force a second, redundant render on the next frame.
+@@ -2019,6 +2021,7 @@ impl Window {
+                 // Idle display-link ticks must neither consume a frame slot nor
+                 // wake a demand-driven frame source.
+                 if has_frame_demand && frame_pacer.should_defer(now, min_frame_interval) {
++                    bench_frame.status("throttled");
+                     // Don't lose a pending forced render to throttling.
+                     deferred_force_render |= force_render;
+                     // Deferred by throttling: ask demand-driven platforms to retry.
+@@ -2061,6 +2064,7 @@ impl Window {
+
+                 let pending_next_frame_callbacks = next_frame_callbacks.take();
+                 if !pending_next_frame_callbacks.is_empty() {
++                    let _bench = crate::benchmark_trace::Scope::begin("next_frame_callbacks");
+                     handle
+                         .update(&mut cx, |_, window, cx| {
+                             for callback in pending_next_frame_callbacks {
+@@ -2082,6 +2086,7 @@ impl Window {
+                     || scene_animation_interval.get().is_some()
+                     || high_rate_input;
+                 if should_draw {
++                    bench_frame.status("draw");
+                     measure("frame duration", || {
+                         handle
+                             .update(&mut cx, |_, window, cx| {
+@@ -2108,6 +2113,7 @@ impl Window {
+                             .log_err();
+                     })
+                 } else if needs_present {
++                    bench_frame.status("present_only");
+                     handle
+                         .update(&mut cx, |_, window, cx| {
+                             window.advance_scene_animations(cx);
+@@ -3894,6 +3900,7 @@ impl Window {
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        let _bench = crate::benchmark_trace::Scope::begin("draw");
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -4145,6 +4152,7 @@ impl Window {
+
+     #[profiling::function]
+     fn present(&mut self) {
++        let _bench = crate::benchmark_trace::Scope::begin("present");
+         #[cfg(feature = "profiler")]
+         let _foreground_turn = profiler::journal::foreground_turn();
+         #[cfg(feature = "profiler")]
+@@ -4243,14 +4251,22 @@ impl Window {
+         #[cfg(feature = "profiler")]
+         let request_layout_start = Instant::now();
+         let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
+-        let root_layout_id = root_element.request_layout(self, cx);
++        let root_layout_id = {
++            let _bench = crate::benchmark_trace::Scope::begin("request_layout");
++            root_element.request_layout(self, cx)
++        };
+         #[cfg(feature = "profiler")]
+         let prepaint_start = Instant::now();
+-        self.layout_engine
+-            .as_mut()
+-            .unwrap()
+-            .stretch_auto_size_to_fill(root_layout_id, root_size, scale_factor);
+-        root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
++        {
++            let _bench = crate::benchmark_trace::Scope::begin("layout_root");
++            self.layout_engine
++                .as_mut()
++                .unwrap()
++                .stretch_auto_size_to_fill(root_layout_id, root_size, scale_factor);
++            root_element.layout_as_root(root_size.into(), self, cx);
++        }
++        let bench_prepaint = crate::benchmark_trace::Scope::begin("prepaint");
++        root_element.prepaint_at(Point::default(), self, cx);
+
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
+@@ -4281,10 +4297,12 @@ impl Window {
+         }
+
+         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
++        drop(bench_prepaint);
+
+         // Now actually paint the elements.
+         #[cfg(feature = "profiler")]
+         let paint_start = Instant::now();
++        let bench_paint = crate::benchmark_trace::Scope::begin("paint");
+         self.invalidator.set_phase(DrawPhase::Paint);
+         root_element.paint(self, cx);
+
+@@ -4303,6 +4321,7 @@ impl Window {
+
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         self.paint_inspector_hitbox(cx);
++        drop(bench_paint);
+
+         #[cfg(feature = "profiler")]
+         self.window_profiler

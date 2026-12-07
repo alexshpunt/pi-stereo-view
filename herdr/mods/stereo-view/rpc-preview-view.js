@@ -1,0 +1,2370 @@
+import { callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
+import { DETAIL_DISCLOSURE_GAP, detailActionEnd } from "./tool-renderers/detail-group.js";
+import { toolCardSurface } from "./tool-renderers/presentation.js";
+import { openToolImage } from "./tool-renderers/image-dialog.js";
+import { PANEL_INSET } from "./tool-renderers/render.js";
+import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
+import { ToolDetailState } from "./tool-renderers/detail-state.js";
+import { ToolImageFocus } from "./tool-renderers/image-focus.js";
+import { Background, PathBuilder, div, image, svg } from "gpui-kit";
+import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
+import { RpcPreviewClient } from "./rpc-preview-client.js";
+import { RpcDialogView } from "./rpc-dialog-view.js";
+import { DockHost } from "./rpc-dock-host.js";
+import { TerminalDock } from "./rpc-terminal-dock.js";
+import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
+import { TerminalStore } from "./rpc-terminal-store.js";
+import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
+import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
+import { reconcilePreviewRows } from "./rpc-preview-rows.js";
+import { ToolDetailsCache } from "./tool-renderers/cache.js";
+import { createReplyRenderer, renderInertMarkdown } from "./reply-renderer.js";
+import { ReplyDiagrams } from "./reply-diagrams.js";
+import { ReplyLivePages } from "./reply-live-pages.js";
+import { collectImage, publishImage } from "./publish-image.js";
+import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
+import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-text.js";
+import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
+import { guiTypography } from "./rpc-typography.js";
+import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
+import { thoughtMarkdown, thoughtPreviewParts } from "./rpc-thought-markdown.js";
+import { rpcCounterpart } from "./rpc-counterpart.js";
+import { rpcJumpLayout } from "./rpc-jump-layout.js";
+import { DIVIDER_WIDTH, readRpcSplitState, rpcSplitLayout, saveRpcSplitState } from "./rpc-split-layout.js";
+import { rpcTurnStripeGeometry, rpcTurnStripeSpans, rpcTurnStripeWidth } from "./rpc-turn-stripe.js";
+import { collectToolCopy } from "./tool-renderers/copy.js";
+import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
+import { RpcGuiHistory } from "./rpc-gui-history.js";
+import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
+import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
+  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
+
+const TRANSCRIPT_LIST = "rpc-preview-history";
+const ACTIVITY_LIST = "rpc-preview-activity";
+const PREVIEW_TAB_CONTEXT = "StereoPreviewFocus";
+const NEXT_CONTROL = "stereo_preview_focus_next";
+const PREVIOUS_CONTROL = "stereo_preview_focus_previous";
+const SPLIT_TOGGLE = "rpc-activity-toggle";
+const SPLIT_TOGGLE_TOP_INSET = 3; // Keep 2 DIP clear of the mode bar after rasterization.
+const DIVIDER_TOGGLE_CLEARANCE = 4; // Separate the resize rail from the toggle's focus ring.
+const DIVIDER_RULE = 1;
+const HISTORY_COMPOSER_GAP = 14;
+const SHARED_HISTORY_FADE_HEIGHT = 56;
+const TOP_HISTORY_FADE_HEIGHT = 14; // Soften the first partially visible line.
+const DIVIDER_DOUBLE_GAP = 1.5; // About two native pixels at 150% display scale.
+const DIVIDER_BAR_WIDTH = 3.5; // About five native pixels at 150%.
+const DIVIDER_SHADOW_WIDTH = (DIVIDER_WIDTH - DIVIDER_BAR_WIDTH) / 2;
+const GRADIENT_RIGHT = 90;
+const GRADIENT_LEFT = 270;
+const DEFAULT_UI_FONT = "Arial";
+const DEFAULT_UI_SIZE = 14;
+const LEGACY_LINE_RATIO = 1.45;
+const NATIVE_LINE_RATIO = 1.618; // GPUI regular line height; rows add their own padding.
+const GAP = 20; // Space between messages; adjacent tool rows have their own compact rhythm.
+const PART_GAP = 6;
+const TURN_SEPARATOR_THICKNESS = 2; // Guarantees a full-coverage core at fractional display scales.
+const TURN_BLOCK_PAD = 8;
+const BETWEEN_TURNS = 22;
+const CHAT_INSIDE_TURN = 6;
+const ACTIVITY_INSIDE_TURN = 3;
+const ACTIVITY_CARD_GAP = 12; // Includes the vertical paint bleed on both sides.
+const TURN_JOIN_OVERLAP = 1; // Cover subpixel raster seams between virtual rows of the same turn.
+
+const CLOCK_BUTTON_HEIGHT = 24;
+const CLOCK_APPROXIMATE_WIDTH = 6;
+const CLOCK_APPROXIMATE_SIZE = 9;
+const RICH_PART_GAP = 14;
+const BLOCK_INSET = 12; // Inset content inside the highlight, not the stripe gap.
+const ACTIVITY_DIVIDER_GAP = 8;
+const ACTIVITY_SCROLL_GUTTER = 16; // Thumb up to 8 DIP wide, with 8 DIP clear before content.
+const INSET = 20; // Shared side gutter for history and the composer.
+const CARD_INSET = 12;
+const TOOL_HEADER_RING_GUTTER = 4; // Two-DIP stroke and two-DIP clearance before the time pill.
+const NARROW_ACTIVITY_BODY_MIN = 160; // Use the full card when alignment with its label would crowd the body.
+const TOOL_HEADER_FOCUS_INSET = 2; // Leave room between the focus stroke and header paint.
+const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
+const BUBBLE_RADIUS = 16;
+const BUBBLE_MAX_FRACTION = 0.78;
+const BUBBLE_MIN_WIDTH = 48;
+const AVERAGE_GLYPH_RATIO = 0.56; // Estimate the width of short bubbles; the text view wraps normally.
+const TOOL_INSET = 18;
+const ACTIVITY_ACTION_FADE = 7; // Blend the text into the action wells.
+const TOOL_RADIUS = 6;
+const TOOL_HEIGHT = 26;
+const TOOL_VERTICAL_ROOM = 3; // Keep action rows in the same rhythm as thought and usage lines.
+const LEGACY_TOOL_VERTICAL_ROOM = 12;
+const TOOL_SECTION_GAP = 12; // Separate payload sections more tightly than messages.
+const TOOL_STATUS_GAP = 4; // Join the state marker to its tool name.
+const TOOL_LABEL_GAP = 8; // Between the fold and body, and between tool labels.
+const TOOL_LIGHT_SIZE = 10; // Status halo; the solid centre remains smaller.
+const TOOL_FOLD_MAJOR = 6; // Tight triangle bounds; the open icon rotates the dimensions.
+const TOOL_FOLD_MINOR = 5;
+const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
+const BAR_HEIGHT = 32;
+const ACTION_HEIGHT = 24;
+const NESTED_HOVER_INSET = 4;
+const NESTED_ROW_BLEED = 6;
+const ACTIVITY_ROW_EXTRA_BLEED = 3; // Shared side inset for Activity bands and cards; leaves room around the clock.
+const ROW_VERTICAL_BLEED = TURN_BLOCK_PAD - NESTED_ROW_BLEED;
+const TOOL_BODY_END_INSET = CARD_INSET - ROW_VERTICAL_BLEED;
+const ACTIVITY_BAND_RISE = 1; // Align the paint with the pill, rather than the virtual-row pitch.
+const DELIVERY_BODY_TOP_PAD = 3; // Keep a 6-DIP text gap below the hovered delivery header.
+const REPLY_ACTION_GLYPH_OUTSET = 4; // Preserve a 2-DIP gutter from the reply layer to the action focus ring.
+const DELIVERY_ACTION_GLYPH_OUTSET = 6; // Align visible ink with the expanded delivery body.
+const JUMP_HEIGHT = 26; // A compact pill, outside both scrolling lists.
+const JUMP_GUTTER = 4;
+const JUMP_COMPOSER_GAP = 8;
+const MESSAGE_HEADER_HEIGHT = 18;
+const MESSAGE_HEADER_VERTICAL_ROOM = 4; // Keep time and usage above the message without moving the bubble or Copy.
+const ICON = 14;
+const HISTORY_FADE_HEIGHT = 32; // About one and a half body lines; separate from the composer shadow.
+const HISTORY_FADE_ANGLE = 180;
+const HISTORY_FADE_START = 0.125; // Leave the upper edge untouched before approaching the composer.
+const TAIL_SPACE = HISTORY_FADE_HEIGHT + PART_GAP;
+const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
+  .line_to("100%", "100%").line_to(0, "100%").close().build();
+const MAX_IN_FLIGHT = 4;
+const SUMMARY_WIDTH_VARIANTS = 4;
+const TICK_MS = 100;
+/** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
+const DOCK_MAX_SHARE = 0.5;
+const RETRY_MS = 1500;
+const END_SLOP = 4;
+const GO_TO_HIGHLIGHT_MS = 1500;
+
+
+function nearEnd(scroll) {
+  return scroll.offset().y + scroll.viewport_size().height >= scroll.content_size().height - END_SLOP;
+}
+
+function historyColumn(id) {
+  return {
+    id, width: 0, scroll: VirtualListScrollHandle.new(), follow: true, pendingScroll: false,
+    atEnd: true, pastTop: false, anchor: undefined,
+    rows: [], index: new Map(), sizes: new Float64Array(), measured: new Float64Array(), starts: new Float64Array(1),
+  };
+}
+
+/** One opt-in conversation. The broker owns the only Pi process and the session file. */
+export class RpcPreviewView {
+  constructor(cx, spawnStream, assets, shown) {
+    this.cx = cx;
+    this.spawnStream = spawnStream;
+    this.assets = assets;
+    this.shown = shown;
+    this.chat = historyColumn(TRANSCRIPT_LIST);
+    this.activity = props()?.view === "gui-v2" ? historyColumn(ACTIVITY_LIST) : null;
+    this.splitPane = props()?.pane;
+    // Herdr's localStorage is keyed by all instance props, including the RPC
+    // route. Keep the split keyed only by pane so a rebuilt view can restore it.
+    this.splitStorage = { getItem: shared, setItem: setShared };
+    this.splitState = readRpcSplitState(this.splitStorage, this.splitPane);
+    this.splitToggleFocus = this.activity ? cx.focus_handle() : undefined;
+    if (this.activity) cx.bind_keys([
+      { keystroke: "tab", action: NEXT_CONTROL, context: PREVIEW_TAB_CONTEXT },
+      { keystroke: "shift-tab", action: PREVIOUS_CONTROL, context: PREVIEW_TAB_CONTEXT },
+    ]);
+    /** @type {Map<string, import("./rpc-typography.js").FontMetrics | undefined>} */
+    this.fontMetrics = new Map();
+    this.columns = this.activity ? [this.chat, this.activity] : [this.chat];
+    this.historyRows = [];
+    this.receivedTools = new Map();
+    this.projectedRows = [];
+    this.guiHistory = this.activity ? new RpcGuiHistory() : undefined;
+    this.copies = new Map();
+    this.turnHover = new RpcTurnHover();
+    this.expanded = new Set();
+    this.openReasoning = new Set();
+    /** @type {Map<string, number>} */
+    /** @type {WeakMap<object, Map<string, {fit: SummaryFit, key: number}>>} */
+    this.summaryFits = new WeakMap();
+    this.summaryFitSequence = 0;
+    /** @type {WeakMap<object, {font: string, full: SummaryFit, numbers: SummaryFit, key: number}>} */
+    this.metricFits = new WeakMap();
+    /** @type {WeakMap<object, {font: string, key: number, labels: string[], widths: Map<string, number>, preview: string, previewWidth: number | undefined}>} */
+    this.thoughtMetricFits = new WeakMap();
+    /** @type {Map<string, number>} */
+    this.activityMetricGutters = new Map();
+    this.activityLabels = false;
+    this.pointerFocusedTool = null; // Only the old host needs this input-modality fallback.
+    /** @type {Map<string, import("gpui-kit").FocusHandle>} */
+    this.clockFocus = new Map();
+    this.activityControlFocus = new Map();
+    this.activityKeyboardFocus = new RpcActivityKeyboardFocus();
+    this.copyPending = new Set();
+    this.replies = new Map();
+    this.tools = new ToolDetailsCache();
+    this.toolScrolls = new ToolOverflowScrolls(() => ScrollHandle.new());
+    this.detailState = new ToolDetailState();
+    this.toolImageFocus = new ToolImageFocus(() => this.cx.focus_handle());
+    this.images = new Map();
+    this.height = 0;
+    this.width = 0;
+    this.generation = 0;
+    this.rowVersions = new WeakMap();
+    this.rowSequence = 0;
+    this.sessionRevision = 0;
+    this.richRevision = 0;
+    this.imageRevision = 0;
+    this.ready = false;
+    this.dialog = new RpcDialogView(cx, () => this.wake(), async (id, answer) => {
+      this.clearNotice();
+      const result = await this.client?.request("dialog", { id, answer });
+      if (!result || result.error) throw new Error(result?.error ?? "Pi did not confirm the answer.");
+    }, () => this.shown() && focused()?.pane === props()?.pane, () => this.composer?.input.focus());
+    this.renderReply = createReplyRenderer({ div, h_flex, v_flex, TextView }, { liveBrowser: () => this.browser });
+    // The pinned dock below Activity: the host stacks occupants, the terminals occupant reads the store the hub feeds.
+    this.terminals = new TerminalStore({
+      onChange: () => this.wake(false),
+      onResync: () => this.client?.subscribeTerminals(),
+    });
+    this.dockHost = new DockHost();
+    /** One focus handle per dock item, and the opener that the keyboard returns to when the popup closes. */
+    this.dockItemFocus = new Map();
+    this.popupRestore = undefined;
+    this.terminalDock = new TerminalDock({
+      store: this.terminals,
+      onOpen: item => this.openTerminal(item.id, { kind: "dock", id: item.id }),
+      focusHandle: id => this.dockItemFocus.get(id),
+    });
+    this.dockHost.register(this.terminalDock);
+    this.unregisterPopupHost = registerTerminalPopupHost({
+      store: this.terminals,
+      // The popup outlives a reconnect of the hub socket: it asks the current client every time.
+      client: () => ({ terminal: (call, fields) => this.client?.terminal(call, fields) ?? Promise.resolve(null) }),
+      typography: () => this.typography(),
+      restoreFocus: opener => { this.popupRestore = opener ?? {}; },
+    });
+    this.dockMeasured = 0;
+    this.dockMeasuredChat = 0;
+    this.dockWasShown = false;
+    this.dockSecond = 0;
+    this.connect();
+    cx.spawn(async next => {
+      try {
+        const { createRpcComposer } = await import("./paste-composer/main.js");
+        if (this.closed) return;
+        this.composer = createRpcComposer({
+          state: () => this.composerState,
+          writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
+          draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
+          width: MAX_TRANSCRIPT_WIDTH,
+          viewportWidth: () => this.bodyWidth(),
+          inset: INSET,
+          assetRoot: "mods/stereo-view/paste-composer",
+          ...(this.activity ? { typography: () => this.typography(), secondaryIconColor: rpcActionColor } : {}),
+          request: async (op, fields) => {
+            this.clearNotice();
+            const response = await this.client?.request(op, fields);
+            if (response?.error) throw new Error(response.error);
+            if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
+            if (op === "prompt") {
+              for (const column of this.columns) {
+                column.follow = true;
+                this.scrollEnd(column);
+              }
+              this.wake();
+            }
+            return response;
+          },
+        }, next);
+        this.composer.syncRpcDraft();
+      } catch {
+        this.composerMissing = true;
+      }
+      this.wake();
+    });
+    cx.spawn(async next => {
+      const browser = await import("herdr-browser").catch(() => undefined);
+      if (this.closed || typeof browser?.LivePageState !== "function" || typeof browser.LivePage !== "function") return;
+      this.browser = browser;
+      this.livePages = this.client && new ReplyLivePages(this.client, browser, () => this.wakeRich());
+      this.richRevision++;
+      next.notify();
+    });
+    cx.timer.after(TICK_MS, () => this.tick());
+  }
+
+  wake(history = true) {
+    if (this.closed) return;
+    if (history && !this.activity) this.generation++;
+    this.cx.notify();
+  }
+
+  wakeRich() {
+    this.richRevision++;
+    this.wake();
+  }
+
+  wakeRow(row) {
+    if (row) this.rowVersions.set(row, ++this.rowSequence);
+    this.wake();
+  }
+
+  rowVersion(row) {
+    if (!row) return 0;
+    let version = this.rowVersions.get(row);
+    if (!version) this.rowVersions.set(row, version = ++this.rowSequence);
+    return version;
+  }
+
+  clearNotice() {
+    if (!this.notice) return;
+    this.notice = undefined;
+    this.wake();
+  }
+
+  connect() {
+    this.retryAt = undefined;
+    const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
+    try {
+      this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
+        (rows, busy, failure, composer, dialog, display) => this.updateRows(rows, busy, failure, composer, dialog, display), note => {
+          this.terminals.reset();
+          this.failure = note;
+          this.retryAt = Date.now() + RETRY_MS;
+          this.wake();
+        }, note => {
+          this.notice = note;
+          this.wake();
+        }, this.activity ? record => this.terminals.receive(record) : undefined);
+      // A new relay means a new picture: the hub sends the state and a snapshot when this client subscribes.
+      this.terminals.reset();
+      this.sessionRevision++;
+      this.diagrams = new ReplyDiagrams(this.client, () => this.wakeRich());
+      this.livePages?.hide(true);
+      this.livePages = this.browser && new ReplyLivePages(this.client, this.browser, () => this.wakeRich());
+      this.replies.clear();
+      this.tools.clear();
+      this.toolScrolls.clear();
+      this.toolImageFocus.clear();
+      this.images.clear();
+    } catch (error) {
+      this.failure = error.message;
+      this.wake();
+    }
+  }
+
+  close() {
+    this.dialog.close();
+    this.composer?.closeRpc();
+    this.closed = true;
+    this.client?.close();
+    this.livePages?.hide(true);
+    for (const column of this.columns) column.scroll.release();
+    for (const handle of this.clockFocus.values()) handle.release();
+    this.clockFocus.clear();
+    for (const handle of this.activityControlFocus.values()) handle.release();
+    this.activityControlFocus.clear();
+    this.unregisterPopupHost?.();
+    for (const handle of this.dockItemFocus.values()) handle.release();
+    this.dockItemFocus.clear();
+    this.splitToggleFocus?.release();
+    this.toolScrolls.clear();
+    this.toolImageFocus.clear();
+  }
+
+  takeFocus() {
+    if (this.dialog.dialog) (this.dialog.field ?? this.dialog.focus).focus();
+    else if (!this.toolImageFocus.restore(id => {
+      const column = this.activity ?? this.chat;
+      return this.expanded.has(id) && this.visibleRows(column).includes(id);
+    })) this.composer?.input.focus();
+  }
+
+  returnTo(mode) {
+    if (this.switching) return;
+    if (!this.composer || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
+      this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
+      this.wake();
+      return;
+    }
+    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
+    this.switching = true;
+    this.notice = "Returning to Pi…";
+    this.wake();
+    this.cx.spawn(async () => {
+      try {
+        const result = await this.client?.request("handoff", { owner, session, mode, draft: false });
+        if (result?.outcome !== "switching") throw new Error(result?.error ?? "Pi did not confirm the switch. Check the pane before retrying.");
+      } catch (error) {
+        this.switching = false;
+        this.notice = error.message;
+        this.wake();
+      }
+    });
+  }
+
+  updateRows(rows, busy, failure, composer, dialog, display) {
+    const displayKey = JSON.stringify(display);
+    const displayChanged = this.displayKey !== displayKey;
+    this.display = display;
+    this.displayKey = displayKey;
+    const dialogChanged = this.dialog.update(dialog);
+    let changed = false;
+    const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure;
+    const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
+    this.composerState = composer;
+    this.composer?.syncRpcDraft();
+    this.busy = busy;
+    this.failure = failure;
+    this.ready = true;
+    if (this.historyRows !== rows) {
+      this.historyRows = rows;
+      this.receivedTools = new Map(rows.filter(row => row.kind === "tool").map(row => [row.id, row]));
+      if (this.activity) {
+        const projected = this.projectedRows = this.guiHistory.project(rows);
+        const inActivity = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
+        const chatChanged = this.updateColumn(this.chat, projected.filter(row => !inActivity(row)));
+        const activityChanged = this.updateColumn(this.activity, projected.filter(inActivity));
+        changed = chatChanged || activityChanged;
+        if (changed) this.pruneRowFocus();
+        for (const id of this.openReasoning) if (!this.activity.index.has(id)) this.openReasoning.delete(id);
+      } else {
+        changed = this.updateColumn(this.chat, rows.filter(row => row.kind !== "reasoning"));
+      }
+      const tools = this.activity ?? this.chat;
+      for (const id of this.expanded) {
+        const kind = tools.rows[tools.index.get(id)]?.kind;
+        if (kind !== "tool" && kind !== "delivery") this.expanded.delete(id);
+      }
+    }
+    if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
+    if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
+  }
+
+  updateColumn(column, rows) {
+    const { rows: previous, index: oldIndex, measured: oldSizes } = column;
+    rows = reconcilePreviewRows(previous, rows, this.expanded);
+    if (rows === previous) return false;
+    column.rows = rows;
+    column.index = new Map(rows.map((row, i) => [row.id, i]));
+    column.measured = Float64Array.from(rows, row => {
+      const i = oldIndex.get(row.id);
+      return previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column);
+    });
+    column.sizes = new Float64Array(rows.length);
+    this.rebuildPositions(column);
+    return true;
+  }
+
+  estimate(row, column) {
+    if (row.kind === "tool" && column !== this.activity) return this.toolHeight();
+    const { uiSize } = this.typography();
+    const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
+    const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
+    const width = this.bodyWidth(column);
+    if (row.kind === "reasoning") return this.toolHeight();
+    if (row.kind === "tool") return this.toolHeight() + (this.visibleUsage(row) ? line : 0);
+    const cols = Math.max(12, Math.floor((row.kind === "user" ? this.bubbleWidth(row, width) : width) / averageGlyph));
+    if (row.kind === "delivery") return this.toolHeight();
+    const lines = this.messageText(row).split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / cols)), 0);
+    const header = this.messageHeaderHeight(row);
+    return line * lines + header + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
+  }
+
+  bodyWidth(column) {
+    const width = this.activity && column === this.chat
+      ? this.splitLayout().chatWidth : column?.width || this.width;
+    if (column && column === this.activity) {
+      // The divider and Activity use the same extent; a cached native column
+      // measurement can still describe the previous width during a drag.
+      const current = this.splitLayout().activityWidth;
+      return Math.max(1, current - 2 * this.activityGap() -
+        this.turnInset() - ACTIVITY_SCROLL_GUTTER - 2 * BLOCK_INSET);
+    }
+    const blockInset = this.activity && column ? BLOCK_INSET : 0;
+    return width > 0 ? Math.max(1, Math.min(MAX_TRANSCRIPT_WIDTH, width - 2 * (INSET + blockInset))) : MAX_TRANSCRIPT_WIDTH;
+  }
+
+  bubbleWidth(row, width) {
+    const longest = this.messageText(row).split("\n").reduce((n, line) => Math.max(n, [...line].length), 0);
+    return Math.min(width * BUBBLE_MAX_FRACTION,
+      Math.max(BUBBLE_MIN_WIDTH, longest * this.typography().uiSize * AVERAGE_GLYPH_RATIO + 2 * CARD_INSET));
+  }
+
+  activityGap() {
+    const requested = this.display?.activitySideGap ?? DEFAULT_ACTIVITY_GAP;
+    return Math.max(ACTIVITY_DIVIDER_GAP, fitActivityGap(requested, this.splitLayout().activityWidth,
+      MIN_ACTIVITY_HEADER_BODY + this.turnInset() + ACTIVITY_SCROLL_GUTTER + 2 * BLOCK_INSET));
+  }
+
+  turnInset() {
+    return rpcTurnStripeGeometry(this.turnStripeWidth(), true).contentLeft;
+  }
+
+  turnStripeWidth() {
+    return this.activity && this.display?.turns ? rpcTurnStripeWidth(this.display.turnStripe, this.display.turnStripeWidth) : 0;
+  }
+
+  turnGap(column, index) {
+    if (!this.activity || this.display?.turns === false || this.display?.turnSeparator === false || index <= 0) return 0;
+    const previous = column.rows[index - 1]?.turn ?? 0;
+    const next = column.rows[index]?.turn ?? 0;
+    return next > 0 && next !== previous ? BETWEEN_TURNS : 0;
+  }
+
+  turnBlockPadding(column, index) {
+    const { rows } = column;
+    const turn = rows[index]?.turn;
+    if (!this.activity || !this.display?.turns || !turn) return { top: 0, bottom: 0 };
+    return {
+      top: rows[index - 1]?.turn === turn ? 0 : TURN_BLOCK_PAD,
+      bottom: rows[index + 1]?.turn === turn ? 0 : TURN_BLOCK_PAD,
+    };
+  }
+
+  turnColors(row, t) {
+    if (!this.activity || !this.display || !row.turn) return {};
+    return rpcTurnColors(row.turn, t, this.display,
+      this.turnHover.highlightsTurn(row.turn) || this.goToFlash?.turn === row.turn);
+  }
+
+  rowGap(column, index) {
+    const row = column.rows[index];
+    const next = column.rows[index + 1];
+    if (!next) return this.activity ? SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP + PART_GAP : TAIL_SPACE;
+    if (this.turnGap(column, index + 1)) return 0;
+    if (this.activity) {
+      if (column !== this.activity) return CHAT_INSIDE_TURN;
+      // A tool grows below its header, so opening the first row does not move it.
+      const paddedBoundary = this.display?.turns && row.turn !== next.turn;
+      return !paddedBoundary && (this.activityExpanded(row) || (next.kind !== "tool" && this.activityExpanded(next)))
+        ? ACTIVITY_CARD_GAP : ACTIVITY_INSIDE_TURN;
+    }
+    if (row.kind === "tool" && next.kind === "tool") return 0;
+    return row.kind === "tool" || next.kind === "tool" ? PART_GAP : GAP;
+  }
+
+  rebuildPositions(column) {
+    const { measured, sizes } = column;
+    if (column.starts.length !== sizes.length + 1) column.starts = new Float64Array(sizes.length + 1);
+    const { starts } = column;
+    for (let i = 0; i < sizes.length; i++) {
+      const { top, bottom } = this.turnBlockPadding(column, i);
+      sizes[i] = measured[i] + top + bottom + this.rowGap(column, i) + this.turnGap(column, i) + (i === 0 ? GAP : 0);
+      starts[i + 1] = starts[i] + sizes[i];
+    }
+    const anchor = column.anchor;
+    if (anchor) {
+      const index = column.index.get(anchor.id);
+      if (index === undefined) {
+        column.anchor = undefined;
+      } else {
+        const { top } = this.turnBlockPadding(column, index);
+        const headerOffset = top + this.turnGap(column, index) + (index === 0 ? GAP : 0);
+        const { offset } = rpcJumpLayout({
+          start: starts[index], headerOffset, topInset: Math.ceil(this.typography().uiSize * NATIVE_LINE_RATIO),
+          extent: starts.at(-1), viewport: this.viewportHeight(column),
+        });
+        if (anchor.offset !== offset) {
+          anchor.offset = offset;
+          column.pendingScroll = true;
+          column.scroll.scroll_to_offset(offset);
+        }
+      }
+    }
+    if (column.follow) this.scrollEnd(column);
+  }
+
+  scrollEnd(column) {
+    column.anchor = undefined;
+    column.scroll.scroll_to_offset(column.starts.at(-1));
+    column.pendingScroll = true;
+  }
+
+  measure(column, row, height) {
+    const { rows, measured, index: indices, starts, scroll } = column;
+    const index = indices.get(row.id);
+    if (rows[index] !== row) return;
+    const size = Math.ceil(height);
+    if (size <= 0 || measured[index] === size) return;
+    const offset = scroll.offset().y;
+    const shift = starts[index + 1] <= offset ? size - measured[index] : 0;
+    // A native TextView may report its empty first layout before shaping the
+    // expanded document. Restore the anchor only when the row actually grows.
+    const reveal = column.toolReveal?.id === row.id && size > column.toolReveal.before
+      ? column.toolReveal : undefined;
+    measured[index] = size;
+    this.rebuildPositions(column);
+    if (reveal) {
+      column.toolReveal = undefined;
+      this.cx.timer.after(0, () => {
+        column.follow = false;
+        column.pendingScroll = true;
+        scroll.scroll_to_offset(Math.max(0, column.starts[column.index.get(row.id)] + reveal.at));
+        this.wake();
+      });
+    } else if (shift && !column.follow && !column.anchor) scroll.scroll_to_offset(offset + shift);
+    this.wake();
+  }
+
+  tick() {
+    if (this.closed) return;
+    if (this.shown()) {
+      if (this.retryAt && Date.now() >= this.retryAt) this.connect();
+      this.composer?.tickUi(this.cx);
+      this.syncDock();
+      if (this.activity) this.syncDockFocus();
+      if (this.popupRestore) this.restoreTerminalFocus();
+      for (const column of this.visibleColumns()) {
+        const offset = column.scroll.offset().y;
+        // A wheel packet consumed by an inner viewport never reaches this
+        // list. Retire the hover only when the list itself actually moves.
+        if (this.activity && column.hoverOffset !== undefined && column.hoverOffset !== offset) this.clearTurnHover();
+        column.hoverOffset = offset;
+        if (column.anchor && !column.pendingScroll &&
+          Math.abs(offset - column.anchor.offset) > END_SLOP) column.anchor = undefined;
+        const atEnd = nearEnd(column.scroll);
+        const pastTop = offset > 0;
+        if (this.activity && (column.atEnd !== atEnd || column.pastTop !== pastTop)) {
+          column.atEnd = atEnd;
+          column.pastTop = pastTop;
+          this.wake();
+        }
+        if (column.pendingScroll) column.pendingScroll = false;
+        else if (atEnd && column.anchor) {
+          // A clamped Go to is a real bottom landing. Return to tail
+          // following now, so a later reflow cannot drop that landing.
+          column.anchor = undefined;
+          column.follow = true;
+        } else if (!column.anchor && atEnd !== column.follow) {
+          column.follow = atEnd;
+          this.wake();
+        }
+      }
+      if (this.activity && this.splitLayout().open && this.showActivityLabels(this.activity) !== this.activityLabels) this.wake();
+      this.syncVisible();
+    } else if (this.livePages?.hide()) this.wakeRich();
+    this.cx.timer.after(TICK_MS, () => this.tick());
+  }
+
+  /** Open the terminal popup of `id`. The opener says where the keyboard returns to when the popup closes. */
+  openTerminal(id, opener) {
+    if (this.closed) return;
+    this.popupRestore = undefined;
+    openTerminalPopup(id, opener);
+  }
+
+  /**
+   * The terminal this tool row opens (`{ id }`), when the row is a tool call of Activity that started a terminal we know of:
+   * the running one, else the last one that ended. An ended terminal the manager no longer keeps still opens, as "expired".
+   */
+  terminalLink(row) {
+    if (!this.activity || row.kind !== "tool" || !row.callId) return undefined;
+    const openId = shownRow(row, this.terminals).terminal?.openId;
+    return openId ? { id: openId } : undefined;
+  }
+
+  /** One focus handle per item of the dock, so the popup can hand the keyboard back to the item that opened it. */
+  syncDockFocus() {
+    const ids = new Set(this.terminals.dock().map(item => item.id));
+    let changed = false;
+    for (const id of ids) {
+      if (this.dockItemFocus.has(id)) continue;
+      this.dockItemFocus.set(id, this.cx.focus_handle());
+      changed = true;
+    }
+    for (const [id, handle] of this.dockItemFocus) {
+      if (ids.has(id) || this.popupRestore?.id === id) continue;
+      handle.release();
+      this.dockItemFocus.delete(id);
+      changed = true;
+    }
+    if (changed) this.wake(false);
+  }
+
+  /**
+   * The popup closed: give the keyboard back to its opener (the dock item, or the tool row's terminal action), else to the
+   * other one, else to the Activity toggle. The App does not restore the focus itself.
+   */
+  restoreTerminalFocus() {
+    const opener = this.popupRestore;
+    this.popupRestore = undefined;
+    if (!opener) return;
+    const dock = () => this.terminalDock.open && this.dockHost.shown ? this.dockItemFocus.get(opener.id) : undefined;
+    const tool = () => {
+      const row = opener.rowId ?? this.activity?.rows.find(candidate => this.terminalLink(candidate)?.id === opener.id)?.id;
+      return row === undefined ? undefined : this.activityControlFocus.get(`rpc-terminal-${row}`);
+    };
+    const order = opener.kind === "tool" ? [tool, dock] : [dock, tool];
+    for (const find of order) {
+      const handle = find();
+      if (handle) { handle.focus(); return; }
+    }
+    if (this.splitLayout().canOpen) this.splitToggleFocus.focus();
+    else this.composer?.input.focus();
+  }
+
+  /** Height of the dock below Activity, in logical pixels; 0 when it is not shown or sits above the composer. */
+  dockHeight() {
+    return this.activity && this.dockPlacement() === "activity" && this.dockHost.shown ? this.dockMeasured : 0;
+  }
+
+  /** Where the dock is drawn: below Activity while Activity is open, above the composer in Chat otherwise. */
+  dockPlacement() { return this.splitLayout().open ? "activity" : "chat"; }
+
+  /** The visible height of one history list. The dock takes its share from Activity only. */
+  viewportHeight(column) {
+    return column === this.activity ? Math.max(0, this.height - this.dockHeight()) : this.height;
+  }
+
+  /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
+  syncDock() {
+    if (!this.activity) return;
+    const shown = this.dockHost.shown;
+    if (shown !== this.dockWasShown) {
+      this.dockWasShown = shown;
+      if (!shown) this.dockMeasured = this.dockMeasuredChat = 0;
+      this.wake();
+      return;
+    }
+    if (!shown) return;
+    const second = Math.floor(Date.now() / 1000);
+    if (second === this.dockSecond) return;
+    this.dockSecond = second;
+    this.wake(false);
+  }
+
+  /**
+   * What the whole dock stack may take of its pane: half of it. The pane is the history area, which the dock itself shrinks
+   * (Activity: the list above it; Chat: the area above the dock), so Chat adds the measured dock back to stay stable.
+   */
+  dockMaxHeight(placement) {
+    const pane = placement === "chat" ? this.height + this.dockMeasuredChat : this.height;
+    return Math.floor(pane * DOCK_MAX_SHARE);
+  }
+
+  dockContext(placement, t) {
+    return {
+      t, typography: this.typography(), placement, width: this.width, wake: () => this.wake(false),
+      maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,
+      // The same fold glyphs as the Activity rows, so the dock header reads like a row.
+      fold: (open, color) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
+        .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
+          .w(open ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(open ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR).flex_none()),
+    };
+  }
+
+  /** The dock for one placement, wrapped so its measured height can shrink Activity; null when nothing is shown. */
+  renderDock(placement, t) {
+    const stack = this.dockHost.render(this.dockContext(placement, t));
+    if (!stack) return null;
+    return div().id(`rpc-dock-${placement}`).flex_none().w_full().min_w(0).on_size_change(size => {
+      const height = size.height / (settings().zoom || 1);
+      if (placement !== "activity") {
+        // Above the composer the dock takes its height from the area; only the stack's room budget needs to know it.
+        this.dockMeasuredChat = height;
+        return;
+      }
+      if (this.dockMeasured === height) return;
+      this.dockMeasured = height;
+      const column = this.activity;
+      if (column.follow) this.scrollEnd(column);
+      else if (column.anchor) this.rebuildPositions(column);
+      this.wake();
+    }).child(stack);
+  }
+
+  visibleRows(column) {
+    const { scroll, starts, index } = column;
+    const offset = scroll.offset().y;
+    const first = Math.max(0, starts.findIndex(top => top > Math.max(0, offset - this.height)) - 1);
+    const limit = offset + 2 * this.height;
+    return { offset, first, limit, includes: id => {
+      const i = index.get(id);
+      return i !== undefined && i >= first && starts[i] < limit;
+    } };
+  }
+
+  syncVisible() {
+    if (!this.client || this.client.closed || !this.shown() || this.height <= 0) return;
+    const chat = this.visibleRows(this.chat);
+    const activity = this.activity ? (this.splitLayout().open ? this.visibleRows(this.activity)
+      : { first: 0, limit: 0, includes: () => false }) : chat;
+    const jobs = [];
+    const clockIds = new Set();
+    const controlIds = new Set();
+    for (const column of this.visibleColumns()) {
+      const { first, limit } = column === this.chat ? chat : activity;
+      for (let i = first; i < column.rows.length && column.starts[i] < limit; i++) {
+        const row = column.rows[i];
+        if (this.canGoTo(row, "clock")) clockIds.add(row.id);
+        if (column === this.activity) {
+          controlIds.add(`rpc-disclosure-${row.id}`);
+          if (this.canGoTo(row, "button")) controlIds.add(`rpc-jump-${row.id}`);
+          if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
+          if (this.terminalLink(row)) controlIds.add(`rpc-terminal-${row.id}`);
+        }
+        if (row.kind === "assistant" && row.rich) {
+          this.fetch(this.replies, row, "reply");
+          for (const block of this.replies.get(row.id)?.data?.diagramBlocks ?? []) jobs.push({ id: row.id, block });
+        }
+        if (row.kind === "tool" && this.expanded.has(row.id)) this.fetch(this.tools, row, "tool");
+      }
+    }
+    this.syncFocusHandles(this.clockFocus, clockIds);
+    this.syncFocusHandles(this.activityControlFocus, controlIds);
+    this.toolScrolls.sync(id => activity.includes(id) && this.expanded.has(id), id => {
+      const column = this.activity ?? this.chat;
+      const row = column.rows[column.index.get(id)];
+      if (row) this.wakeRow(row);
+    });
+    for (const id of this.replies.keys()) if (!chat.includes(id)) this.replies.delete(id);
+    for (const [id, slot] of this.tools) {
+      if (slot.data?.originalCopy !== true && (!activity.includes(id) || !this.expanded.has(id))) this.tools.delete(id);
+    }
+    const t = theme();
+    if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wakeRich();
+    if (this.livePages?.update(chat.offset, this.height, (id, reply) => {
+      const index = this.chat.index.get(id);
+      const row = this.chat.rows[index];
+      if (!chat.includes(id) || this.replies.get(id)?.data !== reply) return null;
+      return { top: this.chat.starts[index] + this.turnGap(this.chat, index) + this.turnBlockPadding(this.chat, index).top +
+        (index === 0 ? GAP : 0), streaming: !!row.streaming || !row.saved };
+    })) this.wakeRich();
+  }
+
+  fetch(cache, row, op) {
+    // Collapsed rows can retain their presentation across the saved checkpoint.
+    // Fetch from the newest broker version when that card is opened again.
+    const key = op === "tool" ? (this.receivedTools.get(row.id) ?? row).version : `${row.saved}:${row.streaming}:${row.text}`;
+    const previous = cache.get(row.id);
+    if (previous?.key === key || previous?.pending || (this.fetches ?? 0) >= MAX_IN_FLIGHT) return;
+    const showLoadingAt = op === "tool" && !previous?.data ? Date.now() + 150 : 0;
+    const slot = { key, data: previous?.data, pending: true, showLoadingAt };
+    if (showLoadingAt) this.cx.timer.after(150, () => {
+      if (this.expanded.has(row.id) && slot.pending && cache.get(row.id) === slot) this.wake();
+    });
+    cache.set(row.id, slot);
+    this.fetches = (this.fetches ?? 0) + 1;
+    this.client.request(op, { id: row.id }).then(data => {
+      this.fetches--;
+      if (cache.get(row.id) !== slot) return;
+      slot.pending = false;
+      slot.data = data ?? { error: "The preview could not read this call." };
+      this.wake();
+    });
+  }
+
+  stageImage(bitmap) {
+    const path = this.assets.get(bitmap.id);
+    if (path) return { path };
+    const slot = this.images.get(bitmap.id);
+    if (slot || !this.client || this.client.closed) return slot;
+    if ((this.imageFetches ?? 0) >= MAX_IN_FLIGHT) return undefined;
+    const client = this.client;
+    const pending = { pending: true };
+    this.images.set(bitmap.id, pending);
+    this.imageFetches = (this.imageFetches ?? 0) + 1;
+    this.assets.load(bitmap.id, async () => {
+      const encoded = await collectImage(offset => client.request("image", { id: bitmap.id, offset }));
+      return publishImage(bitmap.id, bitmap.mime, encoded);
+    }).catch(() => {
+      if (this.images.get(bitmap.id) === pending) this.images.set(bitmap.id, { failed: true });
+    }).finally(() => {
+      this.imageFetches--;
+      if (this.images.get(bitmap.id) === pending) this.images.delete(bitmap.id);
+      this.imageRevision++;
+      this.wake();
+    });
+    return undefined;
+  }
+
+  image(bitmap, width, height, alt, t, tooltip = true) {
+    const state = this.stageImage(bitmap);
+    const box = div().w(width).h(height).flex_none();
+    return state?.path ? box.when(tooltip, el => el.tooltip(alt || "Image")).child(image(state.path).w(width).h(height))
+      : box.text_color(t.muted).child(state?.failed ? `[Image unavailable: ${alt || "image"}]` : `[Loading image: ${alt || "image"}]`);
+  }
+
+  visibleClock(row) {
+    if (this.activity && this.display?.showTimestamps === false) return "";
+    return row.clock ?? messageClock(row.kind === "tool" ? row.startedAt : row.timestamp);
+  }
+
+  visibleUsage(row) { return this.display?.showModelUsage === false ? undefined : row.usage; }
+
+  canGoTo(row, trigger) {
+    if (!this.activity || this.display?.turns === false || (trigger === "clock" && !this.visibleClock(row))) return false;
+    const mode = this.display?.goTo ?? "both";
+    if (mode !== trigger && mode !== "both") return false;
+    const opposite = row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" ? this.chat : this.activity;
+    return opposite.rows.length > 0 && (opposite === this.chat || this.splitLayout().canOpen);
+  }
+
+  goTo(row) {
+    const restoreEditor = this.goToEditorFocus === row.id;
+    this.goToEditorFocus = undefined;
+    if (restoreEditor) this.composer?.input.focus();
+    const target = rpcCounterpart(this.projectedRows, row.id);
+    if (!target) return;
+    const column = target.column === "chat" ? this.chat : this.activity;
+    const index = column?.index.get(target.id);
+    if (index === undefined) return;
+    if (column === this.activity && !this.splitLayout().open) {
+      if (!this.splitLayout().canOpen) return;
+      this.setActivityOpen(true);
+    }
+    column.follow = false;
+    column.anchor = { id: target.id, offset: undefined };
+    this.rebuildPositions(column);
+    const destination = this.goToFlash = { id: target.id, turn: column.rows[index].turn };
+    this.cx.timer.after(GO_TO_HIGHLIGHT_MS, () => {
+      if (this.goToFlash !== destination) return;
+      this.goToFlash = undefined;
+      this.wake();
+    });
+    this.wake();
+  }
+
+  rememberGoToFocus(row) {
+    this.goToEditorFocus = this.composer?.fieldFocused ? row.id : undefined;
+  }
+
+  clearTurnHover() {
+    if (this.turnHover.clear()) this.wake();
+  }
+
+  watchTurnPointer(element, row, slot, id = row.id, collapsedActions = false) {
+    return element.on_hover(hovered => {
+      if (hovered) {
+        if (this.turnHover.enter(slot, row, id)) this.wake();
+      } else if (this.turnHover.leave(slot, id)) this.wake();
+    }).on_mouse_move(event => {
+      const bounds = this.pointerHitbox(event);
+      let changed = this.turnHover.enter(slot, row, id, bounds);
+      if (collapsedActions && bounds) {
+        // The header can receive the first move before GPUI dispatches it to
+        // an overlay button. Its fixed slots also identify that first target.
+        const width = ACTION_HEIGHT * (settings().zoom || 1);
+        let right = bounds.left + bounds.width;
+        for (const [action, present] of [["copy", this.display?.showCopyButtons !== false],
+          ["jump", this.canGoTo(row, "button")]]) {
+          if (!present) continue;
+          const left = right - width;
+          if (event.position.x >= left && event.position.x < right) {
+            changed = this.turnHover.enter("action", row, `rpc-${action}-${row.id}`,
+              { left, top: bounds.top, width, height: bounds.height }) || changed;
+            break;
+          }
+          right = left;
+        }
+      }
+      if (changed) this.wake();
+    });
+  }
+
+  pointerHitbox({ bounds, position, local_position: local }) {
+    return bounds && local ? {
+      left: position.x - local.x, top: position.y - local.y, width: bounds.width, height: bounds.height,
+    } : undefined;
+  }
+
+  rememberPress(id, row, event) {
+    this.pressedTarget = { id, rowId: row.id, rect: this.pointerHitbox(event) };
+    this.wake();
+  }
+
+  finishOrMovePress(position, released) {
+    const target = this.pressedTarget;
+    if (!target) return;
+    const { rect, rowId } = target;
+    const inside = !!rect && position.x >= rect.left && position.x < rect.left + rect.width
+      && position.y >= rect.top && position.y < rect.top + rect.height;
+    let changed = released;
+    if (!inside) {
+      // GPUI may defer hover-exit until capture ends. Retire only the old
+      // row's layers; a row under the current pointer must stay responsive.
+      if (this.turnHover.clear(rowId)) changed = true;
+      if (released && this.goToEditorFocus === rowId) this.goToEditorFocus = undefined;
+    }
+    if (released) this.pressedTarget = undefined;
+    if (changed) this.wake();
+  }
+
+  pruneRowFocus() {
+    for (const [id, handle] of this.clockFocus) {
+      if (this.chat.index.has(id) || this.activity.index.has(id)) continue;
+      handle.release();
+      this.clockFocus.delete(id);
+    }
+    for (const [id, handle] of this.activityControlFocus) {
+      const rowId = id.slice(id.indexOf("-", 4) + 1);
+      if (this.activity.index.has(rowId)) continue;
+      handle.release();
+      this.activityControlFocus.delete(id);
+    }
+  }
+
+  syncFocusHandles(handles, visible) {
+    let changed = false;
+    for (const id of visible) {
+      if (handles.has(id)) continue;
+      // Keep handles for visited rows: a retained description may still refer
+      // to one after the row leaves the viewport.
+      handles.set(id, this.cx.focus_handle());
+      changed = true;
+    }
+    if (changed) this.wake();
+  }
+
+  clockInkHeight() {
+    return Math.max(CLOCK_BUTTON_HEIGHT - 2 * CLOCK_OUTSET, this.metadataSize() + 2);
+  }
+
+  clockInk(label) {
+    return h_flex().flex_none().items_center().h(this.clockInkHeight())
+      .px(CLOCK_INK_PAD).rounded_full().line_height(`${this.metadataSize()}px`).child(label);
+  }
+
+  clockFrame(element) {
+    // Reserve the focus ring and its gutter at rest too, so no state shifts the ink.
+    return element.flex_none().h(this.clockInkHeight() + 2 * CLOCK_OUTSET).justify_center().items_center()
+      .px(CLOCK_FOCUS_OFFSET).rounded_full().border_2().border_color("#00000000");
+  }
+
+  keyboardFocus(button, id, style) {
+    if (typeof button.focus_visible === "function") return button.focus_visible(style);
+    return button.when(this.pointerFocusedTool !== id, el => el.focus(style))
+      .on_mouse_down("left", () => {
+        if (this.pointerFocusedTool === id) return;
+        this.pointerFocusedTool = id;
+        this.wake();
+      });
+  }
+
+  clockPill(row, clock, t, text = undefined, clickable = true, parent = undefined) {
+    const id = `rpc-clock-${row.id}`;
+    const action = clickable && this.canGoTo(row, "clock");
+    const label = text ?? div().whitespace_nowrap().child(clock);
+    const layers = rpcClockLayers(t, this.turnColors(row, t), parent, this.rowIsHighlighted(row));
+    const hot = this.turnHover.owns("clock", row.id);
+    const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : layers.rest;
+    const ink = this.clockInk(label);
+    if (bg) ink.bg(bg);
+    const el = this.clockFrame(action ? Button.new(id) : h_flex().id(id))
+      .text_color(hot ? t.foreground : t.muted).child(ink);
+    if (action) {
+      const handle = this.clockFocus.get(row.id);
+      if (handle) el.track_focus(handle).tab_stop(true);
+      this.keyboardFocus(el, id, style => style.border_color(t.accent).text_color(t.foreground))
+        .cursor_pointer().accessibility_label(`${clock} · Go to`)
+        .hover(style => style.text_color(t.foreground))
+        .on_mouse_down("left", (event) => {
+          this.rememberGoToFocus(row);
+          this.rememberPress(id, row, event);
+        })
+        .on_click((_event, cx) => { cx.stop_propagation(); this.goTo(row); });
+    }
+    return layers.rest || (row.turn && this.display?.turnHover) ? this.watchTurnPointer(el, row, "clock") : el;
+  }
+
+  actionIcon(name, color) {
+    // Herdr resolves SVG ink when materializing children, before Button's hover style.
+    return svg(`mods/stereo-view/icons/${name}.svg`).text_color(color);
+  }
+
+  actionPlate(name, t, parent, { hot, pressed, color, visible = true, toolCard = false }) {
+    const layers = rpcActionLayers(t, parent, toolCard);
+    const bg = pressed ? layers.down : layers.hot;
+    const ink = color ?? (hot ? rpcPlatedActionColor(t, bg, pressed, toolCard) : rpcActionColor(t));
+    return h_flex().size(ACTION_HEIGHT - 2 * NESTED_HOVER_INSET).rounded(TOOL_RADIUS)
+      .items_center().justify_center().when(hot, el => el.bg(bg))
+      .child(this.actionIcon(name, ink).size(ICON).when(!visible && !hot, icon => icon.opacity(0)));
+  }
+
+  actionWell(name, t, id, parent, color = undefined, toolCard = false, visible = true) {
+    const hot = this.turnHover.pointsAtAction(id, window.mouse_position());
+    const pressed = this.pressedTarget?.id === id;
+    return this.actionPlate(name, t, parent, { hot, pressed, color, visible, toolCard });
+  }
+
+  pressAction(element, id, row, goTo = false) {
+    return this.watchTurnPointer(element, row, "action", id).on_mouse_down("left", (event) => {
+      if (goTo) this.rememberGoToFocus(row);
+      this.rememberPress(id, row, event);
+    });
+  }
+
+  goToButton(row, t, parent, toolCard = false, visible = true) {
+    const id = `rpc-jump-${row.id}`;
+    const button = Button.new(id).flex_none().size(ACTION_HEIGHT)
+      .rounded(TOOL_RADIUS).cursor_pointer()
+      .accessibility_label("Go to")
+      .on_click((_event, cx) => { cx.stop_propagation(); this.goTo(row); })
+      .child(this.actionWell("go-to", t, id, parent, undefined, toolCard, visible));
+    this.keyboardFocus(button, id, el => el.border_2().border_color(t.accent));
+    return this.pressAction(this.trackActivityControl(button, id), id, row, true);
+  }
+
+  messageActions(row, t, parent) {
+    const copy = this.display?.showCopyButtons !== false && row.kind !== "tool";
+    const go = this.canGoTo(row, "button");
+    if (!copy && !go) return null;
+    const bar = h_flex().flex_none().items_center()
+      .when(!!this.activity && (row.kind === "assistant" || row.kind === "delivery"),
+        el => el.ml(-(row.kind === "assistant" ? REPLY_ACTION_GLYPH_OUTSET : DELIVERY_ACTION_GLYPH_OUTSET)));
+    if (go) bar.child(this.goToButton(row, t, parent));
+    if (copy) bar.child(this.copyButton(row, t, parent));
+    return bar;
+  }
+
+  copyButton(row, t, parent, visible = true) {
+    const copied = this.copies.get(row.id);
+    const label = row.kind === "delivery" ? "Copy Herdr message"
+      : row.kind === "tool" ? "Copy original tool payload"
+        : row.kind === "reasoning" ? "Copy thought"
+          : row.kind === "user" ? "Copy user message" : "Copy Pi reply";
+    const id = `rpc-copy-${row.id}`;
+    return Button.new(id).flex_none().size(ACTION_HEIGHT)
+      .rounded(TOOL_RADIUS).cursor_pointer().text_color(copied ? t.accent : t.muted)
+      .when(!!this.activity, button => this.pressAction(
+        this.trackActivityControl(this.keyboardFocus(button, id, style => style.border_2().border_color(t.accent)), id), id, row))
+      .when(!this.activity, button => button.hover(el => el.bg(t.hover).text_color(t.foreground)))
+      .accessibility_label(copied ? "Copied" : label)
+      .when(!this.activity, button => button.tooltip(copied ? "Copied" : "Copy message"))
+      .when(!this.activity, button => button.focus(el => el.border_2().border_color(t.accent).text_color(t.foreground)))
+      .on_click((_event, cx) => {
+        if (this.activity) cx.stop_propagation();
+        cx.spawn(async next => {
+          if (this.copyPending.has(row.id)) return;
+          this.copyPending.add(row.id);
+          try {
+            const text = await this.copySource(row);
+            copyMessageText(next, text, () => {
+              const token = {};
+              this.copies.set(row.id, token);
+              this.wake();
+              next.timer.after(COPY_FEEDBACK_MS, () => {
+                if (this.copies.get(row.id) !== token) return;
+                this.copies.delete(row.id);
+                this.wake();
+              });
+            });
+          } catch (error) {
+            this.copyError = error.message;
+            this.wake();
+            next.timer.after(COPY_FEEDBACK_MS, () => { this.copyError = null; this.wake(); });
+          } finally {
+            this.copyPending.delete(row.id);
+          }
+        });
+      })
+      .child(this.activity
+        ? this.actionWell(copied ? "check" : "copy", t, id, parent, copied ? t.accent : undefined, false, visible)
+        : this.actionIcon(copied ? "check" : "copy", copied ? t.accent : t.muted).size(ICON));
+  }
+
+  async copySource(row) {
+    if (row.kind === "tool") {
+      return collectToolCopy(offset => this.client.request("copy-tool", { id: row.id, offset }));
+    }
+    const result = await this.client.request("copy", { id: row.id });
+    if (typeof result?.text !== "string") throw new Error(result?.error ?? "Could not copy this message.");
+    return result.text;
+  }
+
+  trackActivityControl(element, id) {
+    const handle = this.activityControlFocus.get(id);
+    return handle ? element.track_focus(handle).tab_stop(true) : element;
+  }
+
+  moveControlFocus(previous) {
+    if (previous) globalThis.window.focus_prev();
+    else globalThis.window.focus_next();
+    this.activityKeyboardFocus.record([...this.clockFocus.values(), ...this.activityControlFocus.values()]);
+    this.wake();
+  }
+
+  dismissActivityKeyboardFocus() {
+    if (this.activityKeyboardFocus.clear()) this.wake();
+  }
+
+  activityControlsVisible(row) {
+    return this.turnHover.pointsAtRow(row.id, window.mouse_position()) ||
+      this.activityKeyboardFocus.owns([this.clockFocus.get(row.id),
+        ...["jump", "copy", "terminal", "disclosure"].map(action => this.activityControlFocus.get(`rpc-${action}-${row.id}`))]);
+  }
+
+  activityActionWidth(row) {
+    const go = this.canGoTo(row, "button");
+    const copySlot = this.display?.showCopyButtons !== false || (row.kind === "tool" && go);
+    return ACTION_HEIGHT * (Number(copySlot) + Number(go) + Number(!!this.terminalLink(row)));
+  }
+
+  /** Opens the popup of the terminal this tool call started (mockup preset 2). */
+  terminalButton(row, t, parent, visible = true) {
+    const id = `rpc-terminal-${row.id}`;
+    const button = Button.new(id).flex_none().size(ACTION_HEIGHT)
+      .rounded(TOOL_RADIUS).cursor_pointer()
+      .accessibility_label("Open terminal")
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        const current = this.terminalLink(row);
+        if (current) this.openTerminal(current.id, { kind: "tool", id: current.id, rowId: row.id });
+      })
+      .child(this.actionWell("terminal", t, id, parent, undefined, false, visible));
+    this.keyboardFocus(button, id, el => el.border_2().border_color(t.accent));
+    return this.pressAction(this.trackActivityControl(button, id), id, row);
+  }
+
+  activityActions(row, t, surface, open, coverText = false) {
+    const go = this.canGoTo(row, "button");
+    const copy = this.display?.showCopyButtons !== false;
+    const terminal = !!this.terminalLink(row);
+    if (!go && !copy && !terminal) return null;
+    // Hide the ink, not the action hitboxes. Direct entry must reach the
+    // controls on the first pointer event, even before the header reacts.
+    const visible = open || this.activityControlsVisible(row);
+    const actions = h_flex().flex_none().h(this.toolHeight()).items_center()
+      .when(terminal, el => el.child(this.terminalButton(row, t, surface, visible)))
+      .when(go, el => el.child(this.goToButton(row, t, surface, false, visible)))
+      .when(copy, el => el.child(this.copyButton(row, t, surface, visible)))
+      .when(!copy && go && row.kind === "tool", el => el.pr(ACTION_HEIGHT));
+    if (!coverText || open) return actions;
+
+    // Keep the entire overlay's layout stable across pointer entry. Only the
+    // paint changes: a fade over the argument tail and a solid action well.
+    const background = surface ?? t.background;
+    const transparent = background.slice(0, 7) + "00";
+    const mask = window.paint_path(RECT_SHAPE, Background.linear_gradient(
+      GRADIENT_RIGHT, transparent, visible ? background : transparent)).w(ACTIVITY_ACTION_FADE).h_full();
+    const width = this.activityActionWidth(row) + ACTIVITY_ACTION_FADE;
+    return h_flex().absolute().right_0().top_0().w(width).h(this.toolHeight()).items_center()
+      .child(mask).child(actions.bg(visible ? background : transparent));
+  }
+
+  messageText(row) { return this.activity ? displayedText(row) : row.text; }
+
+  deliveryLabel(text, el = div()) {
+    // GPUI clips a truncated text node to its own line box. Use one explicit
+    // box for the label, sender and preview so their descenders survive.
+    const size = this.metadataSize();
+    const line = Math.ceil(size * NATIVE_LINE_RATIO);
+    return el.h(line).line_height(`${line}px`).child(text);
+  }
+
+  deliveryRow(column, row, t, fill, restingTint) {
+    const { delivery } = row;
+    const clock = this.visibleClock(row);
+    const open = this.expanded.has(row.id);
+    // The old envelope has no authenticated route. Preserve the sender label,
+    // but do not turn unverified saved text into a contact action.
+    const sender = delivery.name ? `${delivery.name} · ${delivery.address}` : delivery.address;
+    const unavailable = "Sender unavailable: unverified delivery in saved history";
+
+    const { ui, uiSize, monoSize } = this.typography();
+    const compact = this.activityTextWidth(this.bodyWidth(column), uiSize, false) < NARROW_ACTIVITY_BODY_MIN;
+    const base = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
+    const surface = this.headerSurface(row, t, base);
+    const jump = this.canGoTo(row, "clock");
+    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
+    const card = v_flex().w_full().min_w(0).relative()
+      .when(open, el => el.child(this.expandedCardPaint(base)));
+    const header = h_flex().w_full().relative().items_center();
+    if (surface && surface !== base) {
+      // Use the card's top edge and radius; the band ends before the body.
+      header.child(this.activityBand(surface));
+    }
+    header.child(this.toolFocus(Button.new(`rpc-delivery-${row.id}`).min_w(0).flex_1().h(this.toolHeight())
+      .justify_start().rounded(TOOL_RADIUS).cursor_pointer().text_color(t.muted)
+      .accessibility_label(`${open ? "Collapse" : "Expand"} Herdr message · ${sender} · ${unavailable}`)
+      .on_click(() => {
+        this.toggleDisclosure(column, row);
+        this.wake();
+      }).child(h_flex().w_full().min_w(0).h(this.toolHeight()).items_center().gap(this.activityColumnGap())
+        .text_size(this.metadataSize()).child(leading)
+        .child(this.deliveryLabel("Message", div().flex_none().font_semibold().text_color(t.foreground))
+          .tooltip(`${sender} · ${unavailable}`))
+        .child(this.deliveryLabel(sender, div().min_w(0).truncate())
+          .tooltip(`${sender} · ${unavailable}`)
+          .when(open, label => label.flex_1()).when(!open, label => label.max_w("55%")))
+        .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))), row, t));
+    if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
+      .items_center().child(this.activityClock(clock, t, row, true, surface)));
+    const actions = this.activityActions(row, t, surface, open);
+    if (actions) header.child(actions);
+    this.watchTurnPointer(header, row, "header");
+    card.child(header);
+    if (open) {
+      const body = renderInertMarkdown(TextView, `rpc-delivery-${row.id}`, delivery.body, {
+        theme: t, fontFamily: ui, fontSize: uiSize, monoSize, unifiedTypography: true, inlineCode: true,
+        markdownParent: base ?? t.background,
+      });
+      // At minimum width, use the whole row like a narrow tool body.
+      const content = v_flex().w_full().min_w(0).pt(DELIVERY_BODY_TOP_PAD).gap(PART_GAP).pb(NESTED_HOVER_INSET)
+        .when(!compact, el => el.pr(CARD_INSET))
+        .child(compact ? body : this.activityContinuation(body, t));
+      card.child(content);
+    }
+    return card;
+  }
+
+  messageHeaderHeight(row) {
+    return this.activity && ((this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? this.headerHeight() + PART_GAP : 0;
+  }
+
+  /** Bleed halfway into the 12-DIP block padding, leaving room around the controls. */
+  nestedRowPaint(color, left = 0, right = 0, top = 0, bottom = 0) {
+    return div().absolute().left(left - NESTED_ROW_BLEED).right(right - NESTED_ROW_BLEED)
+      .top(top - ROW_VERTICAL_BLEED).bottom(bottom - ROW_VERTICAL_BLEED).rounded(TOOL_RADIUS).bg(color);
+  }
+
+  activityBand(color, top = 0, bottom = 0) {
+    return this.nestedRowPaint(color, -ACTIVITY_ROW_EXTRA_BLEED, -ACTIVITY_ROW_EXTRA_BLEED, top, bottom);
+  }
+
+  expandedCardPaint(color, ruler = false) {
+    if (!ruler) return this.activityBand(color);
+    const edge = NESTED_ROW_BLEED - BLOCK_INSET;
+    return this.nestedRowPaint(color, edge, edge);
+  }
+
+  rowIsLanding(row) { return this.goToFlash?.id === row.id; }
+
+  rowIsHighlighted(row) {
+    return this.rowIsLanding(row) || this.turnHover.highlightsRow(row);
+  }
+
+  messageHeader(row, t, parent) {
+    const clock = this.visibleClock(row);
+    const usage = this.visibleUsage(row);
+    return h_flex().h(this.headerHeight()).min_w(0).max_w_full().items_center().gap(PART_GAP).text_size(this.metadataSize())
+      .when(!!clock, header => header.child(this.clockPill(row, clock, t, undefined, true, parent)
+        .when(row.kind === "user" && !usage, el => el.mr(-CLOCK_OUTSET))
+        .when(row.kind !== "user" || !!usage, el => el.ml(-CLOCK_OUTSET))))
+      .when(!!usage, header => header.child(div().min_w(0).truncate().text_color(t.muted).tooltip(usage).child(usage)));
+  }
+
+  syncFontMetrics() {
+    // The host window API is available during render, not in detached data callbacks.
+    const host = globalThis.window;
+    if (!this.activity || typeof host?.font_metrics !== "function") return;
+    const { ui_font_family, font_family } = /** @type {{ui_font_family: string, font_family: string}} */ (settings());
+    for (const family of [ui_font_family, font_family]) {
+      if (!this.fontMetrics.has(family)) this.fontMetrics.set(family, host.font_metrics(family));
+    }
+  }
+
+  typography() {
+    const config = settings();
+    if (!this.activity) return {
+      ui: config.ui_font_family ?? DEFAULT_UI_FONT,
+      mono: config.font_family,
+      uiSize: config.ui_font_size ?? DEFAULT_UI_SIZE,
+      monoSize: config.font_size ?? config.ui_font_size ?? DEFAULT_UI_SIZE,
+    };
+    return guiTypography(config, this.fontMetrics.get(config.ui_font_family), this.fontMetrics.get(config.font_family));
+  }
+
+  metadataSize() { return this.typography().uiSize - (this.activity ? 0 : 2); }
+
+  headerHeight() {
+    const size = this.metadataSize();
+    return Math.max(this.activity ? CLOCK_BUTTON_HEIGHT : MESSAGE_HEADER_HEIGHT,
+      this.activity ? Math.ceil(size * NATIVE_LINE_RATIO) : size + MESSAGE_HEADER_VERTICAL_ROOM);
+  }
+
+  toolHeight() {
+    if (!this.activity) return Math.max(TOOL_HEIGHT, this.metadataSize() + LEGACY_TOOL_VERTICAL_ROOM);
+    const { uiSize, monoSize } = this.typography();
+    const line = Math.ceil(Math.max(uiSize, monoSize) * NATIVE_LINE_RATIO);
+    return Math.max(this.clockInkHeight() + 2 * CLOCK_OUTSET, line + TOOL_VERTICAL_ROOM);
+  }
+
+  toolFocus(button, row, t) {
+    const id = `rpc-disclosure-${row.id}`;
+    this.trackActivityControl(button, id);
+    this.watchTurnPointer(button, row, "action", id);
+    const ring = style => style.border_2().border_color(t.accent).text_color(t.foreground);
+    return this.keyboardFocus(button, row.id, ring);
+  }
+
+  /** @param {{id: string, hint: string}} row @param {string} family @param {number} size @param {string} tint @param {number} width */
+  activitySummary(row, family, size, tint, width) {
+    const zoom = settings().zoom || 1;
+    const cell = (line = h_flex()) => line.relative().min_w(0).flex_1().overflow_hidden().items_center()
+      .font_family(family).text_size(size).text_color(tint);
+    const label = /** @type {ReturnType<typeof div> & {text_ellipsis_fit?: (reserve: number) => ReturnType<typeof div>}} */
+      (div().min_w(0).flex_1());
+    if ("text_ellipsis_fit" in label && typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
+      // Numeric lengths are zoomed by the bridge; retain the old 2 logical px guard.
+      return cell().child(label.text_ellipsis_fit(2 / zoom).child(row.hint));
+    }
+
+    const variant = `${family}/${size}/${zoom}/${width}`;
+    let variants = this.summaryFits.get(row);
+    if (!variants) this.summaryFits.set(row, variants = new Map());
+    let saved = variants.get(variant);
+    if (!saved) {
+      saved = { fit: new SummaryFit(row.hint), key: ++this.summaryFitSequence };
+      if (variants.size >= SUMMARY_WIDTH_VARIANTS) variants.delete(variants.keys().next().value);
+      variants.set(variant, saved);
+    }
+    const { fit } = saved;
+    const { text, probe } = fit.layout({ allowBareEllipsis: false });
+    const id = `rpc-summary-${row.id}/${saved.key}`;
+    return cell(h_flex().id(id))
+      .on_size_change(({ width }) => {
+        if (width === fit.available) return;
+        fit.available = width;
+        this.wakeRow(row);
+      })
+      .child(label.whitespace_nowrap().child(text))
+      .when(probe !== undefined && !fit.widths.has(probe), line => line.child(
+        // Lay out the probe unconstrained, without changing the visible cell.
+        h_flex().absolute().left_0().top_0().w(8192).opacity(0)
+          .child(div().id(`${id}/${probe}`).flex_none().whitespace_nowrap()
+            .on_size_change(({ width }) => {
+              if (fit.widths.has(probe)) return;
+              fit.widths.set(probe, width);
+              this.wakeRow(row);
+            }).child(fit.source(probe)))));
+  }
+
+  clockDigits(value) {
+    const field = text => {
+      const digits = /** @type {ReturnType<typeof div> & {tabular_numbers?: () => void}} */
+        (div().flex_none().whitespace_nowrap().line_height(`${this.metadataSize()}px`));
+      if (typeof digits.tabular_numbers === "function") digits.tabular_numbers();
+      return digits.child(text);
+    };
+    const [leading, trailing] = activityClockParts(value);
+    return h_flex().flex_none().items_center().child(field(leading))
+      .when(!!trailing, el => el.child(field(trailing)));
+  }
+
+  /** @param {{digits: string, approximate: boolean}} clock */
+  activityClockLabel({ digits, approximate }) {
+    const label = this.clockDigits(digits);
+    if (!approximate) return label;
+    // Keep the prefix within the content inset without moving the clock's right edge.
+    const marker = h_flex().flex_none().w(CLOCK_APPROXIMATE_WIDTH).justify_center().items_center()
+      .child(div().whitespace_nowrap().text_size(CLOCK_APPROXIMATE_SIZE).child("~"));
+    return h_flex().flex_none().items_center().child(marker).child(label);
+  }
+
+  /** @param {string} clock @param {{muted: string}} t */
+  activityClock(clock, t, row, action = false, surface = undefined) {
+    return renderActivityClock({
+      sizingInk: sample => this.clockInk(this.clockDigits(sample)).opacity(0),
+      slot: (height, sizingInk, overlay) => {
+        const slot = h_flex().flex_none().relative().h(height).items_center().child(sizingInk);
+        return overlay ? slot.child(overlay) : slot;
+      },
+      pill: (visible, right) => this.clockPill(row, clock, t, this.activityClockLabel(visible), action, surface)
+        .absolute().right(right).top_0(),
+    }, false, row ? clock : "", this.clockInkHeight() + 2 * CLOCK_OUTSET);
+  }
+
+  /** All Activity rows start with time, fold and content. Nonfoldable rows keep the fold column.
+   * @param {string} clock
+   * @param {boolean | undefined} open
+   * @param {{muted: string}} t
+   */
+  activityLeading(clock, open, t, row, surface = undefined, disclosure = row?.id) {
+    return h_flex().flex_none().items_center().gap(CLOCK_TO_FOLD_GAP)
+      .child(this.activityClock(clock, t, row, false, surface))
+      .child(open === undefined ? div().size(TOOL_FOLD_MAJOR).flex_none() : this.activityFold(open, t, disclosure, surface));
+  }
+
+  activityStatusDot(color, size, active) {
+    return h_flex().size(TOOL_LIGHT_SIZE).flex_none().relative().top(0.667)
+      .justify_center().items_center().rounded_full()
+      .when(active, el => el.bg(color.slice(0, 7) + "24"))
+      .child(div().size(size).rounded_full().bg(color));
+  }
+
+  /** @param {ReturnType<typeof div> | ReturnType<typeof v_flex>} child @param {{muted: string}} t */
+  activityContinuation(child, t) {
+    return h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
+      .child(this.activityLeading("", undefined, t))
+      .child(v_flex().min_w(0).flex_1().child(child));
+  }
+
+  activityColumnGap() { return TOOL_LABEL_GAP; }
+
+  /** @param {number} width @param {number} uiSize @param {boolean} withStatus */
+  activityTextWidth(width, uiSize, withStatus) {
+    const clockWidth = activityClockSample(false).length * uiSize * AVERAGE_GLYPH_RATIO;
+    const status = withStatus ? TOOL_LIGHT_SIZE + TOOL_STATUS_GAP : 0;
+    const gutter = CLOCK_TO_FOLD_GAP + TOOL_FOLD_MAJOR + 2 * CLOCK_INK_PAD + this.activityColumnGap();
+    return width - clockWidth - gutter - status;
+  }
+
+  activityMetricFont() {
+    const { ui, uiSize } = this.typography();
+    return `${ui}/${uiSize}/${settings().zoom || 1}`;
+  }
+
+  activityMetricGutterProbe(t) {
+    const key = this.activityMetricFont();
+    if (this.activityMetricGutters.has(key)) return null;
+    // Measure the fixed clock/disclosure grid independently of any row. Its
+    // width belongs to the font and layout mode, not the last column size.
+    return h_flex().absolute().left_0().top_0().w(8192).opacity(0)
+      .child(h_flex().id(`rpc-usage-gutter/${key}`).flex_none().gap(this.activityColumnGap())
+        .on_size_change(({ width }) => {
+          if (width <= 0 || this.activityMetricGutters.get(key) === width) return;
+          this.activityMetricGutters.set(key, width);
+          this.wake();
+        }).child(this.activityLeading("", undefined, t)).child(div().w(0)));
+  }
+
+  activityUsageBudget() {
+    const width = this.bodyWidth(this.activity);
+    const gutter = this.activityMetricGutters.get(this.activityMetricFont());
+    return gutter === undefined ? undefined : activityMetricBudget(width * (settings().zoom || 1), gutter);
+  }
+
+  /** Compute a single policy using just rows intersecting the actual viewport, not overscan. */
+  showActivityLabels(column) {
+    const { rows, starts, scroll } = column;
+    const top = scroll.offset().y;
+    const bottom = top + (scroll.viewport_size().height || this.height);
+    let first = 0, end = rows.length;
+    while (first < end) {
+      const middle = Math.floor((first + end) / 2);
+      if (starts[middle + 1] <= top) first = middle + 1;
+      else end = middle;
+    }
+    const budget = this.activityUsageBudget();
+    const font = this.activityMetricFont();
+    for (let i = first; i < rows.length && starts[i] < bottom; i++) {
+      const row = rows[i];
+      if (!this.visibleUsage(row)) continue;
+      const measured = this.metricFits.get(row);
+      if (budget === undefined || measured?.font !== font || !measured.full.fits(budget)) return false;
+    }
+    return true;
+  }
+
+  activityMetricText() {
+    const label = /** @type {ReturnType<typeof div> & {tabular_numbers?: () => void}} */ (div().whitespace_nowrap());
+    if (typeof label.tabular_numbers === "function") label.tabular_numbers();
+    return label;
+  }
+
+  /** @param {{id: string}} row @param {{muted: `#${string}`}} t @param {string} usage @param {string} title @param {string} tail */
+  collapsedThoughtMetric(row, t, usage, title, tail) {
+    const font = this.activityMetricFont();
+    let measured = this.thoughtMetricFits.get(row);
+    if (measured?.font !== font) {
+      const previewFit = new SummaryFit(title || tail);
+      const preview = previewFit.source(previewFit.segments.length > 12 ? 12 : -1);
+      measured = { font, key: ++this.summaryFitSequence, labels: thoughtUsageLabels(usage), widths: new Map(),
+        preview, previewWidth: preview ? undefined : 0 };
+      this.thoughtMetricFits.set(row, measured);
+    }
+    const { labels, widths, key, preview } = measured;
+    const zoom = settings().zoom || 1;
+    const available = this.activityUsageBudget() ?? 0;
+    const previewReserve = (measured.previewWidth ?? available) + (preview ? (this.activityColumnGap() + 2) * zoom : 0);
+    const budget = Math.max(0, available - previewReserve);
+    const value = widths.size === labels.length ? fitThoughtUsage(labels, widths, available, previewReserve) : "";
+    const id = `rpc-thought-metric-${row.id}/${key}`;
+    const probes = h_flex().absolute().left_0().top_0().w(8192).opacity(0);
+    if (measured.previewWidth === undefined) {
+      probes.child(div().id(`${id}/preview`).flex_none().whitespace_nowrap().italic()
+        .when(!!title, label => label.font_bold())
+        .on_size_change(({ width }) => {
+          if (measured.previewWidth !== undefined) return;
+          measured.previewWidth = width;
+          this.wakeRow(row);
+        }).child(preview));
+    }
+    for (const [index, label] of labels.entries()) {
+      if (widths.has(label)) continue;
+      probes.child(this.activityMetricText().id(`${id}/${index}`).flex_none()
+        .on_size_change(({ width }) => {
+          if (widths.has(label)) return;
+          widths.set(label, width);
+          this.wakeRow(row);
+        }).child(label));
+    }
+    return h_flex().id(id).relative().min_w(0).flex_none().max_w(budget / zoom).overflow_hidden()
+      .text_color(t.muted).tooltip(usage).child(this.activityMetricText().min_w(0).truncate().child(value)).child(probes);
+  }
+
+  /** @param {{id: string, usage: string}} row @param {{muted: `#${string}`}} t */
+  activityMetric(row, t) {
+    const font = this.activityMetricFont();
+    let saved = this.metricFits.get(row);
+    if (saved?.font !== font) {
+      saved = {
+        font, key: ++this.summaryFitSequence, full: new SummaryFit(row.usage),
+        numbers: new SummaryFit(row.usage.replace(/^(?:Model usage|Tool usage(?: incl\. nested)?):\s*/, "")),
+      };
+      this.metricFits.set(row, saved);
+    }
+    const { full, numbers, key } = saved;
+    full.available = numbers.available = this.activityUsageBudget();
+    const id = `rpc-metric-${row.id}/${key}`;
+    const dropLabel = !this.activityLabels;
+    const fit = dropLabel ? numbers : full;
+    const layout = fit.layout();
+    const probes = h_flex().absolute().left_0().top_0().w(8192).opacity(0);
+    for (const [kind, measuring, probe] of /** @type {const} */ ([
+      ["full", full, -1], ["numbers", numbers, dropLabel ? layout.probe : undefined],
+    ])) {
+      if (probe === undefined || measuring.widths.has(probe)) continue;
+      probes.child(this.activityMetricText().id(`${id}/${kind}/${probe}`).flex_none()
+        .on_size_change(({ width }) => {
+          if (measuring.widths.has(probe)) return;
+          measuring.widths.set(probe, width);
+          this.wakeRow(row);
+        }).child(measuring.source(probe)));
+    }
+    return h_flex().id(id).min_w(0).flex_1().relative().overflow_hidden().items_center()
+      .text_color(t.muted).tooltip(row.usage).accessibility_label(row.usage)
+      .child(this.activityMetricText().min_w(0).flex_1().truncate().child(layout.text)).child(probes);
+  }
+
+  activityFold(open, t, id, surface) {
+    const control = `rpc-disclosure-${id}`;
+    const hovered = this.turnHover.owns("header", id) || this.turnHover.owns("clock", id) || this.turnHover.owns("action", control);
+    const color = rpcFoldChevronColor(t, surface, hovered);
+    return h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
+      .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
+        .w(open ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(open ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR)
+        .flex_none());
+  }
+
+  reasoningCard(column, row, t, fill, restingTint) {
+    const clock = this.visibleClock(row);
+    const timeLabel = clock ? `Message time ${clock}` : "Message time unknown";
+    const open = this.openReasoning.has(row.id);
+    const { ui, uiSize, monoSize } = this.typography();
+    const line = Math.ceil(uiSize * NATIVE_LINE_RATIO);
+    const width = this.bodyWidth(column);
+    const expanded = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
+    const surface = this.headerSurface(row, t, expanded);
+    const jump = this.canGoTo(row, "clock");
+    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
+    const heading = h_flex().w_full().min_w(0).items_center().gap(this.activityColumnGap()).child(leading);
+    const usage = this.visibleUsage(row);
+    const color = rpcReasoningColor(t, surface);
+    if (!open) {
+      const { title, tail } = thoughtPreviewParts(row.text, row.thoughtHtml);
+      if (usage) heading.child(this.collapsedThoughtMetric(row, t, usage, title, tail));
+      const label = () => div().min_w(0).truncate().line_height(`${line}px`);
+      heading.child(h_flex().min_w(0).flex_1().items_center().italic().text_color(color)
+        .when(!!title, preview => preview.child(label().max_w("100%").flex_none().font_bold().child(title)))
+        .when(!!tail, preview => preview.child(label().flex_1().child(tail))));
+    } else if (usage) {
+      heading.child(this.activityMetric(row, t));
+    }
+
+    const action = open ? "Show fewer lines" : "Show full text";
+    const responseUsage = usage?.replace(/^Model usage:/, "Model usage for this response:");
+    const disclosureLabel = [action, timeLabel, responseUsage].filter(Boolean).join(" · ");
+    const header = this.toolFocus(Button.new(`rpc-fold-reasoning-${row.id}`).h(this.toolHeight())
+      .flex_1().min_w(0).justify_start().rounded(TOOL_RADIUS).cursor_pointer().text_color(t.muted)
+      .hover(el => el.text_color(t.foreground)).accessibility_label(disclosureLabel)
+      .on_click(() => {
+        this.toggleDisclosure(column, row);
+        this.wake();
+      }).child(heading), row, t);
+    const card = v_flex().relative().w_full().min_w(0).when(open, el => el.child(this.expandedCardPaint(expanded)));
+    const firstLine = h_flex().relative().w_full().min_w(0).items_center();
+    if (surface && surface !== expanded) firstLine.child(this.activityBand(surface));
+    firstLine.child(header);
+    if (jump) firstLine.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
+      .items_center().child(this.activityClock(clock, t, row, true, surface)));
+    const controls = this.activityActions(row, t, surface, open, true);
+    if (controls) firstLine.child(controls);
+    card.child(open ? firstLine : this.watchTurnPointer(firstLine, row, "header", row.id, true));
+    if (open) {
+      const indentedWidth = this.activityTextWidth(width, uiSize, false);
+      const indent = indentedWidth >= NARROW_ACTIVITY_BODY_MIN;
+      const codeSurface = rpcMarkdownCodeSurface(t, expanded ?? t.background);
+      const body = thoughtMarkdown(TextView, `rpc-thought-markdown-${row.id}`, row.text, {
+        ui, uiSize, monoSize, line, width: indent ? indentedWidth : width, color, html: row.thoughtHtml,
+        codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
+      });
+      card.child(indent ? this.activityContinuation(body, t) : body);
+    }
+    return open ? this.watchTurnPointer(card, row, "header") : card;
+  }
+
+  activityExpanded(row) {
+    return (row.kind === "reasoning" ? this.openReasoning : this.expanded).has(row.id);
+  }
+
+  toggleDisclosure(column, row) {
+    const section = row.kind === "reasoning" ? this.openReasoning : this.expanded;
+    column.anchor = undefined;
+    column.follow = false;
+    column.pendingScroll = true;
+    if (section.has(row.id)) section.delete(row.id); else section.add(row.id);
+    if (column !== this.activity) return;
+
+    const index = column.index.get(row.id);
+    const before = column.starts[index];
+    const offset = column.scroll.offset().y;
+    this.rebuildPositions(column);
+    // Keep the toggled header in place when the preceding gap grows or shrinks.
+    const shift = column.starts[index] - before;
+    if (shift) column.scroll.scroll_to_offset(Math.max(0, offset + shift));
+  }
+
+
+  headerSurface(row, t, parent, hovered = this.turnHover.highlightsRow(row)) {
+    if (this.rowIsLanding(row)) return rpcReplySurface(t, parent);
+    return hovered ? rpcActivityBandSurface(t, parent, this.activityExpanded(row)) : parent;
+  }
+
+  callLabelContext(t, surface, width) {
+    const { ui, uiSize, mono, monoSize } = this.typography();
+    return { theme: t, toolSurface: surface, width, fontFamily: ui, fontSize: uiSize, monoFamily: mono, monoSize,
+      showDuration: this.display?.showToolDurations !== false,
+      callHeight: this.toolHeight(),
+      paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
+      paintCallSummary: (row, width) => this.activitySummary(row, mono, monoSize, t.muted, width),
+    };
+  }
+
+  /** `shown` is the row as the label reads it: the same call, with the state of the terminals it started (rpc-terminal-rows.js). */
+  activityHeader(row, open, width, t, surface, endInset = 0, shown = row) {
+    const clock = this.visibleClock(row);
+    const jump = this.canGoTo(row, "clock");
+    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
+    // The controls live beside the name, not beside the full disclosure.
+    const actionWidth = this.activityActionWidth(row);
+    const showActions = open || this.activityControlsVisible(row);
+    const reserved = actionWidth ? actionWidth + endInset : 0;
+    // Keep metric wrapping stable. At rest only the argument can use the
+    // action lane; on hover or focus it is measured with the lane removed.
+    const firstLineEndInset = showActions ? reserved : 0;
+    const firstLineActionOverlay = showActions ? 0 : reserved;
+    const available = this.activityTextWidth(width, this.typography().uiSize, false);
+    const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay };
+    const height = callLabelHeight(shown, ctx);
+    const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
+      .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
+      .child(paintCallLabel({ div, h_flex, v_flex }, shown, ctx));
+    const active = ["generating", "queued", "running"].includes(row.status);
+    const start = clock?.startsWith("~") ? `Approximate call time ${clock.slice(1)}`
+      : clock ? `${row.startSource === "observed" ? "Start observed live" : "Started"} at ${clock}`
+      : active && row.status !== "running" ? "Not started" : "Start time unknown";
+    return { label: callDisclosureLabel(shown, open, ctx.showDuration) + " · " + start,
+      clock: jump ? clock : "", height, content };
+  }
+
+  row(column, row, t) {
+    const zoom = settings().zoom || 1;
+    const width = this.bodyWidth(column);
+    const { ui, uiSize, mono, monoSize } = this.typography();
+    const unifiedTypography = !!this.activity;
+    const colors = this.turnColors(row, t);
+    const onMessage = row.kind === "user" || row.kind === "assistant";
+    let fill = colors.fill;
+    if (onMessage) {
+      if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
+      else if (this.turnHover.highlightsRow(row) && this.display?.turns && this.display.turnHover && row.turn) {
+        fill = row.kind === "assistant" ? rpcReplySurface(t, fill) : rpcRowSurface(t, fill);
+      }
+    }
+    const ctx = { theme: t, scale: zoom, fontSize: uiSize, fontFamily: ui,
+      unifiedTypography, inlineCode: unifiedTypography, monoSize, codeSize: monoSize, markdownParent: fill ?? t.background,
+      width, gap: GAP, toolGap: unifiedTypography ? TOOL_SECTION_GAP : GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
+      replyImage: (bitmap, w, h, alt, tooltip) => this.image(bitmap, w, h, alt, t, tooltip),
+      drawDiagram: (path, w, h, label) => div().w(w).h(h).flex_none().role("image").accessibility_label(label).child(image(path).size_full()) };
+    const actions = onMessage ? this.messageActions(row, t, fill) : null;
+    // Measure the natural content, never the outer virtual slot or the opposite panel.
+    // Width is part of the measurement key, not of the retained text view's identity.
+    const content = v_flex().id(`rpc-row-size-${row.id}/${width}`).w_full().flex_none().gap(PART_GAP)
+      .on_size_change(size => this.measure(column, row, size.height / zoom));
+    const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool"
+      ? 0 : this.messageHeaderHeight(row);
+    if (headerHeight) content.child(this.messageHeader(row, t, fill));
+    // Expanded Activity cards belong to the resting turn. An unrelated hover
+    // can tint the turn behind them without re-tinting the cards themselves.
+    const restingTint = colors.tint;
+    if (row.kind === "delivery") {
+      content.child(this.deliveryRow(column, row, t, fill, restingTint));
+    } else if (row.kind === "tool") {
+      const open = this.expanded.has(row.id);
+      const activityRow = column === this.activity;
+      const toolSlot = open ? this.tools.get(row.id) : undefined;
+      const tool = toolSlot?.data;
+      const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
+      const typed = tool?.originalCopy === true;
+      const base = activityRow ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : t.surface;
+      const expandedSurface = typed ? toolCardSurface(t, base) : base;
+      const headerBase = open ? expandedSurface : fill;
+      const typedHeader = typed && activityRow;
+      const compactToolCard = activityRow && this.activityTextWidth(width, uiSize, true) < NARROW_ACTIVITY_BODY_MIN;
+      const copyEnd = detailActionEnd(compactToolCard);
+      const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
+      const actionInset = bodyEndInset + copyEnd;
+      // Only a control in the actual header may keep that header lit.
+      const headerActionHot = typedHeader && (this.turnHover.owns("action", `rpc-jump-${row.id}`) ||
+        this.turnHover.owns("action", `rpc-copy-${row.id}`));
+      const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
+        this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
+      const headerHot = headerSurface !== headerBase;
+      const shown = activityRow ? shownRow(row, this.terminals) : row;
+      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
+      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface, width - ICON - TOOL_LABEL_GAP);
+      const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
+      const card = v_flex().w_full().relative().when(open, el => activityRow
+        ? el.child(this.expandedCardPaint(expandedSurface, typed)) : el.bg(expandedSurface).rounded(TOOL_RADIUS));
+      const header = h_flex().w_full().min_w(0).items_start().relative();
+      if (!typedHeader && headerHot) {
+        header.child(open
+          ? this.activityBand(headerSurface, -ACTIVITY_BAND_RISE, ACTIVITY_BAND_RISE)
+          : this.activityBand(headerSurface));
+      }
+      header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(activity?.height ?? callLabelHeight(row, legacyLabel)).justify_start()
+        .when(typedHeader, el => el.ml(-TOOL_HEADER_RING_GUTTER).pl(TOOL_HEADER_RING_GUTTER))
+        .when(!activity, el => el.px(PART_GAP)).rounded(TOOL_RADIUS)
+        .cursor_pointer().hover(style => style.text_color(t.foreground))
+        .when(!activity, button => button.hover(style => style.bg(t.hover).text_color(t.foreground)))
+        .when(!!activity, button => this.toolFocus(button.text_color(t.dim ?? t.muted), row, t))
+        .when(!activity, button => button.focus(style => style.border_2().border_color(t.accent)))
+        .accessibility_label(label)
+        .when(!activity, button => button.tooltip(label))
+        .on_click(() => {
+          this.toggleDisclosure(column, row);
+          if (!open && this.client && !this.client.closed) this.fetch(this.tools, row, "tool");
+          this.syncVisible();
+          this.wake();
+        }).child(activity?.content ?? h_flex().w_full().items_start().gap(this.activityColumnGap())
+          .child(h_flex().h(this.toolHeight()).flex_none().items_center()
+            .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted)))
+          .child(paintCallLabel({ div, h_flex, v_flex }, row, legacyLabel))));
+      if (activity?.clock) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
+        .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
+      const typedCtx = {
+        ...ctx, ...this.callLabelContext(t, expandedSurface, width), narrowSpecialty: compactToolCard, copyEnd,
+        paintSpecialtyFold: (expanded, hot, surface) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1)
+          .items_center().justify_center()
+          .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)
+            .w(expanded ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(expanded ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR)
+            .text_color(rpcFoldChevronColor(t, surface, hot))),
+        monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wakeRow(row),
+        revealToolSection: () => {
+          // Keep the new lines where the disclosure was, not at the moved button.
+          column.follow = false;
+          column.pendingScroll = true;
+          const i = column.index.get(row.id);
+          const reveal = { id: row.id, at: column.scroll.offset().y - column.starts[i], before: column.measured[i] };
+          column.toolReveal = reveal;
+          this.cx.timer.after(500, () => {
+            if (column.toolReveal === reveal) column.toolReveal = undefined;
+          });
+        },
+        overflowScrolls: this.toolScrolls,
+        detailState: this.detailState,
+        detailGripAppearance: (surface, phase) => {
+          if (phase === "rest") return { ink: rpcActionColor(t) };
+          if (phase === "block") return; // The middle step is relative to the particular content plate.
+          const { hot, down } = rpcActionLayers(t, surface, true);
+          return { ink: rpcPlatedActionColor(t, hot, false, true), fill: phase === "drag" ? down : hot };
+        },
+        beforeDetailResize: () => { column.follow = false; column.pendingScroll = true; this.detailResizeRow = row; },
+        focusDetailGrip: (grip, id, ring) => this.trackActivityControl(this.keyboardFocus(grip, id, ring), id),
+        paintOverflowFade: (color, start, axis = "x", from = color + "00", to = color) => window.paint_path(RECT_SHAPE,
+          Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? GRADIENT_LEFT : GRADIENT_RIGHT), from, to)),
+        imageFocus: this.toolImageFocus,
+        openImage: (bitmap, key) => {
+          if (!openToolImage(bitmap, this.assets.get(bitmap.id))) return;
+          this.toolImageFocus.open(row.id, key);
+          this.wakeRow(row);
+        },
+        copyAction: ({ id, icon, caption, feedbackTint, copying, onClick, appearance }) => {
+          const actionTheme = appearance?.theme ?? t;
+          const actionSurface = appearance?.hoverSurface ?? appearance?.surface ?? headerSurface ?? headerBase;
+          const button = Button.new(id).size(ACTION_HEIGHT).flex_none().rounded(TOOL_RADIUS)
+            .cursor_pointer().accessibility_label(caption).disabled(copying).on_click(onClick)
+            .child(this.actionWell(icon, actionTheme, id, actionSurface, feedbackTint, typedHeader));
+          return this.pressAction(this.keyboardFocus(button, id, style => style.border_2().border_color(actionTheme.accent)), id, row);
+        },
+      };
+      const controls = activity ? this.activityActions(row, t, headerSurface, open) : null;
+      if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
+      if (typedHeader) {
+        const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
+        if (headerHot) strips.child(div().absolute()
+          .left(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET).right(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
+          .top_0().bottom_0().rounded(TOOL_RADIUS).bg(headerSurface));
+        strips.child(header);
+        card.child(this.watchTurnPointer(strips, row, "header"));
+      } else {
+        card.child(activity ? this.watchTurnPointer(header, row, "header", row.id, !open) : header);
+      }
+      if (activity && this.visibleUsage(row)) {
+        card.child(this.activityContinuation(this.activityMetric(row, t), t));
+      }
+      if (open && showToolBody) {
+        const paintBody = detailWidth => renderTypedToolBody(
+          { AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool,
+          { ...typedCtx, width: Math.max(1, detailWidth) });
+        if (activity) {
+          card.child(paintActivityToolBody({ div }, width, bodyEndInset, TOOL_BODY_END_INSET, paintBody));
+        } else {
+          card.child(div().pl(TOOL_INSET).pr(CARD_INSET).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP)
+            .child(paintBody(width - TOOL_INSET - CARD_INSET)));
+        }
+      }
+      content.child(card);
+    } else if (row.kind === "reasoning") {
+      content.child(this.reasoningCard(column, row, t, fill, restingTint));
+    } else if (row.kind === "assistant") {
+      const data = this.replies.get(row.id)?.data;
+      const reply = typeof data?.markdown === "string" && (data.markdown === row.text || !row.streaming) ? data : { markdown: row.text };
+      content.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.rich && (!!row.streaming || !row.saved) } }, reply, width, ctx, {
+        pages: this.livePages && typeof data?.markdown === "string" && reply === data ? this.livePages : undefined,
+        headerHeight,
+        textKey: row.finishedText ? "finished" : undefined,
+        onSize: () => {},
+      }));
+      if (actions) content.child(actions);
+    } else {
+      const key = this.activity ? `rpc-${row.id}/${ui}/${uiSize}` : `rpc-${row.id}`;
+      const text = TextView.html(key, plainHtml(this.messageText(row))).selectable(true).scrollable(false)
+        .font_family(ui).text_size(uiSize);
+      if (row.kind === "user") {
+        const raised = t.raised ?? t.surface;
+        content.items_end().child(div().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS)
+          .bg(unifiedTypography ? rpcCardSurface(t, raised, fill) : raised)
+          .px(CARD_INSET).py(CARD_INSET).child(text));
+        if (actions) content.child(actions);
+      } else {
+        content.child(div().text_size(this.metadataSize()).text_color(t.muted).child(row.text));
+      }
+    }
+    const index = column.index.get(row.id);
+    const activityColumn = column === this.activity;
+    const rule = this.turnGap(column, index);
+    const { top: topPad, bottom: bottomPad } = this.turnBlockPadding(column, index);
+    const mark = colors.line || colors.stripe;
+    const markWidth = this.turnStripeWidth();
+    const { contentLeft, stripeLeft: markLeft, stripeRight } = rpcTurnStripeGeometry(markWidth, activityColumn);
+    const ruleLeft = mark && markWidth ? stripeRight : contentLeft;
+    const joined = unifiedTypography && row.turn > 0 && row.turn === column.rows[index + 1]?.turn;
+    // Content and stripe own separate paint: the solid mark continues through
+    // unpainted row gaps and switches color on the separator.
+    const rowHeight = column.sizes[index] - (index === 0 ? GAP : 0);
+    const rowGap = this.rowGap(column, index);
+    const paintHeight = rowHeight - rule - (joined ? 0 : rowGap);
+    const overlap = joined ? TURN_JOIN_OVERLAP : 0;
+    const paint = v_flex().id(`rpc-turn-part-${row.id}`).w_full().min_w(0).relative().h(paintHeight)
+      .when(!!colors.fill, el => el.child(div().absolute()
+        .top_0().bottom(-overlap).left(contentLeft).right_0().bg(colors.fill)))
+      .when(!!fill && fill !== colors.fill, el => el.child(this.nestedRowPaint(fill, contentLeft + BLOCK_INSET, BLOCK_INSET,
+        topPad, bottomPad + (joined ? this.rowGap(column, index) : 0))))
+      .child(unifiedTypography
+        ? v_flex().w_full().flex_none().pl(contentLeft + BLOCK_INSET).pr(BLOCK_INSET).pt(topPad).pb(bottomPad).child(content)
+        : content);
+    if (unifiedTypography && row.turn && this.display?.turns && this.display.turnHover) {
+      this.watchTurnPointer(paint, row, "block");
+    }
+    const slot = v_flex().relative().flex_none().w_full().min_w(0).h(rowHeight)
+      .when(!activityColumn, el => el.max_w(MAX_TRANSCRIPT_WIDTH + (unifiedTypography ? 2 * BLOCK_INSET : 0)))
+      .when(rule > 0, el => el.child(div().w_full().h(rule).relative().flex_none()
+        .child(div().absolute().left(ruleLeft).right_0().top((rule - TURN_SEPARATOR_THICKNESS) / 2)
+          .h(TURN_SEPARATOR_THICKNESS).bg(colors.rule || t.border))))
+      .child(paint);
+    if (markWidth) {
+      const previous = column.rows[index - 1];
+      const { previous: beforeRule, current: stripe } = rpcTurnStripeSpans({
+        rowHeight, rowGap, separatorHeight: rule, separatorThickness: TURN_SEPARATOR_THICKNESS,
+        turn: row.turn ?? 0, previousTurn: previous?.turn, nextTurn: column.rows[index + 1]?.turn,
+      });
+      const addStripe = (span, color) => {
+        if (span && color) slot.child(div().absolute().left(markLeft).top(span.top).w(markWidth).h(span.height).bg(color));
+      };
+      const prior = beforeRule && previous && this.turnColors(previous, t);
+      addStripe(beforeRule, prior && (prior.line || prior.stripe));
+      addStripe(stripe, mark);
+    }
+    return v_flex().w_full().h(column.sizes[index])
+      .pl(activityColumn ? this.activityGap() : INSET)
+      .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : INSET)
+      .when(index === 0, el => el.pt(GAP)).when(!activityColumn, el => el.items_center())
+      .when(unifiedTypography, el => el.overflow_x_hidden()).when(!unifiedTypography, el => el.overflow_hidden())
+      .child(slot);
+  }
+
+  splitLayout() {
+    return rpcSplitLayout(this.width, this.splitState, this.drag?.size);
+  }
+
+  visibleColumns() {
+    return this.activity && this.splitLayout().open ? this.columns : [this.chat];
+  }
+
+  saveSplit(state) {
+    this.splitState = state;
+    saveRpcSplitState(this.splitStorage, this.splitPane, state);
+  }
+
+  setActivityOpen(open, restoreWidth = undefined) {
+    const { activityWidth, canOpen } = this.splitLayout();
+    if (open && !canOpen) return;
+    this.preserveSplitScroll(this.chat);
+    if (!open) this.preserveSplitScroll(this.activity);
+    this.drag = undefined;
+    this.hoverDivider = false;
+    this.clearTurnHover();
+    this.dismissActivityKeyboardFocus();
+    this.saveSplit({
+      open,
+      lastActivityWidth: this.splitState.lastActivityWidth ?? restoreWidth ?? (activityWidth || undefined),
+    });
+    this.wake();
+  }
+
+  preserveSplitScroll(column) {
+    // At the real bottom, preserve follow across the remount. Otherwise
+    // retain the current offset while the virtual rows reflow.
+    if (column.follow || nearEnd(column.scroll)) {
+      column.follow = true;
+      this.scrollEnd(column);
+    } else {
+      column.scroll.scroll_to_offset(column.scroll.offset().y);
+      column.pendingScroll = true;
+    }
+  }
+
+  activityToggle(t, split) {
+    const hot = this.splitToggleHover && this.splitToggleOpen === split.open;
+    const pressed = hot && this.splitTogglePressed;
+    const label = split.open ? "Hide Activity" : "Show Activity";
+    const icon = split.open ? "rpc-activity-hide" : "rpc-activity-show";
+    const button = Button.new(SPLIT_TOGGLE).size(ACTION_HEIGHT)
+      .rounded(TOOL_RADIUS).border_2().border_color("#00000000")
+      .track_focus(this.splitToggleFocus).tab_stop(true).cursor_pointer().accessibility_label(label)
+      .bg(t.background)
+      .on_hover(hovered => {
+        if (this.splitToggleHover === hovered && this.splitToggleOpen === split.open) return;
+        this.splitToggleHover = hovered;
+        this.splitToggleOpen = split.open;
+        this.wake();
+      })
+      .on_mouse_down("left", (_event, cx) => {
+        // The toggle overlays the divider or scrollbar, not their hit areas.
+        cx.stop_propagation();
+        this.splitToggleFocus.focus();
+        this.splitToggleHover = true;
+        this.splitToggleOpen = split.open;
+        this.splitTogglePressed = true;
+        this.wake();
+      })
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        this.splitTogglePressed = false;
+        this.splitToggleHover = false;
+        this.setActivityOpen(!split.open);
+      })
+      .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
+    const box = div().absolute().top(SPLIT_TOGGLE_TOP_INSET).size(ACTION_HEIGHT).child(
+      this.keyboardFocus(button, SPLIT_TOGGLE, el => el.border_2().border_color(t.accent)));
+    return split.open ? box.left(split.chatWidth + (DIVIDER_WIDTH - ACTION_HEIGHT) / 2) : box.right(2);
+  }
+
+  dividerPaint(t, active) {
+    const style = layoutOptions().stereo_divider;
+    if (style === "double") {
+      const color = rpcDividerColor(t, "double", active);
+      const line = () => div().w(DIVIDER_RULE).h_full().bg(color);
+      return h_flex().size_full().justify_center().gap(DIVIDER_DOUBLE_GAP).child(line()).child(line());
+    }
+    if (style === "shadow") {
+      const color = rpcDividerColor(t, "shadow", active);
+      const fade = angle => window.paint_path(RECT_SHAPE, Background.linear_gradient(angle, t.background, color))
+        .w(DIVIDER_SHADOW_WIDTH).h_full();
+      return h_flex().size_full().justify_center()
+        .child(fade(GRADIENT_RIGHT))
+        .child(div().w(DIVIDER_BAR_WIDTH).h_full().bg(color))
+        .child(fade(GRADIENT_LEFT));
+    }
+    return h_flex().size_full().justify_center().child(div().w(DIVIDER_RULE).h_full().bg(active ? t.dim ?? t.muted : t.border));
+  }
+
+  divider(t) {
+    const active = !!(this.hoverDivider || this.drag);
+    const top = SPLIT_TOGGLE_TOP_INSET + ACTION_HEIGHT + DIVIDER_TOGGLE_CLEARANCE;
+    const rail = div().id("rpc-history-divider").absolute().inset_0().top(top)
+      .cursor_col_resize().accessibility_label("Resize conversation and activity")
+      .on_hover(hovered => {
+        if (this.hoverDivider === hovered) return;
+        this.hoverDivider = hovered;
+        if (hovered) this.clearTurnHover();
+        this.wake();
+      })
+      .child(this.dividerPaint(t, active))
+      .on_mouse_down("left", (event, cx) => {
+        const { chatWidth, activityWidth } = this.splitLayout();
+        this.drag = { start: event.position.x / (settings().zoom || 1), initial: chatWidth, size: chatWidth, activityWidth };
+        cx.stop_propagation();
+        this.wake();
+      })
+      .on_window_mouse_move(event => {
+        if (!this.drag) return;
+        if (event.pressed_button !== "left") { this.finishDividerDrag(); return; }
+        const drag = this.drag;
+        drag.size = drag.initial + event.position.x / (settings().zoom || 1) - drag.start;
+        if (this.splitLayout().crossedActivityMinimum) this.setActivityOpen(false, drag.activityWidth);
+        else this.wake();
+      })
+      .on_window_mouse_up("left", () => this.finishDividerDrag());
+    return div().w(DIVIDER_WIDTH).h_full().flex_none().relative().child(rail);
+  }
+
+  finishDividerDrag() {
+    if (!this.drag) return;
+    const { open, activityWidth } = this.splitLayout();
+    const moved = this.drag.size !== this.drag.initial && activityWidth !== this.drag.activityWidth;
+    this.drag = undefined;
+    if (open && moved) this.saveSplit({ open: true, lastActivityWidth: activityWidth });
+    this.wake();
+  }
+
+  jumpState(column) {
+    if (!column.rows.length || (!this.activity && column.follow)) return undefined;
+    const atEnd = column.pendingScroll && column.anchor?.offset !== undefined
+      ? column.anchor.offset + this.viewportHeight(column) >= column.starts.at(-1) - END_SLOP
+      : nearEnd(column.scroll);
+    if (atEnd) return undefined;
+    const height = Math.max(JUMP_HEIGHT, this.metadataSize() + JUMP_GUTTER * 2);
+    const gap = this.activity ? JUMP_COMPOSER_GAP : JUMP_GUTTER;
+    const band = height + JUMP_GUTTER + gap;
+    return this.viewportHeight(column) > band ? { height, gap, band } : undefined;
+  }
+
+  jumpControl(column, t, jump) {
+    const activity = column === this.activity;
+    const pill = Button.new(`${column.id}-latest`).h(jump.height).px(CARD_INSET).rounded_full()
+      .border_1().border_color(t.border).bg(t.raised ?? t.surface)
+      .text_size(this.metadataSize()).accessibility_label(activity ? "Jump to latest activity" : "Jump to latest")
+      .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
+      .on_click((_event, cx) => { cx.stop_propagation(); column.follow = true; this.scrollEnd(column); this.wake(); })
+      .child("Jump to latest");
+    const ring = style => style.border_2().border_color(t.accent);
+    return h_flex().h(jump.band).w_full().pt(JUMP_GUTTER).pb(jump.gap).items_center().bg(t.background)
+      .when(!!this.activity, band => band.justify_center())
+      .when(!this.activity, band => band.justify_end().pr(Math.max(INSET, (column.width - this.bodyWidth(column)) / 2)))
+      .child(typeof pill.focus_visible === "function" ? pill.focus_visible(ring) : pill.focus(ring));
+  }
+
+  /** The fade above the composer. With the dock below Activity, Chat and Activity get their own, each above its bottom edge. */
+  historyFade(t, left = 0, width = undefined, bottom = 0) {
+    const height = Math.min(this.height, SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP);
+    const gap = Math.min(HISTORY_COMPOSER_GAP, height / 2);
+    const transparent = `${t.background.slice(0, 7)}00`;
+    const background = Background.linear_gradient(HISTORY_FADE_ANGLE, transparent,
+      Background.stop(t.background, (height - gap) / height));
+    // Native paint paths have no hitbox. Draw after both scrollbars and the
+    // divider, and before the independent Jump to latest controls.
+    const fade = window.paint_path(RECT_SHAPE, background).absolute();
+    if (bottom) fade.bottom(bottom); else fade.bottom_0();
+    if (left) fade.left(left); else fade.left_0();
+    if (width === undefined) fade.w_full(); else fade.w(width);
+    return fade.h(height);
+  }
+
+  topHistoryFade(t) {
+    const transparent = `${t.background.slice(0, 7)}00`;
+    const background = Background.linear_gradient(HISTORY_FADE_ANGLE, t.background, transparent);
+    return window.paint_path(RECT_SHAPE, background).absolute().top_0().left_0().w_full()
+      .h(Math.min(TOP_HISTORY_FADE_HEIGHT, this.height));
+  }
+
+  rowCacheKeys(column, range, contextKey) {
+    const { rows, sizes } = column;
+    const activity = column === this.activity;
+    const pointer = window.mouse_position();
+    const metricBudget = activity ? this.activityUsageBudget() : undefined;
+    const now = Date.now();
+    const stripe = this.turnStripeWidth() > 0;
+    const turnHot = turn => !!turn && this.display?.turns && this.display.turnHover &&
+      (this.turnHover.highlightsTurn(turn) || this.goToFlash?.turn === turn);
+    const keys = [];
+    for (let index = range.start; index < range.end; index++) {
+      const row = rows[index];
+      const { id, turn } = row;
+      const previousTurn = rows[index - 1]?.turn;
+      const open = activity && this.activityExpanded(row);
+      const expandedTool = open && row.kind === "tool";
+      const tool = expandedTool ? this.tools.get(id) : undefined;
+      const rich = row.kind === "assistant" && row.rich;
+      const action = this.turnHover.rowActionState(id, pointer);
+      const clock = this.turnHover.owns("clock", id);
+      const header = this.turnHover.owns("header", id);
+      const rowMetric = activity && this.visibleUsage(row);
+      const focusedByPointer = this.pointerFocusedTool;
+      // Use the state read by row(), not a scroll position or a wake counter.
+      // In particular, the separator can include a stripe from the previous turn.
+      keys.push(JSON.stringify([
+        contextKey, this.rowVersion(row), index === 0, sizes[index], this.rowGap(column, index),
+        previousTurn, rows[index + 1]?.turn, turnHot(turn),
+        stripe && this.turnGap(column, index) > 0 && turnHot(previousTurn),
+        this.rowIsLanding(row), this.turnHover.highlightsRow(row), clock, header, action,
+        activity && this.activityControlsVisible(row), this.copies.has(id),
+        this.pressedTarget?.rowId === id ? this.pressedTarget.id : null,
+        [id, `rpc-clock-${id}`, `rpc-copy-${id}`, `rpc-jump-${id}`].indexOf(focusedByPointer),
+        this.clockFocus.has(id),
+        this.activityControlFocus.has(`rpc-disclosure-${id}`),
+        this.activityControlFocus.has(`rpc-copy-${id}`),
+        this.activityControlFocus.has(`rpc-jump-${id}`),
+        this.activityControlFocus.has(`rpc-terminal-${id}`), this.terminalLink(row)?.id ?? null,
+        rowMetric ? metricBudget : null, !!rowMetric && (row.kind === "tool" || open) && this.activityLabels,
+        activity ? shownRowKey(row, this.terminals) : null,
+        open, this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
+        expandedTool ? this.imageRevision : null,
+        expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
+          this.detailState.drag?.name, focusedByPointer] : null,
+        rich ? [this.rowVersion(this.replies.get(id)?.data), this.richRevision, this.imageRevision] : null,
+      ]));
+    }
+    return keys;
+  }
+
+  columnCacheOptions(column, theme) {
+    const appearance = [theme, this.typography()];
+    // Older single-lane hosts retain the original range behavior.
+    if (!this.activity) return { content_key: `${this.generation}:${JSON.stringify(appearance)}` };
+    const signature = JSON.stringify([appearance, settings().zoom || 1, this.bodyWidth(column),
+      column === this.activity ? this.activityGap() : null, this.displayKey, this.sessionRevision,
+      this.chat.rows.length > 0, this.activity.rows.length > 0, this.splitLayout().canOpen]);
+    if (signature !== column.cacheSignature) {
+      column.cacheSignature = signature;
+      column.cacheRevision = (column.cacheRevision ?? 0) + 1;
+    }
+    const revision = column.cacheRevision;
+    return { item_cache: range => this.rowCacheKeys(column, range, revision) };
+  }
+
+  renderColumn(column, t, jump = this.jumpState(column)) {
+    const { id, rows, sizes, scroll } = column;
+    const activity = column === this.activity;
+    const area = div().id(`${id}-viewport`).relative().size_full().min_w(0).min_h(0)
+      .on_size_change(size => {
+        const width = size.width / (settings().zoom || 1);
+        if (column.width === width) return;
+        column.width = width;
+        this.wake();
+      });
+    if (activity) this.activityLabels = this.showActivityLabels(column);
+    if (rows.length && this.height > 0) {
+      // In GUI v2 Jump overlays the viewport. It must not change the
+      // geometry that decides whether the list is at the bottom.
+      const viewportHeight = this.activity ? this.viewportHeight(column) : this.height - (jump?.band ?? 0);
+      const viewport = div().relative().w_full().h(viewportHeight)
+        .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
+          range => rows.slice(range.start, range.end).map(row => this.row(column, row, t)),
+          this.columnCacheOptions(column, t)).w_full().h(viewportHeight).track_scroll(scroll));
+      // Leave the legacy single-lane view's fade and scrollbar in their existing order.
+      if (!this.activity) viewport.child(window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
+        Background.stop(`${t.background.slice(0, 7)}00`, HISTORY_FADE_START), t.background))
+        .absolute().bottom_0().left_0().w_full().h(Math.min(HISTORY_FADE_HEIGHT, viewportHeight)));
+      const bar = Scrollbar.vertical(id);
+      viewport.child((this.activity ? bar.mode("hover") : bar).absolute().inset_0());
+      area.child(viewport);
+      const gutterProbe = activity ? this.activityMetricGutterProbe(t) : null;
+      if (gutterProbe) area.child(gutterProbe);
+      if (this.activity && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
+      if (!this.activity && jump) area.child(this.jumpControl(column, t, jump));
+    } else if (!rows.length) {
+      const empty = this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
+        : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : "No messages yet. Type below to start.";
+      area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
+    }
+    return area;
+  }
+
+  render() {
+    this.syncFontMetrics();
+    const t = theme();
+    const { ui, uiSize } = this.typography();
+    const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(ui).text_size(uiSize)
+      // Composer Input bindings are more specific and retain Pi's Tab and
+      // Shift+Tab behavior; Tab can continue from its adjacent controls.
+      .when(!!this.activity && !this.dialog.dialog, root => root.key_context(PREVIEW_TAB_CONTEXT)
+        .on_action(NEXT_CONTROL, () => this.moveControlFocus(false))
+        .on_action(PREVIOUS_CONTROL, () => this.moveControlFocus(true)))
+      .when(!!this.activity, root => root.on_mouse_down("left", () => this.dismissActivityKeyboardFocus())
+        .on_mouse_down_out(() => this.dismissActivityKeyboardFocus())
+        .on_window_mouse_move(event => {
+          if (this.turnHover.retireOutside(event.position)) this.wake();
+          this.finishOrMovePress(event.position, event.pressed_button !== "left");
+        })
+        .on_window_mouse_up("left", event => {
+          this.finishOrMovePress(event.position, true);
+          if (this.splitTogglePressed) { this.splitTogglePressed = false; this.wake(); }
+          this.dismissActivityKeyboardFocus();
+        })
+        .on_key_up(() => {
+          if (this.pointerFocusedTool === null) return;
+          this.pointerFocusedTool = null;
+          this.wake();
+        }));
+    this.detailState.listen(app, () => settings().zoom || 1, () => {
+      this.wakeRow(this.detailResizeRow);
+      if (!this.detailState.drag) this.detailResizeRow = undefined;
+    });
+    const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
+    const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
+      .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))
+      .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
+        .cursor_pointer().hover(e => e.bg(t.hover)).on_click(() => this.connect()).child("Retry"))) : null;
+    const area = div().id("rpc-history-area").relative().flex_1().min_h(0).w_full()
+      .when(!!this.activity, el => el.on_hover(hovered => { if (!hovered) this.clearTurnHover(); }))
+      .on_size_change(size => {
+        const zoom = settings().zoom || 1;
+        const width = size.width / zoom, height = size.height / zoom;
+        if (this.width === width && this.height === height) return;
+        this.clearTurnHover();
+        if (this.width !== width) this.drag = undefined;
+        this.width = width;
+        this.height = height;
+        for (const column of this.visibleColumns()) {
+          if (column.follow) this.scrollEnd(column);
+          else if (column.anchor) this.rebuildPositions(column);
+        }
+        this.wake();
+      });
+    const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.activity ? this.typography() : undefined) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(this.metadataSize())
+      .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
+    let chatDock = null;
+    if (!this.activity) {
+      area.child(this.renderColumn(this.chat, t));
+    } else if (this.width > 0) {
+      const split = this.splitLayout();
+      const { chatWidth } = split;
+      const chatJump = this.jumpState(this.chat);
+      const activityJump = split.open ? this.jumpState(this.activity) : undefined;
+      // The dock is pinned below Activity while Activity is open, and above the composer in Chat when it is hidden.
+      const activityDock = split.open ? this.renderDock("activity", t) : null;
+      chatDock = split.open ? null : this.renderDock("chat", t);
+      const history = h_flex().size_full().min_w(0).min_h(0)
+        .child(div().w(chatWidth).h_full().flex_none().child(this.renderColumn(this.chat, t, chatJump)));
+      if (split.open) {
+        const activityColumn = this.renderColumn(this.activity, t, activityJump);
+        history.child(this.divider(t)).child(activityDock
+          ? v_flex().flex_1().min_w(0).h_full()
+            .child(div().flex_1().min_w(0).min_h(0).w_full().overflow_hidden().child(activityColumn)).child(activityDock)
+          : div().flex_1().min_w(0).h_full().child(activityColumn));
+      }
+      area.child(history);
+      if (footer !== null && this.height > 0) {
+        if (activityDock) {
+          area.child(this.historyFade(t, 0, chatWidth + DIVIDER_WIDTH));
+          area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
+        } else area.child(this.historyFade(t));
+      }
+      if (chatJump) area.child(div().absolute().bottom_0().left_0().w(chatWidth)
+        .child(this.jumpControl(this.chat, t, chatJump)));
+      if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
+        .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
+      if (split.canOpen) area.child(this.activityToggle(t, split));
+    }
+    return app.when(header !== null, el => el.child(header)).child(area).when(!!chatDock, el => el.child(chatDock))
+      .when(footer !== null, el => el.child(footer));
+  }
+}

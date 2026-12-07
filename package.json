@@ -29,6 +29,8 @@
   },
   "files": [
     "src",
+    "herdr/mods/stereo-view",
+    "scripts/serve-herdr-rpc-preview.ts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -40,6 +42,10 @@
     "image": "https://raw.githubusercontent.com/alexshpunt/pi-stereo-view/main/assets/logo-wordmark.png",
     "video": "https://github.com/alexshpunt/pi-stereo-view/releases/download/v0.1.0/demo.mp4"
   },
+  "herdrSettings": {
+    "contract": 1,
+    "adapter": "./src/settings-adapter.mjs"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -50,6 +56,15 @@
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "beautiful-mermaid": "1.1.3",
+    "marked": "18.0.11",
+    "parse5": "7.3.0",
+    "vega": "6.4.0",
+    "vega-interpreter": "2.3.2",
+    "vega-lite": "6.5.0"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.6.0",

@@ -3,6 +3,7 @@ import { Container, Text, stripTerminalSequences, visibleWidth, type Component, 
 import { expect, test } from "vitest";
 import { NativeContentIndex } from "../src/content.ts";
 import { NativeDocument } from "../src/native.ts";
+import { GuiProjection } from "../src/gui-projection.ts";
 import { timestampLabel, TOOL_START_ENTRY, TranscriptTimestamps } from "../src/timestamps.ts";
 
 class ToolExecutionComponent extends Text {
@@ -72,6 +73,67 @@ test("groups only equal states and exposes every failed call separately", () => 
   click(1);
   expect(render().join("\n")).toContain("BODY-error-one");
   expect(render().join("\n")).not.toContain("BODY-error-two");
+});
+
+test("the shared projection follows the same group disclosure as the terminal", () => {
+  const first = new ToolExecutionComponent("one", { path: "first" });
+  const second = new ToolExecutionComponent("two", { path: "second" });
+  complete(first); complete(second);
+  const { document, render, click } = setup(first, second);
+  render();
+  expect(document.projection().map(node => node.kind)).toEqual(["group"]);
+  click(0);
+  render();
+  expect(document.projection().map(node => node.kind)).toEqual(["group", "tool", "tool"]);
+});
+
+test("projected group exposes the same header and toggle as the terminal", () => {
+  const first = new ToolExecutionComponent("one", { path: "first" });
+  const second = new ToolExecutionComponent("two", { path: "second" });
+  complete(first); complete(second);
+  const { document, render } = setup(first, second);
+  render();
+  const header = document.projection()[0].component as import("../src/compact-tools.ts").CompactTool;
+  expect(header.projection()).toMatchObject({ name: "fixture_tool", status: "success", count: 2, expanded: false });
+  header.activate();
+  render();
+  expect(header.projection().expanded).toBe(true);
+  expect(document.projection().map(node => node.kind)).toEqual(["group", "tool", "tool"]);
+});
+
+test("GUI projection preserves native disclosure order, identity and actions", () => {
+  const first = new ToolExecutionComponent("one", { path: "first" });
+  const second = new ToolExecutionComponent("two", { path: "second" });
+  complete(first); complete(second);
+  const { document, render } = setup(first, second);
+  const projection = new GuiProjection("activity");
+  render();
+  const closed = projection.scan(document.projection());
+  expect(closed.map(row => row.kind)).toEqual(["group"]);
+  expect(closed[0].header).toMatchObject({ count: 2, expanded: false });
+  closed[0].activate?.();
+  render();
+  const opened = projection.scan(document.projection());
+  expect(opened.map(row => row.kind)).toEqual(["group", "tool", "tool"]);
+  expect(opened[0].id).toBe(closed[0].id);
+  expect(opened[0].header?.expanded).toBe(true);
+  expect(opened.slice(1).map(row => row.depth)).toEqual([1, 1]);
+});
+
+test("projection changes notify after the native document has rebuilt", () => {
+  const first = new ToolExecutionComponent("one", {}), second = new ToolExecutionComponent("two", {});
+  complete(first); complete(second);
+  const { document, render, click } = setup(first, second);
+  const notifications: string[][] = [];
+  document.onProjectionChanged(() => notifications.push(document.projection().map(node => node.kind)));
+  render();
+  expect(notifications.at(-1)).toEqual(["group"]);
+  const initial = notifications.length;
+  render();
+  expect(notifications).toHaveLength(initial);
+  click(0);
+  render();
+  expect(notifications.at(-1)).toEqual(["group", "tool", "tool"]);
 });
 
 test("an unchanged history regroups when a finished call's result changes without invalidation", () => {

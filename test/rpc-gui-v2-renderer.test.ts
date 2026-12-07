@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+// @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
+import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
+import { defaults } from "../src/preferences.ts";
+import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
+import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-preview-history.ts";
+import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
+import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
+import { timestampLabel } from "../src/timestamp-label.ts";
+import { Element, setHostTheme, setNativeSummaryFit, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
+
+// Only the modules supplied by Herdr's native host are substituted.
+vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
+vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
+vi.mock("herdr", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).host);
+
+const workspace = "/workspace/greenhouse";
+const display = { ...defaults, showToolDurations: true, showModelUsage: true, turnBackground: true };
+const chatWidth = 640;
+const dividerWidth = 8;
+const viewHeight = 1200;
+
+// Semantic tokens resolved from the shipped Herdr presets (src/settings.rs).
+const themes = {
+  Paper: { background: "#ffffff", surface: "#ffffff", foreground: "#1b1b1e", raised: "#f6f6f6",
+    muted: "#69696a", dim: "#7f7f81", hover: "#0000000c", border: "#00000017", accent: "#1f62d0",
+    selection: "#cfdcf5", working: "#9a6700", blocked: "#c93c2c", done: "#2f6fe4" },
+  Ink: { background: "#111720", surface: "#111720", foreground: "#eeeeef", raised: "#262c34",
+    muted: "#96989c", dim: "#65696f", hover: "#ffffff0e", border: "#ffffff18", accent: "#91b6ee",
+    selection: "#344861", working: "#e5c07b", blocked: "#f0705f", done: "#76a8ff" },
+};
+
+// The standalone broker has no in-process entry point. Adapt the synthetic
+// saved JSONL to its wire shape using the same history and asset projectors.
+function savedRows() {
+  const [, ...records] = guiV2RegressionSession(workspace).trimEnd().split("\n");
+  const entries = records.map(record => JSON.parse(record) as Entry);
+  const history = new RpcPreviewHistory();
+  history.commit({ entries, leafId: entries.at(-1)!.id });
+  return history.rows();
+}
+
+function wireRow(row: HistoryRow) {
+  if (row.kind === "tool") {
+    const { id, kind, name, turn, startedAt, startSource, usage } = row;
+    const owner = timestampLabel(row.ownerTimestamp);
+    return { id, kind, name, turn, startedAt, startSource, usage, ...toolCallHeader(row),
+      clock: timestampLabel(startedAt) || (owner ? `~${owner}` : ""), version: 1 };
+  }
+  const text = stripTerminalSequences(row.text);
+  if (row.kind === "reasoning") {
+    const { id, kind, turn, entryId, streaming, timestamp, usage } = row;
+    return { id, kind, turn, text, thoughtHtml: inertThoughtHtml(text), saved: !!entryId,
+      streaming, timestamp, clock: timestampLabel(timestamp), usage };
+  }
+  const { entryId, copyText: _copyText, ...textRow } = row;
+  return { ...textRow, text, saved: !!entryId, ...(row.kind === "assistant"
+    ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(text) } : {}) };
+}
+
+function brokerFor(rows: HistoryRow[]) {
+  const assets = new RpcPreviewAssets(workspace);
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const pending: Promise<void>[] = [];
+  let receive: (line: string) => void = () => { throw new Error("The renderer did not attach to the broker"); };
+  const send = (packet: object) => receive(JSON.stringify(packet));
+  const stream = {
+    onLine: (listener: typeof receive) => { receive = listener; },
+    onExit: () => {},
+    kill: () => {},
+    write(line: string) {
+      const message = JSON.parse(line) as { op: string; rq?: number; id?: string };
+      if (message.op === "subscribe") return;
+      const row = message.id ? byId.get(message.id) : undefined;
+      pending.push(assets.request(row, message).then(result => {
+        const version = result && typeof result === "object" && "codemode" in result ? { ...result, sourceVersion: 1 } : result;
+        send({ type: "response", rq: message.rq, result: version });
+      }));
+    },
+  };
+  return {
+    stream,
+    publish() {
+      send({ type: "reset" });
+      send({ type: "rows", at: 0, rows: rows.map(wireRow) });
+      send({ type: "ready", count: rows.length, display });
+    },
+    async drain() {
+      await Promise.all(pending.splice(0));
+    },
+    close: () => assets.close(),
+  };
+}
+
+function renderSession(theme: keyof typeof themes, activityWidth: number) {
+  setHostTheme(themes[theme], activityWidth);
+  const rows = savedRows();
+  const broker = brokerFor(rows);
+  const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
+  const view = new RpcPreviewView(viewContext(), () => broker.stream, cachedImages, () => true);
+  const draw = (): Element => view.render();
+  draw().byId("rpc-history-area").fire("on_size_change", { width: chatWidth + dividerWidth + activityWidth, height: viewHeight });
+  broker.publish();
+  return { rows, draw, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
+}
+
+function open(tree: Element, id: string) {
+  tree.byId(id).fire("on_click");
+}
+
+beforeEach(() => {
+  vi.stubEnv("TZ", "UTC");
+  vi.stubGlobal("window", windowHost);
+});
+
+afterEach(() => {
+  setNativeSummaryFit(false);
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+test("hands complete Activity hints to a native fitting host without measuring them in script", () => {
+  setNativeSummaryFit(true);
+  const { rows, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const nodes = [...draw().walk()];
+    const labels = nodes.filter(node => node.styles.has("text_ellipsis_fit"));
+    const hints = rows.flatMap(row => row.kind === "tool" ? [toolCallHeader(row).hint] : []);
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect(label.nodes).toEqual([expect.any(String)]);
+      expect(hints).toContain(label.nodes[0]);
+      expect(label.styles.get("text_ellipsis_fit")).toEqual([2]);
+      expect(label.handlers.has("on_size_change")).toBe(false);
+    }
+    expect(nodes.some(node => String(node.identifier).startsWith("rpc-summary-"))).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+test("retains overlapping descriptions across scrolling and invalidates each hovered or opened row", () => {
+  const { rows, draw, syncVisible, close } = renderSession("Paper", 520);
+  const keys = (tree: Element, lane: string, start: number, end: number) => {
+    const list = [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === lane)!;
+    return list.fire("item_cache", start, end) as string[];
+  };
+  const paint = (tree: Element, id: string) => tree.byId(`rpc-tool-${id}`);
+  const changed = (a: string[], b: string[]) => a.flatMap((key, index) => key === b[index] ? [] : [index]);
+  const activityKeys = (tree: Element) => keys(tree, "rpc-preview-activity", 0, 9);
+  try {
+    syncVisible();
+    const tools = rows.filter(row => row.kind === "tool");
+    const first = tools.find(row => tools.some(other => other.turn === row.turn && other.id !== row.id))!;
+    const second = tools.find(row => row.id !== first.id && row.turn === first.turn)!;
+    const initial = draw();
+    const resting = activityKeys(initial);
+    expect(keys(draw(), "rpc-preview-activity", 2, 8)).toEqual(resting.slice(2, 8));
+
+    paint(initial, first.id).fire("on_hover", true);
+    const hovered = draw();
+    const firstHover = activityKeys(hovered);
+    paint(hovered, second.id).fire("on_hover", true);
+    const secondHover = activityKeys(draw());
+    expect(changed(firstHover, secondHover)).toHaveLength(2);
+    paint(draw(), second.id).fire("on_hover", false);
+    paint(draw(), first.id).fire("on_hover", true);
+    expect(activityKeys(draw())).toEqual(firstHover);
+
+    const chat = keys(draw(), "rpc-preview-history", 0, 2);
+    open(draw(), `rpc-tool-${first.id}`);
+    expect(activityKeys(draw())).not.toEqual(firstHover);
+    expect(keys(draw(), "rpc-preview-history", 0, 2)).toEqual(chat);
+    setHostTheme(themes.Ink, 520);
+    expect(changed(resting, activityKeys(draw()))).toHaveLength(9);
+  } finally { close(); }
+});
+
+const appearance = [
+  { theme: "Paper", width: 520 }, { theme: "Paper", width: 280 },
+  { theme: "Ink", width: 520 }, { theme: "Ink", width: 280 },
+] as const;
+
+describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, width }) => {
+  test("renders the saved conversation with Activity collapsed", () => {
+    const { draw, close } = renderSession(theme, width);
+    try {
+      expect(draw().snapshot()).toMatchSnapshot();
+    } finally { close(); }
+  });
+
+  test("renders the saved conversation with every Activity entry open", async () => {
+    const { rows, draw, drain, close } = renderSession(theme, width);
+    try {
+      const collapsed = draw();
+      const disclosures = [...collapsed.walk()]
+        .map(node => node.identifier)
+        .filter((id): id is string => typeof id === "string" && /^rpc-(?:tool-m|fold-reasoning-|delivery-)/.test(id));
+      expect(disclosures).toHaveLength(9);
+      for (const id of disclosures) {
+        open(collapsed, id);
+        await drain();
+      }
+
+      const script = rows.find(row => row.kind === "tool" && row.name === "codemode")!;
+      const scriptBody = draw();
+      const scriptId = `rpc-codemode-${script.id}`;
+      for (const id of ["child/inventory-script/read", "child/inventory-script/replace", "part/1", "part/2"]) {
+        open(scriptBody, `${scriptId}/${id}`);
+      }
+      draw(); // Rendering newly opened child calls starts their saved-payload requests.
+      await drain();
+
+      const withChildren = draw();
+      for (const node of withChildren.walk()) {
+        if (node.styles.get("accessibility_label")?.[0] === "Expand Result details") node.fire("on_click");
+      }
+      const snapshot = draw().snapshot();
+      expect(snapshot).not.toContain("Loading call");
+      expect(snapshot).not.toContain("Hidden fixture thought");
+      expect(snapshot).toMatchSnapshot();
+    } finally { close(); }
+  });
+});

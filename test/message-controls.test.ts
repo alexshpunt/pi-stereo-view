@@ -27,6 +27,54 @@ test("renders the copy control as readable single-cell text at the right edge", 
     expect(visibleWidth(row)).toBe(30);
   } finally { message.dispose(); }
 });
+test("message projection exposes the measured rows and the native control actions", () => {
+  let copied = 0, navigated = 0;
+  const message = new CompactMessage(new Text("body", 0, 0), () => "12:34:56", () => theme, () => 0,
+    () => true, () => { copied++; }, () => true, () => "icons", undefined, undefined,
+    { clock: () => true, button: () => true, go: () => { navigated++; } });
+  try {
+    message.prepare(30, true);
+    expect(message.projection()).toMatchObject({ leadingRows: 1, headerRows: 1, bodyRows: 1,
+      clock: "12:34:56", copy: true, goTo: true, clockAction: true });
+    message.activateCopy();
+    message.activateGoTo();
+    expect([copied, navigated]).toEqual([1, 1]);
+  } finally { message.dispose(); }
+});
+
+test("projects the native rendered text when a body fits on one row", () => {
+  const message = new CompactMessage({ render: width => width >= 20 ? [" \u001b[3mrendered text\u001b[0m   "] : ["rendered", "text"], invalidate() {} },
+    () => "", () => theme, () => 0, () => false);
+  try {
+    message.prepare(30, false);
+    expect(message.projection().bodyText).toBe("rendered text");
+    message.prepare(10, false);
+    expect(message.projection().bodyText).toBeUndefined();
+  } finally { message.dispose(); }
+});
+
+test("projects unwrapped text from the native tool renderer", () => {
+  class ToolExecutionComponent extends Container {}
+  const tool = new ToolExecutionComponent();
+  tool.addChild(new Text("tool title\n\n{\"key\":\"value\"}", 0, 0));
+  tool.addChild(new Text("result line", 0, 0));
+  const message = new CompactMessage(tool, () => "", () => theme, () => 0, () => false);
+  try {
+    message.prepare(12, false);
+    expect(message.projection().nativeText).toBe('tool title\n\n{"key":"value"}\nresult line');
+  } finally { message.dispose(); }
+});
+
+test("does not guess the text of unsupported native tool renderers", () => {
+  class ToolExecutionComponent extends Container {}
+  class CustomRenderer { render() { return ["custom native content"]; } invalidate() {} }
+  const tool = new ToolExecutionComponent();
+  tool.addChild(new CustomRenderer());
+  const message = new CompactMessage(tool, () => "", () => theme, () => 0, () => false);
+  try { message.prepare(40, false); expect(message.projection().nativeText).toBeUndefined(); }
+  finally { message.dispose(); }
+});
+
 test("hides the footer immediately without hiding time or disabling keyboard copies", () => {
   class UserMessageComponent extends Text {}
   const user = new UserMessageComponent("USER SOURCE", 0, 0);
