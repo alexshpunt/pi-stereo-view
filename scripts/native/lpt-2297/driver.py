@@ -558,7 +558,7 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
         case.shot("question")
     # Keyboard (real key input through the App's test surface): Tab reaches the first option and rings it, Down moves to the
     # next, Enter and Space pick without advancing.
-    trail = case.tab_to("rpc-ask-option-0", anchor="Previous question")
+    trail = case.tab_to("rpc-ask-option-0", anchor="Previous question|Next question")
     check(f"[{case.name}] [{title}] Tab reaches the first option (keyboard focus)", trail[-1:] == ["rpc-ask-option-0"],
           {"trail": trail, "tracked": getattr(case, "focus_controls", None)})
     if frames:
@@ -734,7 +734,7 @@ def run_keyboard(case: Case) -> None:
     case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
     case.wait_probe(form_open, "the form to open", 25)
     time.sleep(0.8)
-    trail = case.tab_to("rpc-ask-option-0", anchor="Previous question")
+    trail = case.tab_to("rpc-ask-option-0", anchor="Previous question|Next question")
     check(f"[{case.name}] [{title}] Tab reaches the first option", trail[-1:] == ["rpc-ask-option-0"], {"trail": trail})
     case.key("down")
     case.key("enter")
@@ -761,7 +761,7 @@ def run_keyboard(case: Case) -> None:
     case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
     case.wait_probe(form_open, "the form to open", 25)
     time.sleep(0.8)
-    case.tab_to("rpc-ask-option-0", anchor="Previous question")
+    case.tab_to("rpc-ask-option-0", anchor="Previous question|Next question")
     case.key("escape")
     closed = wait_cancelled(case, title)
     check(f"[{case.name}] [{title}] Escape with nothing chosen cancels the form, once", len(closed) == 1 and closed[0].get("outcome") == "cancelled", closed)
