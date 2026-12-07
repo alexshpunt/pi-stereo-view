@@ -126,8 +126,14 @@ class Window:
 
     def chord(self, *names: str) -> None:
         """A real chord through SendInput. Only while this process's window holds the foreground."""
-        self.user.SetForegroundWindow(self.hwnd)
-        time.sleep(0.15)
+        self.user.GetForegroundWindow.restype = wintypes.HWND
+        if self.user.GetForegroundWindow() != self.hwnd:
+            # A background process may not take the foreground; a synthetic Alt tap lifts that restriction.
+            self.user.keybd_event(0x12, 0, 0, 0)
+            self.user.keybd_event(0x12, 0, 2, 0)
+            self.user.SetForegroundWindow(self.hwnd)
+            self.user.BringWindowToTop(self.hwnd)
+            time.sleep(0.3)
         if self.user.GetForegroundWindow() != self.hwnd:
             raise RuntimeError("The test window is not in the foreground; not sending a chord.")
         KEYEVENTF_KEYUP = 0x0002
@@ -149,7 +155,9 @@ class Window:
             array[i].ki = KEYBDINPUT(vk, 0, flags, 0, None)
         if self.user.GetForegroundWindow() != self.hwnd:
             raise RuntimeError("Lost the foreground; not sending.")
-        self.user.SendInput(len(events), array, ctypes.sizeof(INPUT))
+        self.user.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
+        sent = self.user.SendInput(len(events), ctypes.byref(array), ctypes.sizeof(INPUT))
+        self.last_chord = {"events": len(events), "sent": sent, "inputSize": ctypes.sizeof(INPUT), "error": ctypes.get_last_error()}
 
 
 class Spike:
@@ -281,69 +289,83 @@ def scenario(fn):
     return fn
 
 
-def clipboard_text() -> str | None:
-    user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
-    user.OpenClipboard.argtypes = [wintypes.HWND]
-    user.GetClipboardData.argtypes = [wintypes.UINT]
-    user.GetClipboardData.restype = wintypes.HANDLE
-    kernel.GlobalLock.argtypes = [wintypes.HANDLE]
-    kernel.GlobalLock.restype = ctypes.c_void_p
-    kernel.GlobalUnlock.argtypes = [wintypes.HANDLE]
-    for _ in range(40):
-        if user.OpenClipboard(None):
-            break
+USER = ctypes.WinDLL("user32", use_last_error=True)
+KERNEL = ctypes.WinDLL("kernel32", use_last_error=True)
+USER.OpenClipboard.argtypes = [wintypes.HWND]
+USER.GetClipboardData.argtypes = [wintypes.UINT]
+USER.GetClipboardData.restype = ctypes.c_void_p
+USER.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+KERNEL.GlobalLock.argtypes = [ctypes.c_void_p]
+KERNEL.GlobalLock.restype = ctypes.c_void_p
+KERNEL.GlobalUnlock.argtypes = [ctypes.c_void_p]
+KERNEL.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+KERNEL.GlobalAlloc.restype = ctypes.c_void_p
+
+
+def open_clipboard() -> bool:
+    for _ in range(60):
+        if USER.OpenClipboard(None):
+            return True
         time.sleep(0.05)
-    else:
+    return False
+
+
+def clipboard_text() -> str | None:
+    if not open_clipboard():
         return None
     try:
-        handle = user.GetClipboardData(13)  # CF_UNICODETEXT
+        handle = USER.GetClipboardData(13)  # CF_UNICODETEXT
         if not handle:
             return None
-        pointer = kernel.GlobalLock(handle)
+        pointer = KERNEL.GlobalLock(handle)
         try:
             return ctypes.wstring_at(pointer)
         finally:
-            kernel.GlobalUnlock(handle)
+            KERNEL.GlobalUnlock(handle)
     finally:
-        user.CloseClipboard()
+        USER.CloseClipboard()
 
 
 def set_clipboard_text(text: str) -> None:
-    user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
-    user.OpenClipboard.argtypes = [wintypes.HWND]
-    user.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-    kernel.GlobalAlloc.restype = wintypes.HANDLE
-    kernel.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-    kernel.GlobalLock.argtypes = [wintypes.HANDLE]
-    kernel.GlobalLock.restype = ctypes.c_void_p
     data = (text + "\0").encode("utf-16-le", "surrogatepass")
-    for _ in range(40):
-        if user.OpenClipboard(None):
-            break
-        time.sleep(0.05)
-    else:
+    if not open_clipboard():
         return
     try:
-        user.EmptyClipboard()
-        handle = kernel.GlobalAlloc(2, len(data))
-        ctypes.memmove(kernel.GlobalLock(handle), data, len(data))
-        kernel.GlobalUnlock(handle)
-        user.SetClipboardData(13, handle)
+        USER.EmptyClipboard()
+        handle = KERNEL.GlobalAlloc(2, len(data))
+        ctypes.memmove(KERNEL.GlobalLock(handle), data, len(data))
+        KERNEL.GlobalUnlock(handle)
+        USER.SetClipboardData(13, handle)
     finally:
-        user.CloseClipboard()
+        USER.CloseClipboard()
 
 
 def fnv(text: str) -> str:
-    """The popup's hashText: FNV-1a over UTF-16 code units."""
-    data = text.encode("utf-16-le", "surrogatepass")
+    """The popup's hashText: FNV-1a over a strided sample of UTF-16 code units plus the length.
+
+    The Windows clipboard stores line breaks as CRLF; the popup's text has LF only, so normalise first.
+    """
+    data = text.replace("\r\n", "\n").encode("utf-16-le", "surrogatepass")
+    units = struct.unpack(f"<{len(data) // 2}H", data)
+    stride = max(1, len(units) // 20000)
     h = 0x811C9DC5
-    for unit in struct.unpack(f"<{len(data) // 2}H", data):
-        h = ((h ^ unit) * 0x01000193) & 0xFFFFFFFF
+    for i in range(0, len(units), stride):
+        h = ((h ^ units[i]) * 0x01000193) & 0xFFFFFFFF
+    h = ((h ^ len(units)) * 0x01000193) & 0xFFFFFFFF
     return f"{h:08x}"
 
 
+APP: list["Spike"] = []
+
+
 def now_ms() -> int:
-    return int(time.time() * 1000)
+    """A mark in the popup host's event sequence (its clock is not ours): the newest event number seen.
+
+    The state file is republished every 400 ms, so wait for it first; everything after the mark is newer.
+    """
+    time.sleep(0.6)
+    numbers = [e.get("n", 0) for e in (APP[0].state() or {}).get("events", [])]
+    return max(numbers, default=0)
 
 
 def popup_geometry(app: Spike) -> dict[str, float]:
@@ -366,7 +388,7 @@ def popup(app: Spike) -> dict[str, Any]:
 
 
 def events_since(app: Spike, since: int, name: str | None = None) -> list[dict[str, Any]]:
-    return [e for e in (app.state() or {}).get("events", []) if e["t"] > since and (name is None or e["name"] == name)]
+    return [e for e in (app.state() or {}).get("events", []) if e.get("n", 0) > since and (name is None or e["name"] == name)]
 
 
 def wait_event(app: Spike, since: int, name: str, timeout: float = 15) -> dict[str, Any]:
@@ -447,10 +469,15 @@ def prepend(app: Spike, report: dict[str, Any]) -> None:
     open_popup(app)
     t0 = now_ms()
     wx, wy = dip(app, 0, geo["wheel_y"])
-    for _ in range(200):
-        app.window.wheel(wx, wy, 60)
-        time.sleep(0.25)
-        if popup(app).get("olderCursor") is None and popup(app)["offset"] <= 1:
+    for _ in range(400):
+        offset = popup(app)["offset"]
+        near_top = offset < 700
+        # Far from the top: bursts that stop around 500 px short of it. Near it: small steps with idle time, so an
+        # anchor check is never disturbed by scrolling that is still going on.
+        app.window.wheel(wx, wy, 3 if near_top else min(40, max(1, int((offset - 500) // 57))))
+        time.sleep(1.6 if near_top else 0.6)
+        p = popup(app)
+        if p.get("olderCursor") is None and p["offset"] <= 1:
             break
     time.sleep(1.0)
     st = popup(app)
@@ -458,7 +485,7 @@ def prepend(app: Spike, report: dict[str, Any]) -> None:
     checks = events_since(app, t0, "anchor-check")
     result.update(pages=len(older), rowsAdded=[e["rows"] for e in older], checks=len(checks), sameRow=sum(1 for e in checks if e["sameRow"]),
                   fracDeltaMax=max((abs(e["fracDelta"]) for e in checks), default=None), rowsNow=st["rows"], chars=st["chars"], lines=st["lines"],
-                  offsetNow=st["offset"], olderCursor=st["olderCursor"])
+                  offsetNow=st["offset"], olderCursor=st.get("olderCursor"))
     app.shot("top-of-transcript")
 
 
@@ -526,6 +553,92 @@ def perf(app: Spike, report: dict[str, Any]) -> None:
 
 
 @scenario
+def followwheel(app: Spike, report: dict[str, Any]) -> None:
+    """A wheel scroll while data keeps arriving must turn follow-latest off and stay where the user put it."""
+    geo = popup_geometry(app)
+    result: dict[str, Any] = {}
+    report["followwheel"] = result
+    open_popup(app, backlog=300_000, rate=2000)
+    time.sleep(2)
+    wx, wy = dip(app, 0, geo["wheel_y"])
+    for notches in (1, 8):
+        t0 = now_ms()
+        app.window.wheel(wx, wy, notches)
+        time.sleep(3.2)
+        p = popup(app)
+        result[f"wheel{notches}"] = {"following": p["following"], "offset": p["offset"], "content": p["content"],
+                                      "events": [(e["name"], e.get("reason"), e.get("gapPx")) for e in events_since(app, t0) if e["name"].startswith("follow")],
+                                      "trace": p.get("trace", [])[-26:]}
+        app.shot(f"followwheel-{notches}")
+        app.window.click(*dip(app, geo["jump_x"], geo["jump_y"]))
+        time.sleep(1.0)
+    app.control("rate", value=0)
+
+
+@scenario
+def probe(app: Spike, report: dict[str, Any]) -> None:
+    """The read-only Editor as an alternative transcript: cost, mouse selection, copy, appends, scrolling control."""
+    result: dict[str, Any] = {}
+    report["probe"] = result
+    saved = clipboard_text()
+    try:
+        app.control("mode", value="editor", chars=1_000_000)
+        state = app.wait(lambda s: (s.get("probe") or {}).get("createMs") is not None and s["mode"] == "editor", "the editor probe", timeout=60)
+        result["create"] = {k: state["probe"].get(k) for k in ("chars", "createMs")}
+        time.sleep(1.5)
+        app.shot("probe-editor-open")
+        width, height = app.window.client()
+        scale = app.window.dpi / 96
+        x1, y1 = int(60 * scale), int(260 * scale)
+        x2, y2 = int(500 * scale), int(330 * scale)
+        w = app.window
+        w.post(WM_MOUSEMOVE, 0, w._point(x1, y1))
+        w.post(WM_LBUTTONDOWN, 1, w._point(x1, y1))
+        for step in range(1, 11):
+            x, y = x1 + (x2 - x1) * step // 10, y1 + (y2 - y1) * step // 10
+            w.post(WM_MOUSEMOVE, 1, w._point(x, y))
+            time.sleep(0.05)
+        w.post(WM_LBUTTONUP, 0, w._point(x2, y2))
+        time.sleep(1.0)
+        sel = app.state()["probe"].get("range")
+        result["dragSelection"] = sel
+        app.shot("probe-editor-selected")
+        app.control("editor-copy")
+        copied = app.wait(lambda s: s["probe"].get("copied"), "the editor copy")["probe"]["copied"]
+        text = clipboard_text()
+        result["copySelection"] = {"event": copied, "windowsLength": None if text is None else len(text)}
+        app.control("editor-range", start=-1, end=-1)
+        time.sleep(1.0)
+        result["cursorToEnd"] = app.state()["probe"].get("range")
+        app.shot("probe-editor-cursor-end")
+        try:
+            app.control("editor-range", start=0, end=-1)
+            time.sleep(1.2)
+            result["selectAllRange"] = app.state()["probe"].get("range")
+            app.control("editor-copy")
+            time.sleep(1.2)
+            copied = app.state()["probe"].get("copied")
+            text = clipboard_text()
+            result["selectAllCopy"] = {"event": copied, "windowsLength": None if text is None else len(text)}
+        except Exception as error:
+            result["selectAllCopy"] = f"failed: {str(error)[:160]}"
+        app.control("append-editor", lines=200, ticks=20, tickMs=100)
+        state = app.wait(lambda s: s["probe"].get("append"), "the editor append run", timeout=120)
+        result["append"] = state["probe"]["append"]
+        app.shot("probe-editor-after-appends")
+    finally:
+        if saved is not None:
+            set_clipboard_text(saved)
+
+
+@scenario
+def bench(app: Spike, report: dict[str, Any]) -> None:
+    app.control("bench", chars=200_000)
+    state = app.wait(lambda s: (s.get("probe") or {}).get("bench"), "the interpreter benchmark", timeout=30)
+    report["bench"] = state["probe"]["bench"]
+
+
+@scenario
 def keyboard(app: Spike, report: dict[str, Any]) -> None:
     geo = popup_geometry(app)
     result: dict[str, Any] = {}
@@ -548,19 +661,36 @@ def keyboard(app: Spike, report: dict[str, Any]) -> None:
     t1 = now_ms()
     try:
         app.window.chord("ctrl", "c")
+        result["chord"] = app.window.last_chord
         result["interrupt"] = wait_event(app, t1, "interrupt", 4)
     except RuntimeError as error:
         result["interrupt"] = str(error)
     result["keyEventsAfterCtrlC"] = [e.get("key") for e in events_since(app, t1, "key")][:8]
-    order = []
-    for _ in range(12):
+    # The same chord with the focus on a button instead of the Input.
+    app.window.key("tab")
+    time.sleep(0.8)
+    t1b = now_ms()
+    try:
+        app.window.chord("ctrl", "c")
+        result["interruptFromButtonFocus"] = wait_event(app, t1b, "interrupt", 4)
+    except RuntimeError as error:
+        result["interruptFromButtonFocus"] = str(error)
+    t_tab = now_ms()
+    host_focus = []
+    for _ in range(14):
         app.window.key("tab")
-        time.sleep(0.3)
+        time.sleep(0.5)
         s = app.state()
-        names = [k for k, v in (s["popup"]["focus"]).items() if v]
-        order.append({"popup": names, "opener": s["focus"]["opener"], "toggle": s["focus"]["toggle"]})
-    result["tabOrder"] = order
-    result["tabEscapedToHost"] = any(o["opener"] or o["toggle"] for o in order)
+        host_focus.append(bool(s["focus"]["opener"] or s["focus"]["toggle"]))
+    time.sleep(0.6)
+    result["tabOrder"] = [e["to"] for e in events_since(app, t_tab, "focus-cycle")]
+    result["tabEscapedToHost"] = any(host_focus)
+    t_back = now_ms()
+    for _ in range(3):
+        app.window.chord("shift", "tab")
+        time.sleep(0.5)
+    time.sleep(0.6)
+    result["shiftTabOrder"] = [e["to"] for e in events_since(app, t_back, "focus-cycle")]
     app.window.click(*dip(app, 0, geo["wheel_y"]))  # a click in the transcript
     time.sleep(0.4)
     result["afterClickTranscript"] = popup(app)["focus"]
@@ -571,7 +701,7 @@ def keyboard(app: Spike, report: dict[str, Any]) -> None:
         result["escape"] = "closed"
     except RuntimeError as error:
         result["escape"] = str(error)
-    time.sleep(0.6)
+    time.sleep(1.4)
     after = app.state()
     result["afterEscape"] = {"hostFocus": after["focus"], "popupOpen": after["popup"]["open"],
                              "events": [e["name"] for e in events_since(app, t2) if e["name"] not in ("key",)],
@@ -584,7 +714,16 @@ def keyboard(app: Spike, report: dict[str, Any]) -> None:
         wait_event(app, t3, "closed", 5)
         result["backdropClick"] = "closed"
     except RuntimeError as error:
-        result["backdropClick"] = str(error)
+        result["backdropClick"] = f"{error}; popup open={popup(app).get('open')}"
+        app.shot("backdrop-click-no-close")
+        app.window.move(*dip(app, -(geo["pw"] / 2 + 40), 40))
+        time.sleep(0.2)
+        app.window.click(*dip(app, -(geo["pw"] / 2 + 40), 40))
+        try:
+            wait_event(app, t3, "closed", 4)
+            result["backdropClick2"] = "closed after a second click away from the popup"
+        except RuntimeError as error2:
+            result["backdropClick2"] = f"{error2}; popup open={popup(app).get('open')}"
     time.sleep(0.5)
     result["afterBackdrop"] = {"hostFocus": app.state()["focus"], "sideEffects": [e["name"] for e in events_since(app, t3) if e["name"] in ("send", "interrupt", "source-stop")]}
 
@@ -596,12 +735,24 @@ def clipboard(app: Spike, report: dict[str, Any]) -> None:
     report["clipboard"] = result
     saved = clipboard_text()
     try:
-        sizes = [1024, 65536, 262144, 1_000_000, 2_000_000, 4_000_000, 8_000_000, 16_000_000]
-        app.control("clipboard", sizes=sizes)
-        state = app.wait(lambda s: len(s.get("clipboard", [])) >= len(sizes), "the clipboard size sweep", timeout=180)
-        result["sweep"] = state["clipboard"]
-        text = clipboard_text()
-        result["windowsSideAfterSweep"] = {"length": None if text is None else len(text), "lastSize": sizes[-1]}
+        sweep = []
+        result["sweep"] = sweep
+        for size in (1024, 65536, 1_000_000, 4_000_000, 8_000_000, 16_000_000, 32_000_000, 64_000_000):
+            done = len(app.state().get("clipboard", []))
+            app.control("clipboard", sizes=[size])
+            try:
+                state = app.wait(lambda s: len(s.get("clipboard", [])) > done, f"the {size} clipboard write", timeout=60)
+            except RuntimeError as error:
+                sweep.append({"size": size, "error": str(error)[:120]})
+                break
+            entry = dict(state["clipboard"][done])
+            started = time.monotonic()
+            text = clipboard_text()
+            entry["windowsReadMs"] = round((time.monotonic() - started) * 1000)
+            entry["windowsLength"] = None if text is None else len(text)
+            entry["windowsHashMatches"] = text is not None and fnv(text) == entry.get("hash")
+            sweep.append(entry)
+            time.sleep(0.5)
         open_popup(app)
         wx, wy = dip(app, 0, geo["wheel_y"])
         for _ in range(200):
@@ -611,7 +762,7 @@ def clipboard(app: Spike, report: dict[str, Any]) -> None:
                 break
         time.sleep(1.0)
         loaded = popup(app)
-        result["loaded"] = {k: loaded[k] for k in ("chars", "lines", "rows", "dropped", "olderCursor")}
+        result["loaded"] = {k: loaded.get(k) for k in ("chars", "lines", "rows", "dropped", "olderCursor")}
         t0 = now_ms()
         app.window.click(*dip(app, geo["copy_x"], geo["actions_y"]))
         copy = wait_event(app, t0, "copy", 10)
@@ -638,6 +789,7 @@ def main() -> None:
     for theme in args.themes.split(","):
         for size in args.sizes.split(","):
             app = Spike(args.app, args.out, args.runtime, args.distro, theme, size)
+            APP[:] = [app]
             app.configure(args.out / "stage" / MOD)
             case: dict[str, Any] = {}
             report[f"{theme}-{size}"] = case

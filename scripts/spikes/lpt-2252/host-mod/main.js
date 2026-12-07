@@ -37,9 +37,11 @@ export default class TerminalSpikeHost extends View {
   }
 
   event(name, data = {}) {
-    this.events.push({ t: Date.now(), name, ...data });
-    if (this.events.length > 80) this.events.shift();
-    if (name === "copy") this.#verifyCopy(data);
+    this.n = (this.n ?? 0) + 1;
+    this.events.push({ n: this.n, t: Date.now(), name, ...data });
+    if (this.events.length > 120) this.events.shift();
+    // The opener's own view restores focus (from its poll tick): the overlay's own call did not move it.
+    if (name === "closed") this.restoreOpener = true;
   }
 
   #verifyCopy({ length, hash }) {
@@ -50,6 +52,12 @@ export default class TerminalSpikeHost extends View {
 
   async #poll() {
     this.cx.timer.after(200, async () => {
+      if (this.restoreOpener) {
+        this.restoreOpener = false;
+        const before = this.opener.is_focused();
+        if (!before) this.opener.focus();
+        this.event("host-focus-restore", { alreadyFocused: before });
+      }
       try {
         const command = JSON.parse(await readFile(`${DIR()}/control.json`, "utf8"));
         if (command.seq > this.seq) {
@@ -91,20 +99,43 @@ export default class TerminalSpikeHost extends View {
     else if (cmd === "mode") { this.mode = args.value; this.probe = {}; this.#probeSetup(args); }
     else if (cmd === "clipboard") this.#clipboardTest(args.sizes ?? [1024, 65536, 1_000_000, 4_000_000]);
     else if (cmd === "append-editor") this.#editorAppend(args);
+    else if (cmd === "editor-range") {
+      const length = this.editorText.length;
+      this.editor.set_selected_range({ start: args.start < 0 ? length + args.start : args.start, end: args.end < 0 ? length + args.end : args.end });
+    } else if (cmd === "editor-copy") {
+      const { start, end } = this.editor.selected_range();
+      const text = this.editorText.slice(start, end);
+      this.cx.write_to_clipboard(text);
+      this.probe.copied = { start, end, length: text.length, hash: hashText(text) };
+    }
+    else if (cmd === "bench") {
+      // Interpreter throughput: one pass over a string with a cheap per-unit operation, in a single event.
+      let text = "";
+      for (let n = 0; text.length < (args.chars ?? 200_000); n++) text += `${fixtureLine(n)}\n`;
+      const t0 = performance.now();
+      let h = 0;
+      for (let i = 0; i < text.length; i++) h = (h + text.charCodeAt(i)) | 0;
+      const ms = performance.now() - t0;
+      this.probe.bench = { chars: text.length, ms: Math.round(ms * 10) / 10, unitsPerMs: Math.round(text.length / Math.max(ms, 0.1)), h };
+    }
     this.cx.notify();
   }
 
   #clipboardTest(sizes) {
+    let base = "";
+    for (let n = 0; base.length < 65536; n++) base += `${fixtureLine(n)}\n`;
     for (const size of sizes) {
       const result = { size };
       try {
-        let text = "";
-        for (let n = 0; text.length < size; n++) text += `${fixtureLine(n)}\n`;
-        text = text.slice(0, size);
+        const text = base.repeat(Math.ceil(size / base.length)).slice(0, size);
+        result.hash = hashText(text);
         const t0 = performance.now();
         this.cx.write_to_clipboard(text);
         result.writeMs = Math.round((performance.now() - t0) * 10) / 10;
-        const back = this.cx.read_from_clipboard();
+        let back;
+        for (let attempt = 0; attempt < 3 && back === undefined; attempt++) {
+          try { back = this.cx.read_from_clipboard(); } catch (error) { result.readError = String(error.message ?? error).slice(0, 160); }
+        }
         result.back = back?.length ?? null;
         result.match = back === text;
       } catch (error) { result.error = String(error.message ?? error).slice(0, 200); }
@@ -148,11 +179,14 @@ export default class TerminalSpikeHost extends View {
 
   #publish() {
     this.cx.timer.after(400, () => {
-      const focus = { opener: this.opener.is_focused(), toggle: this.toggle.is_focused() };
-      const state = { at: Date.now(), seq: this.seq, mode: this.mode, buildMs: this.buildMs, focus, popup: shared.popup?.snapshot(), events: this.events, clipboard: this.clipboard, probe: this.probe,
-        window: window.viewport_size(), zoom: settings().zoom };
-      writeFile(`${DIR()}/state.json`, JSON.stringify(state)).catch(() => {});
       this.#publish();
+      try {
+        const focus = { opener: this.opener.is_focused(), toggle: this.toggle.is_focused() };
+        if (this.editor) { try { this.probe.range = this.editor.selected_range(); this.probe.editorLength = this.editorText.length; } catch (error) { this.probe.rangeError = String(error.message ?? error).slice(0, 120); } }
+        const state = { at: Date.now(), seq: this.seq, mode: this.mode, buildMs: this.buildMs, focus, popup: shared.popup?.snapshot(), events: this.events, clipboard: this.clipboard, probe: this.probe,
+          window: window.viewport_size(), zoom: settings().zoom };
+        writeFile(`${DIR()}/state.json`, JSON.stringify(state)).catch(() => {});
+      } catch (error) { this.events.push({ t: Date.now(), name: "publish-error", message: String(error?.message ?? error).slice(0, 200) }); }
     });
   }
 
