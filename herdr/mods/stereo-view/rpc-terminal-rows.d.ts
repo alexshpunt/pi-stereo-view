@@ -33,5 +33,5 @@ export function signalName(signal: number): string;
 export function rowTerminals(row: TerminalRowLike, store: TerminalCallSource): RowTerminal[];
 export function terminalRowState(entries: RowTerminal[]): TerminalRowState | null;
 export function shownRow<Row extends TerminalRowLike>(row: Row, store: TerminalCallSource):
-  Row | (Row & { terminal: Pick<TerminalRowState, "label" | "tone" | "running" | "count" | "openId"> });
+  Row & { terminal?: Pick<TerminalRowState, "label" | "tone" | "running" | "count" | "openId"> };
 export function shownRowKey(row: TerminalRowLike, store: TerminalCallSource): string;
