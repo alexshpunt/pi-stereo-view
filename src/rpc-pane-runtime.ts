@@ -38,7 +38,7 @@ export type Host = {
   labels(hc: string, terminal: string, fields: Record<string, string>): void;
   waitForWriter(plan: Plan): void;
   keep(terminal: string, record: RecoveryRecord): Promise<unknown>;
-  serve(plan: Plan, file: string, view: string): Promise<void>;
+  serve(plan: Plan, file: string, view: string, recovered: boolean): Promise<void>;
   reopen(plan: Plan, file: string, mode: string, reason: string): never;
   checkEntry(entry: string): void;
 };
@@ -124,7 +124,18 @@ function reopen(plan: Plan, file: string, mode: string, reason?: string, args = 
   return exec(process.execPath, [plan.entry, ...args], { ...process.env, [PLAN]: file, [FENCE]: plan.fence, [VIEW]: mode, [ERROR]: reason ?? "" });
 }
 
-async function runBroker(plan: Plan, file: string, mode: string): Promise<void> {
+/**
+ * The arguments of the RPC child after its entry file. `recovered` is true only when the Core's recovery command
+ * started this pane: the child then gets `--herdr-workflow-recovery`, and Herdr's orchestration extension makes it
+ * continue a turn the loss cut off (LPT-2249). A switch from the terminal, and every later start of the same pane,
+ * leaves it out, so only a real recovery can prompt the model. It is added here and never stored in `plan.args`,
+ * which `stop()` below and the reopened terminal Pi reuse.
+ */
+export function rpcChildArgs(plan: { args: string[] }, recovered: boolean): string[] {
+  return ["--mode", "rpc", ...plan.args, ...(recovered ? ["--herdr-workflow-recovery"] : [])];
+}
+
+async function runBroker(plan: Plan, file: string, mode: string, recovered = false): Promise<void> {
   const boundary = plan.sessionBoundary;
   if (!boundary) throw new Error("Missing saved Pi history boundary.");
   let desired = mode;
@@ -137,7 +148,7 @@ async function runBroker(plan: Plan, file: string, mode: string): Promise<void> 
     // closes extra descriptors, so it must not sit between flock and Pi.
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
       "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child", String(process.pid),
-      process.execPath, plan.entry, "--mode", "rpc", ...plan.args], env: { ...process.env, [OWNER]: String(process.pid) } },
+      process.execPath, plan.entry, ...rpcChildArgs(plan, recovered)], env: { ...process.env, [OWNER]: String(process.pid) } },
     async start(socket, pid) {
       const record = core<{ labels: Record<string, string> }>(plan.hc, ["get", plan.terminal, "--json"]);
       const pi = JSON.parse(record.labels["herdr.pi"] ?? "null");
@@ -246,7 +257,8 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   host.waitForWriter(plan);
   try {
     host.labels(plan.hc, plan.terminal, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
-    await host.serve(plan, file, view);
+    // The Core's recovery command started this pane, so its Pi continues an interrupted turn.
+    await host.serve(plan, file, view, true);
   } catch {
     // The writer is gone (the broker closes its Pi before it throws); reopen waits for its lock, then execs the plain Pi.
     return host.reopen(plan, file, "tui", `GUI v2 could not start. The saved terminal session was reopened.${note}`);
