@@ -644,7 +644,7 @@ def run_popup(theme: str, size: str) -> None:
             time.sleep(0.25)
         scrolled = wait_popup(case, lambda p: p.get("following") is False and p.get("olderCursor") is None and p.get("rows", 0) > 1500, "the whole log to load while scrolling up", 40)
         check(f"[{name}] scrolling up stops following and pages in the older output until the start of the log",
-              scrolled["following"] is False and scrolled["rows"] > 1500, {"rows": scrolled["rows"], "offset": scrolled["offset"], "olderCursor": scrolled["olderCursor"]})
+              scrolled["following"] is False and scrolled["rows"] > 1500, {"rows": scrolled["rows"], "offset": scrolled["offset"], "olderCursor": scrolled.get("olderCursor")})
         popup_shot(case, "popup-scrolled")
         click_named(case, "Jump to latest", "Jump to latest")
         latest = wait_popup(case, lambda p: p.get("following") is True, "Jump to latest to follow again", 10)

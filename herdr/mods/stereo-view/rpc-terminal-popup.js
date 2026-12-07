@@ -323,12 +323,16 @@ export class TerminalPopup {
         .child(this.loaded ? (this.loadError || (this.model.expired ? "The output of this terminal is no longer kept." : "Waiting for output…")) : "Loading…") : list)
       .child(Scrollbar.vertical("tp-rows").absolute().inset_0());
 
-    const title = item ? terminalLabel(item) : "Terminal";
+    // As the mockup: the shell is the title, the terminal's name follows it quietly, the status sits beside them.
+    const named = item && item.name;
     const bar = h_flex().items_center().gap(8).h(BUTTON_H).flex_none()
       .child(icon("terminal", t.muted))
-      .child(div().flex_1().min_w(0).truncate().text_size(uiSize).font_family(ui).font_semibold().text_color(t.foreground).child(title))
-      .child(h_flex().flex_none().items_center().gap(6).text_size(uiSize).font_family(ui).text_color(toneColor)
+      .child(h_flex().min_w(0).items_center().gap(6).text_size(uiSize).font_family(ui)
+        .child(div().flex_none().text_color(t.foreground).child(item ? item.shell : "Terminal"))
+        .when(!!named, el => el.child(div().min_w(0).truncate().text_color(t.muted).child(terminalLabel(item)))))
+      .child(h_flex().flex_none().items_center().gap(5).text_size(uiSize).font_family(ui).text_color(toneColor)
         .child(div().flex_none().size(6).rounded_full().bg(toneColor)).child(state.label))
+      .child(div().flex_1())
       .child(button({ id: "close", iconName: "rpc-close", label: "", handle: this.focus.close, click: () => this.close() }).w(BUTTON_H).px(0).justify_center()
         .accessibility_label("Close terminal"));
     const cwd = div().flex_none().truncate().font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`).text_color(t.muted)
@@ -356,7 +360,7 @@ export class TerminalPopup {
     this.input.set_placeholder?.(view.placeholder);
     const inputRow = h_flex().flex_none().items_center().gap(4)
       .child(div().flex_1().min_w(0).h(BUTTON_H).rounded(6).bg(plate).border_2().border_color(this.inputFocused && canInput ? t.accent : plate).px(6).child(input))
-      .child(button({ id: "send", label: "Send", handle: this.focus.send, click: () => this.send(), disabled: !canInput }));
+      .child(button({ id: "send", label: "Send", handle: this.focus.send, click: () => this.send(), disabled: !canInput, solid: true }));
 
     const panel = v_flex().id("terminal-popup").key_context(CONTEXT).track_focus(this.focus.root).size_full()
       .p(PAD).gap(GAP).text_size(uiSize).font_family(ui).text_color(t.foreground)
