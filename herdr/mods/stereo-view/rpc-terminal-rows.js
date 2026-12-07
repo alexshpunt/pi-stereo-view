@@ -13,6 +13,8 @@ import { ACTIVE_STATUSES } from "./rpc-terminal-store.js";
 
 const SIGNALS = { 1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 9: "SIGKILL", 15: "SIGTERM" };
 const STOPPED = new Set(["stopped", "cancelled"]);
+/** While the launching call itself is still being written, queued or run, the row says that, whatever its terminals do. */
+const CALL_IN_FLIGHT = new Set(["generating", "queued", "running"]);
 
 /** `SIGINT` for 2; `signal 40` for a number we have no name for. */
 export function signalName(signal) { return SIGNALS[signal] ?? `signal ${signal}`; }
@@ -81,7 +83,7 @@ export function terminalRowState(entries) {
  * Returns the row itself when it started no known terminal.
  */
 export function shownRow(row, store) {
-  if (row.kind !== "tool") return row;
+  if (row.kind !== "tool" || CALL_IN_FLIGHT.has(row.status)) return row;
   const state = terminalRowState(rowTerminals(row, store));
   if (!state) return row;
   // The call's own duration (82 ms to start the shell) is not what the row is about any more: the terminal's own time is, once it ended.
@@ -91,7 +93,7 @@ export function shownRow(row, store) {
 
 /** A string that changes whenever the shown row would; the virtual list keys its row cache by it. */
 export function shownRowKey(row, store) {
-  if (row.kind !== "tool" || !row.callId) return "";
+  if (row.kind !== "tool" || !row.callId || CALL_IN_FLIGHT.has(row.status)) return "";
   const state = terminalRowState(rowTerminals(row, store));
   return state ? `${state.status}|${state.label}|${state.durationMs ?? ""}` : "";
 }
