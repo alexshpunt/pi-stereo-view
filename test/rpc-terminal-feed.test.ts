@@ -187,6 +187,22 @@ describe("control", () => {
   });
 });
 
+describe("closing while the watch is still being asked", () => {
+  test("a popup closed before the first page arrived still unwatches", async () => {
+    const { feed, calls } = feedOf("abc");
+    const opening = feed.open();
+    feed.close();
+    await opening;
+    expect(calls.filter(c => c.call === "unwatch")).toHaveLength(1);
+  });
+
+  test("a watch the hub refused is not unwatched", async () => {
+    const { feed, calls } = feedOf("abc", { watch: () => ({ error: { code: "expired" } }) });
+    expect(await feed.open()).toMatchObject({ ok: false, code: "expired" });
+    expect(calls.filter(c => c.call === "unwatch")).toHaveLength(0);
+  });
+});
+
 describe("copy of the whole output", () => {
   test("pages come newest first and are joined in order, with carriage returns resolved", async () => {
     const log = `${"first line\n".repeat(20_000)}Downloading 10%\rDownloading 100%\nlast line\n`;

@@ -67,6 +67,8 @@ export class TerminalFeed {
     this.buffer = [];
     this.unwatchStore = undefined;
     this.resyncing = false;
+    /** A watch request is in flight or granted: closing must unwatch it, also when it was asked before the first page came. */
+    this.watching = false;
   }
 
   /**
@@ -75,8 +77,9 @@ export class TerminalFeed {
    */
   async open() {
     this.unwatchStore = this.store.watch(this.id, record => this.#record(record));
+    this.watching = true;
     const watched = outcome(await this.client.terminal("watch", { id: this.id }));
-    if (!watched.ok) return this.#fail(watched);
+    if (!watched.ok) { this.watching = false; return this.#fail(watched); }
     const { at, cursor } = watched.result ?? {};
     if (!Number.isSafeInteger(at) || typeof cursor !== "string") return this.#fail(outcome({ error: { code: "failed" } }));
     this.generation = this.store.generation;
@@ -197,7 +200,7 @@ export class TerminalFeed {
     this.unwatchStore?.();
     this.unwatchStore = undefined;
     this.buffer = [];
-    if (this.ready) void this.client.terminal("unwatch", { id: this.id });
+    if (this.watching) void this.client.terminal("unwatch", { id: this.id });
   }
 }
 
