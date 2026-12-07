@@ -17,6 +17,7 @@ import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-pop
 import { AskStore } from "./rpc-ask-store.js";
 import { AskFormController } from "./rpc-ask-form-model.js";
 import { AskFormOccupant } from "./rpc-ask-form.js";
+import * as windowKit from "./rpc-window-kit.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
@@ -248,6 +249,16 @@ export class RpcPreviewView {
       focusHandle: id => this.dockItemFocus.get(id),
     });
     this.dockHost.register(this.terminalDock);
+    // Floating windows (window kit v1): this view is the host that places them; the occupant that owns a kind defines it.
+    this.formBox = new windowKit.FormBox();
+    this.windowHost = {
+      mod: "stereo-view",
+      viewport: () => { const size = window.viewport_size(); return { w: size.width, h: size.height }; },
+      form: () => this.formBox.box(),
+      notify: () => this.wake(false),
+      later: (ms, task) => this.cx.timer.after(ms, task),
+    };
+    windowKit.registerHost(this.windowHost);
     this.dockHost.register(new AskFormOccupant({ controller: this.askForm }));
     this.unregisterPopupHost = registerTerminalPopupHost({
       store: this.terminals,
@@ -380,6 +391,7 @@ export class RpcPreviewView {
     for (const handle of this.activityControlFocus.values()) handle.release();
     this.activityControlFocus.clear();
     this.unregisterPopupHost?.();
+    windowKit.unregisterHost(this.windowHost);
     for (const handle of this.dockItemFocus.values()) handle.release();
     this.dockItemFocus.clear();
     this.splitToggleFocus?.release();
@@ -780,6 +792,8 @@ export class RpcPreviewView {
       // `width` is the width of the column the dock sits in (the Activity column, or the whole pane above the composer).
       t, typography: this.typography(), placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
       wake: () => this.wake(false),
+      // The floating-window kit (window kit v1) and the tracker an occupant reports its rectangle to (windows open beside it).
+      windows: windowKit, formBox: this.formBox,
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
       focusHandle: key => this.dockFocus.get(key),
       // A mod icon by file name, tinted like the action icons.
