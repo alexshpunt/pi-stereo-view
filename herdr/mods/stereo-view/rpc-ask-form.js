@@ -113,7 +113,7 @@ export class AskFormOccupant {
     const question = onReview ? undefined : flow.questions[form.step];
     const ink = rpcActionColor(t);
 
-    const keys = this.keyHandler(question, form, ctx, active);
+    const keys = this.keyHandler(question, ctx, active);
     ctx.keys = keys;
     const iconButton = (id, name, label, onClick, width = CONTROL) => focusRing(
       track(Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
@@ -155,7 +155,7 @@ export class AskFormOccupant {
    * (on Review, 1 submits and 2 cancels, each with its second press). Enter and Space on a focused control press it.
    * Returns a factory: `keys(optionIndex)` is the handler of one control.
    */
-  keyHandler(question, form, ctx, active) {
+  keyHandler(question, ctx, active) {
     const { controller } = this;
     const count = question?.options.length ?? 0;
     return optionIndex => (event, click) => {

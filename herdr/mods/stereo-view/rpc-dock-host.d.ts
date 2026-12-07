@@ -8,8 +8,13 @@ export interface DockContext {
   placement: DockPlacement;
   width: number;
   wake(): void;
-  /** A stable focus handle for a key (created on first use), so an occupant can move focus between its own controls. */
-  focusHandle?(key: string): { focus(): void } | undefined;
+  /**
+   * The focus handle the view made for a key (undefined until it exists: the view makes them outside a render), so an occupant
+   * can track focus on its controls and move it between them.
+   */
+  focusHandle?(key: string): { focus(): void; is_focused(): boolean } | undefined;
+  /** A mod icon by file name (without extension), tinted with the given color. */
+  icon?(name: string, color: string): any;
   /** The Activity rows' fold glyph, open (down) or closed (right), in a given color. */
   fold(open: boolean, color: string): unknown;
   /** The view's budget for the whole stack, in logical pixels; the host turns it into `height`. */

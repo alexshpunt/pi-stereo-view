@@ -120,6 +120,27 @@ describe("the ask_user form as a dock occupant", () => {
     expect(controller.form().step).toBe(1); // Review
   });
 
+  test("focus: controls track the view's handles, the probe says which has focus, and a step change keeps focus in the form", () => {
+    const { draw, occupant, ctx } = form();
+    const handles = new Map<string, { focus: () => void; is_focused: () => boolean }>();
+    let focused = "";
+    for (const id of ["rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]) {
+      handles.set(id, { focus: () => { focused = id; }, is_focused: () => focused === id });
+    }
+    (ctx as any).focusHandle = (id: string) => handles.get(id);
+    const key = (id: string, keystroke: string) => draw().byId(id).fire("on_key_down", { keystroke }, { stop_propagation: () => {} });
+    draw();
+    expect(occupant.probe().focused).toBeNull();
+    expect(occupant.probe().focusControls).toEqual(["rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]);
+    key("rpc-ask-option-0", "down");
+    expect(occupant.probe().focused).toBe("rpc-ask-option-1");
+    key("rpc-ask-option-0", "up"); // wraps to the last option
+    expect(occupant.probe().focused).toBe("rpc-ask-option-2");
+    // Next goes to Review, where Next is gone: focus stays on the header's Next question arrow.
+    draw().byId("rpc-ask-continue").fire("on_click");
+    expect(occupant.probe().focused).toBe("rpc-ask-next");
+  });
+
   test("keyboard: Escape asks to confirm when something is chosen, a second Escape cancels", async () => {
     const { draw, controller, calls, settle } = form();
     draw().byId("rpc-ask-option-0").fire("on_click");
