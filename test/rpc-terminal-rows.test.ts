@@ -109,8 +109,8 @@ describe("the row of a call that started a terminal", () => {
       [{ status: "completed", exitCode: 0, endedAt: 13_000 }, "exit 0", "completed", "12.0 s · exit 0"],
       [{ status: "failed", exitCode: 1, endedAt: 4_000 }, "exit 1", "failed", "3.0 s · exit 1"],
       [{ status: "stopped", exitCode: 130, endedAt: 1_500 }, "stopped", "no-result", "500 ms · stopped"],
-      [{ status: "completed", exitCode: 0, signal: 2, endedAt: 2_000 }, "SIGINT", "no-result", "1.0 s · SIGINT"],
-      [{ status: "lost", endedAt: 9_000 }, "lost", "no-result", "8.0 s · lost"],
+      [{ status: "completed", exitCode: 0, signal: 2, endedAt: 2_000 }, "SIGINT", "failed", "1.0 s · SIGINT"],
+      [{ status: "lost", endedAt: 9_000 }, "lost", "failed", "8.0 s · lost"],
       [{ status: "failed", endedAt: 9_000 }, "failed", "failed", "8.0 s · failed"],
     ];
     for (const [fields, label, status, metrics] of cases) {

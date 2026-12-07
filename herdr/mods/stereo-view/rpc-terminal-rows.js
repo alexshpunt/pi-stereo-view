@@ -44,8 +44,9 @@ export function rowTerminals(row, store) {
 function ending(entry) {
   const { status, exitCode, signal } = entry;
   if (STOPPED.has(status)) return { label: "stopped", tone: "muted", status: "no-result" };
-  if (status === "lost") return { label: "lost", tone: "muted", status: "no-result" };
-  if (signal !== undefined && status === "completed") return { label: signalName(signal), tone: "muted", status: "no-result" };
+  // A failed ending (exit != 0, a signal, lost) gets the error-colored dot of the mockup; success and stopped keep the ordinary one.
+  if (status === "lost") return { label: "lost", tone: "muted", status: "failed" };
+  if (signal !== undefined && status === "completed") return { label: signalName(signal), tone: "muted", status: "failed" };
   if (status === "failed") return { label: exitCode === undefined ? "failed" : `exit ${exitCode}`, tone: "bad", status: "failed" };
   return { label: `exit ${exitCode ?? 0}`, tone: exitCode ? "bad" : "ok", status: exitCode ? "failed" : "completed" };
 }
@@ -72,9 +73,9 @@ export function terminalRowState(entries) {
     const [{ label, tone, status }] = ended;
     return { label, tone, status, durationMs, running: false, count: 1, openId: last };
   }
-  const bad = ended.filter(item => item.tone === "bad").length;
+  const bad = ended.filter(item => item.status === "failed").length;
   const label = bad ? `${ended.length} ended · ${bad} failed` : `${ended.length} ended`;
-  return { label, tone: bad ? "bad" : "muted", status: bad ? "failed" : "completed", durationMs, running: false,
+  return { label, tone: ended.some(item => item.tone === "bad") ? "bad" : "muted", status: bad ? "failed" : "completed", durationMs, running: false,
     count: ended.length, openId: last };
 }
 

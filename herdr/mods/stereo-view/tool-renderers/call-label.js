@@ -82,10 +82,12 @@ export function paintCallLabel(gpui, row, ctx) {
   const tint = ctx.detailTint ?? t.muted;
   const danger = detailColors(t, ctx.toolSurface ?? t.surface).dangerText;
   const ink = mutedToolStatus(t, color);
-  const dot = ctx.paintCallStatus?.(color, queued ? 5 : 6, waiting) ??
+  // A failed terminal ending keeps the full error hue (mockup preset 3); other dots stay muted.
+  const strong = row.status === "failed" && !!row.terminal;
+  const dot = ctx.paintCallStatus?.(color, queued ? 5 : 6, waiting, strong) ??
     h_flex().size(DOT_SLOT).flex_none().relative().top(.667).rounded_full()
       .justify_center().items_center().when(waiting && !!ink, el => el.bg(ink.slice(0, 7) + "24"))
-      .child(div().size(queued ? 5 : 6).rounded_full().bg(ink));
+      .child(div().size(queued ? 5 : 6).rounded_full().bg(strong ? color : ink));
   const mono = (height = nameHeight) => div().font_family(monoFamily).text_size(monoSize).line_height(`${height}px`);
   const metric = (text, color = tint) => mono(metricHeight).flex_none().whitespace_nowrap().text_color(color).child(text);
   const metricLine = () => h_flex().h(metricHeight).flex_none().items_center()

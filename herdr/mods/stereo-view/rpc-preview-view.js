@@ -37,7 +37,7 @@ import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
-  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
+  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
 
 const TRANSCRIPT_LIST = "rpc-preview-history";
 const ACTIVITY_LIST = "rpc-preview-activity";
@@ -1624,7 +1624,7 @@ export class RpcPreviewView {
     return { theme: t, toolSurface: surface, width, fontFamily: ui, fontSize: uiSize, monoFamily: mono, monoSize,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
-      paintCallStatus: (color, size, active) => this.activityStatusDot(rpcStatusColor(t, color), size, active),
+      paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
       paintCallSummary: (row, width) => this.activitySummary(row, mono, monoSize, t.muted, width),
     };
   }
