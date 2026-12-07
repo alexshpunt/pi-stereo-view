@@ -42,6 +42,10 @@
     "image": "https://raw.githubusercontent.com/alexshpunt/pi-stereo-view/main/assets/logo-wordmark.png",
     "video": "https://github.com/alexshpunt/pi-stereo-view/releases/download/v0.1.0/demo.mp4"
   },
+  "herdrSettings": {
+    "contract": 1,
+    "adapter": "./src/settings-adapter.mjs"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
