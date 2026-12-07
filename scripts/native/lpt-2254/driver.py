@@ -77,7 +77,9 @@ class Case:
     def __init__(self, theme: str, size: str, suffix: str = ""):
         self.theme, self.size = theme, size
         self.name = f"{theme}-{size}{suffix}"
-        self.width = capture.SIZES[size]
+        # "hidden" is the Activity pane closed (the dock then sits above the composer in Chat); its width is the remembered one.
+        self.width = capture.SIZES.get(size, capture.SIZES["wide"])
+        self.activity_open = size != "hidden"
         self.dir = args.output / self.name
         self.shots = args.output / "native"
         self.crops = args.output / "crops"
@@ -119,7 +121,7 @@ class Case:
         self.app.close()
         shared = self.app.profile / "shared.json"
         data = json.loads(shared.read_text(encoding="utf-8"))
-        data[f"stereo-view.rpc-split.v1:{self.pane}"] = json.dumps({"open": True, "lastActivityWidth": self.width})
+        data[f"stereo-view.rpc-split.v1:{self.pane}"] = json.dumps({"open": self.activity_open, "lastActivityWidth": self.width})
         capture.json_file(shared, data)
         self.start_app_gui_v2()
 
@@ -733,8 +735,11 @@ def run_popup(theme: str, size: str) -> None:
               {"focusDock": focus.get("focusDock"), "focusControls": focus.get("focusControls"), "focusToggle": focus.get("focusToggle")})
 
         # 6. The tool row opens it too; an outside click closes it.
-        tool = uia(case, "Open terminal")
-        check(f"[{name}] the launching tool row has an Open terminal action", len(tool) >= 1, {"found": len(tool)})
+        tool = uia(case, "Open terminal") if case.activity_open else []
+        if case.activity_open:
+            check(f"[{name}] the launching tool row has an Open terminal action", len(tool) >= 1, {"found": len(tool)})
+        else:
+            check(f"[{name}] the tool row's Open terminal action (Activity is hidden: no tool rows)", None, "not shown")
         if tool:
             case.app.window.click((tool[0]["x"], tool[0]["y"]))
             wait_popup(case, lambda p: p.get("open") is True, "the popup to open from the tool row", 15)

@@ -359,7 +359,8 @@ export class TerminalPopup {
     if (typeof input.disabled === "function") input.disabled(!canInput);
     this.input.set_placeholder?.(view.placeholder);
     const inputRow = h_flex().flex_none().items_center().gap(4)
-      .child(div().flex_1().min_w(0).h(BUTTON_H).rounded(6).bg(plate).border_2().border_color(this.inputFocused && canInput ? t.accent : plate).px(6).child(input))
+      .child(div().flex_1().min_w(0).h(BUTTON_H).rounded(6).bg(canInput ? t.surface ?? t.background : plate).border_2()
+        .border_color(this.inputFocused && canInput ? t.accent : divider).px(6).child(input))
       .child(button({ id: "send", label: "Send", handle: this.focus.send, click: () => this.send(), disabled: !canInput, solid: true }));
 
     const panel = v_flex().id("terminal-popup").key_context(CONTEXT).track_focus(this.focus.root).size_full()

@@ -69,11 +69,10 @@ try {
     });
     await page.waitForTimeout(400);
     frames.scrolled = await shoot("scrolled");
-    await page.evaluate(() => document.activeElement?.blur());
-    await page.keyboard.press("d");
+    await page.click("#stop");
     await page.waitForTimeout(400);
     frames.confirm = await shoot("confirm");
-    await page.keyboard.press("y");
+    await page.click("#confirm-stop");
     await page.waitForTimeout(800);
     frames.stopped = await shoot("stopped");
     for (const size of sizes) {
