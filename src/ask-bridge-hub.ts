@@ -1,0 +1,256 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { join } from "node:path";
+
+/** Environment variables the ask extension (pi-agent-ask `gui-bridge.ts`) reads; keep in sync. */
+export const ASK_BRIDGE_SOCKET_ENV = "PI_AGENT_ASK_BRIDGE";
+export const ASK_BRIDGE_TOKEN_ENV = "PI_AGENT_ASK_BRIDGE_TOKEN";
+
+export const ASK_HUB_LIMITS = {
+  /** Largest record from the extension, in UTF-16 code units, excluding LF. */
+  maxRecord: 256 * 1024,
+  /** The extension has this long after connecting to introduce itself. */
+  helloMs: 2000,
+  /** A request the extension has not answered by now has an unknown outcome. */
+  requestMs: 10_000,
+  /** A view whose socket queues more than this loses intermediate records until it drains. */
+  maxViewQueue: 256 * 1024,
+  maxPending: 32,
+} as const;
+
+type Fields = Record<string, unknown>;
+type Pending = { resolve: (value: unknown) => void; timer: ReturnType<typeof setTimeout> };
+
+/** What a view receives; the extension's records pass through with the same shape. */
+export type AskHubEvent =
+  | { type: "ask.state"; connected: boolean }
+  | { type: "ask.snapshot"; epoch: string; seq: number; session: string | null; flows: unknown[] }
+  | { type: "ask.flow"; epoch: string; seq: number; flow: { flowId: string } & Fields }
+  | { type: "ask.closed"; epoch: string; seq: number; flowId: string; outcome: string; opId?: string };
+
+const OPERATIONS = ["state", "draft", "submit", "cancel", "context"] as const;
+/** Only these fields travel from a view to the extension. */
+const REQUEST_FIELDS = ["flowId", "opId", "baseRevision", "draft", "response", "comment", "questionId", "offset", "limit"] as const;
+
+/**
+ * The broker's end of the private ask channel (LPT-2296). It mirrors the terminal hub: the broker
+ * owns the listener, the extension dials out, the endpoint travels in Pi's environment. The hub
+ * keeps the latest picture so a late or resynchronizing view gets a snapshot, and it never
+ * retries a request: a request whose outcome is unknown says so, and the view asks `state`.
+ */
+export class AskBridgeHub {
+  private readonly server: Server;
+  private plugin: Socket | undefined;
+  private epoch = "";
+  private seq = 0;
+  private session: string | null = null;
+  private readonly flows = new Map<string, { flowId: string } & Fields>();
+  private readonly pending = new Map<string, Pending>();
+  private readonly views = new Map<Socket, { stale: boolean }>();
+  private nextRequest = 0;
+  readonly token = randomBytes(16).toString("hex");
+  readonly path: string;
+
+  private constructor(path: string) {
+    this.path = path;
+    this.server = createServer(socket => this.accept(socket));
+  }
+
+  /** Listen inside `directory`, which the caller created with mode 0700. */
+  static async listen(directory: string): Promise<AskBridgeHub> {
+    const hub = new AskBridgeHub(join(directory, "a"));
+    await new Promise<void>((resolve, reject) => {
+      hub.server.once("error", reject);
+      hub.server.listen(hub.path, () => resolve());
+    });
+    // The directory is 0700 already; the socket itself must not be group or world accessible either.
+    try { chmodSync(hub.path, 0o600); } catch { /* A platform without socket modes relies on the directory. */ }
+    return hub;
+  }
+
+  /** Environment for the Pi child. */
+  env(): Record<string, string> {
+    return { [ASK_BRIDGE_SOCKET_ENV]: this.path, [ASK_BRIDGE_TOKEN_ENV]: this.token };
+  }
+
+  get connected(): boolean { return this.plugin !== undefined; }
+
+  /** Drop the extension's connection; it dials again by itself. */
+  disconnectPlugin(): void { this.plugin?.destroy(); }
+
+  close(): void {
+    this.server.close();
+    this.plugin?.destroy();
+    this.views.clear();
+    for (const item of this.pending.values()) { clearTimeout(item.timer); item.resolve(unknownOutcome("The ask channel closed")); }
+    this.pending.clear();
+  }
+
+  // Extension side ------------------------------------------------------------------------
+
+  private accept(socket: Socket): void {
+    let pending = "";
+    let greeted = false;
+    const timer = setTimeout(() => { if (!greeted) socket.destroy(); }, ASK_HUB_LIMITS.helloMs);
+    socket.setEncoding("utf8");
+    socket.on("error", () => socket.destroy());
+    socket.on("data", (text: string) => {
+      pending += text;
+      for (let end = pending.indexOf("\n"); end >= 0; end = pending.indexOf("\n")) {
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        let record: Record<string, unknown>;
+        try { record = JSON.parse(line); } catch { socket.destroy(); return; }
+        if (!record || typeof record !== "object") { socket.destroy(); return; }
+        if (!greeted) {
+          if (record.type !== "hello" || record.v !== 1 || !this.validToken(record.token)) { socket.destroy(); return; }
+          greeted = true;
+          clearTimeout(timer);
+          this.attach(socket);
+        } else if (!this.receive(socket, record)) { socket.destroy(); return; }
+      }
+      if (pending.length > ASK_HUB_LIMITS.maxRecord) socket.destroy();
+    });
+    socket.on("close", () => {
+      clearTimeout(timer);
+      if (this.plugin === socket) this.detach();
+    });
+  }
+
+  private validToken(value: unknown): boolean {
+    if (typeof value !== "string") return false;
+    const given = Buffer.from(value);
+    const expected = Buffer.from(this.token);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  }
+
+  private attach(socket: Socket): void {
+    // A reconnect replaces the earlier connection, e.g. after Pi reloaded its extensions.
+    const previous = this.plugin;
+    this.plugin = socket;
+    previous?.destroy();
+    this.flows.clear();
+    this.epoch = "";
+    this.broadcast({ type: "ask.state", connected: true });
+  }
+
+  private detach(): void {
+    this.plugin = undefined;
+    for (const [id, item] of this.pending) { clearTimeout(item.timer); item.resolve(unknownOutcome("The ask channel was lost")); this.pending.delete(id); }
+    this.flows.clear();
+    this.epoch = "";
+    this.broadcast({ type: "ask.state", connected: false });
+  }
+
+  /** False means a protocol violation; the connection is dropped and the extension dials again. */
+  private receive(socket: Socket, record: Record<string, unknown>): boolean {
+    if (socket !== this.plugin) return true;
+    const { type } = record;
+    if (type === "snapshot") {
+      if (typeof record.epoch !== "string" || record.seq !== 0 || !Array.isArray(record.flows)) return false;
+      this.epoch = record.epoch;
+      this.seq = 0;
+      this.session = typeof record.session === "string" ? record.session : null;
+      this.flows.clear();
+      for (const flow of record.flows as Array<{ flowId?: unknown }>) {
+        if (typeof flow?.flowId !== "string") return false;
+        this.flows.set(flow.flowId, flow as { flowId: string });
+      }
+      this.broadcast({ type: "ask.snapshot", epoch: this.epoch, seq: 0, session: this.session, flows: [...this.flows.values()] });
+    } else if (type === "flow" || type === "closed") {
+      if (record.epoch !== this.epoch || record.seq !== this.seq + 1) return false;
+      this.seq = record.seq as number;
+      if (type === "flow") {
+        const flow = record.flow as { flowId?: unknown };
+        if (typeof flow?.flowId !== "string") return false;
+        this.flows.set(flow.flowId, flow as { flowId: string });
+        this.broadcast({ type: "ask.flow", epoch: this.epoch, seq: this.seq, flow: flow as { flowId: string } });
+      } else {
+        const flowId = String(record.flowId);
+        this.flows.delete(flowId);
+        this.broadcast({ type: "ask.closed", epoch: this.epoch, seq: this.seq, flowId, outcome: String(record.outcome),
+          ...(typeof record.opId === "string" ? { opId: record.opId } : {}) });
+      }
+    } else if (typeof record.requestId === "string") {
+      const item = this.pending.get(record.requestId);
+      if (item) {
+        clearTimeout(item.timer);
+        this.pending.delete(record.requestId);
+        item.resolve(record.ok === true ? record.result ?? {} : { error: record.error });
+      }
+    } else return false;
+    return true;
+  }
+
+  // View side -----------------------------------------------------------------------------
+
+  /** Register a view socket; it gets the current state and then every change. */
+  subscribe(view: Socket): void {
+    if (this.views.has(view)) {
+      // Subscribing again is how a view that saw a gap asks for a fresh picture.
+      this.sendTo(view, { type: "ask.state", connected: this.connected }, true);
+      this.sendSnapshot(view);
+      return;
+    }
+    this.views.set(view, { stale: false });
+    view.once("close", () => this.drop(view));
+    this.sendTo(view, { type: "ask.state", connected: this.connected });
+    this.sendSnapshot(view);
+  }
+
+  drop(view: Socket): void { this.views.delete(view); }
+
+  private sendSnapshot(view: Socket): void {
+    if (!this.epoch) return;
+    this.sendTo(view, { type: "ask.snapshot", epoch: this.epoch, seq: this.seq, session: this.session, flows: [...this.flows.values()] }, true);
+  }
+
+  private broadcast(event: AskHubEvent): void { for (const view of this.views.keys()) this.sendTo(view, event); }
+
+  /** A saturated view loses intermediate records and gets a fresh snapshot once it drains. */
+  private sendTo(view: Socket, event: AskHubEvent, force = false): void {
+    const state = this.views.get(view);
+    if (!state || view.destroyed) return;
+    if (!force && state.stale) return;
+    if (!force && view.writableLength > ASK_HUB_LIMITS.maxViewQueue) {
+      state.stale = true;
+      view.once("drain", () => { state.stale = false; this.sendSnapshot(view); });
+      return;
+    }
+    // `at` is this host's clock, as in the terminal channel.
+    view.write(JSON.stringify({ v: 1, at: Date.now(), ...event }) + "\n");
+  }
+
+  /**
+   * Forward one view request. Never retried: `not-connected` means nothing was sent (safe to try
+   * again); `unknown-outcome` means it was sent and the answer was lost, so the view asks `state`.
+   */
+  async request(view: Socket, call: string, fields: Fields): Promise<unknown> {
+    const plugin = this.plugin;
+    if (!plugin) return { error: { code: "not-connected", message: "The ask channel is not connected" } };
+    if (!this.views.has(view)) return { error: { code: "failed", message: "Subscribe first" } };
+    if (!(OPERATIONS as readonly string[]).includes(call)) return { error: { code: "bad-request", message: "Unknown operation" } };
+    if (typeof fields.flowId !== "string") return { error: { code: "bad-request", message: "Missing flow id" } };
+    if (this.pending.size >= ASK_HUB_LIMITS.maxPending) return { error: { code: "busy", message: "Too many requests" } };
+    const requestId = `${++this.nextRequest}`;
+    return new Promise<unknown>(resolve => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        resolve(unknownOutcome("The extension did not answer in time"));
+      }, ASK_HUB_LIMITS.requestMs);
+      this.pending.set(requestId, { resolve, timer });
+      plugin.write(JSON.stringify({ v: 1, requestId, op: call, ...pick(fields) }) + "\n");
+    });
+  }
+}
+
+function unknownOutcome(message: string): { error: { code: string; message: string } } {
+  return { error: { code: "unknown-outcome", message } };
+}
+
+function pick(fields: Fields): Fields {
+  const out: Fields = {};
+  for (const key of REQUEST_FIELDS) if (fields[key] !== undefined) out[key] = fields[key];
+  return out;
+}
