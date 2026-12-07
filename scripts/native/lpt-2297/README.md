@@ -4,7 +4,7 @@ It runs one blocking `ask_user` through the real path in a real Herdr App window
 (the [LPT-2253 provider](../lpt-2253/README.md)), the real `pi-agent-ask`, the Agent IDE terminal bridge, the Paste Composer and
 the real Stereo View mod, in a fresh App and Core at 150% DPI on a private Windows desktop (no desktop lock; the user's App is
 never touched). Windows Python runs from WSL on ZinPC. Clicks are posted window messages to controls found by accessibility
-name (UI Automation); the real pointer never moves.
+name (UI Automation); keys go through the App's test surface (`ui.key`); the real pointer and keyboard never move.
 
 - `stage-probe.mjs` stages the mod, the extensions and the probe hooks (counts and ids only).
 - `driver.py` runs one chain per theme × size and writes the frames and `asserts.json` / `driver.log`.
@@ -15,7 +15,7 @@ name (UI Automation); the real pointer never moves.
 ```bash
 bash scripts/native/lpt-2297/run.sh \
   --out /mnt/c/Users/user/lpt2297-run-N \
-  --app /mnt/c/Users/user/lpt-2297/app/herdr-app.exe \
+  --app /mnt/c/Users/user/lpt-2297/app191/herdr-app/herdr-app.exe \
   --stand /home/user/dev/pierdr-gui-review/lpt2139-stand \
   --ide /home/user/dev/pi-agent-ide/checkouts/lpt2297-a --ask /home/user/dev/pi-agent-ask/checkouts/lpt2297-a \
   --desktop lpt2297-a --pd-tool PATH/private-desktop.sh --owner OWNER \
@@ -40,9 +40,18 @@ The first case also runs: the form with Activity hidden (Chat dock, wide only); 
 cancelled); a cut extension connection (form dimmed and marked stale, same form after the reconnect, answer arrives once); an
 App restart (the form returns with the same choice, answer arrives once).
 
+Keyboard (the first case, and the first question of every case): real key input through the App's test surface. The driver starts the
+App with `HERDR_TEST_INPUT=1` (release fork-0.1.20-191 or later has `ui.key`; see the App's `docs/test-surface.md`) and sends
+`herdr-app do ui.key keys=tab` etc. Which control has keyboard focus is read from the view's own probe: every form control tracks a
+focus handle that the view makes when a flow arrives, and the probe reports the id whose `is_focused()` is true. The window opens
+with no focus in the form, so `tab_to(control, anchor="Previous question|Next question")` first clicks the header arrows (they wrap,
+so the form stays on the same question) and then presses Tab until the control has focus. Checked: Tab reaches the first option,
+Down moves to the next, Enter picks without advancing, Up then Space picks the first, Tab reaches Next, Enter opens Review, Tab
+reaches Cancel form and Submit answers, the first Enter on Submit sends nothing, the second sends once, Escape cancels once.
+
 Frames (`OUT/crops/<case>-<label>.png`, 1:1 native pixels, the Activity column; `hidden` is the whole pane): `question`, `focus`
-(the picked option has focus; the released App rings any focus, so a click shows the ring. Keys posted to the window do not move
-GPUI's focus, so a keyboard-driven focus frame is not possible in this harness and Tab navigation is not verified natively),
+(keyboard focus on the first option, reached with Tab, nothing chosen; the ring is drawn for keyboard focus only, so the `chosen`,
+`review` and `confirm` frames reached by clicks show none),
 `chosen`, `review`, `confirm`, `hidden`, `disconnected`, `restarted`, `composer-before`, `composer-after`.
 
 Known differences from the mockup (not defects of this slice): the mockup draws controls of later slices (pending pill, sheet and

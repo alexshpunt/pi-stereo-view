@@ -7,7 +7,7 @@
 //
 //   label      mockup state                                                    region
 //   question   case 11, first question                                        Activity column
-//   focus      "24 labels" picked and focused (native: after the click; the App rings any focus)   Activity column
+//   focus      keyboard focus on "12 labels", nothing chosen (native: Tab through the App's test surface)   Activity column
 //   chosen     "12 labels" chosen                                              Activity column
 //   review     Next pressed                                                    Activity column
 //   confirm    Submit answers pressed once ("Confirm submit")                  Activity column
@@ -44,7 +44,7 @@ const CHROME_DIP = 66.67;           // DIP of the title bar and tab strip above 
 const choose = async page => { await page.click('#ask [data-act=choose][data-value="0"]'); };
 const STATES = {
   question: {},
-  focus: { after: async page => { await page.click('#ask [data-act=choose][data-value="1"]'); await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab"); } },
+  focus: { after: async page => { await page.focus('#ask [data-act=choose][data-value="1"]'); await page.keyboard.press("Shift+Tab"); } },
   chosen: { after: choose },
   review: { after: async page => { await choose(page); await page.click("#ask [data-act=continue]"); } },
   confirm: { after: async page => { await choose(page); await page.click("#ask [data-act=continue]"); await page.click("#ask [data-act=submit]"); } },
