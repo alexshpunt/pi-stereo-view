@@ -158,7 +158,8 @@ describe("recovering a GUI v2 pane", () => {
       const call = await reopened(h);
       expect(call).toBeInstanceOf(Exec);
       expect(call.program).toBe(process.execPath);
-      expect(call.args).toEqual([entry, "--session", session]);
+      // The recovery flag: this TUI replaces a recovery that could not start GUI v2, so it continues an interrupted turn.
+      expect(call.args).toEqual([entry, "--session", session, "--herdr-workflow-recovery"]);
       expect(calls.chdir).toEqual([dir]);
       expect(call.env).toMatchObject({ PI_CODING_AGENT_DIR: "/agent", PATH: "/new/login/path", PI_HERDR_PANE_VIEW: "tui" });
       expect(call.env.PI_HERDR_PANE_ERROR).toContain("GUI v2 could not reopen: The saved GUI v2 launch plan is missing or unreadable.");
