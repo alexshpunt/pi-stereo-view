@@ -756,7 +756,9 @@ export class RpcPreviewView {
 
   dockContext(placement, t) {
     return {
-      t, typography: this.typography(), placement, width: this.width, wake: () => this.wake(false),
+      // `width` is the width of the column the dock sits in (the Activity column, or the whole pane above the composer).
+      t, typography: this.typography(), placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
+      wake: () => this.wake(false),
       // A mod icon by file name, tinted like the action icons.
       icon: (name, color) => this.actionIcon(name, color),
       maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,

@@ -407,6 +407,19 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
             found.append({"left": low.x, "top": low.y, "right": high.x, "bottom": high.y, "name": name.strip()})
         return found
 
+    def focused_name(self) -> str:
+        """The accessible name of the control that has keyboard focus in this window ('' when it is elsewhere)."""
+        window = self.app.window
+        command = f"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$node = [Windows.Automation.AutomationElement]::FocusedElement
+if ($node -ne $null -and $node.Current.ProcessId -eq {window.pid}) {{ Write-Output $node.Current.Name }}
+"""
+        result = subprocess.run([str(POWERSHELL), "-NoProfile", "-NonInteractive", "-Command", command], check=True, capture_output=True,
+                                text=True, encoding="utf-8", timeout=40, creationflags=subprocess.CREATE_NO_WINDOW)
+        return result.stdout.strip()
+
     def uia_retry(self, pattern: str, want: Callable[[list[dict[str, Any]]], bool] = bool, timeout: float = 12) -> list[dict[str, Any]]:
         """UI Automation sometimes answers with an empty tree right after a repaint: ask again until `want` holds."""
         deadline = time.monotonic() + timeout
@@ -527,9 +540,18 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
     check_no_overflow(case, title, probe)
     if frames:
         case.shot("question")
-        case.post_key(VK_TAB)
-        time.sleep(0.4)
+        # Keyboard focus: Tab until a control of the form has it (at most 12 presses), then the frame shows its ring.
+        reached, trail = "", []
+        for _ in range(12):
+            case.post_key(VK_TAB)
+            time.sleep(0.3)
+            reached = case.focused_name()
+            trail.append(reached)
+            if reached.startswith(("Cancel blocking form", "Previous question", "Next question", "12 labels", "24 labels", "Do not print", "Next")):
+                break
+        time.sleep(0.3)
         case.shot("focus")
+        check(f"[{case.name}] [{title}] Tab reaches a control of the form (keyboard focus frame)", bool(reached) and len(trail) < 12, {"trail": trail})
     case.click_named("24 labels*")
     probe = case.wait_probe(lambda p: ask_state(p).get("answered") == 1, "the pick to register", 10)
     check(f"[{case.name}] [{title}] a pick selects and does not advance", ask_state(probe).get("step") == 0, ask_state(probe))
