@@ -40,8 +40,10 @@ describe("terminal dock text", () => {
   });
 
   test("a PowerShell prompt is PS>, any other shell $", () => {
-    expect(["pwsh", "powershell", "PowerShell 7"].map(promptGlyph)).toEqual(["PS>", "PS>", "PS>"]);
-    expect(["bash", "zsh", "sh", "ssh bash"].map(promptGlyph)).toEqual(["$", "$", "$", "$"]);
+    expect(["pwsh", "powershell", "PowerShell 7", "Windows PowerShell over SSH"].map(shell => promptGlyph(shell))).toEqual(["PS>", "PS>", "PS>", "PS>"]);
+    expect(["bash", "zsh", "sh", "ssh bash"].map(shell => promptGlyph(shell))).toEqual(["$", "$", "$", "$"]);
+    // The bridge's family wins over the display name.
+    expect([promptGlyph("Custom shell", "powershell"), promptGlyph("PowerShell", "posix"), promptGlyph("Command Prompt", "cmd")]).toEqual(["PS>", "$", ">"]);
   });
 
   test("the state line and the count", () => {

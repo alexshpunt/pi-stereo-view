@@ -8,12 +8,12 @@ export const LIST_AFTER: number;
 /** A focus ring that shows for keyboard focus only where the App has `focus_visible`, and on any focus otherwise. */
 export function focusRing<T>(element: T, t: Record<string, string>): T;
 export function formatElapsed(ms: number): string;
-export function promptGlyph(shell: string): string;
+export function promptGlyph(shell: string, family?: "posix" | "powershell" | "cmd"): string;
 export function dockCount(count: number): string;
 export function stateText(item: Pick<TerminalItem, "status">, elapsedMs: number): string;
 
 export class TerminalDock implements DockOccupant {
-  constructor(options: { store: TerminalStore; onOpen?: (item: TerminalItem) => void; now?: () => number });
+  constructor(options: { store: TerminalStore; onOpen?: (item: TerminalItem) => void; focusHandle?: (id: string) => unknown; now?: () => number });
   store: TerminalStore;
   id: string;
   order: number;

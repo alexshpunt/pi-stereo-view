@@ -39,6 +39,8 @@ export function sanitizeItem(raw) {
   const name = text(raw.name, LIMITS.name);
   if (name) item.name = name;
   if (raw.clipped === true) item.clipped = true;
+  // The command syntax of the shell (Agent IDE bridge item `family`); older hubs do not send it.
+  if (raw.family === "posix" || raw.family === "powershell" || raw.family === "cmd") item.family = raw.family;
   for (const key of ["endedAt", "exitCode", "signal"]) {
     if (Number.isFinite(raw[key])) item[key] = raw[key];
   }
@@ -174,6 +176,13 @@ export class TerminalStore {
   }
 
   get(id) { return this.items.get(id); }
+
+  /** The terminal that a tool call started (its Activity row links to it), or undefined. */
+  byToolCall(callId) {
+    if (!callId) return undefined;
+    for (const item of this.items.values()) if (item.origin?.toolCallId === callId) return item;
+    return undefined;
+  }
 
   /** Every item, in start order. */
   all() { return [...this.items.values()].sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1)); }

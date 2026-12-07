@@ -42,9 +42,14 @@ export function formatElapsed(ms) {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-/** The prompt glyph of a shell: `PS>` for PowerShell, `$` for the rest. */
-export function promptGlyph(shell) {
-  return /^(pwsh|powershell)/i.test(shell) ? "PS>" : "$";
+/**
+ * The prompt glyph of a shell: `PS>` for PowerShell, `>` for cmd, `$` for the rest. The bridge's `family` decides; without it
+ * (an older hub) the display name does: "Windows PowerShell over SSH" and "PowerShell 7" both count.
+ * @param {string} shell @param {"posix" | "powershell" | "cmd"} [family]
+ */
+export function promptGlyph(shell, family) {
+  if (family) return family === "powershell" ? "PS>" : family === "cmd" ? ">" : "$";
+  return /powershell|pwsh/i.test(shell) ? "PS>" : "$";
 }
 
 export function dockCount(count) { return `${count} active`; }
@@ -57,11 +62,13 @@ export function stateText(item, elapsedMs) {
 export class TerminalDock {
   /**
    * @param {{ store: import("./rpc-terminal-store.js").TerminalStore, onOpen?: (item: object) => void,
-   *   now?: () => number }} options
+   *   focusHandle?: (id: string) => any, now?: () => number }} options
    */
-  constructor({ store, onOpen, now = () => Date.now() }) {
+  constructor({ store, onOpen, focusHandle, now = () => Date.now() }) {
     this.store = store;
     this.onOpen = onOpen;
+    /** The view keeps one focus handle per item, so the keyboard can return to the item that opened the popup. */
+    this.focusHandle = focusHandle;
     this.now = now;
     this.id = TERMINAL_DOCK_ID;
     this.order = 0;
@@ -143,8 +150,11 @@ export class TerminalDock {
     const card = v_flex().id(`rpc-terminal-${item.id}`).w_full().min_w(0).border_t_1().border_color(t.border)
       .accessibility_label(`${item.shell} ${label}, ${state}`);
     if (!this.onOpen) return card.child(body);
+    const handle = this.focusHandle?.(item.id);
     const open = Button.new(`rpc-terminal-open-${item.id}`).w_full().p(0).cursor_pointer().justify_start()
-      .hover(style => style.bg(t.hover));
+      .hover(style => style.bg(t.hover))
+      .when(!!handle, el => el.track_focus(handle).tab_stop(true))
+      .accessibility_label(`Open ${item.shell} ${label}`);
     return card.child(focusRing(open, t).on_click(() => this.onOpen(item)).child(body));
   }
 
@@ -161,7 +171,7 @@ export class TerminalDock {
       .child(div().flex_none().text_color(t.foreground).child(` ${label}`))
       .child(div().flex_1().min_w(0).truncate().child(` · ${item.cwd} · background`));
     const command = row(h_flex())
-      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${promptGlyph(item.shell)} `))
+      .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${promptGlyph(item.shell, item.family)} `))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(item.command));
     const tail = v_flex().w_full().min_w(0);
     if (item.tail.length) for (const text of item.tail) tail.child(row().truncate().text_color(t.muted).child(text || " "));
@@ -176,8 +186,11 @@ export class TerminalDock {
     const card = v_flex().id(`rpc-terminal-${item.id}`).w_full().min_w(0).border_t_1().border_color(t.border)
       .accessibility_label(`${item.shell} ${label}, ${state}`);
     if (!this.onOpen) return card.child(body);
+    const handle = this.focusHandle?.(item.id);
     const open = Button.new(`rpc-terminal-open-${item.id}`).w_full().p(0).cursor_pointer().justify_start()
-      .hover(style => style.bg(t.hover));
+      .hover(style => style.bg(t.hover))
+      .when(!!handle, el => el.track_focus(handle).tab_stop(true))
+      .accessibility_label(`Open ${item.shell} ${label}`);
     return card.child(focusRing(open, t).on_click(() => this.onOpen(item)).child(body));
   }
 }

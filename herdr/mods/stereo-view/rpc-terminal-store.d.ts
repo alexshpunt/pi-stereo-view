@@ -6,6 +6,7 @@ export interface TerminalItem {
   source: string;
   name?: string;
   shell: string;
+  family?: "posix" | "powershell" | "cmd";
   cwd: string;
   command: string;
   clipped?: true;
@@ -42,6 +43,7 @@ export class TerminalStore {
   receive(record: unknown): boolean;
   watch(id: string, listener: (record: TerminalOutput) => void): () => void;
   get(id: string): TerminalItem | undefined;
+  byToolCall(callId: string | undefined): TerminalItem | undefined;
   all(): TerminalItem[];
   dock(): TerminalItem[];
   /** The background terminals one tool call started (by Pi's call id), in the order they started. */
