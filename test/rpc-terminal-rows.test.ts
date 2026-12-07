@@ -115,7 +115,7 @@ describe("the row of a call that started a terminal", () => {
     ];
     for (const [fields, label, status, metrics] of cases) {
       const shown = shownRow(row(), live([launched("t1", "c1", fields)]));
-      expect(shown.terminal.label).toBe(label);
+      expect(shown.terminal?.label).toBe(label);
       expect(shown.status).toBe(status);
       expect(callMetrics(shown).metrics).toBe(metrics);
     }
@@ -133,8 +133,8 @@ describe("the row of a call that started a terminal", () => {
   test("a terminal is found by its launch's call id and by nothing else: not by name, order or a neighbouring row", () => {
     const store = live([launched("t1", "c1", { name: "web", status: "failed", exitCode: 1, endedAt: 2_000 }),
       launched("t2", "c2", { status: "completed", exitCode: 0, endedAt: 2_000 })]);
-    expect(shownRow(row({ callId: "c2" }), store).terminal.label).toBe("exit 0");
-    expect(shownRow(row({ callId: "c1" }), store).terminal.label).toBe("exit 1");
+    expect(shownRow(row({ callId: "c2" }), store).terminal?.label).toBe("exit 0");
+    expect(shownRow(row({ callId: "c1" }), store).terminal?.label).toBe("exit 1");
     const plain = row({ callId: "c3" });
     expect(shownRow(plain, store)).toBe(plain);
     const unlinked = row({ callId: undefined });
@@ -144,7 +144,7 @@ describe("the row of a call that started a terminal", () => {
   test("a terminal that ran inside a code-mode script lands on the script's row", () => {
     const store = live([frozen.item({ id: "t1", status: "completed", exitCode: 0, endedAt: 2_000,
       origin: { toolCallId: "script/3", parentToolCallId: "c1" } })]);
-    expect(shownRow(row(), store).terminal.label).toBe("exit 0");
+    expect(shownRow(row(), store).terminal?.label).toBe("exit 0");
   });
 
   test("a rename changes the terminal's name and nothing about its row", () => {
@@ -154,18 +154,18 @@ describe("the row of a call that started a terminal", () => {
     store.receive(frozen.changed("g1", 1, launched("t1", "c1", { name: "renamed", source: "shell:renamed" })));
     expect(shownRowKey(row(), store)).toBe(before);
     store.receive(frozen.changed("g1", 2, launched("t1", "c1", { name: "renamed", source: "shell:renamed", status: "completed", exitCode: 0, endedAt: 5_000 })));
-    expect(shownRow(row(), store).terminal.label).toBe("exit 0");
+    expect(shownRow(row(), store).terminal?.label).toBe("exit 0");
     expect(shownRowKey(row(), store)).not.toBe(before);
   });
 
   test("a terminal only the saved notice knows still ends its row; the live picture wins when both know it", () => {
     const empty = new TerminalStore({} as never);
     const saved = row({ terminals: [{ id: "t1", status: "failed", exitCode: 3, elapsedMs: 7_000 }] });
-    expect(shownRow(saved, empty).terminal.label).toBe("exit 3");
+    expect(shownRow(saved, empty).terminal?.label).toBe("exit 3");
     expect(callMetrics(shownRow(saved, empty)).metrics).toBe("7.0 s · exit 3");
     const both = live([launched("t1", "c1", { status: "completed", exitCode: 0, endedAt: 2_000 })]);
     expect(rowTerminals(saved, both)).toHaveLength(1);
-    expect(shownRow(saved, both).terminal.label).toBe("exit 0");
+    expect(shownRow(saved, both).terminal?.label).toBe("exit 0");
   });
 
   test("the manager forgetting a terminal (log expiry) leaves the saved ending, and without one the plain tool row", () => {
@@ -174,14 +174,14 @@ describe("the row of a call that started a terminal", () => {
     const plain = row();
     expect(shownRow(plain, store)).toBe(plain);
     const saved = row({ terminals: [{ id: "t1", status: "completed", exitCode: 0 }] });
-    expect(shownRow(saved, store).terminal.label).toBe("exit 0");
+    expect(shownRow(saved, store).terminal?.label).toBe("exit 0");
   });
 
   test("a stale or reconnecting picture keeps the last known state of the row", () => {
     const store = live([launched("t1", "c1", { status: "completed", exitCode: 0, endedAt: 2_000 })]);
     store.receive(frozen.state(false));
     expect(store.stale).toBe(true);
-    expect(shownRow(row(), store).terminal.label).toBe("exit 0");
+    expect(shownRow(row(), store).terminal?.label).toBe("exit 0");
   });
 
   test("a terminal that is not in the background is not the row's business", () => {
