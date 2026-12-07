@@ -226,7 +226,7 @@ export class RpcPreviewView {
     });
     // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => { this.askForm?.storeChanged(); this.wake(false); },
+      onChange: () => { this.askForm?.storeChanged(); this.ensureAskFocus(); this.wake(false); },
       onResync: () => this.client?.subscribeAsk(),
     });
     this.askForm = new AskFormController({
@@ -761,17 +761,27 @@ export class RpcPreviewView {
     return Math.floor(pane * DOCK_MAX_SHARE);
   }
 
+  /**
+   * Focus handles for the ask form's controls, created when a flow arrives: a handle may only be made outside a render (in an
+   * event handler), and the form needs them so Tab, the arrow keys and a native probe can see which control has focus.
+   */
+  ensureAskFocus() {
+    const flow = this.askForm?.flow();
+    if (!flow || typeof this.cx?.focus_handle !== "function") return;
+    const options = Math.max(0, ...flow.questions.map(question => question.options.length));
+    const keys = ["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit",
+      ...Array.from({ length: options }, (_, index) => `rpc-ask-option-${index}`),
+      ...flow.questions.map((_, index) => `rpc-ask-edit-${index}`)];
+    for (const key of keys) if (!this.dockFocus.has(key)) this.dockFocus.set(key, this.cx.focus_handle());
+  }
+
   dockContext(placement, t) {
     return {
       // `width` is the width of the column the dock sits in (the Activity column, or the whole pane above the composer).
       t, typography: this.typography(), placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
       wake: () => this.wake(false),
-      // A stable focus handle per key, created on first use.
-      focusHandle: key => {
-        let handle = this.dockFocus.get(key);
-        if (!handle) { handle = this.cx.focus_handle(); this.dockFocus.set(key, handle); }
-        return handle;
-      },
+      // The focus handle of a key (see ensureAskFocus); undefined until it exists.
+      focusHandle: key => this.dockFocus.get(key),
       // A mod icon by file name, tinted like the action icons.
       icon: (name, color) => this.actionIcon(name, color),
       maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,

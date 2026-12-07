@@ -74,7 +74,14 @@ export class AskFormOccupant {
 
   visible() { return this.controller.visible(); }
 
-  probe() { return this.controller.probe(); }
+  /** The controller's counts and ids, plus the id of the control that has keyboard focus (`focused`, null when none). */
+  probe() {
+    let focused = null;
+    for (const [id, handle] of this.tracked ?? []) {
+      try { if (handle.is_focused()) { focused = id; break; } } catch { /* a handle that cannot answer is not focused */ }
+    }
+    return { ...this.controller.probe(), focused };
+  }
 
   render(_mode, base) {
     const { controller } = this;
@@ -83,7 +90,16 @@ export class AskFormOccupant {
     const { t, typography } = base;
     const palette = askPalette(t);
     // focusRing reads only `accent`: the form rings with the mockup's `--focus`, drawn for keyboard focus only.
-    const ctx = { ...base, palette, ring: { accent: palette.focus } };
+    // Every control tracks the view's focus handle for its id (when the view has made it), so Tab order, arrow keys and the
+    // probe's `focused` see it; `this.tracked` is what this render tracked.
+    this.tracked = new Map();
+    const track = (element, id) => {
+      const handle = base.focusHandle?.(id);
+      if (!handle) return element;
+      this.tracked.set(id, handle);
+      return element.track_focus(handle);
+    };
+    const ctx = { ...base, palette, ring: { accent: palette.focus }, track };
     const size = typography.uiSize;
     const text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
     const stale = controller.stale;
@@ -96,8 +112,8 @@ export class AskFormOccupant {
     const keys = this.keyHandler(question, form, ctx, active);
     ctx.keys = keys;
     const iconButton = (id, name, label, onClick, width = CONTROL) => focusRing(
-      Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
-        .hover(style => style.bg(t.hover)), ctx.ring)
+      track(Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
+        .hover(style => style.bg(t.hover)), id), ctx.ring)
       .on_key_down(keys())
       .accessibility_label(label)
       .on_click(() => { if (active) onClick(); })
@@ -148,7 +164,7 @@ export class AskFormOccupant {
       if ((stroke === "up" || stroke === "down") && optionIndex !== undefined) {
         handled();
         const to = (optionIndex + (stroke === "down" ? 1 : count - 1)) % count;
-        ctx.focusHandle?.(`ask-option-${to}`)?.focus();
+        ctx.focusHandle?.(`rpc-ask-option-${to}`)?.focus();
         return;
       }
       if (/^[1-9]$/.test(stroke)) {
@@ -185,11 +201,10 @@ export class AskFormOccupant {
       // One line under the label, as the mockup's: "Recommended · one per tray" (the mark and the option's own description).
       if (option.recommended) label.child(text().whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
       else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
-      const handle = ctx.focusHandle?.(`ask-option-${index}`);
-      list.child(focusRing(Button.new(`rpc-ask-option-${index}`).w_full().p(0).justify_start().rounded(8).border_1()
+      const id = `rpc-ask-option-${index}`;
+      list.child(focusRing(ctx.track(Button.new(id).w_full().p(0).justify_start().rounded(8).border_1()
         .border_color(on ? palette.selectionBorder : CLEAR).bg(on ? palette.selection : CLEAR).cursor_pointer().tab_stop(true)
-        .hover(style => style.bg(on ? palette.selection : t.hover)), ctx.ring)
-        .when(!!handle, el => el.track_focus(handle))
+        .hover(style => style.bg(on ? palette.selection : t.hover)), id), ctx.ring)
         .on_key_down(ctx.keys(index))
         .accessibility_label(`${option.label}${on ? ", selected" : ""}`)
         .on_click(() => controller.pick(index))
@@ -225,8 +240,9 @@ export class AskFormOccupant {
       const values = form.answers[question.id]?.values ?? [];
       const chosen = values.map(value => question.options.find(option => option.value === value)?.label ?? value);
       const state = values.length ? "Answered" : "Unanswered";
-      const heading = focusRing(Button.new(`rpc-ask-edit-${index}`).p(0).px(4).min_h(SMALL_CONTROL).rounded(6).justify_start()
-        .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)), ctx.ring)
+      const editId = `rpc-ask-edit-${index}`;
+      const heading = focusRing(ctx.track(Button.new(editId).p(0).px(4).min_h(SMALL_CONTROL).rounded(6).justify_start()
+        .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)), editId), ctx.ring)
         .on_key_down(ctx.keys())
         .accessibility_label(`${question.label}, ${state}, edit`)
         .on_click(() => controller.go(index))
@@ -247,7 +263,7 @@ export class AskFormOccupant {
     const { t } = ctx;
     const button = (id, label, onClick, { primary = false, danger = false, enabled = active } = {}) => {
       const { palette } = ctx;
-      let el = Button.new(id).h(CONTROL).flex_none().px(8).rounded(6).items_center().justify_center().tab_stop(true);
+      let el = ctx.track(Button.new(id).h(CONTROL).flex_none().px(8).rounded(6).items_center().justify_center().tab_stop(true), id);
       if (enabled) el = el.cursor_pointer().hover(style => style.bg(primary ? palette.solidHover : t.hover));
       el = focusRing(el, ctx.ring).on_key_down(ctx.keys()).accessibility_label(enabled ? label : `${label}, unavailable`)
         .on_click(() => { if (enabled) onClick(); });

@@ -437,19 +437,19 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
         """Keys through the App's test surface (`ui.key`, keys.json syntax): the same dispatch as OS key messages."""
         self.app.do("ui.key", keys=keys, settle_ms=350)
 
-    def focused_label(self) -> str:
-        """The accessible label of the element that has keyboard focus ('' when none), from the App's accessibility tree."""
-        tree = self.app.do("ui.tree")
-        return next((str(node.get("label") or "") for node in tree.get("nodes", []) if node.get("focused")), "")
+    def focused_id(self) -> str:
+        """The id of the form control that has keyboard focus ('' when none), from the view's own probe (`FocusHandle.is_focused`)."""
+        time.sleep(0.6)
+        return str(ask_state(self.probe()).get("focused") or "")
 
-    def tab_to(self, prefix: str, limit: int = 14, exact: bool = False) -> list[str]:
-        """Press Tab until the focused element's label starts with `prefix` (is `prefix`, with `exact`); returns the labels visited."""
+    def tab_to(self, control: str, limit: int = 14) -> list[str]:
+        """Press Tab until the form control with id `control` has focus; returns the ids visited ('' = focus elsewhere)."""
         trail: list[str] = []
         for _ in range(limit):
             self.key("tab")
-            label = self.focused_label()
-            trail.append(label)
-            if label == prefix if exact else label.startswith(prefix):
+            focused = self.focused_id()
+            trail.append(focused)
+            if focused == control:
                 break
         return trail
 
@@ -551,12 +551,13 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
         case.shot("question")
     # Keyboard (real key input through the App's test surface): Tab reaches the first option and rings it, Down moves to the
     # next, Enter and Space pick without advancing.
-    trail = case.tab_to("12 labels")
-    check(f"[{case.name}] [{title}] Tab reaches the first option (keyboard focus)", bool(trail) and trail[-1].startswith("12 labels"), {"trail": trail})
+    trail = case.tab_to("rpc-ask-option-0")
+    check(f"[{case.name}] [{title}] Tab reaches the first option (keyboard focus)", trail[-1:] == ["rpc-ask-option-0"], {"trail": trail})
     if frames:
         case.shot("focus")
     case.key("down")
-    check(f"[{case.name}] [{title}] Down moves focus to the next option", case.focused_label().startswith("24 labels"), {"focused": case.focused_label()})
+    focused = case.focused_id()
+    check(f"[{case.name}] [{title}] Down moves focus to the next option", focused == "rpc-ask-option-1", {"focused": focused})
     case.key("enter")
     probe = case.wait_probe(lambda p: ask_state(p).get("answered") == 1, "the Enter pick to register", 10)
     check(f"[{case.name}] [{title}] Enter picks the focused option and does not advance", ask_state(probe).get("step") == 0
@@ -725,26 +726,26 @@ def run_keyboard(case: Case) -> None:
     case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
     case.wait_probe(form_open, "the form to open", 25)
     time.sleep(0.8)
-    trail = case.tab_to("12 labels")
-    check(f"[{case.name}] [{title}] Tab reaches the first option", bool(trail) and trail[-1].startswith("12 labels"), {"trail": trail})
+    trail = case.tab_to("rpc-ask-option-0")
+    check(f"[{case.name}] [{title}] Tab reaches the first option", trail[-1:] == ["rpc-ask-option-0"], {"trail": trail})
     case.key("down")
     case.key("enter")
     case.wait_probe(lambda p: ask_state(p).get("answered") == 1, "the Enter pick", 10)
     check(f"[{case.name}] [{title}] Down, Enter: the second option is picked, still on the first question",
           ask_state(case.probe()).get("step") == 0 and len(case.uia_retry("24 labels, selected", bool, 6)) == 1)
-    trail = case.tab_to("Next", exact=True)
-    check(f"[{case.name}] [{title}] Tab reaches Next", trail[-1:] == ["Next"], {"trail": trail})
+    trail = case.tab_to("rpc-ask-continue")
+    check(f"[{case.name}] [{title}] Tab reaches Next", trail[-1:] == ["rpc-ask-continue"], {"trail": trail})
     case.key("enter")
     case.wait_probe(lambda p: ask_state(p).get("step") == 1, "Review", 10)
-    trail = case.tab_to("Submit answers")
-    check(f"[{case.name}] [{title}] on Review, Tab reaches Submit answers", bool(trail) and trail[-1].startswith("Submit answers"), {"trail": trail})
+    trail = case.tab_to("rpc-ask-submit")
+    check(f"[{case.name}] [{title}] on Review, Tab reaches Submit answers", trail[-1:] == ["rpc-ask-submit"], {"trail": trail})
     case.key("enter")
     case.wait_probe(lambda p: ask_state(p).get("guard") == "review:submit", "the confirmation prompt", 10)
     time.sleep(0.5)
     check(f"[{case.name}] [{title}] the first Enter on Submit sends nothing",
           case.hub_flow(title) is not None and not case.hub_closed(case.hub_flow(title)["flowId"]))
-    if not case.focused_label().startswith("Confirm submit"):
-        case.tab_to("Confirm submit")
+    if case.focused_id() != "rpc-ask-submit":
+        case.tab_to("rpc-ask-submit")
     case.key("enter")
     assert_answered(case, title, "24", facts)
     # Escape with nothing chosen cancels at once.
@@ -752,7 +753,7 @@ def run_keyboard(case: Case) -> None:
     case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
     case.wait_probe(form_open, "the form to open", 25)
     time.sleep(0.8)
-    case.tab_to("12 labels")
+    case.tab_to("rpc-ask-option-0")
     case.key("escape")
     closed = wait_cancelled(case, title)
     check(f"[{case.name}] [{title}] Escape with nothing chosen cancels the form, once", len(closed) == 1 and closed[0].get("outcome") == "cancelled", closed)
