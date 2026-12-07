@@ -444,9 +444,14 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
         self.focus_controls = state.get("focusControls")
         return str(state.get("focused") or "")
 
-    def tab_to(self, control: str, limit: int = 30) -> list[str]:
+    def tab_to(self, control: str, limit: int = 30, anchor: str = "") -> list[str]:
         """Press Tab until the form control with id `control` has focus; returns the ids visited ('' = focus elsewhere)."""
         trail: list[str] = []
+        if anchor and not self.focused_id():
+            # Keyboard focus is outside the form (the window opens with none on it): put it on a form control the way a reader
+            # does, with a click on an inert control (the "Previous question" arrow: nothing to go back to), then Tab from there.
+            self.click_named(anchor)
+            trail.append(f"click:{self.focused_id()}")
         for _ in range(limit):
             self.key("tab")
             focused = self.focused_id()
@@ -553,7 +558,7 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
         case.shot("question")
     # Keyboard (real key input through the App's test surface): Tab reaches the first option and rings it, Down moves to the
     # next, Enter and Space pick without advancing.
-    trail = case.tab_to("rpc-ask-option-0")
+    trail = case.tab_to("rpc-ask-option-0", anchor="Previous question")
     check(f"[{case.name}] [{title}] Tab reaches the first option (keyboard focus)", trail[-1:] == ["rpc-ask-option-0"],
           {"trail": trail, "tracked": getattr(case, "focus_controls", None)})
     if frames:
@@ -729,7 +734,7 @@ def run_keyboard(case: Case) -> None:
     case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
     case.wait_probe(form_open, "the form to open", 25)
     time.sleep(0.8)
-    trail = case.tab_to("rpc-ask-option-0")
+    trail = case.tab_to("rpc-ask-option-0", anchor="Previous question")
     check(f"[{case.name}] [{title}] Tab reaches the first option", trail[-1:] == ["rpc-ask-option-0"], {"trail": trail})
     case.key("down")
     case.key("enter")
@@ -756,7 +761,7 @@ def run_keyboard(case: Case) -> None:
     case.trigger("ask_user", ask_arguments(title), lambda: case.hub_flow(title) is not None, f"the hub to announce {title}")
     case.wait_probe(form_open, "the form to open", 25)
     time.sleep(0.8)
-    case.tab_to("rpc-ask-option-0")
+    case.tab_to("rpc-ask-option-0", anchor="Previous question")
     case.key("escape")
     closed = wait_cancelled(case, title)
     check(f"[{case.name}] [{title}] Escape with nothing chosen cancels the form, once", len(closed) == 1 and closed[0].get("outcome") == "cancelled", closed)
