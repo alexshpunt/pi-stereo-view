@@ -23,6 +23,10 @@ const CONTROL = 28;
 const SMALL_CONTROL = 24;
 const ICON = 14;
 const HEAD_PAD = { left: 12, right: 6, top: 4, bottom: 2 };
+/** Mockup `@container (max-width: 430px)`: the header's left padding and the body's and footer's side padding become 8. */
+const NARROW_WIDTH = 430;
+const NARROW_SIDE = 8;
+const narrow = ctx => Number.isFinite(ctx.width) && ctx.width <= NARROW_WIDTH;
 const TRAIL_HEIGHT = 30;
 const BODY_PAD = { x: 12, top: 8, bottom: 12 };
 const FOOT_PAD = { left: 12, right: 8, top: 4, bottom: 8 };
@@ -85,13 +89,13 @@ export class AskFormOccupant {
         .child(text().flex_none().whitespace_nowrap().px(2).text_color(t.muted).child(counter))
         .child(iconButton("rpc-ask-next", "ask-down", "Next question", () => controller.next(), SMALL_CONTROL)));
     const header = v_flex().id("rpc-ask-header").w_full().flex_none().min_w(0)
-      .pl(HEAD_PAD.left).pr(HEAD_PAD.right).pt(HEAD_PAD.top).pb(HEAD_PAD.bottom)
+      .pl(narrow(ctx) ? NARROW_SIDE : HEAD_PAD.left).pr(HEAD_PAD.right).pt(HEAD_PAD.top).pb(HEAD_PAD.bottom)
       .child(h_flex().w_full().min_w(0).items_center().gap(6).child(title).child(dismiss))
       .child(trail);
 
     const body = onReview ? this.review(flow, form, ctx, text) : this.question(question, form, ctx, text);
     const scroll = div().id("rpc-ask-body").w_full().min_w(0).min_h(0).flex_1().overflow_y_scroll()
-      .child(v_flex().w_full().min_w(0).pl(BODY_PAD.x).pr(BODY_PAD.x).pt(BODY_PAD.top).pb(BODY_PAD.bottom).child(body));
+      .child(v_flex().w_full().min_w(0).pl(narrow(ctx) ? NARROW_SIDE : BODY_PAD.x).pr(narrow(ctx) ? NARROW_SIDE : BODY_PAD.x).pt(BODY_PAD.top).pb(BODY_PAD.bottom).child(body));
 
     return v_flex().id("rpc-ask-form").w_full().min_w(0).max_h(cap).rounded(RADIUS).overflow_hidden().bg(rpcRowSurface(t))
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
@@ -195,7 +199,7 @@ export class AskFormOccupant {
     }
     const status = this.status(form, ctx, text);
     const foot = v_flex().id("rpc-ask-footer").w_full().flex_none().min_w(0)
-      .pl(FOOT_PAD.left).pr(FOOT_PAD.right).pt(FOOT_PAD.top).pb(FOOT_PAD.bottom);
+      .pl(narrow(ctx) ? NARROW_SIDE : FOOT_PAD.left).pr(FOOT_PAD.right).pt(FOOT_PAD.top).pb(FOOT_PAD.bottom);
     if (status) foot.child(h_flex().w_full().min_w(0).pb(4).child(status));
     return foot.child(actions);
   }
