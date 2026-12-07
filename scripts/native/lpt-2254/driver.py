@@ -13,6 +13,7 @@ Scenarios (one chain per theme x size case, in this order):
 """
 
 import argparse
+from ctypes import wintypes
 from datetime import datetime, timezone, timedelta
 import json
 import os
@@ -555,11 +556,20 @@ def press(case: Case, *keys: str) -> None:
         post_key(case, codes[0])
         time.sleep(0.25)
         return
-    user.SetForegroundWindow(window.hwnd)
-    time.sleep(0.2)
-    if user.GetForegroundWindow() != window.hwnd:
-        user.SwitchToThisWindow(window.hwnd, True)
-        time.sleep(0.4)
+    user.GetForegroundWindow.restype = wintypes.HWND
+    user.BringWindowToTop.argtypes = [wintypes.HWND]
+    user.SwitchToThisWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+    for attempt in range(4):
+        if user.GetForegroundWindow() == window.hwnd:
+            break
+        # A background process may not take the foreground; a synthetic Alt tap lifts that restriction.
+        user.keybd_event(0x12, 0, 0, 0)
+        user.keybd_event(0x12, 0, 2, 0)
+        user.SetForegroundWindow(window.hwnd)
+        user.BringWindowToTop(window.hwnd)
+        if attempt >= 2:
+            user.SwitchToThisWindow(window.hwnd, True)
+        time.sleep(0.5)
     if user.GetForegroundWindow() != window.hwnd:
         raise NotForeground("The App window is not the foreground window; refusing to send a chord.")
     for code in codes:
@@ -756,15 +766,21 @@ def run_popup(theme: str, size: str) -> None:
         click_named(case, item_pattern, "the dock item")
         wait_popup(case, lambda p: p.get("open") and p.get("loaded"), "the popup to open again", 20)
         time.sleep(0.8)
+        chord = True
         try:
             press(case, "ctrl", "c")
         except NotForeground as error:
             # No real modifier state without the foreground: say so, and end the shell by its marker for the ended frame.
+            chord = False
             check(f"[{name}] Ctrl+C in the popup interrupts the terminal", None, str(error))
             write_wsl(f"{args.runtime}/work/preview/finish-dev-server", "")
         case.wait_hub(lambda found: found[ident]["status"] not in ("running", "stopping"), "the shell to end", 25)
         ended = wait_popup(case, lambda p: p.get("canInput") is False and p.get("canStop") is False and "Running" not in p.get("status", ""), "the ended state", 20)
-        check(f"[{name}] Ctrl+C reaches the terminal; the popup shows the ended state with input disabled", ended["canInput"] is False, {"status": ended["status"]})
+        final = case.hub_items()[ident]
+        what = "Ctrl+C reaches the terminal (SIGINT)" if chord else "the popup shows the ended state"
+        check(f"[{name}] {what}; the popup shows the ended state with input disabled",
+              ended["canInput"] is False and (not chord or final.get("signal") == 2 or final.get("exitCode") in (130, 0)),
+              {"status": ended["status"], "signal": final.get("signal"), "exitCode": final.get("exitCode"), "chord": chord})
         time.sleep(1.0)
         popup_shot(case, "popup-ended")
         press(case, "escape")

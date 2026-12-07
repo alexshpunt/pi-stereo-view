@@ -305,7 +305,8 @@ export class TerminalPopup {
     };
     const icon = (name, color) => svg(`mods/stereo-view/icons/${name}.svg`).size(ICON).flex_none().text_color(color);
     const button = ({ id, label, iconName, handle, click, disabled = false, danger = false, solid = false }) => {
-      const ink = disabled ? t.dim ?? t.muted : danger ? rpcSignalColor(t, t.danger ?? t.ansi1) : t.foreground;
+      // The destructive action is the theme's own danger color, as the mockup's `--bad`; the signal mix would pull it back to the ink.
+      const ink = disabled ? t.dim ?? t.muted : danger ? t.danger ?? t.ansi1 ?? t.error ?? t.foreground : t.foreground;
       const b = Button.new(`tp-${id}`).h(BUTTON_H).flex_none().px(10).rounded(6).gap(6).cursor_pointer()
         .text_size(uiSize).font_family(ui).text_color(ink).disabled(disabled).tab_stop(!disabled)
         .when(solid, el => el.bg(layers.hot))
