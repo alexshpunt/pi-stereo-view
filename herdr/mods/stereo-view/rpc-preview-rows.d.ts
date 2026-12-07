@@ -19,6 +19,9 @@ interface PreviewRow {
   startSource?: string;
   duration?: string;
   usage?: string;
+  /** Pi's id of a tool call, absent when it is not unique, and how its background terminals ended (saved notices). */
+  callId?: string;
+  terminals?: { id: string; status: string; exitCode?: number; signal?: number; startedAt?: number; endedAt?: number; elapsedMs?: number }[];
 }
 
 export function reconcilePreviewRows(previous: PreviewRow[], received: PreviewRow[], expanded: ReadonlySet<string>): PreviewRow[];

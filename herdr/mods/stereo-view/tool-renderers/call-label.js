@@ -12,7 +12,8 @@ export function callMetrics(row, showDuration = true) {
   const duration = showDuration && (Number.isFinite(ms) && ms >= 0
     ? ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms"
     : row.duration);
-  const exit = Number.isSafeInteger(row.exitCode) ? "exit " + row.exitCode : "";
+  // A row that started a background terminal says how the terminal is doing in place of the launch call's own result.
+  const exit = row.terminal ? row.terminal.label : Number.isSafeInteger(row.exitCode) ? "exit " + row.exitCode : "";
   return { duration, exit, metrics: [duration, exit].filter(Boolean).join(" · ") };
 }
 
@@ -24,7 +25,8 @@ function callName(row) {
 export function callDisclosureLabel(row, open, showDuration = true) {
   const { metrics } = callMetrics(row, showDuration);
   const label = row.count ? row.name + " ×" + row.count : row.name;
-  return [`${open ? "Collapse" : "Expand"} ${label}`, STATUS[row.status], metrics, row.hint].filter(Boolean).join(" · ");
+  return [`${open ? "Collapse" : "Expand"} ${label}`, row.terminal ? undefined : STATUS[row.status], metrics, row.hint]
+    .filter(Boolean).join(" · ");
 }
 
 const HINT_MIN_CELLS = 3;
@@ -47,7 +49,8 @@ function callLabelFit(row, ctx) {
   const metricsWidth = metrics.metrics ? span(metrics.metrics) : 0;
   const wrapped = metricsWidth > 0 && remaining < metricsWidth + hintWidth;
   const tail = remaining - (wrapped ? 0 : metricsWidth);
-  const status = row.status !== "completed" && !(row.status === "failed" && metrics.exit) ? STATUS[row.status] : undefined;
+  const status = row.status !== "completed" && !(row.status === "failed" && metrics.exit) && !row.terminal
+    ? STATUS[row.status] : undefined;
   const showStatus = !!status && tail >= span(status) + hintWidth;
   const showHint = !!row.hint && tail + actionOverlay - (showStatus ? span(status) : 0) >= hintWidth;
   const lineHeight = ctx.callHeight ?? 26;
@@ -79,16 +82,18 @@ export function paintCallLabel(gpui, row, ctx) {
   const tint = ctx.detailTint ?? t.muted;
   const danger = detailColors(t, ctx.toolSurface ?? t.surface).dangerText;
   const ink = mutedToolStatus(t, color);
-  const dot = ctx.paintCallStatus?.(color, queued ? 5 : 6, waiting) ??
+  // A failed terminal ending keeps the full error hue (mockup preset 3); other dots stay muted.
+  const strong = row.status === "failed" && !!row.terminal;
+  const dot = ctx.paintCallStatus?.(color, queued ? 5 : 6, waiting, strong) ??
     h_flex().size(DOT_SLOT).flex_none().relative().top(.667).rounded_full()
       .justify_center().items_center().when(waiting && !!ink, el => el.bg(ink.slice(0, 7) + "24"))
-      .child(div().size(queued ? 5 : 6).rounded_full().bg(ink));
+      .child(div().size(queued ? 5 : 6).rounded_full().bg(strong ? color : ink));
   const mono = (height = nameHeight) => div().font_family(monoFamily).text_size(monoSize).line_height(`${height}px`);
   const metric = (text, color = tint) => mono(metricHeight).flex_none().whitespace_nowrap().text_color(color).child(text);
   const metricLine = () => h_flex().h(metricHeight).flex_none().items_center()
     .when(!!metrics.duration, el => el.child(metric(metrics.duration)))
     .when(!!metrics.duration && !!metrics.exit, el => el.child(metric(METRIC_SEPARATOR)))
-    .when(!!metrics.exit, el => el.child(metric(metrics.exit, row.exitCode !== 0 ? danger : tint)));
+    .when(!!metrics.exit, el => el.child(metric(metrics.exit, (row.terminal ? row.terminal.tone === "bad" : row.exitCode !== 0) ? danger : tint)));
   const line = h_flex().w_full().min_w(0).items_center().gap(CALL_LABEL_GAP).h(lineHeight).flex_none()
     .when(firstLineEndInset > 0, el => el.pr(firstLineEndInset))
     .child(h_flex().min_w(0).items_center().gap(DOT_GAP)

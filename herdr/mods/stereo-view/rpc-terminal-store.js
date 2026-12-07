@@ -187,6 +187,27 @@ export class TerminalStore {
   /** Every item, in start order. */
   all() { return [...this.items.values()].sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1)); }
 
+  /**
+   * The background terminals a tool call started, in start order, whatever their state: the call's row shows how they ended.
+   * A terminal belongs to the call that the plugin names as its visible owner (`parentToolCallId`, which is the call itself unless
+   * it ran inside another tool such as a code-mode script). Indexed per revision, because every visible tool row asks on a render.
+   */
+  forCall(callId) {
+    if (this.callIndex?.revision !== this.revision) {
+      const byCall = new Map();
+      for (const item of this.all()) {
+        if (!item.background || !item.origin) continue;
+        for (const key of new Set([item.origin.parentToolCallId, item.origin.toolCallId])) {
+          const list = byCall.get(key) ?? [];
+          list.push(item);
+          byCall.set(key, list);
+        }
+      }
+      this.callIndex = { revision: this.revision, byCall };
+    }
+    return this.callIndex.byCall.get(callId) ?? [];
+  }
+
   /** What the dock shows: running or stopping background terminals, in start order. */
   dock() { return this.all().filter(item => item.background && ACTIVE_STATUSES.has(item.status)); }
 

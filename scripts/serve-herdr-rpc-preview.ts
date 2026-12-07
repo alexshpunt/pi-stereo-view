@@ -22,6 +22,7 @@ import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-inp
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
 import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
 import { TerminalBridgeHub } from "../src/terminal-bridge-hub.ts";
+import type { TerminalEnd } from "../src/rpc-terminal-notices.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
@@ -47,7 +48,8 @@ type RpcResponse = { success: boolean; data?: unknown; error?: string };
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
-  callId?: string;
+  /** Pi's id of a tool call and the saved endings of the background terminals it started (terminal rows, LPT-2256). */
+  callId?: string; terminals?: TerminalEnd[];
 } & Partial<ToolCallHeader>;
 
 function receiveLines(stream: Readable, max: number, receive: (line: string) => void, invalid: () => void): void {
@@ -71,7 +73,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
     return { id: row.id, kind: row.kind, name: row.name, turn: row.turn, callId: row.callId,
       startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage,
-      ...toolCallHeader(row), version };
+      terminals: row.terminals, ...toolCallHeader(row), version };
   }
   if (row.kind === "reasoning") {
     const text = stripTerminalSequences(row.text);
@@ -90,7 +92,8 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (a.kind === "tool" && b.kind === "tool") {
     return a.name === b.name && a.status === b.status && a.args === b.args &&
       a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
-      a.usage === b.usage && a.originalArgs === b.originalArgs &&
+      a.usage === b.usage && a.originalArgs === b.originalArgs && a.callId === b.callId &&
+      JSON.stringify(a.terminals) === JSON.stringify(b.terminals) &&
       a.result?.content === b.result?.content && a.result?.details === b.result?.details &&
       a.result?.structuredContent === b.result?.structuredContent && a.durationMs === b.durationMs && a.nested === b.nested;
   }

@@ -15,6 +15,7 @@ import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
 import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
+import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
@@ -37,7 +38,7 @@ import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
-  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
+  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
 
 const TRANSCRIPT_LIST = "rpc-preview-history";
 const ACTIVITY_LIST = "rpc-preview-activity";
@@ -126,6 +127,8 @@ const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
 const MAX_IN_FLIGHT = 4;
 const SUMMARY_WIDTH_VARIANTS = 4;
 const TICK_MS = 100;
+/** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
+const DOCK_MAX_SHARE = 0.5;
 const RETRY_MS = 1500;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
@@ -234,6 +237,7 @@ export class RpcPreviewView {
       restoreFocus: opener => { this.popupRestore = opener ?? {}; },
     });
     this.dockMeasured = 0;
+    this.dockMeasuredChat = 0;
     this.dockWasShown = false;
     this.dockSecond = 0;
     this.connect();
@@ -643,9 +647,14 @@ export class RpcPreviewView {
     openTerminalPopup(id, opener);
   }
 
-  /** The terminal started by this tool row, when the row is a tool call of Activity. */
+  /**
+   * The terminal this tool row opens (`{ id }`), when the row is a tool call of Activity that started a terminal we know of:
+   * the running one, else the last one that ended. An ended terminal the manager no longer keeps still opens, as "expired".
+   */
   terminalLink(row) {
-    return this.activity && row.kind === "tool" ? this.terminals.byToolCall(row.callId) : undefined;
+    if (!this.activity || row.kind !== "tool" || !row.callId) return undefined;
+    const openId = shownRow(row, this.terminals).terminal?.openId;
+    return openId ? { id: openId } : undefined;
   }
 
   /** One focus handle per item of the dock, so the popup can hand the keyboard back to the item that opened it. */
@@ -676,7 +685,7 @@ export class RpcPreviewView {
     if (!opener) return;
     const dock = () => this.terminalDock.open && this.dockHost.shown ? this.dockItemFocus.get(opener.id) : undefined;
     const tool = () => {
-      const row = opener.rowId ?? this.activity?.rows.find(candidate => candidate.callId && this.terminals.byToolCall(candidate.callId)?.id === opener.id)?.id;
+      const row = opener.rowId ?? this.activity?.rows.find(candidate => this.terminalLink(candidate)?.id === opener.id)?.id;
       return row === undefined ? undefined : this.activityControlFocus.get(`rpc-terminal-${row}`);
     };
     const order = opener.kind === "tool" ? [tool, dock] : [dock, tool];
@@ -707,7 +716,7 @@ export class RpcPreviewView {
     const shown = this.dockHost.shown;
     if (shown !== this.dockWasShown) {
       this.dockWasShown = shown;
-      if (!shown) this.dockMeasured = 0;
+      if (!shown) this.dockMeasured = this.dockMeasuredChat = 0;
       this.wake();
       return;
     }
@@ -718,9 +727,19 @@ export class RpcPreviewView {
     this.wake(false);
   }
 
+  /**
+   * What the whole dock stack may take of its pane: half of it. The pane is the history area, which the dock itself shrinks
+   * (Activity: the list above it; Chat: the area above the dock), so Chat adds the measured dock back to stay stable.
+   */
+  dockMaxHeight(placement) {
+    const pane = placement === "chat" ? this.height + this.dockMeasuredChat : this.height;
+    return Math.floor(pane * DOCK_MAX_SHARE);
+  }
+
   dockContext(placement, t) {
     return {
       t, typography: this.typography(), placement, width: this.width, wake: () => this.wake(false),
+      maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,
       // The same fold glyphs as the Activity rows, so the dock header reads like a row.
       fold: (open, color) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
         .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
@@ -733,8 +752,12 @@ export class RpcPreviewView {
     const stack = this.dockHost.render(this.dockContext(placement, t));
     if (!stack) return null;
     return div().id(`rpc-dock-${placement}`).flex_none().w_full().min_w(0).on_size_change(size => {
-      if (placement !== "activity") return;
       const height = size.height / (settings().zoom || 1);
+      if (placement !== "activity") {
+        // Above the composer the dock takes its height from the area; only the stack's room budget needs to know it.
+        this.dockMeasuredChat = height;
+        return;
+      }
       if (this.dockMeasured === height) return;
       this.dockMeasured = height;
       const column = this.activity;
@@ -1698,12 +1721,13 @@ export class RpcPreviewView {
     return { theme: t, toolSurface: surface, width, fontFamily: ui, fontSize: uiSize, monoFamily: mono, monoSize,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
-      paintCallStatus: (color, size, active) => this.activityStatusDot(rpcStatusColor(t, color), size, active),
+      paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
       paintCallSummary: (row, width) => this.activitySummary(row, mono, monoSize, t.muted, width),
     };
   }
 
-  activityHeader(row, open, width, t, surface, endInset = 0) {
+  /** `shown` is the row as the label reads it: the same call, with the state of the terminals it started (rpc-terminal-rows.js). */
+  activityHeader(row, open, width, t, surface, endInset = 0, shown = row) {
     const clock = this.visibleClock(row);
     const jump = this.canGoTo(row, "clock");
     const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
@@ -1717,15 +1741,15 @@ export class RpcPreviewView {
     const firstLineActionOverlay = showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, this.typography().uiSize, false);
     const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay };
-    const height = callLabelHeight(row, ctx);
+    const height = callLabelHeight(shown, ctx);
     const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
       .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
-      .child(paintCallLabel({ div, h_flex, v_flex }, row, ctx));
+      .child(paintCallLabel({ div, h_flex, v_flex }, shown, ctx));
     const active = ["generating", "queued", "running"].includes(row.status);
     const start = clock?.startsWith("~") ? `Approximate call time ${clock.slice(1)}`
       : clock ? `${row.startSource === "observed" ? "Start observed live" : "Started"} at ${clock}`
       : active && row.status !== "running" ? "Not started" : "Start time unknown";
-    return { label: callDisclosureLabel(row, open, ctx.showDuration) + " · " + start,
+    return { label: callDisclosureLabel(shown, open, ctx.showDuration) + " · " + start,
       clock: jump ? clock : "", height, content };
   }
 
@@ -1782,7 +1806,8 @@ export class RpcPreviewView {
       const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
-      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset) : undefined;
+      const shown = activityRow ? shownRow(row, this.terminals) : row;
+      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
       const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface, width - ICON - TOOL_LABEL_GAP);
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().relative().when(open, el => activityRow
@@ -2189,6 +2214,7 @@ export class RpcPreviewView {
         this.activityControlFocus.has(`rpc-jump-${id}`),
         this.activityControlFocus.has(`rpc-terminal-${id}`), this.terminalLink(row)?.id ?? null,
         rowMetric ? metricBudget : null, !!rowMetric && (row.kind === "tool" || open) && this.activityLabels,
+        activity ? shownRowKey(row, this.terminals) : null,
         open, this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
         expandedTool ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,

@@ -10,6 +10,12 @@ export interface DockContext {
   wake(): void;
   /** The Activity rows' fold glyph, open (down) or closed (right), in a given color. */
   fold(open: boolean, color: string): unknown;
+  /** The view's budget for the whole stack, in logical pixels; the host turns it into `height`. */
+  maxHeight?: number;
+  /** A normal occupant is a strip only because an exclusive occupant is shown (set by the host). */
+  forced?: boolean;
+  /** The room one occupant may fill: `maxHeight` minus the stack's padding and gaps (set by the host). */
+  height?: number;
 }
 
 export interface DockOccupant {
@@ -28,7 +34,7 @@ export const DOCK_CHAT_MAX_WIDTH: number;
 
 export class DockHost {
   register(occupant: DockOccupant): () => void;
-  resolve(): { occupant: DockOccupant; mode: DockMode }[];
+  resolve(): { occupant: DockOccupant; mode: DockMode; forced: boolean }[];
   readonly shown: boolean;
   render(ctx: Partial<DockContext> & { placement: DockPlacement }): unknown;
   snapshotForProbe(): { occupants: Record<string, unknown>[] };

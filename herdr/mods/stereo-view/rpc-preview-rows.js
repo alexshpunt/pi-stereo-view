@@ -2,6 +2,9 @@
 // Only retain the old object when its presentation is unchanged.
 const DISPLAY_FIELDS = ["turn", "clock", "timestamp", "startedAt", "startSource", "duration", "durationMs", "exitCode", "usage"];
 
+/** The saved endings of a row's terminals compare by value: each wire record parses to new objects. */
+const sameTerminals = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 /** Keep the same visible rows when only the broker's persistence state changes. */
 export function reconcilePreviewRows(previous, received, expanded) {
   let changed = previous.length !== received.length;
@@ -9,7 +12,8 @@ export function reconcilePreviewRows(previous, received, expanded) {
     const old = previous[i];
     if (row === old) return old;
     if (row.id === old?.id && row.kind === old.kind) {
-      const sameDisplay = DISPLAY_FIELDS.every(field => row[field] === old[field]);
+      const sameDisplay = DISPLAY_FIELDS.every(field => row[field] === old[field]) &&
+        row.callId === old.callId && sameTerminals(row.terminals, old.terminals);
       if (row.kind === "assistant" && !row.rich && !old.rich && row.text === old.text && sameDisplay) return old;
       if (row.kind === "tool" && !expanded.has(row.id) && sameDisplay &&
           row.name === old.name && row.status === old.status && row.hint === old.hint) return old;
