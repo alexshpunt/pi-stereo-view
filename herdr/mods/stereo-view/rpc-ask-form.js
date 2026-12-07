@@ -15,6 +15,7 @@ import { Button, h_flex, v_flex } from "gpui-base";
 import { rpcActionColor, rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { isAnswered, reviewStep } from "./rpc-ask-form-model.js";
+import { queueParts } from "./rpc-ask-queue.js";
 
 export const ASK_FORM_ID = "ask";
 // Mockup styles.css (`.ask`, `.mix-head`, `.ask-body`, `.ask-foot`, `.choice`, `.context.peek`); px there, DIP here.
@@ -125,7 +126,9 @@ export class AskFormOccupant {
 
     // Line 1: the form name and the dismiss button. Line 2: where you are (question first, counter and arrows last).
     const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions");
-    const dismiss = iconButton("rpc-ask-dismiss", "ask-close", "Cancel blocking form", () => controller.dismiss());
+    // The pending pill, the queue list and, for a queued form, "Put questions aside" instead of cancel (LPT-2300; rpc-ask-queue.js).
+    const queue = queueParts({ controller, ctx, text, flow, narrow: narrow(ctx), iconButton });
+    const dismiss = queue.dismiss();
     const answered = flow.questions.filter(item => isAnswered(form, item)).length;
     const counter = onReview ? `${answered} of ${flow.questions.length} answered` : `${form.step + 1} of ${flow.questions.length}`;
     const trail = h_flex().w_full().min_w(0).min_h(TRAIL_HEIGHT).items_center().gap(6).pr(HEAD_PAD.right + 2)
@@ -134,9 +137,15 @@ export class AskFormOccupant {
         .child(iconButton("rpc-ask-previous", "ask-up", "Previous question", () => controller.back(), SMALL_CONTROL))
         .child(text().flex_none().whitespace_nowrap().px(2).text_color(t.muted).child(counter))
         .child(iconButton("rpc-ask-next", "ask-down", "Next question", () => controller.next(), SMALL_CONTROL)));
+    const titlePill = queue.pill("title");
+    const trailPill = queue.pill("trail");
+    const lineOne = h_flex().w_full().min_w(0).items_center().gap(6).child(title);
+    if (titlePill) lineOne.child(titlePill);
+    lineOne.child(dismiss);
+    if (trailPill) trail.child(trailPill);
     const header = v_flex().id("rpc-ask-header").w_full().flex_none().min_w(0)
       .pl(narrow(ctx) ? NARROW_SIDE : HEAD_PAD.left).pr(HEAD_PAD.right).pt(HEAD_PAD.top).pb(HEAD_PAD.bottom)
-      .child(h_flex().w_full().min_w(0).items_center().gap(6).child(title).child(dismiss))
+      .child(lineOne)
       .child(trail);
 
     const body = onReview ? this.review(flow, form, ctx, text) : this.question(question, form, ctx, text);
@@ -146,7 +155,7 @@ export class AskFormOccupant {
     return v_flex().id("rpc-ask-form").w_full().min_w(0).max_h(cap).rounded(RADIUS).overflow_hidden().bg(rpcRowSurface(t))
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(stale, el => el.opacity(STALE_OPACITY))
-      .child(header).child(scroll).child(this.footer(form, onReview, ctx, text, active));
+      .child(header).child(queue.list() ?? div()).child(scroll).child(this.footer(form, onReview, ctx, text, active));
   }
 
   /**
@@ -319,6 +328,7 @@ export class AskFormOccupant {
     else if (form.phase === "sending") message = "Sending your answer…";
     else if (form.phase === "checking") { message = "Checking whether Pi received your answer…"; warn = true; }
     else if (form.notice) { message = form.notice; warn = Boolean(form.guard); }
+    else if (controller.queue.notice) { message = controller.queue.notice; warn = true; }
     if (!message) return null;
     return text().id("rpc-ask-status").flex_1().min_w(0).whitespace_normal().text_color(warn ? ctx.palette.gold : t.muted)
       .accessibility_label(message).child(message);

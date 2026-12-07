@@ -502,7 +502,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else if (op === "ask") {
           const call = String(message.call);
           // Only the view that owns the composer may change a form; any view may read.
-          if (["draft", "submit", "cancel"].includes(call) && writer !== socket) throw new Error("Another view owns the composer");
+          if (["draft", "submit", "cancel", "queue"].includes(call) && writer !== socket) throw new Error("Another view owns the composer");
           result = await askHub.request(socket, call, message);
         } else if (op === "dialog") {
           if (writer !== socket || failure) throw new Error("This view cannot answer the Pi dialog.");

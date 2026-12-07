@@ -142,6 +142,27 @@ describe("ask bridge hub", () => {
     expect(await hub.request(v.server, "state", {})).toMatchObject({ error: { code: "bad-request" } });
   });
 
+  test("the queue action needs no flow, only its action field travels, and the snapshot carries whether the queue is put aside", async () => {
+    const v = await view();
+    hub.subscribe(v.server);
+    const p = await plugin();
+    await v.peer.until(() => v.peer.of("ask.state").some(r => r.connected));
+    p.send({ v: 1, type: "snapshot", epoch: "b.1", seq: 0, session: "s1", aside: true, flows: [frozen.background("b1", 2)] });
+    await v.peer.until(() => v.peer.of("ask.snapshot").length === 1);
+    expect(v.peer.of("ask.snapshot")[0]).toMatchObject({ aside: true, flows: [{ flowId: "b1", background: true, order: 2 }] });
+    const late = await view();
+    hub.subscribe(late.server);
+    await late.peer.until(() => late.peer.of("ask.snapshot").length === 1);
+    expect(late.peer.of("ask.snapshot")[0]).toMatchObject({ aside: true });
+    const answer = hub.request(v.server, "queue", { action: "resume", evil: "x" });
+    await p.until(() => p.records.some(r => r.requestId));
+    const sent = p.records.find(r => r.requestId)!;
+    expect(sent).toMatchObject({ v: 1, op: "queue", action: "resume" });
+    expect(sent.evil).toBeUndefined();
+    p.send({ v: 1, requestId: sent.requestId, ok: true, result: { aside: false } });
+    expect(await answer).toEqual({ aside: false });
+  });
+
   test("without an extension nothing is sent (not-connected); a request in flight when the link drops has an unknown outcome", async () => {
     const v = await view();
     hub.subscribe(v.server);

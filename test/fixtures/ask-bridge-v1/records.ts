@@ -11,8 +11,12 @@ export function flow(flowId = "tool:call-1", overrides: Record<string, unknown> 
 }
 
 export const state = (connected: boolean) => ({ v: 1, at: 5000, type: "ask.state", connected });
-export const snapshot = (epoch: string, seq: number, flows: unknown[], session: string | null = "s1") =>
-  ({ v: 1, at: 5000, type: "ask.snapshot", epoch, seq, session, flows });
+export const snapshot = (epoch: string, seq: number, flows: unknown[], session: string | null = "s1", aside = false) =>
+  ({ v: 1, at: 5000, type: "ask.snapshot", epoch, seq, session, aside, flows });
+
+/** A queued background form (LPT-2300): the extension marks it and gives it a place at the surface. */
+export const background = (flowId: string, order: number, overrides: Record<string, unknown> = {}) =>
+  flow(flowId, { background: true, requestId: `req-${flowId}`, order, createdAt: 1000 + order, title: flowId, ...overrides });
 export const changed = (epoch: string, seq: number, f: unknown) => ({ v: 1, at: 5000, type: "ask.flow", epoch, seq, flow: f });
 export const closed = (epoch: string, seq: number, flowId: string, outcome: string, opId?: string) =>
   ({ v: 1, at: 5000, type: "ask.closed", epoch, seq, flowId, outcome, ...(opId ? { opId } : {}) });
