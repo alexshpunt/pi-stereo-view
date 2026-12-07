@@ -160,11 +160,23 @@ async function main(): Promise<void> {
     check("a peer that never introduces itself is disconnected within the hello timeout", silentClosed);
 
     // --- helper to run a scripted agent tool call ------------------------------------------
+    // A background terminal that finishes wakes the agent with a completion notice, which is a
+    // normal model turn. Wait for such turns to end before prompting, and count only our own.
+    async function quiet(): Promise<void> {
+      for (;;) {
+        await view.until(() => !view.busy, 60_000, "an idle agent");
+        const seen = requests();
+        await sleep(800);
+        if (!view.busy && requests() === seen) return;
+      }
+    }
     async function agentTool(name: string, args: object): Promise<void> {
+      await quiet();
       const before = requests();
-      const rq = view.send({ op: "prompt", message: `tool ${name} ${JSON.stringify(args)}` });
-      await view.until(() => requests() >= before + 2 && !view.busy, 60_000, `tool ${name} turn`);
-      void rq;
+      const reply = await view.request({ op: "prompt", message: `tool ${name} ${JSON.stringify(args)}` });
+      if (reply?.error) throw new Error(`The prompt was refused: ${reply.error}`);
+      await view.until(() => requests() >= before + 2, 60_000, `tool ${name} turn`);
+      await quiet();
     }
 
     // --- start terminals while Pi is idle between turns -------------------------------------
@@ -190,6 +202,7 @@ async function main(): Promise<void> {
     check("input/stop never produce a model request", requests() === modelRequests, { requests: requests() });
 
     // --- state and control during an active tool ------------------------------------------
+    await quiet();
     const busyBefore = requests();
     view.send({ op: "prompt", message: `tool bash ${JSON.stringify({ command: "sleep 6; echo foreground-done" })}` });
     await view.until(() => view.busy, 10_000, "an active tool");

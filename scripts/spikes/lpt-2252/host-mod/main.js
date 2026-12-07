@@ -42,7 +42,11 @@ export default class TerminalSpikeHost extends View {
     this.cx.timer.after(200, async () => {
       try {
         const command = JSON.parse(await readFile(`${DIR()}/control.json`, "utf8"));
-        if (command.seq > this.seq) { this.seq = command.seq; await this.#run(command); }
+        if (command.seq > this.seq) {
+          this.seq = command.seq;
+          try { await this.#run(command); }
+          catch (error) { this.event("error", { cmd: command.cmd, message: String(error?.message ?? error).slice(0, 300), stack: String(error?.stack ?? "").slice(0, 600) }); }
+        }
       } catch { /* No control file yet, or a partial write; the next poll tries again. */ }
       this.#poll();
     });
