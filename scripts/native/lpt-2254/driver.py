@@ -597,16 +597,44 @@ def click_named(case: Case, pattern: str, what: str) -> dict[str, Any]:
     return found[0]
 
 
+# The App's dialog is not in the UI Automation tree of the window, so the popup's controls are located from its geometry: it
+# is centred in the client area at 720 x 548 DIP, and its controls sit at fixed offsets from its edges (native pixels, measured
+# on the first frames: (edge, dx, dy) where dx is from the left (+) or the right (-) edge and dy from the top (+) or bottom (-)).
+POPUP_POINTS = {
+    "close": ("tr", -41, 40), "input": ("bl", 500, -40), "send": ("br", -56, -40),
+    "jump": ("bl", 90, -94), "copy": ("br", -202, -94), "stop": ("br", -64, -94),
+    "cancel": ("br", -228, -94), "confirm_stop": ("br", -102, -94),
+    "jump_confirming": ("bl", 90, -148), "copy_confirming": ("br", -202, -148),
+}
+
+
+def popup_rect(case: Case) -> tuple[int, int, int, int]:
+    """left, top, right, bottom of the popup in client pixels."""
+    window = case.app.window
+    rect = capture.wintypes.RECT()
+    window.user.GetClientRect(window.hwnd, capture.ctypes.byref(rect))
+    width, height = round(POPUP_DIP[0] * SCALE), round(POPUP_DIP[1] * SCALE)
+    left, top = (rect.right - width) // 2, (rect.bottom - height) // 2
+    return left, top, left + width, top + height
+
+
+def popup_point(case: Case, name: str) -> tuple[int, int]:
+    left, top, right, bottom = popup_rect(case)
+    edge, dx, dy = POPUP_POINTS[name]
+    return (left + dx if edge[1] == "l" else right + dx, top + dy if edge[0] == "t" else bottom + dy)
+
+
+def popup_click(case: Case, name: str) -> None:
+    case.app.window.click(popup_point(case, name))
+    time.sleep(0.4)
+
+
 def popup_shot(case: Case, label: str) -> None:
-    """The whole window, and the popup with a margin around it (located by its Close button), at 1:1 native pixels."""
+    """The whole window, and the popup with a margin around it, at 1:1 native pixels."""
     case.shot(label)
-    close = uia(case, "Close terminal")
-    if not close:
-        return
-    right, top = close[0]["left"] + close[0]["width"] + round(12 * SCALE), close[0]["top"] - round(12 * SCALE)
+    left, top, right, bottom = popup_rect(case)
     margin = round(10 * SCALE)
-    width, height = round(POPUP_DIP[0] * SCALE) + 2 * margin, round(POPUP_DIP[1] * SCALE) + 2 * margin
-    wsl("convert", f"{args.guest_output}/native/{case.name}-{label}.png", "-crop", f"{width}x{height}+{right - width + margin}+{top - margin}", "+repage",
+    wsl("convert", f"{args.guest_output}/native/{case.name}-{label}.png", "-crop", f"{right - left + 2 * margin}x{bottom - top + 2 * margin}+{left - margin}+{top - margin}", "+repage",
         f"{args.guest_output}/crops/{case.name}-{label}-popup.png")
 
 
@@ -637,8 +665,8 @@ def run_popup(theme: str, size: str) -> None:
         popup_shot(case, "popup-follow")
 
         # 2. Scroll up through the retained log: older pages load; following stops; Jump to latest returns.
-        close = uia(case, "Close terminal")[0]
-        centre = (close["left"] + close["width"] - round(POPUP_DIP[0] * SCALE / 2), close["top"] + round(POPUP_DIP[1] * SCALE / 2))
+        left, top, right, bottom = popup_rect(case)
+        centre = ((left + right) // 2, (top + bottom) // 2)
         for _ in range(12):
             case.app.window.wheel_to_top(centre)
             time.sleep(0.25)
@@ -646,13 +674,13 @@ def run_popup(theme: str, size: str) -> None:
         check(f"[{name}] scrolling up stops following and pages in the older output until the start of the log",
               scrolled["following"] is False and scrolled["rows"] > 1500, {"rows": scrolled["rows"], "offset": scrolled["offset"], "olderCursor": scrolled.get("olderCursor")})
         popup_shot(case, "popup-scrolled")
-        click_named(case, "Jump to latest", "Jump to latest")
+        popup_click(case, "jump")
         latest = wait_popup(case, lambda p: p.get("following") is True, "Jump to latest to follow again", 10)
         check(f"[{name}] Jump to latest follows the tail again", latest["following"] is True, {"offset": latest["offset"], "content": latest["content"]})
 
         # 3. Copy: the whole retained output reaches the clipboard, not only what is loaded.
         powershell("Set-Clipboard -Value 'before'")
-        click_named(case, "Copy output", "Copy output")
+        popup_click(case, "copy")
         copied = wait_popup(case, lambda p: p.get("copyLabel") == "Copied", "Copied", 20)
         text = clipboard_text()
         check(f"[{name}] Copy output puts the whole log on the clipboard",
@@ -660,7 +688,7 @@ def run_popup(theme: str, size: str) -> None:
         popup_shot(case, "popup-copied")
 
         # 4. Input: Send appends Enter; the terminal's own echo comes back.
-        click_named(case, "Type input*", "the input")
+        popup_click(case, "input")
         type_text(case, "echo-from-popup")
         press(case, "enter")
         deadline = time.monotonic() + 8
@@ -711,8 +739,7 @@ def run_popup(theme: str, size: str) -> None:
         click_named(case, "Open * worker-logs", "the dock item")
         wait_popup(case, lambda p: p.get("open") and p.get("loaded") and p.get("rows", 0) > 50, "the second popup to load", 25)
         time.sleep(0.8)
-        press(case, "tab")   # leave the input so that the letter shortcuts work
-        click_named(case, "Stop", "Stop")
+        popup_click(case, "stop")
         asked = wait_popup(case, lambda p: p.get("confirming") is True, "the Stop confirmation", 10)
         check(f"[{name}] Stop asks for confirmation first and sends nothing yet",
               asked["confirming"] is True and case.hub_items()[ident_b]["status"] == "running")
@@ -725,9 +752,9 @@ def run_popup(theme: str, size: str) -> None:
         if cancelled.get("open") is False:
             click_named(case, "Open * worker-logs", "the dock item")
             wait_popup(case, lambda p: p.get("open") and p.get("loaded"), "the popup to open again", 20)
-        click_named(case, "Stop", "Stop")
+        popup_click(case, "stop")
         wait_popup(case, lambda p: p.get("confirming") is True, "the Stop confirmation again", 10)
-        click_named(case, "Stop terminal", "Stop terminal")
+        popup_click(case, "confirm_stop")
         case.wait_hub(lambda found: found[ident_b]["status"] in ("stopped", "completed", "failed"), "the terminal to stop", 25)
         stopped = wait_popup(case, lambda p: p.get("canStop") is False and p.get("rows", 0) > 50, "the stopped state", 20)
         check(f"[{name}] a confirmed Stop ends the terminal and the output stays", stopped["rows"] > 50 and stopped["canInput"] is False,

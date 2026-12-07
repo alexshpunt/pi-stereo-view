@@ -9,7 +9,7 @@ export function dockCount(count: number): string;
 export function stateText(item: Pick<TerminalItem, "status">, elapsedMs: number): string;
 
 export class TerminalDock implements DockOccupant {
-  constructor(options: { store: TerminalStore; onOpen?: (item: TerminalItem) => void; now?: () => number });
+  constructor(options: { store: TerminalStore; onOpen?: (item: TerminalItem) => void; focusHandle?: (id: string) => unknown; now?: () => number });
   id: string;
   order: number;
   priority: "normal";
