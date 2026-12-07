@@ -415,7 +415,12 @@ def check_no_overflow(case: Case, label: str, probe: dict[str, Any]) -> None:
     """Every dock control lies inside the pane, and in Activity inside the Activity column."""
     width = case.client_width()
     pane_left = 0 if probe.get("placement") == "chat" else width - round(case.width * SCALE)
-    boxes = case.uia("Agent IDE Processes, *") + case.uia("bash *, running*") + case.uia("bash *, stopping*")
+    boxes: list[dict[str, int]] = []
+    for _ in range(4):   # UI Automation sometimes answers with an empty tree right after a repaint
+        boxes = case.uia("Agent IDE Processes, *") + case.uia("bash *, running*") + case.uia("bash *, stopping*")
+        if boxes:
+            break
+        time.sleep(1)
     outside = [box for box in boxes if box["left"] < pane_left - 1 or box["right"] > width + 1]
     check(f"[{case.name}] {label}: every dock control lies inside the pane (no overflow)", bool(boxes) and not outside,
           {"controls": len(boxes), "pane": [pane_left, width], "outside": outside[:3]})
