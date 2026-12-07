@@ -1,0 +1,159 @@
+// LPT-2252 spike host: a pane that opens the terminal popup and can be driven by a control file, so a native run can
+// start scenarios and read back counts. The harness copies rpc-terminal-*.js beside this file before the run.
+// Only counts, hashes and names are written out: never terminal text.
+import { View, div } from "gpui-kit";
+import { Button, Editor, EditorState, TextView, h_flex, v_flex } from "gpui-base";
+import { appHome, settings, theme } from "herdr";
+import { readFile, writeFile } from "fs/promises";
+import { TerminalPopup, Stat, hashText } from "./rpc-terminal-popup-spike.js";
+import { FixtureTerminalSource, fixtureLine } from "./rpc-terminal-fixture-source.js";
+
+const DIR = () => `${appHome()}/data/terminal-spike`;
+const performance = globalThis.performance ?? { now: () => Date.now() };
+
+export default class TerminalSpikeHost extends View {
+  init(props, cx) {
+    this.cx = cx;
+    this.events = [];
+    this.seq = 0;
+    this.opener = cx.focus_handle();
+    this.toggle = cx.focus_handle();
+    this.mode = "popup";
+    this.clipboard = [];
+    this.probe = {};
+    this.writes = 0;
+    this.#poll();
+    this.#publish();
+  }
+
+  event(name, data = {}) {
+    this.events.push({ t: Date.now(), name, ...data });
+    if (this.events.length > 80) this.events.shift();
+    if (name === "copy") this.#verifyCopy(data);
+  }
+
+  #verifyCopy({ length, hash }) {
+    let back;
+    try { back = this.cx.read_from_clipboard(); } catch (error) { this.events.push({ t: Date.now(), name: "copy-readback-error", message: String(error.message ?? error) }); return; }
+    this.events.push({ t: Date.now(), name: "copy-verify", length, hash, backLength: back?.length ?? null, backHash: back === undefined ? null : hashText(back), match: back !== undefined && back.length === length && hashText(back) === hash });
+  }
+
+  async #poll() {
+    this.cx.timer.after(200, async () => {
+      try {
+        const command = JSON.parse(await readFile(`${DIR()}/control.json`, "utf8"));
+        if (command.seq > this.seq) { this.seq = command.seq; await this.#run(command); }
+      } catch { /* No control file yet, or a partial write; the next poll tries again. */ }
+      this.#poll();
+    });
+  }
+
+  async #run({ cmd, ...args }) {
+    this.event("command", { cmd, args: Object.keys(args) });
+    if (cmd === "open") {
+      const t0 = performance.now();
+      this.source?.dispose();
+      this.source = new FixtureTerminalSource({ backlogChars: args.backlogChars ?? 1_000_000, ratePerSecond: args.rate ?? 0, tickMs: args.tickMs ?? 100, cx: this.cx, onAction: (what, detail) => this.event(`source-${what}`, detail) });
+      this.buildMs = Math.round(performance.now() - t0);
+      this.popup?.dispose();
+      this.popup = new TerminalPopup({ cx: this.cx, source: this.source, hooks: { event: (n, d) => this.event(n, d) }, rowKind: args.rowKind ?? "ansi" });
+      await this.popup.show(this.opener);
+    } else if (cmd === "close") this.popup?.close();
+    else if (cmd === "rate") this.source?.setRate(args.value);
+    else if (cmd === "burst") {
+      let text = "";
+      for (let i = 0; i < args.lines; i++) text += `${fixtureLine(this.source.next++)}\n`;
+      const t0 = performance.now();
+      this.source.emit(text);
+      this.event("burst", { lines: args.lines, chars: text.length, emitMs: Math.round(performance.now() - t0) });
+    } else if (cmd === "emit") this.source?.emit(args.text);
+    else if (cmd === "end") this.source?.end(args.info);
+    else if (cmd === "focus") (args.target === "opener" ? this.opener : this.toggle).focus();
+    else if (cmd === "mode") { this.mode = args.value; this.probe = {}; this.#probeSetup(args); }
+    else if (cmd === "clipboard") this.#clipboardTest(args.sizes ?? [1024, 65536, 1_000_000, 4_000_000]);
+    else if (cmd === "append-editor") this.#editorAppend(args);
+    this.cx.notify();
+  }
+
+  #clipboardTest(sizes) {
+    for (const size of sizes) {
+      const result = { size };
+      try {
+        let text = "";
+        for (let n = 0; text.length < size; n++) text += `${fixtureLine(n)}\n`;
+        text = text.slice(0, size);
+        const t0 = performance.now();
+        this.cx.write_to_clipboard(text);
+        result.writeMs = Math.round((performance.now() - t0) * 10) / 10;
+        const back = this.cx.read_from_clipboard();
+        result.back = back?.length ?? null;
+        result.match = back === text;
+      } catch (error) { result.error = String(error.message ?? error).slice(0, 200); }
+      this.clipboard.push(result);
+    }
+  }
+
+  #probeSetup({ value, chars = 1_000_000 }) {
+    const { font, font_size: size } = settings();
+    let text = "";
+    for (let n = 0; text.length < chars; n++) text += `${fixtureLine(n)}\n`;
+    this.probe.chars = text.length;
+    const t0 = performance.now();
+    if (value === "editor") {
+      this.editor = EditorState.new({ value: text, readonly: true, line_numbers: false, folding: false, soft_wrap: true, font_family: font, font_size: size });
+      this.probe.createMs = Math.round(performance.now() - t0);
+      this.editorText = text;
+    } else if (value === "textview") {
+      this.textviewSource = `\`\`\`\n${text.split("\n").slice(0, args_rows(chars)).join("\n")}\n\`\`\``;
+      this.probe.createMs = Math.round(performance.now() - t0);
+    }
+  }
+
+  #editorAppend({ lines = 200, ticks = 20, tickMs = 100 }) {
+    const stat = new Stat();
+    let n = 100000;
+    let left = ticks;
+    const step = () => {
+      if (!this.editor || left-- <= 0) { this.probe.append = stat.summary(); this.cx.notify(); return; }
+      let add = "";
+      for (let i = 0; i < lines; i++) add += `${fixtureLine(n++)}\n`;
+      this.editorText += add;
+      const t0 = performance.now();
+      this.editor.set_value(this.editorText);
+      stat.add(performance.now() - t0);
+      this.cx.notify();
+      this.cx.timer.after(tickMs, step);
+    };
+    step();
+  }
+
+  #publish() {
+    this.cx.timer.after(400, () => {
+      const focus = { opener: this.opener.is_focused(), toggle: this.toggle.is_focused() };
+      const state = { at: Date.now(), seq: this.seq, mode: this.mode, buildMs: this.buildMs, focus, popup: this.popup?.snapshot(), events: this.events, clipboard: this.clipboard, probe: this.probe,
+        window: window.viewport_size(), zoom: settings().zoom };
+      writeFile(`${DIR()}/state.json`, JSON.stringify(state)).catch(() => {});
+      this.#publish();
+    });
+  }
+
+  render() {
+    const t = theme();
+    const button = (id, label, handle, onClick) => Button.new(id).h(28).px(12).rounded(6).border_1().border_color(t.border).track_focus(handle).tab_stop(true)
+      .cursor_pointer().hover(s => s.bg(t.hover)).focus(s => s.border_2().border_color(t.accent)).on_click(onClick).child(label);
+    const root = v_flex().size_full().bg(t.canvas ?? t.background).text_color(t.foreground).p(12).gap(8);
+    root.child(h_flex().gap(8).child(button("spike-open", "Open terminal", this.opener, () => this.#run({ cmd: "open", rate: 0 })))
+      .child(button("spike-toggle", "Activity toggle", this.toggle, () => this.event("toggle-click"))));
+    if (this.mode === "editor" && this.editor) {
+      root.child(div().id("spike-editor").flex_1().min_h(0).border_1().border_color(t.border).child(Editor.new(this.editor).size_full()));
+    } else if (this.mode === "textview" && this.textviewSource) {
+      root.child(div().id("spike-textview").flex_1().min_h(0).overflow_y_scrollbar().border_1().border_color(t.border)
+        .child(TextView.markdown("spike-tv", this.textviewSource).static_code(true).selectable(true).scrollable(false)));
+    } else {
+      root.child(div().text_color(t.muted).child(`Terminal popup spike · ${this.events.length} events`));
+    }
+    return root;
+  }
+}
+
+function args_rows(chars) { return Math.max(100, Math.floor(chars / 70)); }

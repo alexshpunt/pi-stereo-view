@@ -183,7 +183,8 @@ async function main(): Promise<void> {
     // --- input / key / stop without agent prompts ------------------------------------------
     const modelRequests = requests();
     const echoer = view.byName("echoer")!;
-    check("input is acknowledged", (await view.call("input", { id: echoer.id, data: "hello\n" }))?.error === undefined);
+    const ack = await view.call("input", { id: echoer.id, data: "hello\n" });
+    check("input is acknowledged", ack?.error === undefined, ack);
     await view.until(() => view.byName("echoer")!.tail.some(line => line.includes("got:hello")), 5000, "echoed input");
     check("input reaches the terminal and its output returns", true);
     check("input/stop never produce a model request", requests() === modelRequests, { requests: requests() });
