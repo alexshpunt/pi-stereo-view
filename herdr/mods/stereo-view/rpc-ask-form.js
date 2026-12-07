@@ -117,8 +117,9 @@ export class AskFormOccupant {
         .border_color(on ? t.accent : t.muted).items_center().justify_center()
         .child(on ? (multi ? ctx.icon("check", t.accent).size(11) : div().size(5).rounded_full().bg(t.accent)) : div().size(5));
       const label = v_flex().flex_1().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(option.label));
-      if (option.recommended) label.child(text().whitespace_normal().text_color(t.working ?? t.muted).child("Recommended"));
-      if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
+      // One line under the label, as the mockup's: "Recommended · one per tray" (the mark and the option's own description).
+      if (option.recommended) label.child(text().whitespace_normal().text_color(t.working ?? t.muted).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
+      else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
       list.child(focusRing(Button.new(`rpc-ask-option-${index}`).w_full().p(0).justify_start().rounded(8).border_1()
         .border_color(on ? t.border : CLEAR).bg(on ? t.selection : CLEAR).cursor_pointer()
         .hover(style => style.bg(on ? t.selection : t.hover)), t)

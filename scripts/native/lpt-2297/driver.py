@@ -89,8 +89,8 @@ assert_log: list[dict[str, Any]] = []
 def ask_arguments(title: str) -> dict[str, Any]:
     return {"title": title, "questions": [{
         "id": "print", "label": "Print", "prompt": "How many labels should I print?", "type": "single",
-        "context": "There are 12 trays on the east bench.\nPrinting can’t start until you choose a quantity.\nThird line of the context.\nFourth line is cut.",
-        "options": [{"value": "12", "label": "12 labels", "recommended": True}, {"value": "24", "label": "24 labels"}, {"value": "0", "label": "Do not print"}],
+        "context": "There are 12 trays on the east bench. Printing can’t start until you choose a quantity.",
+        "options": [{"value": "12", "label": "12 labels", "recommended": True, "description": "one per tray"}, {"value": "24", "label": "24 labels"}, {"value": "0", "label": "Do not print"}],
     }]}
 
 
