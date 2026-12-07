@@ -184,7 +184,7 @@ async function main(): Promise<void> {
     const modelRequests = requests();
     const echoer = view.byName("echoer")!;
     const ack = await view.call("input", { id: echoer.id, data: "hello\n" });
-    check("input is acknowledged", ack?.error === undefined, ack);
+    check("input is acknowledged", ack?.error === undefined, { ack, echoer: { status: echoer.status, exitCode: echoer.exitCode, tail: echoer.tail.length } });
     await view.until(() => view.byName("echoer")!.tail.some(line => line.includes("got:hello")), 5000, "echoed input");
     check("input reaches the terminal and its output returns", true);
     check("input/stop never produce a model request", requests() === modelRequests, { requests: requests() });
