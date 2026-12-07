@@ -54,7 +54,8 @@ export type RpcEvent = {
 export type ToolStatus = "generating" | "queued" | "running" | "completed" | "failed" | "no-result";
 export type ToolResult = { content?: ContentBlock[]; details?: unknown; structuredContent?: unknown; usage?: RecordedUsage };
 type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
-export type ToolRow = ToolTiming & { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown;
+/** `callId` is Pi's tool call id, set only when exactly one call in the branch has it: it links a row to its background terminal. */
+export type ToolRow = ToolTiming & { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; callId?: string;
   originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree };
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
@@ -178,7 +179,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         ? { startedAt: recordedTime, startSource: "recorded" as const }
         : { startedAt: execution?.startedAt, startSource: execution?.startSource };
       const status = execution?.status ?? (savedStarts ? "no-result" : generating?.has(part) ? "generating" : "queued");
-      const call: ToolRow = { id: rowId, kind: "tool", name: block.name, status,
+      const call: ToolRow = { id: rowId, kind: "tool", name: block.name, status, ...(unique ? { callId: block.id } : {}),
         args: execution?.args ?? block.arguments ?? {}, result: execution?.result, ...timing,
         ownerTimestamp: savedStarts ? timestamp : undefined, durationMs: execution?.durationMs,
         nested: unique && !ambiguousResults.has(block.id) ? nested.get(block.id) : undefined,

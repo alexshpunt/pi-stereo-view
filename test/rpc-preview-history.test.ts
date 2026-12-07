@@ -22,6 +22,15 @@ describe("RPC preview history", () => {
     expect(result[4]).toMatchObject({ status: "no-result" });
   });
 
+  it("gives a tool row the id of its call, unless two calls share that id (the link to a background terminal)", () => {
+    const history = new RpcPreviewHistory();
+    history.commit({ leafId: "a2", entries: [
+      { id: "a1", parentId: null, type: "message", message: { role: "assistant", content: [call("once", "bash"), call("twice", "bash")] } },
+      { id: "a2", parentId: "a1", type: "message", message: { role: "assistant", content: [call("twice", "bash")] } },
+    ] });
+    expect(history.rows().map(row => row.kind === "tool" ? row.callId : "x")).toEqual(["once", undefined, undefined]);
+  });
+
   it("uses only the active branch for nested metadata and retained renderer payloads", () => {
     const history = new RpcPreviewHistory();
     history.commit({ leafId: "result", entries: [
