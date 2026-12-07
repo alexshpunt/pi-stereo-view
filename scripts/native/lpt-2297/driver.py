@@ -136,7 +136,8 @@ class Case:
         for directory in (self.shots, self.crops):
             directory.mkdir(exist_ok=True)
         self.app = capture.NativeApp(args.app, self.dir, Path(args.runtime).name)
-        self.app.env["HERDR_TEST_INPUT"] = "1"   # the App's gated test surface (ui.key, ui.tree): real key input without the desktop lock
+        if "nogate" not in args.scenarios:   # `--scenarios chain-nogate` starts the App without the gate (to compare UI Automation)
+            self.app.env["HERDR_TEST_INPUT"] = "1"   # the App's gated test surface (ui.key): real key input without the desktop lock
         self.pane = self.terminal = ""
         self.probe_log = f"{args.guest_output}/{self.name}-hub.jsonl"
         self.probe_pid: int | None = None
@@ -834,7 +835,7 @@ def main() -> None:
         feed.mkdir(parents=True, exist_ok=True)
         (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
     os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
-    if args.scenarios != "chain":
+    if args.scenarios not in ("chain", "chain-nogate"):
         raise RuntimeError(f"Unknown scenarios: {args.scenarios}")
     first = True
     for theme in args.themes.split(","):
