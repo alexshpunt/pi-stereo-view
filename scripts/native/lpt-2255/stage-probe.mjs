@@ -25,8 +25,8 @@ const replaceOnce = (from, to) => {
 replaceOnce('import { DockHost } from "./rpc-dock-host.js";',
   'import { DockHost } from "./rpc-dock-host.js";\nimport { FormFixtureOccupant } from "./native-form-fixture.js";\n' +
   'import { rpcRowSurface as fixtureSurface } from "./rpc-turn-colors.js";');
-replaceOnce("this.dockHost.register(new TerminalDock({ store: this.terminals }));",
-  "this.dockHost.register(new TerminalDock({ store: this.terminals }));\n" +
+replaceOnce("this.dockHost.register(this.terminalDock);",
+  "this.dockHost.register(this.terminalDock);\n" +
   "    this.dockHost.register(new FormFixtureOccupant({ plate: fixtureSurface, isOpen: () => this.terminals.all()\n" +
   '      .some(item => (item.name ?? "").startsWith("ask-fixture") && (item.status === "running" || item.status === "stopping")) }));');
 replaceOnce("dockHeight: safe(() => this.dockHeight?.()),",

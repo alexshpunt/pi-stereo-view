@@ -46,14 +46,12 @@ paste=${paste:-$stand/paste}
 for tool in node convert identify wslpath flock; do command -v "$tool" >/dev/null || fail "Missing required command: $tool"; done
 readonly pi=$stand/pi-dist/node_modules/.bin/pi
 
-# One native run owns the desktop: this harness's lock and the GUI v2 regression runner's lock.
+# One native run of this harness at a time. The machine's desktop lock is not held for the run: the driver takes it (with
+# remote-machines' desktop-lock.sh, LPT2254_DESKTOP_LOCK_SCRIPT) only around the steps that need the visible desktop, the
+# clipboard and the foreground chord. WSLENV carries the variables into the Windows-side driver.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/lpt-2254-native.lock"
 flock --nonblock 9 || fail 'Another LPT-2254 native run is active.'
-readonly desktop_lock=${LPT2254_DESKTOP_LOCK:-/home/user/.tmp/pi-worker/locks/cua-windows-desktop.lock}
-exec 8>"$desktop_lock"
-flock --timeout "${LPT2254_LOCK_WAIT:-120}" 8 || fail 'Another native run owns the desktop.'
-# Label the hold for the other agents: who, which issue, since when. Removed with the lock.
-printf '%s LPT-2254 %s\n' "${LPT2254_HOLDER:-laptop-wsl/t35f}" "$(date -u +%FT%TZ)" > "$desktop_lock.holder"
+export WSLENV="${WSLENV:+$WSLENV:}LPT2254_DESKTOP_LOCK_SCRIPT:LPT2254_HOLDER:LPT2254_ISSUE"
 
 free_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 ((free_mb >= 2000)) || fail "Only ${free_mb} MB of memory is available; this run needs about 2 GB."
@@ -63,7 +61,6 @@ disk_mb=$(df -Pm "$(dirname -- "$out")" | awk 'NR==2 {print $4}')
 mkdir -- "$out" || fail 'Choose a new output directory.'
 runtime=$(mktemp -d /tmp/lpt2254.XXXXXXXX)
 cleanup() {
-  rm -f -- "$desktop_lock.holder"
   if [[ -x $runtime/bin/hc && -S $runtime/run/core.sock ]]; then "$runtime/bin/hc" server stop || true; fi
   rm -rf -- "$runtime"
 }

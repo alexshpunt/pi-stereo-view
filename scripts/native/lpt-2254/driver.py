@@ -531,6 +531,39 @@ if ($focus -and $focus.Current.ProcessId -eq {window.pid}) {{ $focus.Current.Nam
     return powershell(command).strip()
 
 
+class visible_desktop:
+    """Hold the machine's desktop lock only for a step that needs the visible desktop (the clipboard, a foreground chord);
+    everything else of the run (frames, posted keys, UI Automation) works on the App's own private desktop without it.
+    `LPT2254_DESKTOP_LOCK_SCRIPT` is the path (in WSL) of remote-machines' desktop-lock.sh; without it no lock is taken."""
+
+    def __enter__(self) -> "visible_desktop":
+        self.process = None
+        script = os.environ.get("LPT2254_DESKTOP_LOCK_SCRIPT")
+        if not script:
+            return self
+        self.process = subprocess.Popen(
+            ["C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu", "--exec", "bash", script, "run",
+             "--agent", os.environ.get("LPT2254_HOLDER", "laptop-wsl/t35z"), "--issue", os.environ.get("LPT2254_ISSUE", "LPT-2257"),
+             "--expect", "3m", "--timeout", "15m", "--", "bash", "-c", "echo LOCKED; read -r _"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        for line in self.process.stdout:
+            if line.strip() == "LOCKED":
+                return self
+        raise RuntimeError("The desktop lock was not granted.")
+
+    def __exit__(self, *_: object) -> None:
+        if self.process is not None:
+            try:
+                self.process.stdin.write("\n")
+                self.process.stdin.flush()
+            except OSError:
+                pass
+            try:
+                self.process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+
+
 class NotForeground(RuntimeError):
     """A chord needs the App's window in front; the run never sends input to another window."""
 
@@ -716,10 +749,11 @@ def run_popup(theme: str, size: str) -> None:
         check(f"[{name}] Jump to latest follows the tail again", latest["following"] is True, {"offset": latest["offset"], "content": latest["content"]})
 
         # 3. Copy: the whole retained output reaches the clipboard, not only what is loaded.
-        powershell("Set-Clipboard -Value 'before'")
-        popup_click(case, "copy")
-        copied = wait_popup(case, lambda p: p.get("copyLabel") == "Copied", "Copied", 20)
-        text = clipboard_text()
+        with visible_desktop():   # the clipboard is shared by the whole window station
+            powershell("Set-Clipboard -Value 'before'")
+            popup_click(case, "copy")
+            copied = wait_popup(case, lambda p: p.get("copyLabel") == "Copied", "Copied", 20)
+            text = clipboard_text()
         check(f"[{name}] Copy output puts the whole log on the clipboard",
               "transformed module 1  ✓" in text and "transformed module 2000 " in text and len(text) > 70_000, {"chars": len(text), "label": copied["copyLabel"]})
         popup_shot(case, "popup-copied")
@@ -768,7 +802,9 @@ def run_popup(theme: str, size: str) -> None:
         time.sleep(0.8)
         chord = True
         try:
-            press(case, "ctrl", "c")
+            with visible_desktop():   # a chord needs real modifier state: the App's window in the foreground
+                press(case, "ctrl", "c")
+                time.sleep(1.0)
         except NotForeground as error:
             # No real modifier state without the foreground: say so, and end the shell by its marker for the ended frame.
             chord = False

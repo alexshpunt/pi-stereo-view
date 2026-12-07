@@ -76,6 +76,9 @@ export class TerminalBridgeHub {
 
   get connected(): boolean { return this.plugin !== undefined; }
 
+  /** The terminals the plugin has reported so far. */
+  current(): TerminalItem[] { return [...this.items.values()]; }
+
   /** Drop the plugin's connection; it reconnects by itself. */
   disconnectPlugin(): void { this.plugin?.destroy(); }
 

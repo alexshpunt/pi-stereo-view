@@ -22,6 +22,7 @@ import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-inp
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
 import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
 import { TerminalBridgeHub } from "../src/terminal-bridge-hub.ts";
+import { runningBackground, switchRefusal } from "../src/switch-refusal.ts";
 import type { TerminalEnd } from "../src/rpc-terminal-notices.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
@@ -466,7 +467,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
               if (transitionFence === `branch:${reservation}`) {
                 throw new Error("Pi has not saved this branch position. Continue the branch or switch to its latest saved entry first.");
               }
-              if (transitionFence !== `reserved:${reservation}`) throw new Error("Pi has a pending turn, dialog, or extension operation.");
+              if (transitionFence !== `reserved:${reservation}`) throw new Error(switchRefusal(transitionFence, reservation, runningBackground(hub.current()), message.mode));
               const current = await rpc("get_state", {}, RETURN_RESERVE_TIMEOUT_MS) as SessionState;
               if (current.sessionId !== live.identity.sessionId || current.sessionFile !== live.identity.sessionFile) {
                 throw new Error("Pi changed sessions. Return to this pane's original session before switching modes.");
