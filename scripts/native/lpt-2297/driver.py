@@ -50,28 +50,37 @@ import capture  # noqa: E402  (the GUI v2 regression runner's App and window hel
 
 
 def _lenient_window(self: Any, pid: int) -> None:
-    """On a private desktop the App process can have several visible windows: take its largest visible one."""
-    user = ctypes.WinDLL("user32", use_last_error=True)
-    user.GetDpiForWindow.argtypes = [wintypes.HWND]
-    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    """capture.OwnedWindow, except that on a private desktop the App process can have several visible windows: take its
+    largest visible one (the DPI is only recorded: the driver reads it)."""
+    self.user = ctypes.WinDLL("user32", use_last_error=True)
+    self.user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # Per-monitor V2.
+    self.user.GetDpiForWindow.argtypes = [wintypes.HWND]
+    self.user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    self.user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    self.user.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    self.user.ScreenToClient.argtypes = self.user.ClientToScreen.argtypes
+    self.user.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    self.user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    self.user.WindowFromPoint.argtypes = [wintypes.POINT]
+    self.user.WindowFromPoint.restype = wintypes.HWND
+    self.user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    self.user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    self.user.IsWindowVisible.argtypes = [wintypes.HWND]
+    self.pid = pid
     found: list[tuple[int, int]] = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd, _):
-        owner = wintypes.DWORD()
-        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and user.IsWindowVisible(hwnd):
+        if self.owner(hwnd) == pid and self.user.IsWindowVisible(hwnd):
             rect = wintypes.RECT()
-            user.GetWindowRect(hwnd, ctypes.byref(rect))
+            self.user.GetWindowRect(hwnd, ctypes.byref(rect))
             found.append(((rect.right - rect.left) * (rect.bottom - rect.top), hwnd))
         return True
 
-    user.EnumWindows(visit, 0)
+    self.user.EnumWindows(visit, 0)
     if not found:
         raise RuntimeError(f"No visible window for PID {pid}")
-    self.user, self.pid, self.hwnd = user, pid, max(found)[1]
+    self.hwnd = max(found)[1]
 
 
 if os.environ.get("LPT2297_LENIENT_WINDOW", "1") == "1":
@@ -495,7 +504,7 @@ def check_no_overflow(case: Case, label: str, probe: dict[str, Any]) -> None:
     """Every control of the form and of the strip lies inside the pane; in Activity inside the Activity column."""
     width = case.client_width()
     pane_left = 0 if probe.get("placement") == "chat" else width - round(case.width * case.scale)
-    boxes = case.uia_retry("Cancel blocking form", bool, 6) + case.uia_retry("*labels*", bool, 3) + case.uia_retry("Next*", bool, 3)
+    boxes = case.uia_retry("Cancel blocking form", bool, 6) + case.uia_retry("*labels*", bool, 3) + case.uia_retry("Next", bool, 3)
     outside = [box for box in boxes if box["left"] < pane_left - 1 or box["right"] > width + 1]
     check(f"[{case.name}] {label}: every control of the form lies inside the pane (no overflow)", bool(boxes) and not outside,
           {"controls": len(boxes), "pane": [pane_left, width], "outside": outside[:3]})
@@ -513,7 +522,7 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
           state.get("mode") == "expanded" and strip.get("mode") == "strip" and strip.get("forced") is True, {"ask": state, "terminals": strip})
     check(f"[{case.name}] [{title}] the blocked agent made one model request and waits (no prompt, no extra turn)",
           case.requests() - requests0 == 1, {"requests": case.requests() - requests0})
-    names = {n: case.uia_retry(n, bool, 8) for n in ("Cancel blocking form", "12 labels*", "24 labels*", "Do not print*", "Next*")}
+    names = {n: case.uia_retry(n, bool, 8) for n in ("Cancel blocking form", "12 labels*", "24 labels*", "Do not print*", "Next")}
     check(f"[{case.name}] [{title}] controls are found by their accessibility names", all(len(v) == 1 for v in names.values()), {k: len(v) for k, v in names.items()})
     check_no_overflow(case, title, probe)
     if frames:
@@ -531,7 +540,7 @@ def run_flow_answer(case: Case, title: str, option_label: str, value: str, frame
     check(f"[{case.name}] [{title}] the extension holds the draft (the form's own state survives a restart)", bool(flow) and flow.get("hasDraft") is True, flow)
     if frames:
         case.shot("chosen")
-    case.click_named("Next*")
+    case.click_named("Next")
     probe = case.wait_probe(lambda p: ask_state(p).get("step") == 1, "Review", 10)
     names = {n: len(case.uia_retry(n, bool, 8)) for n in ("Submit answers*", "Cancel form*")}
     check(f"[{case.name}] [{title}] Next leads to Review, with Cancel form and Submit answers", all(v == 1 for v in names.values()), names)
@@ -667,7 +676,7 @@ def run_cut(case: Case) -> None:
     case.wait_probe(form_open, "the form to open", 25)
     case.click_named("24 labels*")
     case.wait_probe(lambda p: ask_state(p).get("answered") == 1 and ask_state(p).get("draftDirty") is False, "the draft", 15)
-    case.click_named("Next*")
+    case.click_named("Next")
     case.wait_probe(lambda p: ask_state(p).get("step") == 1, "Review", 10)
     case.cut_extension()
     seen = None
@@ -718,7 +727,7 @@ def run_cut(case: Case) -> None:
     probe = case.wait_probe(lambda p: form_open(p) and ask_state(p).get("answered") == 1, "the restarted view to show the form with its answer", 60)
     check(f"[{case.name}] [{title}] the restarted App shows the form again with the same choice", len(case.uia_retry("24 labels, selected", bool, 12)) == 1, ask_state(probe))
     case.shot("restarted")
-    case.click_named("Next*")
+    case.click_named("Next")
     case.wait_probe(lambda p: ask_state(p).get("step") == 1, "Review", 10)
     case.click_named("Submit answers*")
     case.wait_probe(lambda p: ask_state(p).get("guard") == "review:submit", "the confirmation prompt", 10)
