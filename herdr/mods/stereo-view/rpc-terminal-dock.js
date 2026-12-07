@@ -27,6 +27,12 @@ const LIST_ROW_GAP = 12;
 const ITEMS_MIN_HEIGHT = 52;
 const STALE_OPACITY = 0.55;
 
+/** The keyboard focus ring (mockup: keyboard only, a pointer click leaves none); the released App without `focus_visible` rings on any focus. */
+export function focusRing(element, t) {
+  const ring = style => style.border_2().border_color(t.accent);
+  return typeof element.focus_visible === "function" ? element.focus_visible(ring) : element.focus(ring);
+}
+
 /** `95s`, `1m 6s`, `2h 03m`. */
 export function formatElapsed(ms) {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
@@ -98,8 +104,7 @@ export class TerminalDock {
     const state = expanded ? "expanded" : forced ? "collapsed while another panel is open" : "collapsed";
     let button = Button.new("rpc-terminal-dock-toggle").w_full().h(HEADER_HEIGHT).flex_none().px(0).justify_start();
     if (!forced) button = button.cursor_pointer().hover(style => style.bg(t.hover));
-    const header = button
-      .focus(style => style.border_2().border_color(t.accent))
+    const header = focusRing(button, t)
       .accessibility_label(`${DOCK_TITLE}, ${dockCount(items.length)}, ${state}`)
       .on_click(() => { if (forced) return; this.toggle(); ctx.wake(); })
       .child(h_flex().w_full().min_w(0).items_center().gap(6).pl(10).pr(12)
@@ -138,9 +143,9 @@ export class TerminalDock {
     const card = v_flex().id(`rpc-terminal-${item.id}`).w_full().min_w(0).border_t_1().border_color(t.border)
       .accessibility_label(`${item.shell} ${label}, ${state}`);
     if (!this.onOpen) return card.child(body);
-    return card.child(Button.new(`rpc-terminal-open-${item.id}`).w_full().p(0).cursor_pointer().justify_start()
-      .hover(style => style.bg(t.hover)).focus(style => style.border_2().border_color(t.accent))
-      .on_click(() => this.onOpen(item)).child(body));
+    const open = Button.new(`rpc-terminal-open-${item.id}`).w_full().p(0).cursor_pointer().justify_start()
+      .hover(style => style.bg(t.hover));
+    return card.child(focusRing(open, t).on_click(() => this.onOpen(item)).child(body));
   }
 
   item(item, ctx) {
@@ -171,8 +176,8 @@ export class TerminalDock {
     const card = v_flex().id(`rpc-terminal-${item.id}`).w_full().min_w(0).border_t_1().border_color(t.border)
       .accessibility_label(`${item.shell} ${label}, ${state}`);
     if (!this.onOpen) return card.child(body);
-    return card.child(Button.new(`rpc-terminal-open-${item.id}`).w_full().p(0).cursor_pointer().justify_start()
-      .hover(style => style.bg(t.hover)).focus(style => style.border_2().border_color(t.accent))
-      .on_click(() => this.onOpen(item)).child(body));
+    const open = Button.new(`rpc-terminal-open-${item.id}`).w_full().p(0).cursor_pointer().justify_start()
+      .hover(style => style.bg(t.hover));
+    return card.child(focusRing(open, t).on_click(() => this.onOpen(item)).child(body));
   }
 }
