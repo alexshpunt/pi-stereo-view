@@ -1,0 +1,1105 @@
+{
+  "checks": [
+    {
+      "name": "bridge connects and sends an empty snapshot without any RPC output or prompt",
+      "ok": true,
+      "detail": {
+        "epoch": "bd7be6618f87.1"
+      }
+    },
+    {
+      "name": "endpoint directory is private (0700) and the ask socket is not group/world accessible",
+      "ok": false,
+      "detail": {
+        "dirMode": "700",
+        "sockMode": "755"
+      }
+    },
+    {
+      "name": "a peer with a wrong token is disconnected, state unchanged",
+      "ok": true
+    },
+    {
+      "name": "a peer that never introduces itself is disconnected within the hello timeout",
+      "ok": true
+    },
+    {
+      "name": "the ask socket path differs from the terminal socket",
+      "ok": true
+    },
+    {
+      "name": "a foreground ask_user becomes a flow while the agent turn is busy",
+      "ok": false,
+      "detail": {
+        "ms": 518,
+        "busy": false,
+        "requestsToModel": 1
+      }
+    },
+    {
+      "name": "the provider was negotiated for rpc mode (flow opened through the bridge)",
+      "ok": true
+    },
+    {
+      "name": "submit while busy is acknowledged",
+      "ok": true,
+      "detail": {
+        "ms": 2
+      }
+    },
+    {
+      "name": "the flow closes with the outcome and the operation id",
+      "ok": true
+    },
+    {
+      "name": "the answer reached the agent as a tool result: exactly one further model request, no prompt",
+      "ok": true,
+      "detail": {
+        "delta": 1
+      }
+    },
+    {
+      "name": "the tool result holds the real answer (values, labels, note) in details",
+      "ok": true,
+      "detail": {
+        "cancelled": false
+      }
+    },
+    {
+      "name": "no user message was injected for the answer (no agent prompt)",
+      "ok": true
+    },
+    {
+      "name": "the same operation again is a duplicate acknowledgment, never a second answer",
+      "ok": true
+    },
+    {
+      "name": "another operation on a closed flow is refused with the authoritative outcome",
+      "ok": true
+    },
+    {
+      "name": "state answers closed with the operation that closed it",
+      "ok": true
+    },
+    {
+      "name": "an unknown flow is reported as unknown, not as an error",
+      "ok": true
+    },
+    {
+      "name": "a second (read-only) view sees the same flow with the same revision",
+      "ok": true
+    },
+    {
+      "name": "a view that does not own the composer cannot change a form",
+      "ok": true,
+      "detail": {
+        "refused": {
+          "error": "Another view owns the composer"
+        }
+      }
+    },
+    {
+      "name": "an invalid answer is refused with the shared validation and the flow stays open",
+      "ok": true
+    },
+    {
+      "name": "a draft write is acknowledged with the next revision and broadcast to the other view",
+      "ok": true
+    },
+    {
+      "name": "a stale draft is a conflict that carries the authoritative draft",
+      "ok": true
+    },
+    {
+      "name": "an oversized draft is refused",
+      "ok": true,
+      "detail": {
+        "code": "too-large"
+      }
+    },
+    {
+      "name": "while the extension is gone the view is told it is disconnected",
+      "ok": true
+    },
+    {
+      "name": "after the reconnect the open flow returns in a new epoch with its revision and draft",
+      "ok": true,
+      "detail": {
+        "epoch": "bd7be6618f87.2"
+      }
+    },
+    {
+      "name": "the ask stayed pending in Pi across the reconnect (agent still busy, no model request)",
+      "ok": true
+    },
+    {
+      "name": "the other view resynchronized to the same epoch",
+      "ok": true
+    },
+    {
+      "name": "a late view receives the cached snapshot with the draft",
+      "ok": true
+    },
+    {
+      "name": "cancel while busy is acknowledged",
+      "ok": true
+    },
+    {
+      "name": "cancel returns a cancelled result with the comment and aborts the turn (no further model request)",
+      "ok": true,
+      "detail": {
+        "modelRequests": 0
+      }
+    },
+    {
+      "name": "seq stays contiguous within every epoch for every view",
+      "ok": true
+    },
+    {
+      "name": "a submit whose acknowledgment is lost is resolved by `state`, and the agent gets exactly one answer each time",
+      "ok": true,
+      "detail": {
+        "answeredAfterLoss": 3,
+        "notAppliedAfterLoss": 0,
+        "ackedBeforeLoss": 3
+      }
+    },
+    {
+      "name": "an extended submit (skip, review comment, images) is accepted",
+      "ok": true
+    },
+    {
+      "name": "skips, comment and image bytes/mime arrive exactly in the real tool result details",
+      "ok": false,
+      "detail": {}
+    },
+    {
+      "name": "the model-facing content carries the images as image blocks",
+      "ok": false,
+      "detail": {
+        "blocks": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "spike completed",
+      "ok": false,
+      "detail": {
+        "message": "Timed out waiting for reply to {\"op\":\"prompt\",\"message\":\"tool ask_user "
+      }
+    }
+  ],
+  "metrics": {
+    "submitRoundTripMs": 2,
+    "raceOutcomes": {
+      "answeredAfterLoss": 3,
+      "notAppliedAfterLoss": 0,
+      "ackedBeforeLoss": 3
+    }
+  }
+}
+{
+  "checks": [
+    {
+      "name": "bridge connects and sends an empty snapshot without any RPC output or prompt",
+      "ok": true,
+      "detail": {
+        "epoch": "1970e63844c1.1"
+      }
+    },
+    {
+      "name": "endpoint directory is private (0700) and the ask socket is not group/world accessible",
+      "ok": true,
+      "detail": {
+        "dirMode": "700",
+        "sockMode": "600"
+      }
+    },
+    {
+      "name": "a peer with a wrong token is disconnected, state unchanged",
+      "ok": true
+    },
+    {
+      "name": "a peer that never introduces itself is disconnected within the hello timeout",
+      "ok": true
+    },
+    {
+      "name": "the ask socket path differs from the terminal socket",
+      "ok": true
+    },
+    {
+      "name": "a foreground ask_user becomes a flow while the agent turn is busy",
+      "ok": true,
+      "detail": {
+        "ms": 597,
+        "busy": true,
+        "requestsToModel": 1
+      }
+    },
+    {
+      "name": "the provider was negotiated for rpc mode (flow opened through the bridge)",
+      "ok": true
+    },
+    {
+      "name": "submit while busy is acknowledged",
+      "ok": true,
+      "detail": {
+        "ms": 20
+      }
+    },
+    {
+      "name": "the flow closes with the outcome and the operation id",
+      "ok": true
+    },
+    {
+      "name": "the answer reached the agent as a tool result: exactly one further model request, no prompt",
+      "ok": true,
+      "detail": {
+        "delta": 1
+      }
+    },
+    {
+      "name": "the tool result holds the real answer (values, labels, note) in details",
+      "ok": true,
+      "detail": {
+        "cancelled": false
+      }
+    },
+    {
+      "name": "no user message was injected for the answer (no agent prompt)",
+      "ok": true
+    },
+    {
+      "name": "the same operation again is a duplicate acknowledgment, never a second answer",
+      "ok": true
+    },
+    {
+      "name": "another operation on a closed flow is refused with the authoritative outcome",
+      "ok": true
+    },
+    {
+      "name": "state answers closed with the operation that closed it",
+      "ok": true
+    },
+    {
+      "name": "an unknown flow is reported as unknown, not as an error",
+      "ok": true
+    },
+    {
+      "name": "a second (read-only) view sees the same flow with the same revision",
+      "ok": true
+    },
+    {
+      "name": "a view that does not own the composer cannot change a form",
+      "ok": true,
+      "detail": {
+        "refused": {
+          "error": "Another view owns the composer"
+        }
+      }
+    },
+    {
+      "name": "an invalid answer is refused with the shared validation and the flow stays open",
+      "ok": true
+    },
+    {
+      "name": "a draft write is acknowledged with the next revision and broadcast to the other view",
+      "ok": true
+    },
+    {
+      "name": "a stale draft is a conflict that carries the authoritative draft",
+      "ok": true
+    },
+    {
+      "name": "an oversized draft is refused",
+      "ok": true,
+      "detail": {
+        "code": "too-large"
+      }
+    },
+    {
+      "name": "while the extension is gone the view is told it is disconnected",
+      "ok": true
+    },
+    {
+      "name": "after the reconnect the open flow returns in a new epoch with its revision and draft",
+      "ok": true,
+      "detail": {
+        "epoch": "1970e63844c1.2"
+      }
+    },
+    {
+      "name": "the ask stayed pending in Pi across the reconnect (agent still busy, no model request)",
+      "ok": true
+    },
+    {
+      "name": "the other view resynchronized to the same epoch",
+      "ok": true
+    },
+    {
+      "name": "a late view receives the cached snapshot with the draft",
+      "ok": true
+    },
+    {
+      "name": "cancel while busy is acknowledged",
+      "ok": true
+    },
+    {
+      "name": "cancel returns a cancelled result with the comment and aborts the turn (no further model request)",
+      "ok": true,
+      "detail": {
+        "modelRequests": 0
+      }
+    },
+    {
+      "name": "seq stays contiguous within every epoch for every view",
+      "ok": true
+    },
+    {
+      "name": "a submit whose acknowledgment is lost is resolved by `state`, and the agent gets exactly one answer each time",
+      "ok": true,
+      "detail": {
+        "answeredAfterLoss": 3,
+        "notAppliedAfterLoss": 0,
+        "ackedBeforeLoss": 3
+      }
+    },
+    {
+      "name": "an extended submit (skip, review comment, images) is accepted",
+      "ok": true
+    },
+    {
+      "name": "skips, comment and image bytes/mime arrive exactly in the real tool result details",
+      "ok": false,
+      "detail": {
+        "detailKeys": [
+          "cancelled",
+          "questions",
+          "answers",
+          "requestId"
+        ],
+        "answerKeys": [
+          "color"
+        ],
+        "extra": [],
+        "nResults": 8
+      }
+    },
+    {
+      "name": "the model-facing content carries the images as image blocks",
+      "ok": false,
+      "detail": {
+        "blocks": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "a large context is clipped inline with its full length reported",
+      "ok": true,
+      "detail": {
+        "length": 908889
+      }
+    },
+    {
+      "name": "every record to the view stays under the record limit",
+      "ok": true,
+      "detail": {
+        "max": 9167
+      }
+    },
+    {
+      "name": "the whole context reads back exactly in pages (UTF-16 safe)",
+      "ok": true,
+      "detail": {
+        "pages": 28,
+        "ms": 158,
+        "units": 908889
+      }
+    },
+    {
+      "name": "a view that reconnects (the mod reloaded) gets the open flow again and can answer it",
+      "ok": true
+    },
+    {
+      "name": "the new view answers the flow once",
+      "ok": true
+    },
+    {
+      "name": "a Pi extension reload reconnects the bridge in a new epoch",
+      "ok": true
+    },
+    {
+      "name": "an ask after the reload works",
+      "ok": true
+    },
+    {
+      "name": "the broker's stderr and Pi's stderr hold no question, answer or marker text",
+      "ok": true,
+      "detail": {
+        "stderrBytes": 0
+      }
+    },
+    {
+      "name": "the marker appears in the session file only where the model's own tool call put it",
+      "ok": true
+    },
+    {
+      "name": "another Pi's view never sees this Pi's forms",
+      "ok": true
+    },
+    {
+      "name": "a foreign token does not open another Pi's ask socket",
+      "ok": true
+    },
+    {
+      "name": "shells that the agent starts do not inherit the bridge endpoint or token",
+      "ok": true,
+      "detail": {
+        "rows": 3
+      }
+    },
+    {
+      "name": "when Pi dies the view is told (disconnected or socket closed), never left showing a live form as answerable",
+      "ok": true,
+      "detail": {
+        "flow": "tool:spike-mxd8lmby-4"
+      }
+    },
+    {
+      "name": "the session file keeps the unanswered ask_user tool call without a result (recovery boundary)",
+      "ok": true
+    },
+    {
+      "name": "after a restart on the same session file the dangling form is NOT restored in rpc mode (documented boundary)",
+      "ok": true,
+      "detail": {
+        "flows": 0
+      }
+    }
+  ],
+  "metrics": {
+    "submitRoundTripMs": 20,
+    "raceOutcomes": {
+      "answeredAfterLoss": 3,
+      "notAppliedAfterLoss": 0,
+      "ackedBeforeLoss": 3
+    },
+    "largestRecordToView": 9167
+  }
+}
+{
+  "checks": [
+    {
+      "name": "bridge connects and sends an empty snapshot without any RPC output or prompt",
+      "ok": true,
+      "detail": {
+        "epoch": "bec5047085a0.1"
+      }
+    },
+    {
+      "name": "endpoint directory is private (0700) and the ask socket is not group/world accessible",
+      "ok": true,
+      "detail": {
+        "dirMode": "700",
+        "sockMode": "600"
+      }
+    },
+    {
+      "name": "a peer with a wrong token is disconnected, state unchanged",
+      "ok": true
+    },
+    {
+      "name": "a peer that never introduces itself is disconnected within the hello timeout",
+      "ok": true
+    },
+    {
+      "name": "the ask socket path differs from the terminal socket",
+      "ok": true
+    },
+    {
+      "name": "a foreground ask_user becomes a flow while the agent turn is busy",
+      "ok": true,
+      "detail": {
+        "ms": 567,
+        "busy": true,
+        "requestsToModel": 1
+      }
+    },
+    {
+      "name": "the provider was negotiated for rpc mode (flow opened through the bridge)",
+      "ok": true
+    },
+    {
+      "name": "submit while busy is acknowledged",
+      "ok": true,
+      "detail": {
+        "ms": 6
+      }
+    },
+    {
+      "name": "the flow closes with the outcome and the operation id",
+      "ok": true
+    },
+    {
+      "name": "the answer reached the agent as a tool result: exactly one further model request, no prompt",
+      "ok": true,
+      "detail": {
+        "delta": 1
+      }
+    },
+    {
+      "name": "the tool result holds the real answer (values, labels, note) in details",
+      "ok": true,
+      "detail": {
+        "cancelled": false
+      }
+    },
+    {
+      "name": "no user message was injected for the answer (no agent prompt)",
+      "ok": true
+    },
+    {
+      "name": "the same operation again is a duplicate acknowledgment, never a second answer",
+      "ok": true
+    },
+    {
+      "name": "another operation on a closed flow is refused with the authoritative outcome",
+      "ok": true
+    },
+    {
+      "name": "state answers closed with the operation that closed it",
+      "ok": true
+    },
+    {
+      "name": "an unknown flow is reported as unknown, not as an error",
+      "ok": true
+    },
+    {
+      "name": "a second (read-only) view sees the same flow with the same revision",
+      "ok": true
+    },
+    {
+      "name": "a view that does not own the composer cannot change a form",
+      "ok": true,
+      "detail": {
+        "refused": {
+          "error": "Another view owns the composer"
+        }
+      }
+    },
+    {
+      "name": "an invalid answer is refused with the shared validation and the flow stays open",
+      "ok": true
+    },
+    {
+      "name": "a draft write is acknowledged with the next revision and broadcast to the other view",
+      "ok": true
+    },
+    {
+      "name": "a stale draft is a conflict that carries the authoritative draft",
+      "ok": true
+    },
+    {
+      "name": "an oversized draft is refused",
+      "ok": true,
+      "detail": {
+        "code": "too-large"
+      }
+    },
+    {
+      "name": "while the extension is gone the view is told it is disconnected",
+      "ok": true
+    },
+    {
+      "name": "after the reconnect the open flow returns in a new epoch with its revision and draft",
+      "ok": true,
+      "detail": {
+        "epoch": "bec5047085a0.2"
+      }
+    },
+    {
+      "name": "the ask stayed pending in Pi across the reconnect (agent still busy, no model request)",
+      "ok": true
+    },
+    {
+      "name": "the other view resynchronized to the same epoch",
+      "ok": true
+    },
+    {
+      "name": "a late view receives the cached snapshot with the draft",
+      "ok": true
+    },
+    {
+      "name": "cancel while busy is acknowledged",
+      "ok": true
+    },
+    {
+      "name": "cancel returns a cancelled result with the comment and aborts the turn (no further model request)",
+      "ok": true,
+      "detail": {
+        "modelRequests": 0
+      }
+    },
+    {
+      "name": "seq stays contiguous within every epoch for every view",
+      "ok": true
+    },
+    {
+      "name": "a submit whose acknowledgment is lost is resolved by `state`, and the agent gets exactly one answer each time",
+      "ok": true,
+      "detail": {
+        "answeredAfterLoss": 3,
+        "notAppliedAfterLoss": 0,
+        "ackedBeforeLoss": 3
+      }
+    },
+    {
+      "name": "an extended submit (skip, review comment, images) is accepted",
+      "ok": true
+    },
+    {
+      "name": "skips, comment and image bytes/mime arrive exactly in the real tool result details",
+      "ok": false,
+      "detail": {
+        "detailKeys": [
+          "cancelled",
+          "comment",
+          "questions",
+          "answers",
+          "skippedQuestionIds",
+          "requestId"
+        ],
+        "answerKeys": [
+          "size",
+          "extra"
+        ],
+        "extra": [
+          "customImages",
+          "values",
+          "labels",
+          "indices",
+          "customText"
+        ],
+        "skipped": [
+          "color"
+        ],
+        "comment": "ship it",
+        "nResults": 9
+      }
+    },
+    {
+      "name": "the model-facing content carries the images as image blocks",
+      "ok": true,
+      "detail": {
+        "blocks": [
+          "text",
+          "text",
+          "image",
+          "text",
+          "image"
+        ]
+      }
+    },
+    {
+      "name": "a large context is clipped inline with its full length reported",
+      "ok": true,
+      "detail": {
+        "length": 908889
+      }
+    },
+    {
+      "name": "every record to the view stays under the record limit",
+      "ok": true,
+      "detail": {
+        "max": 9167
+      }
+    },
+    {
+      "name": "the whole context reads back exactly in pages (UTF-16 safe)",
+      "ok": true,
+      "detail": {
+        "pages": 28,
+        "ms": 228,
+        "units": 908889
+      }
+    },
+    {
+      "name": "a view that reconnects (the mod reloaded) gets the open flow again and can answer it",
+      "ok": true
+    },
+    {
+      "name": "the new view answers the flow once",
+      "ok": true
+    },
+    {
+      "name": "a Pi extension reload reconnects the bridge in a new epoch",
+      "ok": true
+    },
+    {
+      "name": "an ask after the reload works",
+      "ok": true
+    },
+    {
+      "name": "the broker's stderr and Pi's stderr hold no question, answer or marker text",
+      "ok": true,
+      "detail": {
+        "stderrBytes": 0
+      }
+    },
+    {
+      "name": "the marker appears in the session file only where the model's own tool call put it",
+      "ok": true
+    },
+    {
+      "name": "another Pi's view never sees this Pi's forms",
+      "ok": true
+    },
+    {
+      "name": "a foreign token does not open another Pi's ask socket",
+      "ok": true
+    },
+    {
+      "name": "shells that the agent starts do not inherit the bridge endpoint or token",
+      "ok": true,
+      "detail": {
+        "rows": 3
+      }
+    },
+    {
+      "name": "when Pi dies the view is told (disconnected or socket closed), never left showing a live form as answerable",
+      "ok": true,
+      "detail": {
+        "flow": "tool:spike-mxd8m7vg-4"
+      }
+    },
+    {
+      "name": "the session file keeps the unanswered ask_user tool call without a result (recovery boundary)",
+      "ok": true
+    },
+    {
+      "name": "after a restart on the same session file the dangling form is NOT restored in rpc mode (documented boundary)",
+      "ok": true,
+      "detail": {
+        "flows": 0
+      }
+    }
+  ],
+  "metrics": {
+    "submitRoundTripMs": 6,
+    "raceOutcomes": {
+      "answeredAfterLoss": 3,
+      "notAppliedAfterLoss": 0,
+      "ackedBeforeLoss": 3
+    },
+    "largestRecordToView": 9167
+  }
+}
+{
+  "checks": [
+    {
+      "name": "bridge connects and sends an empty snapshot without any RPC output or prompt",
+      "ok": true,
+      "detail": {
+        "epoch": "ad2de7639e78.1"
+      }
+    },
+    {
+      "name": "endpoint directory is private (0700) and the ask socket is not group/world accessible",
+      "ok": true,
+      "detail": {
+        "dirMode": "700",
+        "sockMode": "600"
+      }
+    },
+    {
+      "name": "a peer with a wrong token is disconnected, state unchanged",
+      "ok": true
+    },
+    {
+      "name": "a peer that never introduces itself is disconnected within the hello timeout",
+      "ok": true
+    },
+    {
+      "name": "the ask socket path differs from the terminal socket",
+      "ok": true
+    },
+    {
+      "name": "a foreground ask_user becomes a flow while the agent turn is busy",
+      "ok": true,
+      "detail": {
+        "ms": 565,
+        "busy": true,
+        "requestsToModel": 1
+      }
+    },
+    {
+      "name": "the provider was negotiated for rpc mode (flow opened through the bridge)",
+      "ok": true
+    },
+    {
+      "name": "submit while busy is acknowledged",
+      "ok": true,
+      "detail": {
+        "ms": 5
+      }
+    },
+    {
+      "name": "the flow closes with the outcome and the operation id",
+      "ok": true
+    },
+    {
+      "name": "the answer reached the agent as a tool result: exactly one further model request, no prompt",
+      "ok": true,
+      "detail": {
+        "delta": 1
+      }
+    },
+    {
+      "name": "the tool result holds the real answer (values, labels, note) in details",
+      "ok": true,
+      "detail": {
+        "cancelled": false
+      }
+    },
+    {
+      "name": "no user message was injected for the answer (no agent prompt)",
+      "ok": true
+    },
+    {
+      "name": "the same operation again is a duplicate acknowledgment, never a second answer",
+      "ok": true
+    },
+    {
+      "name": "another operation on a closed flow is refused with the authoritative outcome",
+      "ok": true
+    },
+    {
+      "name": "state answers closed with the operation that closed it",
+      "ok": true
+    },
+    {
+      "name": "an unknown flow is reported as unknown, not as an error",
+      "ok": true
+    },
+    {
+      "name": "a second (read-only) view sees the same flow with the same revision",
+      "ok": true
+    },
+    {
+      "name": "a view that does not own the composer cannot change a form",
+      "ok": true,
+      "detail": {
+        "refused": {
+          "error": "Another view owns the composer"
+        }
+      }
+    },
+    {
+      "name": "an invalid answer is refused with the shared validation and the flow stays open",
+      "ok": true
+    },
+    {
+      "name": "a draft write is acknowledged with the next revision and broadcast to the other view",
+      "ok": true
+    },
+    {
+      "name": "a stale draft is a conflict that carries the authoritative draft",
+      "ok": true
+    },
+    {
+      "name": "an oversized draft is refused",
+      "ok": true,
+      "detail": {
+        "code": "too-large"
+      }
+    },
+    {
+      "name": "while the extension is gone the view is told it is disconnected",
+      "ok": true
+    },
+    {
+      "name": "after the reconnect the open flow returns in a new epoch with its revision and draft",
+      "ok": true,
+      "detail": {
+        "epoch": "ad2de7639e78.2"
+      }
+    },
+    {
+      "name": "the ask stayed pending in Pi across the reconnect (agent still busy, no model request)",
+      "ok": true
+    },
+    {
+      "name": "the other view resynchronized to the same epoch",
+      "ok": true
+    },
+    {
+      "name": "a late view receives the cached snapshot with the draft",
+      "ok": true
+    },
+    {
+      "name": "cancel while busy is acknowledged",
+      "ok": true
+    },
+    {
+      "name": "cancel returns a cancelled result with the comment and aborts the turn (no further model request)",
+      "ok": true,
+      "detail": {
+        "modelRequests": 0
+      }
+    },
+    {
+      "name": "seq stays contiguous within every epoch for every view",
+      "ok": true
+    },
+    {
+      "name": "a submit whose acknowledgment is lost is resolved by `state`, and the agent gets exactly one answer each time",
+      "ok": true,
+      "detail": {
+        "answeredAfterLoss": 4,
+        "notAppliedAfterLoss": 0,
+        "ackedBeforeLoss": 2
+      }
+    },
+    {
+      "name": "an extended submit (skip, review comment, images) is accepted",
+      "ok": true
+    },
+    {
+      "name": "skips, comment and image bytes/mime arrive exactly in the real tool result details",
+      "ok": true,
+      "detail": {
+        "detailKeys": [
+          "cancelled",
+          "comment",
+          "questions",
+          "answers",
+          "skippedQuestionIds",
+          "requestId"
+        ],
+        "answerKeys": [
+          "size",
+          "extra"
+        ],
+        "extra": [
+          "customImages",
+          "values",
+          "labels",
+          "indices",
+          "customText"
+        ],
+        "skipped": [
+          "color"
+        ],
+        "comment": "ship it",
+        "nResults": 9
+      }
+    },
+    {
+      "name": "the model-facing content carries the images as image blocks",
+      "ok": true,
+      "detail": {
+        "blocks": [
+          "text",
+          "text",
+          "image",
+          "text",
+          "image"
+        ]
+      }
+    },
+    {
+      "name": "a large context is clipped inline with its full length reported",
+      "ok": true,
+      "detail": {
+        "length": 908889
+      }
+    },
+    {
+      "name": "every record to the view stays under the record limit",
+      "ok": true,
+      "detail": {
+        "max": 9167
+      }
+    },
+    {
+      "name": "the whole context reads back exactly in pages (UTF-16 safe)",
+      "ok": true,
+      "detail": {
+        "pages": 28,
+        "ms": 214,
+        "units": 908889
+      }
+    },
+    {
+      "name": "a view that reconnects (the mod reloaded) gets the open flow again and can answer it",
+      "ok": true
+    },
+    {
+      "name": "the new view answers the flow once",
+      "ok": true
+    },
+    {
+      "name": "a Pi extension reload reconnects the bridge in a new epoch",
+      "ok": true
+    },
+    {
+      "name": "an ask after the reload works",
+      "ok": true
+    },
+    {
+      "name": "the broker's stderr and Pi's stderr hold no question, answer or marker text",
+      "ok": true,
+      "detail": {
+        "stderrBytes": 0
+      }
+    },
+    {
+      "name": "the marker appears in the session file only where the model's own tool call put it",
+      "ok": true
+    },
+    {
+      "name": "another Pi's view never sees this Pi's forms",
+      "ok": true
+    },
+    {
+      "name": "a foreign token does not open another Pi's ask socket",
+      "ok": true
+    },
+    {
+      "name": "shells that the agent starts do not inherit the bridge endpoint or token",
+      "ok": true,
+      "detail": {
+        "rows": 3
+      }
+    },
+    {
+      "name": "when Pi dies the view is told (disconnected or socket closed), never left showing a live form as answerable",
+      "ok": true,
+      "detail": {
+        "flow": "tool:spike-mxd8n41u-4"
+      }
+    },
+    {
+      "name": "the session file keeps the unanswered ask_user tool call without a result (recovery boundary)",
+      "ok": true
+    },
+    {
+      "name": "after a restart on the same session file the dangling form is NOT restored in rpc mode (documented boundary)",
+      "ok": true,
+      "detail": {
+        "flows": 0
+      }
+    }
+  ],
+  "metrics": {
+    "submitRoundTripMs": 5,
+    "raceOutcomes": {
+      "answeredAfterLoss": 4,
+      "notAppliedAfterLoss": 0,
+      "ackedBeforeLoss": 2
+    },
+    "largestRecordToView": 9167
+  }
+}

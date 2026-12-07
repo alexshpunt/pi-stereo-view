@@ -15,7 +15,7 @@ socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
 
 /** A view owns only its relay, never the Pi process or the session file. */
 export class RpcPreviewClient {
-  constructor(spawnStream, cx, { socket, machine }, changed, lost, notice, terminal) {
+  constructor(spawnStream, cx, { socket, machine }, changed, lost, notice, terminal, askRecords) {
     if (!SOCKET.test(socket)) throw new Error("Invalid preview socket");
     this.cx = cx;
     this.changed = changed;
@@ -23,6 +23,8 @@ export class RpcPreviewClient {
     this.notice = notice;
     /** Receives the hub's `terminal.*` records; see the terminal store. */
     this.onTerminal = terminal;
+    /** Receives the hub's `ask.*` records; see the ask store (LPT-2296). */
+    this.onAsk = askRecords;
     this.rows = [];
     this.pending = new Map();
     this.sequence = 0;
@@ -43,7 +45,21 @@ export class RpcPreviewClient {
   subscribe() {
     this.stream.write(JSON.stringify({ op: "subscribe", writable: true }));
     if (this.onTerminal) this.subscribeTerminals();
+    if (this.onAsk) this.subscribeAsk();
   }
+
+  /** Ask the hub for the ask_user picture. Sent again, it makes the hub send a fresh snapshot (a gap was seen). */
+  subscribeAsk() {
+    if (!this.closed) this.stream.write(JSON.stringify({ op: "ask-subscribe" }));
+  }
+
+  /**
+   * One ask bridge call: `state`, `context`, `draft`, `submit` or `cancel`. The reply is the extension's result or
+   * `{ error: { code, message } }`; `null` means the relay lost the answer. Never retried here: a lost or
+   * `unknown-outcome` reply is resolved with `state` and the operation id (see the ask store). Draft, submit and cancel
+   * are accepted only from the view that owns the composer.
+   */
+  ask(call, fields) { return this.request("ask", { call, ...fields }); }
 
   /** Ask the hub for the terminal picture. Sent again, it makes the hub send a fresh snapshot (a gap was seen). */
   subscribeTerminals() {
@@ -75,6 +91,9 @@ export class RpcPreviewClient {
     } else if (typeof packet.type === "string" && packet.type.startsWith("terminal.")) {
       // The terminal picture must never take the history connection down with it.
       try { this.onTerminal?.(packet); } catch { /* A bad terminal record is dropped. */ }
+    } else if (typeof packet.type === "string" && packet.type.startsWith("ask.")) {
+      // The ask picture must never take the history connection down with it.
+      try { this.onAsk?.(packet); } catch { /* A bad ask record is dropped. */ }
     } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);
     else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
   }

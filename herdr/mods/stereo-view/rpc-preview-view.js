@@ -14,6 +14,7 @@ import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
 import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
+import { AskStore } from "./rpc-ask-store.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
@@ -219,6 +220,11 @@ export class RpcPreviewView {
       onChange: () => this.wake(false),
       onResync: () => this.client?.subscribeTerminals(),
     });
+    // The ask_user forms of this Pi (ask bridge v1). The form occupant of slice S reads it; nothing draws it yet.
+    this.asks = new AskStore({
+      onChange: () => this.wake(false),
+      onResync: () => this.client?.subscribeAsk(),
+    });
     this.dockHost = new DockHost();
     /** One focus handle per dock item, and the opener that the keyboard returns to when the popup closes. */
     this.dockItemFocus = new Map();
@@ -322,15 +328,17 @@ export class RpcPreviewView {
       this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
         (rows, busy, failure, composer, dialog, display) => this.updateRows(rows, busy, failure, composer, dialog, display), note => {
           this.terminals.reset();
+          this.asks.reset();
           this.failure = note;
           this.retryAt = Date.now() + RETRY_MS;
           this.wake();
         }, note => {
           this.notice = note;
           this.wake();
-        }, this.activity ? record => this.terminals.receive(record) : undefined);
+        }, this.activity ? record => this.terminals.receive(record) : undefined, record => this.asks.receive(record));
       // A new relay means a new picture: the hub sends the state and a snapshot when this client subscribes.
       this.terminals.reset();
+      this.asks.reset();
       this.sessionRevision++;
       this.diagrams = new ReplyDiagrams(this.client, () => this.wakeRich());
       this.livePages?.hide(true);

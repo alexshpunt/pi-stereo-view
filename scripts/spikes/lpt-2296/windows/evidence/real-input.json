@@ -1,0 +1,645 @@
+{
+ "steps": [
+  {
+   "key": "left",
+   "before": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 560,
+    "x": 10,
+    "y": 8
+   },
+   "log": [
+    [
+     "open",
+     null,
+     null,
+     null
+    ],
+    [
+     "key",
+     "left",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "right",
+   "before": {
+    "w": 720,
+    "h": 560,
+    "x": 10,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "left",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "right",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "down",
+   "before": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 24
+   },
+   "log": [
+    [
+     "key",
+     "right",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "down",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "up",
+   "before": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 24
+   },
+   "after": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "down",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "up",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "shift+right",
+   "before": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 736,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "up",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "right",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "shift+left",
+   "before": {
+    "w": 736,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "right",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "left",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "shift+down",
+   "before": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 576,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "left",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "down",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "shift+up",
+   "before": {
+    "w": 720,
+    "h": 576,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "down",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "up",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "shift+down",
+   "before": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 576,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "up",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "down",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "shift+down",
+   "before": {
+    "w": 720,
+    "h": 576,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 592,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "down",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "down",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "shift+up",
+   "before": {
+    "w": 720,
+    "h": 592,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 576,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "down",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "up",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ]
+   ]
+  },
+  {
+   "key": "home",
+   "before": {
+    "w": 720,
+    "h": 576,
+    "x": 26,
+    "y": 8
+   },
+   "after": {
+    "w": 720,
+    "h": 560,
+    "x": 26,
+    "y": 8
+   },
+   "log": [
+    [
+     "key",
+     "up",
+     {
+      "shift": true,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "key"
+    ],
+    [
+     "key",
+     "home",
+     {
+      "shift": false,
+      "control": false,
+      "alt": false,
+      "platform": false,
+      "function": false
+     },
+     null
+    ],
+    [
+     "swap",
+     null,
+     null,
+     "reset"
+    ]
+   ]
+  }
+ ],
+ "foreground": true,
+ "clientPx": [
+  1920,
+  1290
+ ],
+ "viewportDip": {
+  "w": 1280,
+  "h": 860
+ },
+ "opened": {
+  "w": 720,
+  "h": 560,
+  "x": 26,
+  "y": 8
+ },
+ "foregroundAfterClick": true,
+ "titleFocusedHint": false
+}
