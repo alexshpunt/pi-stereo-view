@@ -99,10 +99,10 @@ class View {
     this.wake();
   }
 
-  async until(predicate: () => boolean, timeout = 10_000, label = "condition"): Promise<void> {
+  async until(predicate: () => boolean, timeout = 10_000, label: string | (() => string) = "condition"): Promise<void> {
     const deadline = Date.now() + timeout;
     while (!predicate()) {
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${typeof label === "function" ? label() : label}`);
       await new Promise<void>(resolve => { this.waiters.push(resolve); setTimeout(resolve, 100); });
     }
   }
@@ -175,7 +175,7 @@ async function main(): Promise<void> {
       const before = requests();
       const reply = await view.request({ op: "prompt", message: `tool ${name} ${JSON.stringify(args)}` });
       if (reply?.error) throw new Error(`The prompt was refused: ${reply.error}`);
-      await view.until(() => requests() >= before + 2, 60_000, `tool ${name} turn`);
+      await view.until(() => requests() >= before + 2, 20_000, () => `tool ${name} turn (requests ${requests() - before}, busy ${view.busy}, connected ${view.connected})`);
       await quiet();
     }
 
@@ -353,7 +353,10 @@ async function main(): Promise<void> {
     for (const v of views) v.close();
     if (child.exitCode === null) { const exited = once(child, "exit"); child.kill("SIGTERM"); await exited; }
     await rm(cwd, { recursive: true, force: true });
-    if (stderr.trim()) report.metrics.brokerStderrBytes = stderr.length;
+    if (stderr.trim()) {
+      report.metrics.brokerStderrBytes = stderr.length;
+      if (process.exitCode || report.checks.some(c => !c.ok)) console.log(`stderr (first 1500 chars): ${stderr.slice(0, 1500)}`);
+    }
   }
 }
 

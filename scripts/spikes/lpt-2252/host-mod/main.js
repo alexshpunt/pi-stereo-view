@@ -3,16 +3,26 @@
 // Only counts, hashes and names are written out: never terminal text.
 import { View, div } from "gpui-kit";
 import { Button, Editor, EditorState, TextView, h_flex, v_flex } from "gpui-base";
-import { appHome, settings, theme } from "herdr";
+import { appHome, closeOverlay, openOverlay, props as modProps, settings, theme } from "herdr";
 import { readFile, writeFile } from "fs/promises";
-import { TerminalPopup, Stat, hashText } from "./rpc-terminal-popup-spike.js";
+import { TerminalPopup, Stat, hashText } from "./rpc-terminal-popup.js";
 import { FixtureTerminalSource, fixtureLine } from "./rpc-terminal-fixture-source.js";
 
 const DIR = () => `${appHome()}/data/terminal-spike`;
 const performance = globalThis.performance ?? { now: () => Date.now() };
+/** Module state is shared by every copy of this mod: the host pane hands the source to the overlay copy through it. */
+const shared = { source: undefined, hooks: undefined, opener: undefined, rowKind: "ansi", popup: undefined, overlayId: undefined };
 
 export default class TerminalSpikeHost extends View {
   init(props, cx) {
+    const overlay = modProps()?.overlay;
+    if (overlay) {
+      // The popup copy: a Herdr overlay dialog. It builds the popup with its own cx and renders its panel.
+      this.popup = new TerminalPopup({ cx, source: shared.source, overlay, opener: shared.opener, hooks: shared.hooks, rowKind: shared.rowKind });
+      shared.popup = this.popup;
+      this.popup.start(cx);
+      return;
+    }
     this.cx = cx;
     this.events = [];
     this.seq = 0;
@@ -59,10 +69,15 @@ export default class TerminalSpikeHost extends View {
       this.source?.dispose();
       this.source = new FixtureTerminalSource({ backlogChars: args.backlogChars ?? 1_000_000, ratePerSecond: args.rate ?? 0, tickMs: args.tickMs ?? 100, cx: this.cx, onAction: (what, detail) => this.event(`source-${what}`, detail) });
       this.buildMs = Math.round(performance.now() - t0);
-      this.popup?.dispose();
-      this.popup = new TerminalPopup({ cx: this.cx, source: this.source, hooks: { event: (n, d) => this.event(n, d) }, rowKind: args.rowKind ?? "ansi" });
-      await this.popup.show(this.opener);
-    } else if (cmd === "close") this.popup?.close();
+      shared.source = this.source;
+      shared.hooks = { event: (n, d) => this.event(n, d) };
+      shared.opener = this.opener;
+      shared.rowKind = args.rowKind ?? "ansi";
+      const { width, height } = window.viewport_size();
+      const w = Math.max(240, Math.min(720, width - 48)), h = Math.max(240, Math.min(548, height - 48));
+      shared.overlayId = openOverlay({ mod: "terminal-spike", kind: "dialog", width: args.width ?? w, height: args.height ?? h, props: {} });
+      this.event("overlay-opened", { width: args.width ?? w, height: args.height ?? h });
+    } else if (cmd === "close") { if (shared.overlayId) closeOverlay(shared.overlayId); }
     else if (cmd === "rate") this.source?.setRate(args.value);
     else if (cmd === "burst") {
       let text = "";
@@ -134,14 +149,20 @@ export default class TerminalSpikeHost extends View {
   #publish() {
     this.cx.timer.after(400, () => {
       const focus = { opener: this.opener.is_focused(), toggle: this.toggle.is_focused() };
-      const state = { at: Date.now(), seq: this.seq, mode: this.mode, buildMs: this.buildMs, focus, popup: this.popup?.snapshot(), events: this.events, clipboard: this.clipboard, probe: this.probe,
+      const state = { at: Date.now(), seq: this.seq, mode: this.mode, buildMs: this.buildMs, focus, popup: shared.popup?.snapshot(), events: this.events, clipboard: this.clipboard, probe: this.probe,
         window: window.viewport_size(), zoom: settings().zoom };
       writeFile(`${DIR()}/state.json`, JSON.stringify(state)).catch(() => {});
       this.#publish();
     });
   }
 
+  /** The overlay copy goes away (Esc, backdrop click, closeOverlay, or quit). */
+  async close() {
+    this.popup?.dispose();
+  }
+
   render() {
+    if (this.popup) return this.popup.renderPanel();
     const t = theme();
     const button = (id, label, handle, onClick) => Button.new(id).h(28).px(12).rounded(6).border_1().border_color(t.border).track_focus(handle).tab_stop(true)
       .cursor_pointer().hover(s => s.bg(t.hover)).focus(s => s.border_2().border_color(t.accent)).on_click(onClick).child(label);

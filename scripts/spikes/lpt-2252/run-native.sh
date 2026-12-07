@@ -53,7 +53,7 @@ chmod 700 -- "$runtime/bin/hc"
 # Stage the host mod and the popup modules together, as one mod folder.
 mkdir -p -- "$out/stage/terminal-spike"
 cp -- "$here"/host-mod/* "$out/stage/terminal-spike/"
-for f in rpc-terminal-lines.js rpc-terminal-fixture-source.js rpc-terminal-popup-spike.js; do
+for f in rpc-terminal-lines.js rpc-terminal-fixture-source.js rpc-terminal-popup.js; do
   cp -- "$root/herdr/mods/stereo-view/$f" "$out/stage/terminal-spike/"
 done
 
