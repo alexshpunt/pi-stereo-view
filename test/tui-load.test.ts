@@ -15,7 +15,8 @@ function staticClosure(entry: string): { files: Set<string>; packages: Set<strin
     if (files.has(file)) return;
     files.add(file);
     const text = readFileSync(file, "utf8");
-    for (const match of text.matchAll(/^(import|export)\s+(type\s+)?[^"'\n;]*?(?:from\s+)?["']([^"']+)["']/gm)) {
+    const statement = /^(import|export)\s+(type\s+)?(?:(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+(?:\s*,\s*\{[^}]*\})?)\s+from\s+)?["']([^"']+)["']/gm;
+    for (const match of text.matchAll(statement)) {
       if (match[2]) continue;
       const specifier = match[3];
       if (specifier.startsWith(".")) { const next = resolveRelative(file, specifier); if (next) visit(next); }
