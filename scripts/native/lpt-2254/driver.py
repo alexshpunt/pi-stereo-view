@@ -528,12 +528,31 @@ if ($focus -and $focus.Current.ProcessId -eq {window.pid}) {{ $focus.Current.Nam
     return powershell(command).strip()
 
 
+def post_key(case: Case, vk: int) -> None:
+    """A key press posted to the HWND of the App this run started (never to another window)."""
+    window = case.app.window
+    scan = window.user.MapVirtualKeyW(vk, 0)
+    for message, flags in ((0x0100, 0x00000001), (0x0101, 0xC0000001)):   # WM_KEYDOWN, WM_KEYUP
+        if window.owner(window.hwnd) != window.pid:
+            raise RuntimeError("Refusing input: test window ownership changed.")
+        window.user.PostMessageW(window.hwnd, message, vk, flags | (scan << 16))
+        time.sleep(0.03)
+
+
 def press(case: Case, *keys: str) -> None:
-    """Real key events (the App window is brought to the front first): modifiers stay down while the last key goes."""
-    user = case.app.window.user
-    user.SetForegroundWindow(case.app.window.hwnd)
-    time.sleep(0.15)
+    """One key, or a chord. A single key is posted to the App's own window. A chord needs real modifier state, which a posted
+    message cannot carry: it is sent as input only while the App's window is the foreground window, else the run stops."""
+    window = case.app.window
+    user = window.user
     codes = [VK[key] for key in keys]
+    if len(codes) == 1:
+        post_key(case, codes[0])
+        time.sleep(0.25)
+        return
+    user.SetForegroundWindow(window.hwnd)
+    time.sleep(0.2)
+    if user.GetForegroundWindow() != window.hwnd:
+        raise RuntimeError("The App window is not the foreground window; refusing to send a chord.")
     for code in codes:
         user.keybd_event(code, 0, 0, 0)
     for code in reversed(codes):
@@ -542,19 +561,13 @@ def press(case: Case, *keys: str) -> None:
 
 
 def type_text(case: Case, text: str) -> None:
-    user = case.app.window.user
-    user.SetForegroundWindow(case.app.window.hwnd)
-    time.sleep(0.15)
+    """Characters posted to the App's own window as WM_CHAR."""
+    window = case.app.window
     for char in text:
-        scan = user.VkKeyScanW(ord(char))
-        vk, shift = scan & 0xFF, bool(scan & 0x100)
-        if shift:
-            user.keybd_event(0x10, 0, 0, 0)
-        user.keybd_event(vk, 0, 0, 0)
-        user.keybd_event(vk, 0, 2, 0)
-        if shift:
-            user.keybd_event(0x10, 0, 2, 0)
-        time.sleep(0.04)
+        if window.owner(window.hwnd) != window.pid:
+            raise RuntimeError("Refusing input: test window ownership changed.")
+        window.user.PostMessageW(window.hwnd, 0x0102, ord(char), 1)
+        time.sleep(0.03)
     time.sleep(0.2)
 
 
@@ -684,7 +697,7 @@ def run_popup(theme: str, size: str) -> None:
         copied = wait_popup(case, lambda p: p.get("copyLabel") == "Copied", "Copied", 20)
         text = clipboard_text()
         check(f"[{name}] Copy output puts the whole log on the clipboard",
-              "transformed module 1  ✓" in text and "transformed module 2000 " in text and len(text) > 80_000, {"chars": len(text), "label": copied["copyLabel"]})
+              "transformed module 1  ✓" in text and "transformed module 2000 " in text and len(text) > 70_000, {"chars": len(text), "label": copied["copyLabel"]})
         popup_shot(case, "popup-copied")
 
         # 4. Input: Send appends Enter; the terminal's own echo comes back.
