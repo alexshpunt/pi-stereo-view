@@ -52,7 +52,10 @@ class View {
   private waiters: (() => void)[] = [];
   closed = false;
 
-  constructor(path: string, writable: boolean, readonly name: string) {
+  readonly name: string;
+
+  constructor(path: string, writable: boolean, name: string) {
+    this.name = name;
     this.socket = connect(path);
     this.socket.setEncoding("utf8");
     let pending = "";

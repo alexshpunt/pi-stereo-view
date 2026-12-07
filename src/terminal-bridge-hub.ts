@@ -52,7 +52,10 @@ export class TerminalBridgeHub {
   private nextRequest = 0;
   readonly token = randomBytes(16).toString("hex");
 
-  private constructor(readonly path: string) {
+  readonly path: string;
+
+  private constructor(path: string) {
+    this.path = path;
     this.server = createServer(socket => this.accept(socket));
   }
 
