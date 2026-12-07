@@ -144,6 +144,9 @@ async function runBroker(plan: Plan, file: string, mode: string, recovered = fal
   await serveRpcPane([], {
     identity: plan,
     preservesStartupLeaf: entries => preservesStartupLeaf(plan.sessionFile, boundary, plan.leafId, entries),
+    // `launch` starts exactly one child per serveRpcPane call (the only `spawn` in serve-herdr-rpc-preview.ts). When that child
+    // closes, `exit` below replaces this process with a terminal Pi that has no recovery flag, so a crash, a quit or a mode
+    // switch never starts a second child with it. A /reload stays inside the same child process.
     // The shell exec retains flock's inherited descriptor. Node's execve
     // closes extra descriptors, so it must not sit between flock and Pi.
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
