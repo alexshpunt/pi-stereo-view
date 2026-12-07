@@ -228,7 +228,8 @@ function reopenTui(fallback: Fallback | undefined, reason: string, host: Host): 
   delete env[PLAN];
   delete env[FENCE];
   host.chdir(fallback.cwd);
-  return host.exec(process.execPath, [fallback.entry, ...fallback.args], env);
+  // Only recovery reaches this, and before any RPC child was started: the TUI continues an interrupted turn (LPT-2249).
+  return host.exec(process.execPath, [fallback.entry, ...fallback.args, "--herdr-workflow-recovery"], env);
 }
 
 /**
