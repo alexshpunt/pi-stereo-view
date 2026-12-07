@@ -50,7 +50,7 @@ readonly pi=$stand/pi-dist/node_modules/.bin/pi
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/lpt-2254-native.lock"
 flock --nonblock 9 || fail 'Another LPT-2254 native run is active.'
 exec 8>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/stereo-native-regression.lock"
-flock --timeout 120 8 || fail 'Another native GUI v2 run owns the desktop.'
+flock --timeout "${LPT2254_LOCK_WAIT:-120}" 8 || fail 'Another native GUI v2 run owns the desktop.'
 
 free_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 ((free_mb >= 2000)) || fail "Only ${free_mb} MB of memory is available; this run needs about 2 GB."
