@@ -14,7 +14,7 @@ const assistant = (id: string, parentId: string | null, ...calls: ReturnType<typ
   ({ id, parentId, type: "message", message: { role: "assistant", content: calls } });
 const result = (id: string, parentId: string, toolCallId: string): Entry =>
   ({ id, parentId, type: "message", message: { role: "toolResult", toolCallId, isError: false, content: [t("started")] } });
-const notice = (id: string, parentId: string, parentToolCallId: string | undefined, ...sessions: object[]): Entry =>
+const notice = (id: string, parentId: string, parentToolCallId: string | undefined, ...sessions: unknown[]): Entry =>
   ({ id, parentId, type: "custom", customType: "terminal-completion-display",
     data: { sessions, ...(parentToolCallId ? { parentToolCallId } : {}) } });
 const ended = (id: string, status: string, extra: object = {}) =>
@@ -78,7 +78,7 @@ describe("saved endings of background terminals", () => {
   test("ignores malformed, oversized and unfinished sessions in a notice", () => {
     const ends = savedTerminalEnds([notice("n", "x", "c1", ended("ok", "completed", { exitCode: 0 }), ended("run", "running"),
       { id: 5, status: "completed" }, { id: "x".repeat(65), status: "completed" }, "text", null, ended("nan", "completed", { exitCode: "1" }),
-      ...Array.from({ length: 40 }, (_, i) => ended(`m${i}`, "completed", { exitCode: 0 }))]);
+      ...Array.from({ length: 40 }, (_, i) => ended(`m${i}`, "completed", { exitCode: 0 })))]);
     expect(ends.get("c1")!.length).toBe(16);
     expect(ends.get("c1")![0]).toMatchObject({ id: "ok", exitCode: 0 });
     expect(ends.get("c1")!.some(end => end.id === "run")).toBe(false);
