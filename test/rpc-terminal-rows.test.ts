@@ -3,6 +3,7 @@ import { RpcPreviewHistory, type Entry } from "../src/rpc-preview-history.ts";
 import { savedTerminalEnds } from "../src/rpc-terminal-notices.ts";
 import { TerminalStore } from "../herdr/mods/stereo-view/rpc-terminal-store.js";
 import { rowTerminals, shownRow, shownRowKey, signalName, terminalRowState } from "../herdr/mods/stereo-view/rpc-terminal-rows.js";
+// @ts-expect-error The Herdr mod is plain JavaScript.
 import { callDisclosureLabel, callMetrics } from "../herdr/mods/stereo-view/tool-renderers/call-label.js";
 import * as frozen from "./fixtures/terminal-bridge-v1/records.ts";
 
