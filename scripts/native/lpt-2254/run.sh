@@ -150,5 +150,10 @@ if [[ -n $mockup && $scenarios == *stack* ]]; then
   node "$here/compare.mjs" --run "$out" --mockup "$mockup" --themes "$themes" --sizes "$sizes" --label stack-3 \
     ${playwright:+--pw "$playwright"} ${chrome:+--chrome "$chrome"} || printf 'Mockup comparison failed (the native result above is unaffected).\n' >&2
 fi
+if [[ -n $mockup && $scenarios == *popup* ]]; then
+  # The popup of the mockup (preset 2) in the same states, beside the native popup crops.
+  node "$here/compare-popup.mjs" --run "$out" --mockup "$mockup" --themes "$themes" --sizes "$sizes" \
+    ${playwright:+--pw "$playwright"} ${chrome:+--chrome "$chrome"} || printf 'Popup comparison failed (the native result above is unaffected).\n' >&2
+fi
 printf 'Output: %s\nDriver exit status: %s\n' "$out" "$status"
 exit "$status"
