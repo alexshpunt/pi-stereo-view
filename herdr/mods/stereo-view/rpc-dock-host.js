@@ -12,7 +12,9 @@
 //     render(mode, ctx): Element        called with "expanded" or "strip", never "hidden"
 //     probe?(): object                  small facts for native probes (no text of the user's work)
 //   }
-//   ctx = { t: theme, typography, placement: "activity" | "chat", width: number, wake(): void }
+//   ctx = { t: theme, typography, placement: "activity" | "chat", width: number, wake(): void, fold(open, color),
+//           forced: boolean   a normal occupant is a strip only because an exclusive one is shown,
+//           height?: number   the room one occupant may fill (the view's budget for the stack minus padding and gaps) }
 //
 // Mode policy: a hidden occupant is "hidden"; an exclusive one is "expanded"; a normal one becomes "strip" while an exclusive
 // occupant is visible and otherwise follows its own preference. The host never writes a preference, so the choice comes back
@@ -42,12 +44,13 @@ export class DockHost {
     const exclusive = visible.some(occupant => occupant.priority === "exclusive");
     return all.map(occupant => {
       let mode = "hidden";
+      let forced = false;
       if (visible.includes(occupant)) {
         if (occupant.priority === "exclusive") mode = "expanded";
-        else if (exclusive) mode = "strip";
+        else if (exclusive) { mode = "strip"; forced = true; }
         else mode = occupant.preferredMode?.() === "strip" ? "strip" : "expanded";
       }
-      return { occupant, mode };
+      return { occupant, mode, forced };
     });
   }
 
@@ -56,10 +59,15 @@ export class DockHost {
 
   /** The stack of rendered occupants, or null when nothing is visible. */
   render(ctx) {
-    const children = this.resolve().filter(({ mode }) => mode !== "hidden")
-      .map(({ occupant, mode }) => occupant.render(mode, ctx));
-    if (!children.length) return null;
+    const shown = this.resolve().filter(({ mode }) => mode !== "hidden");
+    if (!shown.length) return null;
     const { top, side, bottom } = DOCK_PAD;
+    // The room one occupant may fill: the view's budget for the whole stack minus the stack's padding and gaps. Optional:
+    // without `maxHeight` an occupant keeps its own caps.
+    const room = Number.isFinite(ctx.maxHeight)
+      ? Math.max(0, ctx.maxHeight - top - bottom - DOCK_GAP * (shown.length - 1)) : undefined;
+    const children = shown.map(({ occupant, mode, forced }) =>
+      occupant.render(mode, { ...ctx, forced, ...(room !== undefined ? { height: room } : {}) }));
     const stack = v_flex().id("rpc-dock").flex_none().w_full().min_w(0).gap(DOCK_GAP).pt(top).pb(bottom).px(side);
     for (const child of children) stack.child(child);
     if (ctx.placement !== "chat") return stack;
@@ -71,8 +79,8 @@ export class DockHost {
   /** For native probes and tests. */
   snapshotForProbe() {
     return {
-      occupants: this.resolve().map(({ occupant, mode }) => ({
-        id: occupant.id, order: occupant.order, priority: occupant.priority, mode, visible: mode !== "hidden",
+      occupants: this.resolve().map(({ occupant, mode, forced }) => ({
+        id: occupant.id, order: occupant.order, priority: occupant.priority, mode, visible: mode !== "hidden", forced,
         ...(mode !== "hidden" ? occupant.probe?.() : undefined),
       })),
     };

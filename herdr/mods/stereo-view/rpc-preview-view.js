@@ -125,6 +125,8 @@ const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
 const MAX_IN_FLIGHT = 4;
 const SUMMARY_WIDTH_VARIANTS = 4;
 const TICK_MS = 100;
+/** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
+const DOCK_MAX_SHARE = 0.5;
 const RETRY_MS = 1500;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
@@ -218,6 +220,7 @@ export class RpcPreviewView {
     this.dockHost = new DockHost();
     this.dockHost.register(new TerminalDock({ store: this.terminals }));
     this.dockMeasured = 0;
+    this.dockMeasuredChat = 0;
     this.dockWasShown = false;
     this.dockSecond = 0;
     this.connect();
@@ -634,7 +637,7 @@ export class RpcPreviewView {
     const shown = this.dockHost.shown;
     if (shown !== this.dockWasShown) {
       this.dockWasShown = shown;
-      if (!shown) this.dockMeasured = 0;
+      if (!shown) this.dockMeasured = this.dockMeasuredChat = 0;
       this.wake();
       return;
     }
@@ -645,9 +648,19 @@ export class RpcPreviewView {
     this.wake(false);
   }
 
+  /**
+   * What the whole dock stack may take of its pane: half of it. The pane is the history area, which the dock itself shrinks
+   * (Activity: the list above it; Chat: the area above the dock), so Chat adds the measured dock back to stay stable.
+   */
+  dockMaxHeight(placement) {
+    const pane = placement === "chat" ? this.height + this.dockMeasuredChat : this.height;
+    return Math.floor(pane * DOCK_MAX_SHARE);
+  }
+
   dockContext(placement, t) {
     return {
       t, typography: this.typography(), placement, width: this.width, wake: () => this.wake(false),
+      maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,
       // The same fold glyphs as the Activity rows, so the dock header reads like a row.
       fold: (open, color) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
         .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
@@ -660,8 +673,12 @@ export class RpcPreviewView {
     const stack = this.dockHost.render(this.dockContext(placement, t));
     if (!stack) return null;
     return div().id(`rpc-dock-${placement}`).flex_none().w_full().min_w(0).on_size_change(size => {
-      if (placement !== "activity") return;
       const height = size.height / (settings().zoom || 1);
+      if (placement !== "activity") {
+        // Above the composer the dock takes its height from the area; only the stack's room budget needs to know it.
+        this.dockMeasuredChat = height;
+        return;
+      }
       if (this.dockMeasured === height) return;
       this.dockMeasured = height;
       const column = this.activity;

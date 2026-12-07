@@ -123,11 +123,98 @@ describe("terminal dock occupant", () => {
     expect(opened).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }));
   });
 
+  test("items stay in start order whatever order the records arrive in", () => {
+    const { dock, ctx } = dockWith([
+      frozen.item({ id: "late", name: "late", startedAt: NOW - 1_000 }),
+      frozen.item({ id: "early", name: "early", startedAt: NOW - 90_000 }),
+      frozen.item({ id: "middle", name: "middle", startedAt: NOW - 30_000 }),
+    ]);
+    expect(dock.store.dock().map((item: { id: string }) => item.id)).toEqual(["early", "middle", "late"]);
+    expect(ids(dock.render("expanded", ctx) as Element).filter(id => /^rpc-terminal-(early|middle|late)$/.test(String(id))))
+      .toEqual(["rpc-terminal-early", "rpc-terminal-middle", "rpc-terminal-late"]);
+  });
+
   test("a dimmed picture marks a lost plugin connection", () => {
     const { dock, ctx, store } = dockWith([frozen.item({ id: "a" })]);
     expect((dock.render("expanded", ctx) as Element).byId("rpc-terminal-dock").styles.has("opacity")).toBe(false);
     store.receive(frozen.state(false));
     expect((dock.render("expanded", ctx) as Element).byId("rpc-terminal-dock").styles.get("opacity")?.[0]).toBeLessThan(1);
+  });
+});
+
+function many(count: number) {
+  return dockWith(Array.from({ length: count }, (_, index) => frozen.item({
+    id: `t${index}`, name: `job-${index}`, cwd: `/workspace/app-${index}`, startedAt: NOW - (count - index) * 10_000,
+    tail: [`line ${index}`], command: `run ${index}`,
+  })));
+}
+
+describe("terminal dock with many terminals", () => {
+  test("up to three terminals are cards, from four on a compact list", () => {
+    expect(many(3).dock.layout()).toBe("cards");
+    expect(many(4).dock.layout()).toBe("list");
+    expect(many(8).dock.probe()).toMatchObject({ count: 8, layout: "list" });
+  });
+
+  test("a compact row has the name, the cwd and the state, and nothing else", () => {
+    const { dock, ctx } = many(4);
+    const list = dock.render("expanded", ctx) as Element;
+    expect(texts(list.byId("rpc-terminal-t1"))).toEqual(["bash", " job-1", " · /workspace/app-1 · background", "running · 30s"]);
+    // No command, output lines or `Waiting for output…` in the list.
+    expect(texts(list)).not.toEqual(expect.arrayContaining(["$ ", "run 1", "line 1"]));
+    expect(texts(list)).toContain("4 active");
+  });
+
+  test("the list keeps start order and scrolls inside a short cap", () => {
+    const { dock, ctx } = many(8);
+    const list = dock.render("expanded", ctx) as Element;
+    const rows = ids(list).filter(id => /^rpc-terminal-t\d$/.test(String(id)));
+    expect(rows).toEqual(Array.from({ length: 8 }, (_, index) => `rpc-terminal-t${index}`));
+    const items = list.byId("rpc-terminal-dock-items");
+    expect(items.styles.get("max_h")?.[0]).toBe(130);
+    expect(items.styles.has("overflow_y_scroll")).toBe(true);
+  });
+
+  test("cards keep their own cap, and a short pane lowers either cap but never below one row", () => {
+    const cards = many(2);
+    expect((cards.dock.render("expanded", cards.ctx) as Element).byId("rpc-terminal-dock-items").styles.get("max_h")?.[0]).toBe(340);
+    const room = (target: ReturnType<typeof many>, height: number) =>
+      (target.dock.render("expanded", { ...target.ctx, height }) as Element).byId("rpc-terminal-dock-items").styles.get("max_h")?.[0];
+    expect(room(cards, 200)).toBe(172);
+    expect(room(cards, 20)).toBe(52);
+    const list = many(8);
+    expect(room(list, 500)).toBe(130);
+    expect(room(list, 120)).toBe(92);
+  });
+
+  test("a row is a button once the popup supplies onOpen", () => {
+    const { dock, ctx } = many(5);
+    const opened = vi.fn();
+    dock.onOpen = opened;
+    (dock.render("expanded", ctx) as Element).byId("rpc-terminal-open-t2").fire("on_click");
+    expect(opened).toHaveBeenCalledWith(expect.objectContaining({ id: "t2" }));
+  });
+
+  test("the strip keeps the count of a long list", () => {
+    const { dock, ctx } = many(8);
+    expect(texts(dock.render("strip", ctx) as Element)).toEqual(["Agent IDE Processes", "8 active"]);
+  });
+});
+
+describe("terminal dock as a strip next to a form", () => {
+  test("a strip the host forced keeps its header but the header acts on nothing", () => {
+    const { dock, ctx, wake } = dockWith([frozen.item({ id: "a" })]);
+    const forced = dock.render("strip", { ...ctx, forced: true }) as Element;
+    const header = forced.byId("rpc-terminal-dock-toggle");
+    expect(header.styles.get("accessibility_label")?.[0]).toBe("Agent IDE Processes, 1 active, collapsed while another panel is open");
+    expect(header.styles.has("cursor_pointer")).toBe(false);
+    header.fire("on_click");
+    expect(dock.preferredMode()).toBe("expanded");
+    expect(wake).not.toHaveBeenCalled();
+    // The same control, id and all, so focus on it survives the mode change either way.
+    const expanded = dock.render("expanded", ctx) as Element;
+    expect(expanded.byId("rpc-terminal-dock-toggle").identifier).toBe(header.identifier);
+    expect(expanded.byId("rpc-terminal-dock-toggle").styles.has("cursor_pointer")).toBe(true);
   });
 });
 

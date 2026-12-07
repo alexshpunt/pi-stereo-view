@@ -96,6 +96,41 @@ describe("dock host v1", () => {
     expect(hidden.state.renders).toEqual([]);
   });
 
+  test("an occupant learns that it is a strip only because an exclusive one is shown", () => {
+    const host = new DockHost();
+    const seen: { forced?: boolean }[] = [];
+    const normal = { ...occupant("terminals", 0, { prefer: "strip" }), render: (_mode: string, c: { forced?: boolean }) => {
+      seen.push(c);
+      return new Element("div");
+    } };
+    const form = occupant("form", 1, { priority: "exclusive", visible: false });
+    host.register(normal);
+    host.register(form);
+    host.render(ctx);
+    form.state.visible = true;
+    host.render(ctx);
+    expect(seen.map(c => c.forced)).toEqual([false, true]);
+    expect(host.snapshotForProbe().occupants.map(o => [o.id, o.forced]))
+      .toEqual([["terminals", true], ["form", false]]);
+  });
+
+  test("with a budget the host gives each occupant the room left after the padding and the gaps", () => {
+    const host = new DockHost();
+    const rooms: unknown[] = [];
+    for (const id of ["a", "b"]) {
+      host.register({ ...occupant(id, id === "a" ? 0 : 1), render: (_mode: string, c: { height?: number }) => {
+        rooms.push(c.height);
+        return new Element("div");
+      } });
+    }
+    host.render({ ...ctx, maxHeight: 400 });
+    // 400 minus 8 above, 10 below and one gap of 8.
+    expect(rooms).toEqual([374, 374]);
+    rooms.length = 0;
+    host.render(ctx);
+    expect(rooms).toEqual([undefined, undefined]);
+  });
+
   test("registering again replaces an occupant and the returned function removes only that one", () => {
     const host = new DockHost();
     const first = occupant("a", 0);
@@ -121,8 +156,8 @@ describe("dock host v1", () => {
     host.register({ ...occupant("a", 0), probe: () => ({ count: 2 }) });
     host.register(occupant("b", 1, { visible: false }));
     expect(host.snapshotForProbe()).toEqual({ occupants: [
-      { id: "a", order: 0, priority: "normal", mode: "expanded", visible: true, count: 2 },
-      { id: "b", order: 1, priority: "normal", mode: "hidden", visible: false },
+      { id: "a", order: 0, priority: "normal", mode: "expanded", visible: true, forced: false, count: 2 },
+      { id: "b", order: 1, priority: "normal", mode: "hidden", visible: false, forced: false },
     ] });
   });
 });
