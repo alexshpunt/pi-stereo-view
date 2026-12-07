@@ -409,13 +409,21 @@ def launch_shell(case: Case, name: str, body: str, launched: int, requests0: int
     marker = f"finish-{name}"
     command = (f'echo "> {name}"; i=0; while [ ! -e {marker} ]; do i=$((i+1)); echo "{body} $i"; sleep 1; done; echo "{name} stopped"')
     wsl("rm", "-f", f"{args.runtime}/work/preview/{marker}")
-    write_wsl(f"{args.runtime}/agent/lpt2253-trigger-{case.name}.json",
-              json.dumps({"tool": "bash", "arguments": {"command": command, "background": True, "name": name}}))
-    items = case.wait_hub(lambda found: any(i.get("name") == name and i.get("status") == "running" and len(i.get("tail") or []) >= 2
-                                            for i in found.values()), f"the hub to list {name}", 40)
+    trigger = json.dumps({"tool": "bash", "arguments": {"command": command, "background": True, "name": name}})
+    listed = lambda found: any(i.get("name") == name and i.get("status") == "running" and len(i.get("tail") or []) >= 2 for i in found.values())
+    items: dict[str, dict[str, Any]] = {}
+    for attempt in range(3):   # a request sent while the previous turn is still running can be lost: send it again
+        write_wsl(f"{args.runtime}/agent/lpt2253-trigger-{case.name}.json", trigger)
+        try:
+            items = case.wait_hub(listed, f"the hub to list {name}", 20)
+            break
+        except RuntimeError:
+            if attempt == 2:
+                raise
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and case.requests() - requests0 < 2 * launched:   # let the agent's closing turn finish before the next launch
         time.sleep(0.3)
+    time.sleep(2)
     return next(i["id"] for i in items.values() if i["name"] == name)
 
 
