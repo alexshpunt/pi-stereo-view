@@ -46,10 +46,11 @@ connection. A full matrix (2 themes × 2 sizes × 3 scenarios) takes about 8 min
 - For the mockup references: `playwright-core` and a Chromium it can start (headless shell is enough), plus the
   Windows fonts under `/mnt/c/Windows/Fonts` (Segoe UI) and the user's Caskaydia Cove Nerd Font.
 
-The harness takes two locks (`$XDG_RUNTIME_DIR/lpt-2254-native.lock`, and the shared desktop lock
-`/home/user/.tmp/pi-worker/locks/cua-windows-desktop.lock`, override with `LPT2254_DESKTOP_LOCK`), so it never shares the
-desktop with another native run. While it holds the desktop lock it writes who, which issue and since when to
-`<lock>.holder` (`LPT2254_HOLDER` names the terminal) and removes that file at exit. It starts its own Core
+The harness takes one lock of its own (`$XDG_RUNTIME_DIR/lpt-2254-native.lock`) so two runs of it never overlap. It does not
+hold the machine's desktop lock for the run: frames, posted keys and UI Automation work on the App's private desktop. The
+driver takes the desktop lock (remote-machines' `desktop-lock.sh run`, path in `LPT2254_DESKTOP_LOCK_SCRIPT`; `LPT2254_HOLDER`
+names the terminal, `LPT2254_ISSUE` the task) only for the two steps that need the visible desktop, the clipboard check of
+Copy output and the Ctrl+C chord, and releases it after each. It starts its own Core
 under a private runtime in `/tmp/lpt2254.*` (removed at exit), starts and stops only the processes it started, and
 sends window input only to the HWND of the App process it launched.
 
