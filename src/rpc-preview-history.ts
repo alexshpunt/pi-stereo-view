@@ -1,6 +1,7 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { includesNestedUsage, usageLabel, type RecordedUsage } from "./recorded-metrics.ts";
 import { LiveNested, savedNested, type ToolTree } from "./rpc-preview-nested.ts";
+import { savedTerminalEnds, type TerminalEnd } from "./rpc-terminal-notices.ts";
 import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
 import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnState } from "./transcript-turn.ts";
 
@@ -56,7 +57,9 @@ export type ToolResult = { content?: ContentBlock[]; details?: unknown; structur
 type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
 /** `callId` is Pi's tool call id, set only when exactly one call in the branch has it: it links a row to its background terminal. */
 export type ToolRow = ToolTiming & { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; callId?: string;
-  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree };
+  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree;
+  /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
+  terminals?: TerminalEnd[] };
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
 export type HistoryRow = (TextRow | ToolRow | ReasoningRow) & { turn?: number };
@@ -81,9 +84,9 @@ function messageTime(timestamp: number | undefined, savedAt: string | undefined)
 
 function project(messages: readonly EventMessage[], executions: ReadonlyMap<string, Execution>,
   options: { start: number; savedStarts?: ReadonlyMap<string, SavedStart | null>; initialTurn: TranscriptTurnState;
-    nested: ReadonlyMap<string, ToolTree> }) {
+    nested: ReadonlyMap<string, ToolTree>; terminals?: ReadonlyMap<string, TerminalEnd[]> }) {
   const rows: HistoryRow[] = [];
-  const { start, savedStarts, nested } = options;
+  const { start, savedStarts, nested, terminals } = options;
   let turn = options.initialTurn;
   const calls = new Map<string, ToolRow>();
   const callIds = new Set<string>();
@@ -183,6 +186,8 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         args: execution?.args ?? block.arguments ?? {}, result: execution?.result, ...timing,
         ownerTimestamp: savedStarts ? timestamp : undefined, durationMs: execution?.durationMs,
         nested: unique && !ambiguousResults.has(block.id) ? nested.get(block.id) : undefined,
+        // A call id that two calls share names no one of them: a terminal must never attach to the wrong row.
+        terminals: unique ? terminals?.get(block.id) : undefined,
         usage: status === "completed" || status === "failed" ? usageLabel(execution?.result?.usage, "tool") || undefined : undefined };
       if (unique) calls.set(block.id, call);
       rows.push(call);
@@ -255,6 +260,8 @@ export class RpcPreviewHistory {
     }
     const saved = project(messages, new Map(), {
       start: 0, savedStarts, initialTurn: INITIAL_TRANSCRIPT_TURN, nested: savedNested(branch),
+      // Read from the whole branch first, so a notice saved before its launch's result still finds its row.
+      terminals: savedTerminalEnds(branch),
     });
     this.savedMessageCount = saved.messageCount;
     this.savedRows = saved.rows;
@@ -330,8 +337,18 @@ export class RpcPreviewHistory {
 
   rows(): HistoryRow[] {
     const liveMessages = this.partial ? [...this.live, this.partial] : this.live;
-    return [...this.savedRows, ...project(liveMessages, this.executions, {
+    const rows = [...this.savedRows, ...project(liveMessages, this.executions, {
       start: this.savedMessageCount, initialTurn: this.savedTurn, nested: this.nested.treesByRoot,
     }).rows];
+    // The saved and the live part are projected apart: a call id that shows up in both belongs to no row.
+    const seen = new Map<string, ToolRow>();
+    const shared = new Set<string>();
+    for (const row of rows) {
+      if (row.kind !== "tool" || !row.callId) continue;
+      if (seen.has(row.callId)) shared.add(row.callId); else seen.set(row.callId, row);
+    }
+    if (!shared.size) return rows;
+    return rows.map(row => row.kind === "tool" && row.callId && shared.has(row.callId)
+      ? { ...row, callId: undefined, terminals: undefined } : row);
   }
 }
