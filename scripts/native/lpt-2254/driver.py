@@ -610,6 +610,11 @@ def popup_closed(case: Case) -> Callable[[dict[str, Any]], bool]:
 
 def click_named(case: Case, pattern: str, what: str) -> dict[str, Any]:
     found = uia(case, pattern)
+    for _ in range(6):   # the accessibility tree is rebuilt with the view: look again before giving up
+        if found:
+            break
+        time.sleep(1.0)
+        found = uia(case, pattern)
     if not found:
         raise RuntimeError(f"No visible control named like {pattern!r} ({what})")
     case.app.window.click((found[0]["x"], found[0]["y"]))
