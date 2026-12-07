@@ -19,10 +19,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const broker = join(here, "../../serve-herdr-rpc-preview.ts");
 const provider = join(here, "provider.ts");
 const piBin = process.env.SPIKE_PI ?? "pi";
-const ide = process.env.SPIKE_IDE;
+const ide: string = process.env.SPIKE_IDE ?? "";
 if (!ide) throw new Error("Set SPIKE_IDE to a pi-agent-ide checkout");
 
-type Item = { id: string; source: string; name?: string; status: string; background: boolean; tail: string[]; size: number; exitCode?: number; command: string; cwd: string; origin?: { parentToolCallId: string } };
+type Item = { id: string; source: string; name?: string; status: string; background: boolean; tail: string[]; size: number; exitCode?: number; signal?: number; command: string; cwd: string; origin?: { parentToolCallId: string } };
 type Packet = Record<string, any>;
 const report: { checks: { name: string; ok: boolean; detail?: unknown }[]; metrics: Record<string, unknown> } = { checks: [], metrics: {} };
 function check(name: string, ok: boolean, detail?: unknown): void {
