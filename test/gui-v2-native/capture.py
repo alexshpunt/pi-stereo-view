@@ -16,11 +16,10 @@ from typing import Any, Callable
 DPI = 144
 WINDOW_DIPS = (1280, 996)
 SIZES = {"wide": 520, "280": 280}
-# Physical client pixels at 150%: one shared top-of-history scroll anchor,
-# fold rail of the first Code mode and bash rows in each Activity width.
-FOLD_X = {"wide": 1282, "280": 1642}
-CODE_MODE_Y = 149
-BASH_Y = 229
+TOOL_NAMES = ("bash", "codemode")
+SCROLLBAR_SETTLE_SECONDS = 3  # Two seconds visible, then a 500 ms fade.
+CHAT_GUTTER_X = 220
+COMPOSER_GUTTER_BOTTOM = 114
 # Native (uncropped) pixels: inside the blinking caret and in the empty
 # composer background immediately to its left. The composer is centered on
 # the whole pane and these points are the same at both Activity widths.
@@ -103,8 +102,7 @@ class NativeApp:
             except (RuntimeError, subprocess.TimeoutExpired):
                 time.sleep(0.25)
                 continue
-            # The pinned R13 status omits PID; verify the owned HWND against
-            # the process we launched and use only this fresh profile's socket.
+            # Verify both the fresh profile's socket and the window we launched.
             if status.get("pid", self.process.pid) != self.process.pid:
                 raise RuntimeError(f"Scoped App returned another PID: {status}")
             self.window = OwnedWindow(self.process.pid)
@@ -206,6 +204,12 @@ class OwnedWindow:
         self.user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # Per-monitor V2.
         self.user.GetDpiForWindow.argtypes = [wintypes.HWND]
         self.user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        self.user.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        self.user.ScreenToClient.argtypes = self.user.ClientToScreen.argtypes
+        self.user.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        self.user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        self.user.WindowFromPoint.argtypes = [wintypes.POINT]
+        self.user.WindowFromPoint.restype = wintypes.HWND
         self.user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         self.user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self.user.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -240,11 +244,124 @@ class OwnedWindow:
         if not self.user.PostMessageW(self.hwnd, message, flags, x | (y << 16)):
             raise ctypes.WinError(ctypes.get_last_error())
 
+    def disclosure(self, tool: str, open_: bool) -> tuple[int, int]:
+        """Resolve the current native button bounds, scoped to this fixture HWND."""
+        action = "Collapse" if open_ else "Expand"
+        command = f"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName WindowsBase
+$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{self.hwnd})
+if ($root.Current.ProcessId -ne {self.pid}) {{ exit 2 }}
+$condition = [Windows.Automation.PropertyCondition]::new(
+    [Windows.Automation.AutomationElement]::ProcessIdProperty, {self.pid})
+foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {{
+    $element = $node.Current
+    $bounds = $element.BoundingRectangle
+    if ($element.IsOffscreen -or $bounds.IsEmpty -or $element.Name -notlike '{action} {tool} ·*') {{ continue }}
+    Write-Output ('{{0}} {{1}}' -f [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + [Math]::Min($bounds.Height / 2, 20)))
+}}
+"""
+        powershell = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+                                check=True, capture_output=True, text=True, timeout=12,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        points = result.stdout.splitlines()
+        if len(points) != 1:
+            raise RuntimeError(f"Expected one visible {action} {tool} disclosure; found {points}")
+        point = wintypes.POINT(*map(int, points[0].split()))
+        if not self.user.ScreenToClient(self.hwnd, ctypes.byref(point)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return point.x, point.y
+
     def click(self, point: tuple[int, int]) -> None:
         self.post(0x0200, 0, *point)  # WM_MOUSEMOVE
         self.post(0x0201, 1, *point)  # WM_LBUTTONDOWN / MK_LBUTTON
         self.post(0x0202, 0, *point)  # WM_LBUTTONUP
-        self.post(0x0200, 0, 3, 3)  # Clear the Activity row hover without moving the real pointer.
+        self.post(0x0200, 0, 3, 3)  # Do not move the real pointer.
+
+    def wheel_to_top(self, point: tuple[int, int]) -> None:
+        self.post(0x0200, 0, *point)
+        target = wintypes.POINT(*point)
+        if self.owner(self.hwnd) != self.pid:
+            raise RuntimeError("Refusing wheel input: test window ownership changed.")
+        if not self.user.ClientToScreen(self.hwnd, ctypes.byref(target)) or not self.user.PostMessageW(
+                self.hwnd, 0x020A, (120 * 60) << 16, (target.x & 0xFFFF) | ((target.y & 0xFFFF) << 16)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def park_pointer(self) -> None:
+        # Keep the composer focused. The blank gutter to its left is outside both histories.
+        rect = wintypes.RECT()
+        if not self.user.GetClientRect(self.hwnd, ctypes.byref(rect)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        x, y = CHAT_GUTTER_X, rect.bottom - COMPOSER_GUTTER_BOTTOM
+        current = wintypes.POINT()
+        if not self.user.GetCursorPos(ctypes.byref(current)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # Windows can send a real-position move after repainting under the
+        # cursor. Reposition it only if it is already over this fixture HWND.
+        if self.user.WindowFromPoint(current) == self.hwnd:
+            target = wintypes.POINT(x, y)
+            if (self.owner(self.hwnd) != self.pid
+                    or not self.user.ClientToScreen(self.hwnd, ctypes.byref(target))
+                    or self.user.WindowFromPoint(target) != self.hwnd):
+                raise RuntimeError("The fixture pointer gutter is not unobstructed.")
+            if (current.x, current.y) != (target.x, target.y):
+                if not self.user.SetCursorPos(target.x, target.y):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                print("Parked the desktop pointer within the fixture window.", flush=True)
+        self.post(0x0200, 0, x, y)
+
+
+def await_visual(app: NativeApp, predicate: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+    deadline = time.monotonic() + STARTUP_SECONDS
+    latest: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        for line in reversed((app.case / "app.log").read_bytes().splitlines()):
+            _, sep, payload = line.partition(b"stereo-native ")
+            if not sep or not payload.endswith(b"}"):
+                continue
+            latest = json.loads(payload)
+            break
+        if latest and predicate(latest):
+            return latest
+        time.sleep(0.10)
+    raise RuntimeError(f"Expected visual state not reached in {app.case.name}: {latest}")
+
+
+def capture_settled(app: NativeApp, window: OwnedWindow, target: Path, distro: str,
+                    guest_target: str, activity_point: tuple[int, int], expanded: set[str]) -> None:
+    def expected_tools(state: dict[str, Any]) -> bool:
+        return {tool["name"] for tool in state["tools"]} == set(TOOL_NAMES) and all(
+            tool["open"] == (tool["name"] in expanded) and (not tool["open"] or tool["loaded"])
+            for tool in state["tools"]
+        )
+
+    state = await_visual(app, expected_tools)
+    if state["offset"] > 0.5:
+        window.wheel_to_top(activity_point)
+        await_visual(app, lambda state: state["offset"] <= 0.5)
+    # Cross the Chat lane before leaving the history area. A disclosure can
+    # replace a hitbox while the pointer is over it, deferring its hover exit.
+    point = window.disclosure("codemode", "codemode" in expanded) if expanded else activity_point
+    window.post(0x0200, 0, *point)
+    time.sleep(0.25)
+    window.post(0x0200, 0, CHAT_GUTTER_X, point[1])
+    time.sleep(0.25)
+    parked = time.time_ns() // 1_000_000
+    window.park_pointer()
+    time.sleep(SCROLLBAR_SETTLE_SECONDS)
+    settled = await_visual(app, lambda state: state["at"] >= parked and expected_tools(state)
+                           and state["offset"] <= 0.5 and not state["hovered"] and not state["flash"])
+    capture_caret_off(app, target, distro, guest_target)
+    json_file(app.case / f"{target.stem}-state.json", settled)
+
+
+def gui_available(labels: dict[str, str]) -> bool:
+    managed = json.loads(labels.get("herdr.pi") or "{}")
+    if reason := managed.get("rpcRefusal"):
+        raise RuntimeError(f"Scoped Pi refused GUI v2 capability: {reason}")
+    return managed.get("rpcCapable") == 1
 
 
 def run_case(args: argparse.Namespace, theme: str, appearance: str, size: str, width: int) -> None:
@@ -267,20 +384,27 @@ def run_case(args: argparse.Namespace, theme: str, appearance: str, size: str, w
         json_file(preferences, shared)
 
         app.start()
+        await_labels(args.distro, args.runtime, terminal, gui_available)
         app.do("pane.view", pane=pane, view="gui-v2")
         labels = await_labels(args.distro, args.runtime, terminal, lambda label: label.get("herdr.view") == "gui-v2"
                               and bool(label.get("herdr.rpc")))
         json_file(case / "gui-v2.json", {"pane": pane, "terminal": terminal, "view": labels["herdr.view"], "activityWidth": width})
-        time.sleep(1)
-        collapsed = f"{name}-collapsed.png"
-        capture_caret_off(app, originals / collapsed, args.distro, f"{args.guest_output}/native/{collapsed}")
-        # Open the lower row first so the Code mode expansion cannot move its anchor.
         assert app.window is not None
-        app.window.click((FOLD_X[size], BASH_Y))
-        time.sleep(0.25)
-        app.window.click((FOLD_X[size], CODE_MODE_Y))
-        time.sleep(1)
-        app.shot(originals / f"{name}-expanded.png")
+        window = app.window
+        await_visual(app, lambda state: state["offset"] <= 0.5 and len(state["tools"]) == len(TOOL_NAMES))
+        activity_point = window.disclosure("codemode", False)
+        collapsed = f"{name}-collapsed.png"
+        capture_settled(app, window, originals / collapsed, args.distro,
+                        f"{args.guest_output}/native/{collapsed}", activity_point, set())
+        # Open the lower row first so Code mode cannot move the Bash header.
+        for tool in TOOL_NAMES:
+            point = window.disclosure(tool, False)
+            print(f"{name}: click {tool} disclosure at {point}", flush=True)
+            window.click(point)
+            await_visual(app, lambda state: any(row["name"] == tool and row["open"] for row in state["tools"]))
+        expanded = f"{name}-expanded.png"
+        capture_settled(app, window, originals / expanded, args.distro,
+                        f"{args.guest_output}/native/{expanded}", activity_point, set(TOOL_NAMES))
         app.do("space.close", confirmed=True)
     finally:
         if app.process is not None and app.process.poll() is None:

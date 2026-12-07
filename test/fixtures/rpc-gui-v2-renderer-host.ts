@@ -1,6 +1,12 @@
 type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
+let nativeSummaryFit = false;
+
+export function setNativeSummaryFit(supported: boolean) {
+  nativeSummaryFit = supported;
+}
+
 // A recorder for the native builder boundary. It retains layout, paint, text and
 // interactive nodes, but does not estimate native font shaping or rasterization.
 export class Element {
@@ -10,6 +16,9 @@ export class Element {
 
   constructor(readonly kind: string, readonly args: unknown[] = []) {
     return new Proxy(this, {
+      has(node, property) {
+        return (nativeSummaryFit && property === "text_ellipsis_fit") || Reflect.has(node, property);
+      },
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
         if (property === "then" || property === "toJSON") return undefined;
@@ -90,7 +99,14 @@ export class Element {
     const childIndent = visible ? indent + "  " : indent;
     const body = this.nodes.flatMap(node => node instanceof Element ? node.snapshotLines(childIndent) : []);
     if (!visible) return body;
-    const args = this.args.map(format);
+    // Native row clipping changes layout cost, not the visual contract.
+    const args = this.args.map((arg, index) => {
+      if (this.kind === "AnsiRows" && index === 1) {
+        const { clipRows: _, ...appearance } = arg as Record<string, unknown>;
+        return format(appearance);
+      }
+      return format(arg);
+    });
     const styles = [...this.styles]
       .filter(([key]) => snapshotStyles.has(key))
       .map(([key, values]) => values.length ? `${key}=${values.map(format).join(",")}` : key);

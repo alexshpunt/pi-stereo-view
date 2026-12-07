@@ -4,7 +4,8 @@ set -euo pipefail
 # Run from the reserved interactive Windows/WSL test host, not CI or WSLg.
 readonly native_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly repo=$(cd -- "$native_dir/../.." && pwd)
-readonly app_sha256=caf74a24b80e7b16c77eafac99fbcd6197db0fc42cc85570d9e216a23c604b05
+readonly app_version=0.1.20-fork.172.1
+readonly app_sha256=1125b58b56c6470ef7809a53c6f4058124a94820ae84790a6669e0be4be69b07
 readonly names=(paper-wide paper-280 ink-wide ink-280)
 readonly pixel_fuzz=0.8%
 readonly allowed_pixels=32
@@ -25,7 +26,7 @@ parse_args() {
   done
   [[ -n "$output" ]] || fail 'Usage: bash test/gui-v2-native/run.sh --output NEW_WINDOWS_MOUNT_DIRECTORY [--paste PASTE_CHECKOUT] [--update | --clock-mutation]'
   : "${HERDR_NATIVE_STAND:?Set HERDR_NATIVE_STAND to the isolated stand’s Linux runtime directory}"
-  : "${HERDR_NATIVE_APP:?Set HERDR_NATIVE_APP to the pinned R13 executable on a Windows mount}"
+  : "${HERDR_NATIVE_APP:?Set HERDR_NATIVE_APP to the pinned Herdr App executable on a Windows mount}"
   : "${HERDR_NATIVE_PYTHON:?Set HERDR_NATIVE_PYTHON to the Windows py.exe launcher on a Windows mount}"
   paste=${paste:-$HERDR_NATIVE_STAND/paste}
   stand=$(realpath -- "$HERDR_NATIVE_STAND")
@@ -40,13 +41,13 @@ prepare() {
   for tool in node compare identify convert wslpath flock; do
     command -v "$tool" >/dev/null || fail "Missing required command: $tool"
   done
-  printf '%s  %s\n' "$app_sha256" "$app" | sha256sum --check --status || fail 'Expected the pinned R13 Herdr App binary.'
+  printf '%s  %s\n' "$app_sha256" "$app" | sha256sum --check --status || fail "Expected the pinned Herdr App $app_version binary."
   [[ -d "$repo/node_modules" ]] || fail 'Run the locked npm install in this Stereo View checkout first.'
   [[ -x "$stand/bin/herdr-core" && -x "$stand/pi-dist/node_modules/.bin/pi" ]] || fail 'The scoped Herdr Core and Pi runtime are missing.'
+  exec 9>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/stereo-native-regression.lock"
+  flock --timeout 120 9 || fail 'Another native GUI v2 regression run owns the desktop.'
   mkdir -- "$output" || fail 'Choose a new output directory; an earlier pass receipt must never be reused.'
   printf 'Output: %s\n' "$output"
-  exec 9>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/stereo-native-regression.lock"
-  flock --nonblock 9 || fail 'Another native GUI v2 regression run owns the desktop.'
   runtime=$(mktemp -d "${TMPDIR:-/tmp}/stereo-native.XXXXXXXX")
   trap cleanup EXIT
 
@@ -76,6 +77,7 @@ EOF
     node "$repo/test/fixtures/rpc-gui-v2-regression-session.ts" "$runtime/work/$name/session.jsonl"
   done
   node "$repo/scripts/install-herdr-mod.mjs" "$output/stage" --paste "$paste"
+  node "$native_dir/stage-probe.mjs" "$output/stage/mods/stereo-view"
   if [[ $mode == clock-mutation ]]; then
     node "$native_dir/remove-clock.mjs" "$output/stage/mods/stereo-view/rpc-activity-clock.js"
   fi

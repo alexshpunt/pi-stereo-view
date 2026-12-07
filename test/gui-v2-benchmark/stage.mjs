@@ -25,12 +25,15 @@ const tipProbe = '.on_mouse_move(event => benchOrigin(this, activity ? "activity
 const oldViewport = 'const area = div().id("rpc-history-area")';
 const oldProbe = '.on_mouse_move(event => benchOrigin(this, "history", event))';
 let staged = replaceOne(source, original, traced);
-if (split) staged = replaceOne(staged, tipViewport, tipViewport + tipProbe);
-else {
+if (split) {
+  staged = replaceOne(staged, tipViewport, tipViewport + tipProbe);
+  const header = "header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(activity?.height ?? callLabelHeight(row, legacyLabel)).justify_start()";
+  staged = replaceOne(staged, header, header + '\n        .when(activityRow && (row.name === "bash" || row.name === "codemode"), button => button.on_mouse_move(event => benchHeader(this, column, row, event)))');
+} else {
   staged = replaceOne(staged, oldViewport, oldViewport + oldProbe);
   // R13 renamed the error color. Preserve historical row shapes when replaying
   // a failed tool on the same host; a missing color aborts the whole range.
   staged = replaceOne(staged, "t.danger ?? t.error", "t.danger ?? t.error ?? t.blocked ?? t.muted");
 }
-writeFileSync(file, 'import { installProbe, traceRows as benchTraceRows, traceViewportOrigin as benchOrigin } from "./bench-probe.js";\n'
+writeFileSync(file, 'import { installProbe, traceRows as benchTraceRows, traceViewportOrigin as benchOrigin, traceToolHeader as benchHeader } from "./bench-probe.js";\n'
   + staged + "\ninstallProbe(RpcPreviewView, GAP);\n");

@@ -21,6 +21,8 @@ const ROW_GAP = 2;
 const sessions = new WeakMap();
 const childRequests = new WeakMap();
 const childRows = new WeakMap();
+const resultBlocks = new WeakMap();
+let sourceProbeId = 0;
 // Leave room under the broker request limit for top-level previews and images.
 const CHILD_REQUEST_LIMIT = 4;
 
@@ -57,10 +59,11 @@ function sourceFence(code) {
   return marker + "javascript\n" + code + (code.endsWith("\n") ? "" : "\n") + marker;
 }
 
-function maxColumns(lines) {
-  let max = 1;
-  for (const text of lines) max = Math.max(max, stringWidth(text));
-  return max;
+function prepareSource(source) {
+  const lines = source.split("\n");
+  let columns = 1;
+  for (const line of lines) columns = Math.max(columns, stringWidth(line.replaceAll("\t", "    ")));
+  return { source, fence: sourceFence(source), rows: lines.length, columns };
 }
 
 function note(gpui, ctx, value, tint) {
@@ -79,29 +82,41 @@ function codeViewport(gpui, id, row, source, state, ctx) {
   const lineHeight = Math.ceil((ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize) * LINE_RATIO);
   const mono = lineHeight / FENCE_LINE_RATIO;
   const panel = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface).panel;
-  const lines = source.split("\n");
-  const contentWidth = Math.ceil(maxColumns(lines.map(line => line.replaceAll("\t", "    "))) * mono * MONO_ADVANCE) + 2;
+  const fontFamily = ctx.monoFamily ?? ctx.fontFamily;
+  const scale = ctx.scale ?? 1;
+  let layout = state.sourceLayout;
+  if (layout?.source !== source) state.sourceLayout = layout = prepareSource(source);
+  let slot = layout.measurement;
+  if (!slot || slot.fontFamily !== fontFamily || slot.lineHeight !== lineHeight || slot.scale !== scale) {
+    // The host deduplicates size events by element ID and bounds. A fresh
+    // observer identity ensures unchanged bounds are reported after invalidation.
+    slot = layout.measurement = { fontFamily, lineHeight, scale, id: ++sourceProbeId };
+  }
+  const contentWidth = Math.ceil(layout.columns * mono * MONO_ADVANCE) + 2;
   // A static fence keeps highlighting and selection native. Compensate for
   // its fixed line-height ratio and remove the native header inset and border.
-  const text = gpui.TextView.markdown(id + "/code", sourceFence(source)).raw_html(false).static_code(true, mono)
-    .font_family(ctx.monoFamily ?? ctx.fontFamily).text_size(mono).text_color(ctx.theme.foreground)
+  const text = gpui.TextView.markdown(id + "/code", layout.fence).raw_html(false).static_code(true, mono)
+    .font_family(fontFamily).text_size(mono).text_color(ctx.theme.foreground)
     .selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
   // Measure the native fence after shaping. Shifting it up hides the fence
   // chrome but a negative margin alone leaves that height in scroll extent.
   const inset = FENCE_TOP + 1;
-  const slot = state.sourceLayout?.source === source ? state.sourceLayout : (state.sourceLayout = { source });
-  const measured = gpui.div().id(id + "/source-size").w_full().min_w(0).child(text)
+  // Use a fill-sized sibling probe so a new observer does not change the
+  // ancestor ID under which GPUI stores the TextView selection.
+  const probe = gpui.div().id(id + "/" + slot.id + "/measure").absolute().inset_0()
     .on_size_change(({ height }) => {
+      if (state.sourceLayout?.measurement !== slot) return;
       const visualHeight = Math.max(1, height - inset);
       if (slot.height === visualHeight) return;
       slot.height = visualHeight;
       ctx.wake();
     });
+  const measured = gpui.div().id(id + "/source-size").relative().w_full().min_w(0).child(probe).child(text);
   const content = gpui.div().relative().w_full().min_w(0)
     .when(slot.height === undefined, el => el.child(measured.mt(-inset)))
     .when(slot.height !== undefined, el => el.h(slot.height).overflow_hidden()
       .child(measured.absolute().top(-inset).left_0()));
-  const contentHeight = slot.height ?? lines.length * lineHeight + 1;
+  const contentHeight = slot.height ?? layout.rows * lineHeight + 1;
   const size = { width: Math.max(1, ctx.width - 2 * INSET),
     contentWidth, contentHeight, lineHeight };
   return gpui.div().w_full().min_w(0).px(INSET).pt(SCROLL_PLATE_PAD).rounded(RADIUS).bg(panel)
@@ -257,9 +272,15 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
         parts.child(line);
         continue;
       }
-      const block = part.kind === "image" ? { kind: "image", bitmap: part.bitmap }
-        : part.kind === "text" ? detectText(part.text ?? "")
-        : { kind: "terminal", text: part.text };
+      // Broker refreshes supply new parts. Keep the block identity so
+      // terminal parsing is reused while this response is retained.
+      let block = resultBlocks.get(part);
+      if (!block) {
+        block = part.kind === "image" ? { kind: "image", bitmap: part.bitmap }
+          : part.kind === "text" ? detectText(part.text ?? "")
+          : { kind: "terminal", text: part.text };
+        resultBlocks.set(part, block);
+      }
       const inset = hoverInset(depth);
       const after = index + 1 < data.parts.length || data.truncated ? BODY_GAP : 0;
       const partCtx = { ...scopedControls(ctx, row.id, key), width: Math.max(1, ctx.width - inset) };
