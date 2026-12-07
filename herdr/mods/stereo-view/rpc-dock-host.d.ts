@@ -8,6 +8,13 @@ export interface DockContext {
   placement: DockPlacement;
   width: number;
   wake(): void;
+  /**
+   * The focus handle the view made for a key (undefined until it exists: the view makes them outside a render), so an occupant
+   * can track focus on its controls and move it between them.
+   */
+  focusHandle?(key: string): { focus(): void; is_focused(): boolean } | undefined;
+  /** A mod icon by file name (without extension), tinted with the given color. */
+  icon?(name: string, color: string): any;
   /** The Activity rows' fold glyph, open (down) or closed (right), in a given color. */
   fold(open: boolean, color: string): unknown;
   /** The view's budget for the whole stack, in logical pixels; the host turns it into `height`. */
@@ -36,6 +43,8 @@ export class DockHost {
   register(occupant: DockOccupant): () => void;
   resolve(): { occupant: DockOccupant; mode: DockMode; forced: boolean }[];
   readonly shown: boolean;
+  /** A visible occupant is exclusive (a blocking form), so the view gives the stack more room. */
+  readonly exclusiveShown: boolean;
   render(ctx: Partial<DockContext> & { placement: DockPlacement }): unknown;
   snapshotForProbe(): { occupants: Record<string, unknown>[] };
 }

@@ -84,6 +84,17 @@ describe("dock host v1", () => {
     expect(modes(host)).toEqual({ form: "expanded" });
   });
 
+  test("the host says when a visible exclusive occupant is shown, so the view can give the stack more room", () => {
+    const host = new DockHost();
+    const form = occupant("form", 0, { priority: "exclusive" });
+    host.register(occupant("terminals", 1));
+    expect(host.exclusiveShown).toBe(false);
+    host.register(form);
+    expect(host.exclusiveShown).toBe(true);
+    form.state.visible = false;
+    expect(host.exclusiveShown).toBe(false);
+  });
+
   test("only visible occupants are rendered, with the mode the host chose", () => {
     const host = new DockHost();
     const normal = occupant("terminals", 0);

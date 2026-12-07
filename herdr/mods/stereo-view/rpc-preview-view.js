@@ -15,6 +15,8 @@ import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
 import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { AskStore } from "./rpc-ask-store.js";
+import { AskFormController } from "./rpc-ask-form-model.js";
+import { AskFormOccupant } from "./rpc-ask-form.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
@@ -130,6 +132,8 @@ const SUMMARY_WIDTH_VARIANTS = 4;
 const TICK_MS = 100;
 /** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
 const DOCK_MAX_SHARE = 0.5;
+/** What the history keeps of the pane while a blocking form is open: the terminals strip, the form's gaps and some rows. */
+const DOCK_EXCLUSIVE_KEEP = 240;
 const RETRY_MS = 1500;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
@@ -220,14 +224,23 @@ export class RpcPreviewView {
       onChange: () => this.wake(false),
       onResync: () => this.client?.subscribeTerminals(),
     });
-    // The ask_user forms of this Pi (ask bridge v1). The form occupant of slice S reads it; nothing draws it yet.
+    // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => this.wake(false),
+      onChange: () => { this.askForm?.storeChanged(); this.ensureAskFocus(); this.wake(false); },
       onResync: () => this.client?.subscribeAsk(),
+    });
+    this.askForm = new AskFormController({
+      store: this.asks,
+      call: (call, fields) => this.client?.ask(call, fields) ?? Promise.resolve(null),
+      wake: () => this.wake(false),
+      after: (ms, task) => this.cx.timer.after(ms, task),
+      writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
     });
     this.dockHost = new DockHost();
     /** One focus handle per dock item, and the opener that the keyboard returns to when the popup closes. */
     this.dockItemFocus = new Map();
+    /** Focus handles of the dock's occupants by key (the ask form's options, so arrow keys can move focus between them). */
+    this.dockFocus = new Map();
     this.popupRestore = undefined;
     this.terminalDock = new TerminalDock({
       store: this.terminals,
@@ -235,6 +248,7 @@ export class RpcPreviewView {
       focusHandle: id => this.dockItemFocus.get(id),
     });
     this.dockHost.register(this.terminalDock);
+    this.dockHost.register(new AskFormOccupant({ controller: this.askForm }));
     this.unregisterPopupHost = registerTerminalPopupHost({
       store: this.terminals,
       // The popup outlives a reconnect of the hub socket: it asks the current client every time.
@@ -741,12 +755,35 @@ export class RpcPreviewView {
    */
   dockMaxHeight(placement) {
     const pane = placement === "chat" ? this.height + this.dockMeasuredChat : this.height;
+    // A blocking form is what the reader has to deal with: it may take all but DOCK_EXCLUSIVE_KEEP of the pane, as the
+    // mockup's foreground form does (`max-height: min(100dvh - 200px, 650px)`); the form itself stops at 650.
+    if (this.dockHost.exclusiveShown) return Math.max(Math.floor(pane * DOCK_MAX_SHARE), Math.floor(pane - DOCK_EXCLUSIVE_KEEP));
     return Math.floor(pane * DOCK_MAX_SHARE);
+  }
+
+  /**
+   * Focus handles for the ask form's controls, created when a flow arrives: a handle may only be made outside a render (in an
+   * event handler), and the form needs them so Tab, the arrow keys and a native probe can see which control has focus.
+   */
+  ensureAskFocus() {
+    const flow = this.askForm?.flow();
+    if (!flow || typeof this.cx?.focus_handle !== "function") return;
+    const options = Math.max(0, ...flow.questions.map(question => question.options.length));
+    const keys = ["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit",
+      ...Array.from({ length: options }, (_, index) => `rpc-ask-option-${index}`),
+      ...flow.questions.map((_, index) => `rpc-ask-edit-${index}`)];
+    for (const key of keys) if (!this.dockFocus.has(key)) this.dockFocus.set(key, this.cx.focus_handle());
   }
 
   dockContext(placement, t) {
     return {
-      t, typography: this.typography(), placement, width: this.width, wake: () => this.wake(false),
+      // `width` is the width of the column the dock sits in (the Activity column, or the whole pane above the composer).
+      t, typography: this.typography(), placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
+      wake: () => this.wake(false),
+      // The focus handle of a key (see ensureAskFocus); undefined until it exists.
+      focusHandle: key => this.dockFocus.get(key),
+      // A mod icon by file name, tinted like the action icons.
+      icon: (name, color) => this.actionIcon(name, color),
       maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,
       // The same fold glyphs as the Activity rows, so the dock header reads like a row.
       fold: (open, color) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()

@@ -12,7 +12,7 @@
 //     render(mode, ctx): Element        called with "expanded" or "strip", never "hidden"
 //     probe?(): object                  small facts for native probes (no text of the user's work)
 //   }
-//   ctx = { t: theme, typography, placement: "activity" | "chat", width: number, wake(): void, fold(open, color),
+//   ctx = { t: theme, typography, placement: "activity" | "chat", width: number (the dock's column), wake(): void, fold(open, color),
 //           forced: boolean   a normal occupant is a strip only because an exclusive one is shown,
 //           height?: number   the room one occupant may fill (the view's budget for the stack minus padding and gaps) }
 //
@@ -52,6 +52,11 @@ export class DockHost {
       }
       return { occupant, mode, forced };
     });
+  }
+
+  /** Whether a visible occupant is exclusive (a blocking form): the view then gives the stack more room. */
+  get exclusiveShown() {
+    return [...this.occupants.values()].some(occupant => occupant.priority === "exclusive" && occupant.visible());
   }
 
   /** Whether anything is shown, so the view can skip its dock area. */
