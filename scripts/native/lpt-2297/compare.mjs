@@ -18,9 +18,10 @@
 // Output: RUN_OUT/compare/<case>-<label>.png (native | mockup, same size), compare/mockup/<case>-<label>.png and
 // compare/<case>-<label>-mockup.json (the mockup's measured boxes in DIP).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => {
@@ -55,7 +56,9 @@ const sizes = (args.sizes ?? "wide,280").split(",");
 const compare = join(run, "compare");
 mkdirSync(join(compare, "mockup"), { recursive: true });
 
-const magick = (...argv) => execFileSync(argv[0], argv.slice(1), { encoding: "utf8" }).trim();
+// PNG size from the IHDR chunk; the side-by-side is composed by compose.py (Pillow).
+const pngSize = file => { const head = readFileSync(file); return [head.readUInt32BE(16), head.readUInt32BE(20)]; };
+const compose = join(dirname(fileURLToPath(import.meta.url)), "compose.py");
 // The native App uses Segoe UI and CaskaydiaCove Nerd Font from Windows. Give Linux Chromium the same files through a private
 // fontconfig (font dirs: LPT2297_FONT_DIRS, colon separated; default the Windows and the user's font folders).
 const fontDirs = (process.env.LPT2297_FONT_DIRS ?? "/mnt/c/Windows/Fonts:/mnt/c/Users/ZinLaptop/AppData/Local/Microsoft/Windows/Fonts:/mnt/c/Users/user/AppData/Local/Microsoft/Windows/Fonts").split(":").filter(existsSync);
@@ -77,7 +80,7 @@ try {
     const name = `${theme}-${size}`;
     const nativeCrop = join(run, "crops", `${name}-${label}.png`);
     if (!existsSync(nativeCrop)) continue;   // the native chain did not take this frame
-    const [nw, nh] = magick("identify", "-format", "%w %h", nativeCrop).split(" ").map(Number);
+    const [nw, nh] = pngSize(nativeCrop);
     const width = WIDTHS[size];
     const paneHeight = nh / SCALE;
     const paneWidth = nw / SCALE;
@@ -140,9 +143,8 @@ try {
     writeFileSync(join(compare, `${name}-${label}-mockup.json`), JSON.stringify({ clip, scale: SCALE, ...metrics }, null, 1));
 
     const crop = join(compare, "mockup", `${name}-${label}.png`);
-    magick("convert", raw, "-background", "white", "-gravity", "NorthWest", "-extent", `${nw}x${nh}`, crop);
     const out = join(compare, `${name}-${label}.png`);
-    magick("convert", nativeCrop, "(", "-size", `12x${nh}`, "xc:#888888", ")", crop, "+append", out);
+    execFileSync("python3", [compose, nativeCrop, raw, crop, out], { encoding: "utf8" });
     summary.push({ case: name, label, native: nativeCrop, mockup: crop, sideBySide: out, size: [nw, nh], ask: metrics.ask });
     console.log(`${name} ${label}: ${out} (${nw}x${nh} each; mockup form ${JSON.stringify(metrics.ask)})`);
     await context.close();

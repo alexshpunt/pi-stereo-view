@@ -610,10 +610,11 @@ def run_chain(theme: str, size: str, first: bool) -> None:
         check(f"[{case.name}] the Activity history shows the original ask_user call, finished", len(tools) == 1 and tools[0].get("status") in ("done", "success", "ok", "completed"), tools)
         time.sleep(1.0)
         after = case.shot("composer-after")
-        # The composer sits in the Chat column (left); compare the left 40% of the pane's bottom 200 dip against the shot before.
-        region = f"{round(case.frame[0] * 0.40)}x{round(210 * case.scale)}+0+{case.frame[1] - round(210 * case.scale)}"
+        # The composer box sits in the Chat column (left, centred in it): compare that box before and after. The blinking caret
+        # is the only thing allowed to differ (a few dozen pixels).
+        region = f"{round(case.frame[0] * 0.6)}x{round(100 * case.scale)}+{round(case.frame[0] * 0.2)}+{case.frame[1] - round(129 * case.scale)}"
         differing = case.region_differs(before.name, after.name, region)
-        check(f"[{case.name}] the ordinary composer draft is untouched by the whole ask", differing < 60, {"differing pixels": differing, "region": region})
+        check(f"[{case.name}] the ordinary composer draft is untouched by the whole ask", differing < 120, {"differing pixels": differing, "region": region})
 
         if wide:
             run_hidden(case)

@@ -29,6 +29,7 @@ const FOOT_PAD = { left: 12, right: 8, top: 4, bottom: 8 };
 const PROMPT_ROW = 28; // the row of the prompt keeps the height of the note button that slice Q adds to it
 const PROMPT_TOP = 4;
 const PEEK_LINES = 3;
+const PEEK_INSET = { x: 8, y: 4 };
 const LINE_RATIO = 1.43;
 /** The mockup's foreground form never grows past this (`max-height: min(calc(100dvh - 200px), 650px)`). */
 const MAX_HEIGHT = 650;
@@ -140,9 +141,11 @@ export class AskFormOccupant {
       .child(text().font_semibold().text_color(t.foreground).child("Context"));
     const content = div().w_full().min_w(0).max_h(lineHeight * PEEK_LINES).overflow_hidden()
       .child(text().whitespace_normal().text_color(t.muted).child(lines.join("\n")));
-    return v_flex().id("rpc-ask-context").w_full().min_w(0).mb(8).rounded(8).border_1().border_color(t.border).overflow_hidden()
+    // The mockup's `.peek` wrapper (padding 4px 8px) insets the bordered box, so the context text starts 17 px right of the prompt.
+    const box = v_flex().id("rpc-ask-context").w_full().min_w(0).rounded(8).border_1().border_color(t.border).overflow_hidden()
       .bg(t.background).accessibility_label("Question context")
       .child(head).child(v_flex().w_full().min_w(0).px(8).pt(6).pb(8).child(content));
+    return v_flex().w_full().min_w(0).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
   }
 
   review(flow, form, ctx, text) {
