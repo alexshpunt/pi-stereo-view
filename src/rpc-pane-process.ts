@@ -10,9 +10,11 @@ export class RpcPaneProcess extends EventEmitter {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   private written?: (error?: Error | null) => void;
+  private readonly port: MessagePort;
 
-  constructor(private port: MessagePort, program: string, args: string[], env: NodeJS.ProcessEnv) {
+  constructor(port: MessagePort, program: string, args: string[], env: NodeJS.ProcessEnv) {
     super();
+    this.port = port;
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, done) => {
         this.written = done;
