@@ -67,6 +67,9 @@ if (CASE_FAILURE === "import" || CASE_FAILURE === "legacy-import") rmSync(broker
 if (CASE_FAILURE === "import") rmSync(${JSON.stringify(join(dir, "src/rpc-pane-supervisor.mjs"))}, { force: true });
 if (CASE_FAILURE === "broker-exit") writeFileSync(broker, "export function serveRpcPane() { process.exit(23); }");
 process.once("exit", () => {
+  if (CASE_FAILURE === "recovered-return-timeout") {
+    return process.execve(process.execPath, staged.recover, process.env);
+  }
   if (CASE_FAILURE !== "legacy-import") return staged.start();
   const [, runtime, , file, view] = staged.recover;
   process.execve(process.execPath, [process.execPath, runtime, "broker", file, view], process.env);
@@ -113,20 +116,27 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     expect(await current.assertTui()).toMatch(reason);
   });
 
-  it.each([["normal", ""], ["return-timeout", /timed out.*return/i]] as const)(
-    "reopens the same TUI with the selected model after %s", async (failure, reason) => {
+  it.each([
+    ["normal", "tui", ""],
+    ["return-crash", "gui", /RPC exited.*24/i],
+    ["return-timeout", "tui", /timed out.*return/i],
+    ["recovered-return-timeout", "tui", /timed out.*return/i],
+  ] as const)(
+    "reopens the same TUI with the selected model after %s", async (failure, mode, reason) => {
       const current = launch(failure);
       const route = await current.until(() => {
         const label = current.readCore()?.labels["herdr.rpc"];
         return label ? JSON.parse(label) as { owner: number; socket: string; session: string } : undefined;
       });
       expect(route.owner).toBe(pane?.pid);
-      expect(current.readCore()?.parent).toBe(pane?.pid);
+      expect(current.readCore()).toMatchObject({
+        parent: pane?.pid, recovered: failure === "recovered-return-timeout",
+      });
       const socket = createConnection(route.socket);
       try {
         await once(socket, "connect");
         socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
-        socket.write(JSON.stringify({ op: "handoff", rq: 1, mode: "tui", draft: false,
+        socket.write(JSON.stringify({ op: "handoff", rq: 1, mode, draft: false,
           owner: route.owner, session: route.session }) + "\n");
         await expect(once(socket, "data").then(async ([first]) => {
           let output = String(first);
