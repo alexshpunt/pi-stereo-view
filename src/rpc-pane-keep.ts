@@ -7,7 +7,7 @@ export type RecoveryRecord = { command: string[]; folder: string; env: Record<st
 
 type CoreCall = <T = unknown>(method: string, params: Record<string, unknown>) => Promise<T>;
 type Pending = { reply(packet: unknown): void; fail(error: Error): void };
-type TerminalOwner = { state?: string; keep?: boolean; pid?: number; exit_fallback?: { env_policy?: string }; recovery?: { revision?: number } };
+type TerminalOwner = { state?: string; keep?: boolean; pid?: number; argv?: unknown; exit_fallback?: { env_policy?: string }; recovery?: { revision?: number } };
 
 const TIMEOUT_MS = 2500;
 // Recovery readiness waits up to 5s for the holder, then flushes Core's saved state.
@@ -143,7 +143,7 @@ export function keepRecovery(socket: string, terminal: string, pid: number, reco
     const features = await coreFeatures(core);
     const durable = features.includes(RECORD_FEATURE);
     const prefix = durable && LOGIN_FEATURES.every(feature => features.includes(feature)) ? loginPrefix(env) : undefined;
-    const fields = ["state", "keep", "pid", ...(durable ? ["recovery"] : []), ...(prefix ? ["exit_fallback"] : [])];
+    const fields = ["state", "keep", "pid", ...(durable ? ["recovery"] : []), ...(prefix ? ["argv", "exit_fallback"] : [])];
     for (let attempt = 0; ; attempt++) {
       const current = await core<TerminalOwner | null>("terminal.get", { terminal, fields });
       if (!ownsKeptTerminal(current, pid)) throw new Error("Only the root of this kept pane can update its recovery command.");
@@ -151,7 +151,10 @@ export function keepRecovery(socket: string, terminal: string, pid: number, reco
         await core("terminal.keep", { terminal, recover: record.command });
         return;
       }
-      const recover = prefix && current.exit_fallback?.env_policy === "login" ? { ...record, command: [...prefix, ...record.command] } : record;
+      const argv = current.argv;
+      const login = prefix && current.exit_fallback?.env_policy === "login" && Array.isArray(argv)
+        && prefix.every((part, index) => part === argv[index]);
+      const recover = login ? { ...record, command: [...prefix, ...record.command] } : record;
       try {
         await core("terminal.keep", { terminal, recover, expect_revision: current.recovery?.revision ?? 0 });
         return;

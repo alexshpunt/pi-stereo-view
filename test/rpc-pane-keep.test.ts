@@ -11,9 +11,10 @@ type Request = { id: number; method: string; params: Record<string, unknown> };
 type Handler = (request: Request, socket: Socket) => void | Promise<void>;
 const terminal = "t9";
 const pid = 1234;
-const owner = { state: "live", keep: true, pid, exit_fallback: { env_policy: "login" }, recovery: { revision: 7 } };
 const features = ["recovery_record", "exit_fallback", "exit_fallback_ready", "exit_fallback_fenced_recovery"];
 const env = { HERDR_PI_LOGIN_EXEC: "/installed path/login-exec.sh", HERDR_PI_LOGIN_SHELL: "/usr/bin/bash" };
+const loginArgv = ["/bin/sh", env.HERDR_PI_LOGIN_EXEC, env.HERDR_PI_LOGIN_SHELL, "/usr/bin/node", "/pi.js"];
+const owner = { state: "live", keep: true, pid, argv: loginArgv, exit_fallback: { env_policy: "login" }, recovery: { revision: 7 } };
 const record = { command: ["/usr/bin/node", "/runtime.ts", "recover"], folder: "/work", env: { PI_OFFLINE: "1" } };
 const prefixed = { ...record, command: ["/bin/sh", env.HERDR_PI_LOGIN_EXEC, env.HERDR_PI_LOGIN_SHELL, ...record.command] };
 const reply = (socket: Socket, id: number, result: unknown) => socket.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
@@ -103,6 +104,17 @@ describe.skipIf(process.platform !== "linux")("keeping a pane's recovery through
     const requests = await listen(core(features));
     await keep(ambient);
     expect(requests.at(-1)?.params).toEqual({ terminal, recover: record, expect_revision: 7 });
+  });
+
+  it.each([
+    { argv: loginArgv, ambient: { ...env, HERDR_PI_LOGIN_EXEC: "/other/login-exec.sh" } },
+    { argv: loginArgv, ambient: { ...env, HERDR_PI_LOGIN_SHELL: "/usr/bin/zsh" } },
+    { argv: undefined, ambient: env },
+  ])("sends plain argv when the login markers are not confirmed by the owning record (%j)", async ({ argv, ambient }) => {
+    const requests = await listen(core(features, { ...owner, argv }));
+    await keep(ambient);
+    expect(requests.at(-1)?.params).toEqual({ terminal, recover: record, expect_revision: 7 });
+    expect(requests.find(({ method }) => method === "terminal.get")?.params.fields).toContain("argv");
   });
 
   it.each([{ pid: pid + 1 }, { keep: false }, { state: "exited" }])("does not write when the pane is not owned and kept (%j)", async fields => {
