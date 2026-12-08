@@ -21,7 +21,7 @@ import { REVIEW_IMAGE_KEY } from "./rpc-ask-form-image-strip.js";
 import { ContextLoader } from "./rpc-ask-context.js";
 import { closeContextIfGone, defineContextWindow, isShown as contextShown } from "./rpc-ask-context-window.js";
 import { AskFormOccupant, askFocusKeys, askPalette } from "./rpc-ask-form.js";
-import { ASK_EDITOR_TAB_BINDINGS } from "./rpc-ask-form-question.js";
+import { ASK_EDITOR_TAB_BINDINGS, openerId } from "./rpc-ask-form-question.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
 import { AskAnswerBridge } from "./rpc-ask-answer.js";
@@ -304,6 +304,7 @@ export class RpcPreviewView {
       controller: this.askForm, windows: windowKit, wake: () => this.wake(false),
       // While the sheet covers the message box, a note opens straight in a window beside it.
       preferWindow: () => windowKit.isOpen("sheet"),
+      windowOpener: () => this.sheetAnswerOpener(),
       images: answerImagesOf(() => this.askForm.images),
       complete: prefix => this.composer?.answerComplete?.(prefix) ?? Promise.resolve([]),
     });
@@ -877,6 +878,14 @@ export class RpcPreviewView {
     for (const question of flow.questions) {
       if (contextShown(windowKit, flow.flowId, question.id) && this.askContexts.entry(flow, question).state === "error") this.askContexts.retry(flow, question);
     }
+  }
+
+  sheetAnswerOpener() {
+    const flow = this.askForm.flow();
+    const editor = this.askForm.form()?.editor;
+    if (!flow || !editor) return undefined;
+    const index = flow.questions.findIndex(question => question.id === editor.questionId);
+    return this.dockFocus.get(openerId(editor, flow.questions[index], index));
   }
 
   dockContext(placement, t) {

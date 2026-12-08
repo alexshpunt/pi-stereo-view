@@ -257,6 +257,24 @@ it("omits Restore when the sheet covers the destination", () => {
 });
 
 describe("the answer window", () => {
+  it("returns focus to the sheet opener without focusing the covered composer", () => {
+    const opener = { focus() {} };
+    let sheet = true;
+    const { bridge, controller, opened, closed } = setup({ preferWindow: () => sheet, windowOpener: () => opener });
+    bridge.defineWindow({ build: () => null, restoreControl: () => ({}) });
+    controller.openEditor("question");
+    const options = bridge.routeOptions();
+    expect(options.openWindow()).toBe("answer");
+    expect(opened.at(-1)).toEqual(["answer", { focus: true, opener }]);
+    expect(options.canFocusComposer()).toBe(false);
+    options.closeWindow();
+    expect(closed.at(-1)).toEqual(["answer", { restore: true }]);
+
+    sheet = false;
+    expect(options.canFocusComposer()).toBe(true);
+    options.closeWindow();
+    expect(closed.at(-1)).toEqual(["answer", { restore: false }]);
+  });
   it("is a window-kit kind whose button is Restore and whose close keeps the text", () => {
     const { bridge, route, defs, opened, closed } = setup();
     bridge.defineWindow({ build: () => null, restoreControl: (_copy: unknown, press: () => void) => ({ press }) });

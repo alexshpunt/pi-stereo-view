@@ -60,6 +60,7 @@ export class AskAnswerBridge {
    *   controller: import("./rpc-ask-form-model.js").AskFormController,
    *   windows: typeof import("./rpc-window-kit.js"),
    *   preferWindow?: () => boolean,
+   *   windowOpener?: () => { focus(): void } | undefined,
    *   images?: { allowed(target: object): boolean, list(flow: object, form: object, target: object): Array<{ id: string, mime: string, bytes: number, name?: string }>,
    *     attach(target: object): Promise<{ ok: boolean, message?: string }>, remove(target: object, id: string): Promise<unknown> },
    *   complete?: (prefix: string) => Promise<string[]>,
@@ -68,10 +69,11 @@ export class AskAnswerBridge {
    *   `preferWindow` is true while the sheet covers the message box: a note then opens straight in the answer window (F).
    *   `images` is the draft interface of slice C (LPT-2301): without it images are not offered in answers.
    */
-  constructor({ controller, windows, preferWindow = () => false, images, complete, wake = () => {} }) {
+  constructor({ controller, windows, preferWindow = () => false, windowOpener, images, complete, wake = () => {} }) {
     this.controller = controller;
     this.windows = windows;
     this.preferWindow = preferWindow;
+    this.windowOpener = windowOpener;
     this.images = images;
     this.completeFn = complete;
     this.wake = wake;
@@ -109,10 +111,13 @@ export class AskAnswerBridge {
         // The kit has one answer slot. Close its previous pane's editor before installing this pane's definition.
         this.windows.close("answer", { restore: false });
         this.windows.define("answer", this.windowDefinition);
-        this.windows.open("answer", { focus: true });
+        const opener = this.preferWindow() ? this.windowOpener?.() : undefined;
+        this.windows.open("answer", opener ? { focus: true, opener } : { focus: true });
         return "answer";
       },
-      closeWindow: () => { this.windows.close("answer", { restore: false }); },
+      closeWindow: () => { this.windows.close("answer", { restore: this.preferWindow() }); },
+      // The window kit returns focus to the sheet's note button. The covered composer must not take it back.
+      canFocusComposer: () => !this.preferWindow(),
       onSaved: result => this.#saved(result),
     };
   }
@@ -149,6 +154,7 @@ export class AskAnswerBridge {
     this.windowDefinition = {
       title: () => route?.editor.pin()?.subject ?? "Answer",
       titleRole: "dialog",
+      opener: undefined,
       min: [280, 240],
       pref: [720, 560],
       build,

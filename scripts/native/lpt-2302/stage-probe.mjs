@@ -31,6 +31,7 @@ source = source.replace(from, `${from}
           paneWidth: safe(() => this.width),
           answer: safe(() => this.askAnswer?.probe?.()),
           askForm: safe(() => this.askForm?.probe?.()),
+          askFocused: safe(() => this.askOccupant?.probe?.().focused),
           composer: safe(() => {
             const c = this.composer;
             if (!c) return null;

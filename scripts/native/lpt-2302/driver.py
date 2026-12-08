@@ -1214,6 +1214,9 @@ def run_sheet(theme: str, size: str) -> None:
         sheet_open = (((probe.get("windows") or {}).get("wins") or {}).get("sheet") or {}).get("open") is True
         check(f"[{n}] sheet: Esc closes only the answer window and keeps the note",
               sheet_open and hub_matches(case, "bench", "note", text), {"sheetOpen": sheet_open})
+        focused = case.wait_probe(lambda p: p.get("askFocused") == "rpc-ask-q0-note", "focus to return to the sheet's note button")
+        check(f"[{n}] sheet: Esc returns focus to the note button, not the covered composer",
+              not comp(focused).get("fieldFocused"), focused.get("askFocused"))
         ordinary_ok(case, "sheet")
         nothing_sent(case, base, "sheet")
     except Exception as error:  # noqa: BLE001
