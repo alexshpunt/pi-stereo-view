@@ -6,9 +6,10 @@ const DOT_SLOT = 10;
 const DOT_GAP = 4;
 const WAITING = new Set(["generating", "queued", "running"]);
 const STATUS = { generating: "Writing", queued: "Queued", running: "Running", completed: "Done", failed: "Failed", "no-result": "No result" };
+const finishedAsk = row => row.askStatus === "answered" || row.askStatus === "cancelled";
 
 export function callMetrics(row, showDuration = true) {
-  const done = row.askStatus === "answered" || row.askStatus === "cancelled";
+  const done = finishedAsk(row);
   // A live background ask's tool duration only measures its queue receipt.
   const ms = row.durationMs;
   const duration = showDuration && (!row.askStatus || done) && (Number.isFinite(ms) && ms >= 0
@@ -47,7 +48,8 @@ function callLabelFit(row, ctx) {
   const span = text => CALL_LABEL_GAP + stringWidth(text) * advance;
   const remaining = ctx.width - firstLineEndInset - actionOverlay - DOT_SLOT - DOT_GAP - stringWidth(label) * advance;
   const hintWidth = row.hint ? CALL_LABEL_GAP + Math.min(HINT_MIN_CELLS, stringWidth(row.hint)) * advance : 0;
-  const metricText = row.askStatus && row.hint ? metrics.metrics + " ·" : metrics.metrics;
+  const metricText = finishedAsk(row) ? [metrics.duration, metrics.exit].filter(Boolean).join(" ")
+    : row.askStatus && row.hint ? metrics.metrics + " ·" : metrics.metrics;
   const metricsWidth = metricText ? span(metricText) : 0;
   const wrapped = metricsWidth > 0 && remaining < metricsWidth + hintWidth;
   const tail = remaining - (wrapped ? 0 : metricsWidth);
@@ -93,6 +95,11 @@ export function paintCallLabel(gpui, row, ctx) {
       .child(div().size(queued ? 5 : 6).rounded_full().bg(strong ? color : ink));
   const mono = (height = nameHeight) => div().font_family(monoFamily).text_size(monoSize).line_height(`${height}px`);
   const metric = (text, color = tint) => mono(metricHeight).flex_none().whitespace_nowrap().text_color(color).child(text);
+  // Leave the actions their own lane. At 280 DIP the remaining line may
+  // be shorter than its measured text, so let the native text ellipsize.
+  const askDone = finishedAsk(row);
+  const completedLine = () => mono(metricHeight).min_w(0).flex_1().pr(4).truncate().text_color(tint)
+    .child([[metrics.duration, metrics.exit].filter(Boolean).join(" "), row.hint].filter(Boolean).join(METRIC_SEPARATOR));
   const metricLine = () => h_flex().h(metricHeight).flex_none().items_center()
     .when(!!metrics.duration, el => el.child(metric(metrics.duration)))
     .when(!!metrics.duration && !!metrics.exit, el => el.child(metric(METRIC_SEPARATOR)))
@@ -105,11 +112,11 @@ export function paintCallLabel(gpui, row, ctx) {
     .child(h_flex().min_w(0).items_center().gap(DOT_GAP)
       .child(dot)
       .child(mono().min_w(0).truncate().font_semibold().text_color(t.foreground).child(label)))
-    .when(!!metrics.metrics && !wrapped, el => el.child(metricLine()))
+    .when(!!metrics.metrics && !wrapped, el => el.child(askDone ? completedLine() : metricLine()))
     .when(showStatus, el => el.child(mono().flex_none().whitespace_nowrap().text_color(tint).child(status)))
-    .when(showHint, el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)) ??
+    .when(showHint && !askDone, el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)) ??
       mono().min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
   return v_flex().flex_1().min_w(0).child(line)
-    .when(wrapped, el => el.child(metricLine().w_full().min_w(0).pl(DOT_SLOT + DOT_GAP)
-      .mt(beforeMetric).mb(afterMetric).overflow_hidden()));
+    .when(wrapped, el => el.child((askDone ? h_flex().h(metricHeight).child(completedLine()) : metricLine())
+      .w_full().min_w(0).pl(DOT_SLOT + DOT_GAP).mt(beforeMetric).mb(afterMetric).overflow_hidden()));
 }
