@@ -14,7 +14,7 @@
 // The question body is rpc-ask-form-question.js and the Review body rpc-ask-form-review.js; this file is the frame around them
 // (header, trail, question menu, footer, status) and the keyboard.
 import { div } from "gpui-kit";
-import { Button, ScrollHandle, h_flex, v_flex } from "gpui-base";
+import { Button, Scrollbar, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
@@ -41,9 +41,13 @@ const TRAIL_HEIGHT = 30;
 const BODY_PAD = { x: 12, top: 8, bottom: 12 };
 const FOOT_PAD = { left: 12, right: 8, top: 4, bottom: 8 };
 const LINE_RATIO = 1.43;
-/** The mockup's foreground form never grows past this (`max-height: min(calc(100dvh - 200px), 650px)`). */
-const MAX_HEIGHT = 650;
-const MIN_HEIGHT = 140;
+/** Variant F's natural height caps, before fitting the form into the measured dock room. */
+const FOREGROUND_HEIGHT = 650;
+const FOREGROUND_INSET = 200;
+const BACKGROUND_HEIGHT = 560;
+const BACKGROUND_SHARE = 0.64;
+/** A soft edge only where the body has more content to scroll to. */
+const BODY_FADE = 8;
 const STALE_OPACITY = 0.55;
 /** The resize handle's strip along the form's top edge (mockup `.mix-handle`). */
 const HANDLE_HEIGHT = 10;
@@ -122,6 +126,8 @@ export class AskFormOccupant {
     this.headerHeight = 66;
     /** The body's scroll state: an editor that opens at the end of a long body is scrolled into view. */
     this.bodyScroll = ScrollHandle.new();
+    this.bodyTopClipped = false;
+    this.bodyBottomClipped = false;
     this.jumpScroll = ScrollHandle.new();
     this.crumbWidths = new Map();
   }
@@ -235,7 +241,10 @@ export class AskFormOccupant {
     const { text } = ctx;
     const stale = controller.stale;
     const active = ctx.active;
-    const cap = Number.isFinite(ctx.height) ? Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.floor(ctx.height))) : MAX_HEIGHT;
+    const viewport = ctx.viewportHeight ?? Infinity;
+    const limit = flow.background ? Math.min(BACKGROUND_HEIGHT, viewport * BACKGROUND_SHARE)
+      : Math.min(FOREGROUND_HEIGHT, viewport - FOREGROUND_INSET);
+    const cap = Math.max(0, Math.floor(Math.min(limit, ctx.height ?? Infinity)));
     // A height the reader dragged replaces the natural cap (mockup: `max-height: none`), within the pane and the dock's room.
     const sized = this.ui.heightFor(ctx.paneHeight, ctx.height);
     const onReview = form.step === reviewStep(flow);
@@ -284,7 +293,7 @@ export class AskFormOccupant {
     }
     const side = narrow(ctx) ? NARROW_SIDE : BODY_PAD.x;
     const scroll = v_flex().id("rpc-ask-body").w_full().min_w(0).min_h(0).flex_1()
-      .px(side).pt(BODY_PAD.top).pb(BODY_PAD.bottom).overflow_y_scroll().track_scroll(this.bodyScroll)
+      .px(side).pt(BODY_PAD.top).overflow_y_scroll().track_scroll(this.bodyScroll)
       .child(body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
     if (form.editor) {
@@ -292,18 +301,42 @@ export class AskFormOccupant {
       if (editor) scroll.child(editor.flex_none());
     }
 
+    // Keep trailing space in the scroll extent, and clip the viewport separately from the fixed footer.
+    scroll.child(div().id("rpc-ask-body-end-space").h(BODY_PAD.bottom).flex_none());
+    const surface = rpcRowSurface(t);
+    const viewportBody = v_flex().id("rpc-ask-body-clip").relative().flex_1().min_h(0).w_full().overflow_hidden().child(scroll);
+    if (this.bodyTopClipped && ctx.paintTopScrollFade) viewportBody.child(ctx.paintTopScrollFade(surface).id("rpc-ask-body-fade-top"));
+    if (this.bodyBottomClipped && ctx.paintOverflowFade) viewportBody.child(ctx.paintOverflowFade(surface, false, "y")
+      .id("rpc-ask-body-fade-bottom").absolute().bottom_0().left_0().w_full().h(BODY_FADE));
+    if (this.bodyTopClipped || this.bodyBottomClipped) viewportBody.child(Scrollbar.vertical("rpc-ask-body")
+      .absolute().inset_0().viewport_from_layout().mode("hover"));
+
     // The question menu floats over the body, just under the header. Paint it last, above the body. The menu's click
     // handlers stop propagation separately: a painted overlay does not occlude hitboxes behind it in GPUI.
     const menu = form.jump ? this.jumpMenu(ctx) : undefined;
 
-    const root = v_flex().id("rpc-ask-form").relative().w_full().min_w(0).rounded(RADIUS).overflow_hidden().bg(rpcRowSurface(t))
+    const root = v_flex().id("rpc-ask-form").relative().w_full().min_w(0).rounded(RADIUS).overflow_hidden().bg(surface)
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(stale, el => el.opacity(STALE_OPACITY))
       .when(sized === undefined, el => el.max_h(cap)).when(sized !== undefined, el => el.h(sized).flex_none())
-      .child(header).child(queue.list() ?? div()).child(scroll).child(this.footer(form, onReview, ctx, text, active))
+      .child(header).child(queue.list() ?? div()).child(viewportBody).child(this.footer(form, onReview, ctx, text, active))
       .child(this.handle(ctx, sized))
       .when(Boolean(menu), el => el.child(menu));
     return this.trackForm(root, ctx);
+  }
+
+  /** Sample the last completed layout, including scrollbar drags that move no form control. */
+  syncBodyScroll() {
+    if (!this.visible() || this.size() !== "dock") return;
+    const height = this.bodyScroll.viewport_size().height;
+    if (height <= 0) return;
+    const offset = this.bodyScroll.offset().y;
+    const top = offset > 1;
+    const bottom = this.bodyScroll.content_size().height - height - offset > 1;
+    if (this.bodyTopClipped === top && this.bodyBottomClipped === bottom) return;
+    this.bodyTopClipped = top;
+    this.bodyBottomClipped = bottom;
+    this.controller.wake();
   }
 
   /**
@@ -463,7 +496,7 @@ export class AskFormOccupant {
     const steps = stepsOf(flow, form);
     const top = this.headerHeight + JUMP.gap;
     // What is left of the form under the header, with a little air at the bottom edge; the list scrolls inside it.
-    const room = (this.formHeight || MAX_HEIGHT) - top - JUMP.gap * 4;
+    const room = (this.formHeight || FOREGROUND_HEIGHT) - top - JUMP.gap * 4;
     const list = v_flex().id("rpc-ask-jump-list").absolute().top(top).left(JUMP.inset).right(JUMP.inset).max_w(JUMP.maxWidth)
       .max_h(Math.max(84, room)).overflow_y_scroll().track_scroll(this.jumpScroll)
       .p(JUMP.pad).rounded(8).border_1().border_color(palette.line).bg(t.background)

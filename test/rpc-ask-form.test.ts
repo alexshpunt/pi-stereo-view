@@ -465,6 +465,54 @@ function liveView() {
 }
 
 describe("the form in the real view", () => {
+  test("the composer gives a docked question the available height without taking room from terminal-only docks", () => {
+    vi.stubGlobal("window", { ...windowHost, viewport_size: () => ({ width: 1280, height: 930 }) });
+    const { view, send, draw } = liveView();
+    setHostTheme(paper, 280);
+    draw().byId("rpc-history-area").fire("on_size_change", { width: 1280, height: 600 });
+    let answering = false;
+    view.composer = { answering: () => answering, render: () => null };
+    expect(view.dockMaxHeight("activity")).toBe(300);
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [PRINT]));
+    expect(draw().byId("rpc-ask-form").styles.get("max_h")?.[0]).toBe(428);
+    answering = true;
+    expect(draw().byId("rpc-ask-form").styles.get("max_h")?.[0]).toBe(582);
+    send(bridge.changed("e1", 1, { ...PRINT, background: true }));
+    expect(draw().byId("rpc-ask-form").styles.get("max_h")?.[0]).toBe(560);
+  });
+
+  test("the body scrolls to padding before its fixed footer and fades only the clipped edge", () => {
+    const { view, send, draw } = liveView();
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [PRINT]));
+    let y = 0;
+    let contentHeight = 100;
+    Object.assign(view.askOccupant.bodyScroll, {
+      viewport_size: () => ({ width: 256, height: 100 }),
+      content_size: () => ({ width: 256, height: contentHeight }),
+      offset: () => ({ x: 0, y }),
+    });
+    const scrollParts = () => {
+      const tree = draw();
+      const clip = tree.byId("rpc-ask-body-clip");
+      expect(clip.kind).toBe("v_flex");
+      expect(clip.styles.has("overflow_hidden")).toBe(true);
+      expect(ids(clip)).not.toContain("rpc-ask-continue");
+      expect(clip.byId("rpc-ask-body-end-space").styles.get("h")?.[0]).toBe(12);
+      return ids(clip).filter(id => String(id).startsWith("rpc-ask-body-fade-"));
+    };
+    view.syncDock();
+    expect(scrollParts()).toEqual([]);
+    contentHeight = 180;
+    view.syncDock();
+    expect(scrollParts()).toEqual(["rpc-ask-body-fade-bottom"]);
+    y = 80;
+    view.syncDock();
+    expect(scrollParts()).toEqual(["rpc-ask-body-fade-top"]);
+    const topFade = draw().byId("rpc-ask-body-fade-top");
+    expect(topFade.styles.get("h")).toEqual(view.topHistoryFade(paper).styles.get("h"));
+  });
   test("a flow from the hub opens the form in the dock, in Activity and in Chat; its answer leaves as an ask request", async () => {
     const { view, send, draw, written } = liveView();
     send(bridge.state(true));
