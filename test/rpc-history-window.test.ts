@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { historyGaps, historyRequest, historyScrollDirection, type HistoryWindow } from "../herdr/mods/stereo-view/rpc-history-window.js";
+import { historyGaps, historyRequest, historyScrollDirection, seekOldestHistory, type HistoryWindow, type HistoryWindowQuery } from "../herdr/mods/stereo-view/rpc-history-window.js";
 
 it("represents thousands of unrendered entries with one measurable earlier range", () => {
   const tail: HistoryWindow = { start: 8500, total: 8628, sourceCount: 128, before: "earlier", first: "first" };
@@ -33,4 +33,16 @@ it("does not fetch an opposite page when a sparse replacement reflows into both 
   const down = { ...landed, offset: 1200 };
   expect(historyScrollDirection(landed, down, false)).toBe("newer");
   expect(historyRequest(oldest, undefined, after!, down.offset, down.height, down.extent, "newer")).toEqual({ kind: "at", start: 111 });
+});
+
+it("lands on the oldest row of this lane after source pages belonging to the other lane", async () => {
+  const calls: HistoryWindowQuery[] = [];
+  const page = await seekOldestHistory(async query => {
+    calls.push(query);
+    const start = query.kind === "at" ? query.start : 0;
+    return { start, before: start ? "prior" : null, sourceCount: 128, total: 1024,
+      rows: [{ kind: start < 256 ? "session-card" : "assistant" }] };
+  }, rows => rows.some(row => row.kind === "assistant"), () => true);
+  expect(calls).toEqual([{ kind: "oldest" }, { kind: "at", start: 128 }, { kind: "at", start: 256 }]);
+  expect(page).toMatchObject({ start: 256, firstInLane: true, rows: [{ kind: "assistant" }] });
 });

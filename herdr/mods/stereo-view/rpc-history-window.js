@@ -15,6 +15,22 @@ export function historyGaps(window) {
   return [older, newer];
 }
 
+/** A source window can contain only the other lane. Find the first real row without retaining skipped pages. */
+export async function seekOldestHistory(request, hasLaneRows, isCurrent) {
+  let page = await request({ kind: "oldest" });
+  let skipped = false;
+  while (isCurrent() && Array.isArray(page?.rows) && !hasLaneRows(page.rows)) {
+    const { start, sourceCount, total } = page;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(sourceCount) || sourceCount <= 0 ||
+        !Number.isSafeInteger(total) || start + sourceCount >= total) break;
+    const next = await request({ kind: "at", start: start + sourceCount });
+    if (Array.isArray(next?.rows) && next.start <= start) return { error: "Could not move to this lane’s oldest history." };
+    page = next;
+    skipped = true;
+  }
+  return skipped && Array.isArray(page?.rows) ? { ...page, firstInLane: true } : page;
+}
+
 /** A replacement window can move the native offset without the reader scrolling. */
 export function historyScrollDirection(previous, current, programmatic) {
   if (programmatic || !previous || previous.height !== current.height || previous.extent !== current.extent) return null;

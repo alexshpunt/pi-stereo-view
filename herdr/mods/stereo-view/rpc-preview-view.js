@@ -50,7 +50,7 @@ import { rpcTurnStripeGeometry, rpcTurnStripeSpans, rpcTurnStripeWidth } from ".
 import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
-import { historyGaps, historyRequest, historyScrollDirection } from "./rpc-history-window.js";
+import { historyGaps, historyRequest, historyScrollDirection, seekOldestHistory } from "./rpc-history-window.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
@@ -584,7 +584,10 @@ export class RpcPreviewView {
       anchor: anchor?.kind !== "history-gap" ? anchor?.id : undefined, offset: y - (column.starts[anchorAt] ?? 0),
       y, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height,
       earlier: column.rows[0]?.kind === "history-gap" ? column.rows[0].height : 0, following: column.follow,
-      start: history.start, sourceCount: history.sourceCount };
+      start: history.start, sourceCount: history.sourceCount, writerGeneration: this.historyWindow?.generation,
+      projectedCount: column.historyProjection?.length,
+      projectedActivity: column.historyProjection?.filter(row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery").length,
+      splitOpen: !!this.activity && this.splitLayout().open };
     const key = JSON.stringify(observation);
     if (column.lastHistoryObservation?.[point] === key) return;
     (column.lastHistoryObservation ??= {})[point] = key;
@@ -649,10 +652,8 @@ export class RpcPreviewView {
   /** Keep completed questions and session notices readable when Activity is hidden. */
   syncChatRows() { return this.paintHistoryRows(this.chat); }
 
-  paintHistoryRows(column) {
-    const window = column.page ?? this.historyWindow;
-    const source = column.page?.rows ?? this.historyRows;
-    const projected = column.historyProjection = this.guiHistory?.project(source) ?? source;
+  historyLane(column, source) {
+    const projected = this.guiHistory?.project(source) ?? source;
     const hidden = this.activity && !this.splitLayout().open;
     const lane = projected.filter(row => {
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
@@ -662,7 +663,19 @@ export class RpcPreviewView {
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
     });
-    const [older, newer] = historyGaps(window);
+    return { lane, projected };
+  }
+
+  historyViewport(column) {
+    const window = column.page ?? this.historyWindow;
+    if (column.page?.firstInLane && column.page.splitOpen === this.splitLayout().open) return { ...window, before: null };
+    return window;
+  }
+
+  paintHistoryRows(column) {
+    const { lane, projected } = this.historyLane(column, column.page?.rows ?? this.historyRows);
+    column.historyProjection = projected;
+    const [older, newer] = historyGaps(this.historyViewport(column));
     return this.updateColumn(column, [older, ...lane, newer].filter(Boolean));
   }
 
@@ -675,8 +688,16 @@ export class RpcPreviewView {
     column.historyRetry = undefined;
     column.historyError = undefined;
     this.wake();
-    void client.historyPage(query).then(page => {
-      if (this.closed || this.client !== client || column.pageRequest !== token) return;
+    const splitOpen = this.splitLayout().open;
+    const isCurrent = () => !this.closed && this.client === client && column.pageRequest === token &&
+      source?.sessionId === this.historyWindow?.sessionId && source?.branch === this.historyWindow?.branch;
+    const request = query.kind === "oldest"
+      ? seekOldestHistory(query => client.historyPage(query), rows => !!this.historyLane(column, rows).lane.length,
+        () => isCurrent() && splitOpen === this.splitLayout().open)
+      : client.historyPage(query);
+    void request.then(page => {
+      if (!isCurrent()) return;
+      if (query.kind === "oldest" && splitOpen !== this.splitLayout().open) return;
       if (page?.pending && !retried) {
         column.historyRetry = token;
         this.cx.timer.after(HISTORY_PAGE_RETRY_MS, () => {
@@ -698,7 +719,7 @@ export class RpcPreviewView {
       const at = column.starts.findIndex(y => y > offset) - 1;
       const anchor = column.rows[at];
       column.follow = false;
-      column.page = query.kind === "tail" ? undefined : page;
+      column.page = query.kind === "tail" ? undefined : page.firstInLane ? { ...page, splitOpen } : page;
       column.pendingScroll = true;
       this.syncHistoryColumns();
       this.observeHistory("page-installed", column);
@@ -707,7 +728,7 @@ export class RpcPreviewView {
         column.follow = true;
         this.scrollEnd(column);
       } else if (!anchor || anchor.kind === "history-gap" || !column.index.has(anchor.id)) {
-        const [earlier] = historyGaps(column.page);
+        const [earlier] = historyGaps(this.historyViewport(column));
         const endOfLoaded = column.rows.at(-1)?.kind === "history-gap" ? column.starts.at(-2) : column.starts.at(-1);
         this.scrollColumnTo(column, query.kind === "before"
           ? Math.max(0, endOfLoaded - this.viewportHeight(column)) : earlier?.height ?? 0);

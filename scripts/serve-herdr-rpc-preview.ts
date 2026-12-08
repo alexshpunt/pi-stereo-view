@@ -817,9 +817,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           historyMetric({ diagnostic: "stereo-history-app", point: message.point, lane: message.lane,
             count: message.count, generation: message.generation, first: key(message.first), last: key(message.last),
             anchor: key(message.anchor), offset: message.offset,
-            ...Object.fromEntries(["y", "height", "extent", "earlier", "start", "sourceCount"].flatMap(name =>
+            ...Object.fromEntries(["y", "height", "extent", "earlier", "start", "sourceCount", "writerGeneration", "projectedCount", "projectedActivity"].flatMap(name =>
               typeof message[name] === "number" && Number.isFinite(message[name]) ? [[name, message[name]]] : [])),
-            following: message.following === true });
+            following: message.following === true, splitOpen: message.splitOpen === true });
         }
         return;
       }
