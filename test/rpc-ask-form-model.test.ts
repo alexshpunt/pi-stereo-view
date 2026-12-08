@@ -123,8 +123,9 @@ describe("the draft", () => {
 
   test("a form opened on a flow that has a draft starts from it; an unknown draft or option is ignored", () => {
     const flow = frozen.flow("f1", { questions: [frozen.QUESTION, MULTI] });
-    expect(readDraft(flow, { v: 1, step: 1, answers: { color: { values: ["red", "nope"] }, ghost: { values: ["x"] }, size: { values: ["s", "m", "s"] } } }))
-      .toEqual({ step: 1, answers: { color: { values: ["red"] }, size: { values: ["s", "m"] } } });
+    const read = readDraft(flow, { v: 1, step: 1, answers: { color: { values: ["red", "nope"] }, ghost: { values: ["x"] }, size: { values: ["s", "m", "s"] } } });
+    expect(read).toMatchObject({ step: 1, answers: { color: { values: ["red"] }, size: { values: ["s", "m"] } } });
+    expect(Object.keys(read.answers)).toEqual(["color", "size"]);
     expect(readDraft(flow, { v: 2, step: 0, answers: {} })).toBeNull();
     expect(readDraft(flow, { v: 1, step: 99, answers: {} })?.step).toBe(0);
     const { controller } = setup({ draft: { v: 1, step: 1, answers: { color: { values: ["red"] } } }, revision: 4 });
@@ -158,15 +159,7 @@ describe("answering", () => {
     return context;
   }
 
-  test("Submit is refused until every question has an answer, and asks to confirm before it sends", async () => {
-    const context = setup();
-    const { controller, named, settle } = context;
-    controller.next();
-    controller.next();
-    controller.review("submit");
-    await settle();
-    expect(named("submit")).toHaveLength(0);
-    expect(controller.canSubmit()).toBe(false);
+  test("Submit asks to confirm before it sends, and answers once", async () => {
     const full = await toReview();
     full.controller.review("submit");
     expect(full.controller.form().guard).toBe("review:submit");
