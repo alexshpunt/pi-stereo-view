@@ -77,7 +77,9 @@ export function serveStagedPane(_file, _view, directory, port) {
     root.stderr!.resume();
     const rootEnd = once(root, "exit");
     const records = createInterface({ input: root.stdout! })[Symbol.asyncIterator]();
-    const child = JSON.parse((await records.next()).value);
+    const record = await records.next();
+    if (record.done) throw new Error("The kept pane did not start its Pi");
+    const child = JSON.parse(record.value) as { child: number; escape: string };
     expect((await records.next()).value).toBe("worker received the first chunk");
     await sleep(1000);
     expect(() => process.kill(child.child, 0)).not.toThrow();
