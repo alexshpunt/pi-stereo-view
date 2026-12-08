@@ -55,7 +55,8 @@ const STATES = {
   "custom-next": page => custom(page, own, true),
   "sheet-answer": async page => {
     await action(page, "mix-mode", "sheet");
-    await action(page, "question-note");
+    const sheet = page.locator("#win-sheet");
+    await sheet.locator("[data-act='question-note'][data-q='0']").click();
     await fill(page, sheetNote);
   },
   "answer-image": async page => {
@@ -119,7 +120,7 @@ try {
             return { activity: rect("#activity"), form: rect("#ask"), composer: rect("#composer"),
               pinIcon: rect("#answer-box .pin-icon"), pinText: rect("#answer-box .pin-text"), answerField: rect("#edit-text"),
               answerTextX: field ? field.getBoundingClientRect().x + Number.parseFloat(getComputedStyle(field).paddingLeft) + field.clientLeft : null,
-              answerWindow: rect("#win-answer") };
+              answerWindow: rect("#win-answer"), sheet: rect("#win-sheet") };
           });
           summary.push({ name, scale, ...metrics });
           console.log(`Compared ${name}`);

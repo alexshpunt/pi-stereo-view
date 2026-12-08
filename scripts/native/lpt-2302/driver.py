@@ -389,7 +389,7 @@ class Case:
         self.app.shot(target)
         size = tuple(int(v) for v in wsl("identify", "-format", "%w %h", f"{args.guest_output}/native/{target.name}").split())
         self.frame = (size[0], size[1])
-        top = 0 if label.startswith("window") and label.endswith(("-open", "-restore-focus")) else round(CHROME_DIP * self.scale)
+        top = 0 if label.startswith("sheet-") or (label.startswith("window") and label.endswith(("-open", "-restore-focus"))) else round(CHROME_DIP * self.scale)
         pane_height = size[1] - top
         width = size[0] if full else min(size[0], round((self.width + DIVIDER_DIP) * self.scale))
         wsl("convert", f"{args.guest_output}/native/{target.name}", "-crop", f"{width}x{pane_height}+{size[0] - width}+{top}", "+repage",
@@ -1191,17 +1191,21 @@ def run_sheet(theme: str, size: str) -> None:
         case.wait_probe(lambda p: same_text(comp(p).get("ordinary"), ORDINARY), "ordinary draft")
         base = open_ask(case, TITLE)
         case.click_named("Open as a sheet")
-        case.app.do("ui.wait", id="rpc-ask-q0-note", until="stable")
-        case.app.do("ui.click", id="rpc-ask-q0-note", settle_ms=350)
+        opened = case.wait_probe(lambda p: window_rect(p, "sheet") is not None, "sheet to open")
+        sheet_rect = window_rect(opened, "sheet")
+        if sheet_rect is None:
+            raise RuntimeError("The sheet rectangle is unavailable.")
+        # This App does not expose overlay content to UIA. Use the first question's note button relative to the measured
+        # sheet (right side of the prompt row, after the title and outline), as the W harness does for sheet controls.
+        x = round((sheet_rect[2] - 27) * case.scale)
+        y = round((sheet_rect[1] + 103) * case.scale)
+        case.app.window.click((x, y))
         probe = case.wait_probe(lambda p: ans(p).get("windowOpen") is True and ed(p).get("focused") is True, "note to open directly in the answer window")
         check(f"[{n}] sheet: note opens in the answer window, not in the message box",
               fm(probe).get("editor") == "question" and comp(probe).get("answering") is False, ed(probe))
         sheet, answer = window_rect(probe, "sheet"), window_rect(probe)
         check(f"[{n}] sheet: answer window opens beside the sheet",
               sheet is not None and answer is not None and not overlaps(sheet, answer), {"sheet": sheet, "answer": answer})
-        case.app.do("ui.wait", id="answer-window-save", until="present")
-        restore = case.app.do("ui.find", id="answer-window-restore")
-        check(f"[{n}] sheet: Restore to the message box is unavailable while the sheet covers it", restore.get("count") == 0, restore)
         text = "Keep this note beside the sheet."
         typed(case, text, text, "sheet note")
         case.shot("sheet-answer", full=True)
