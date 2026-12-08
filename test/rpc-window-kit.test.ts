@@ -76,6 +76,13 @@ describe("window kit v1: opening and placing", () => {
     expect(overlapsForm).toBe(false);
   });
 
+  test("a new window opens beside the current sheet, not beside the hidden dock", () => {
+    host(); define("sheet", { title: "Questions", min: [360, 300] }); define();
+    kit.open("sheet");
+    kit.place("sheet", { x: 8, y: 8, w: 400, h: 784 });
+    expect(kit.open("answer").x).toBeGreaterThanOrEqual(408);
+  });
+
   test("opening an open window raises it and opens nothing more", () => {
     host(); define(); define("context", { title: "Context", min: [220, 200], pref: [560, 460] });
     kit.open("answer"); kit.open("context");
@@ -170,19 +177,34 @@ describe("window kit v1: shrinking the app window and focus return", () => {
     expect(app.opened).toHaveLength(0);
   });
 
-  test("closing gives the keyboard back to the opener from the next tick, once", () => {
+  test("closing gives the dock time to mount the opener, then returns focus once", () => {
     host();
     const opener = { focus: vi.fn() };
     define("answer", { opener });
     kit.open("answer");
     kit.close("answer");
-    expect(opener.focus).not.toHaveBeenCalled();
+
+    // The geometry tick may already be due when the window closes, before the dock has redrawn.
     kit.tick();
+    expect(opener.focus).not.toHaveBeenCalled();
+    runLater(kit.TICK_MS);
     expect(opener.focus).toHaveBeenCalledTimes(1);
     kit.tick();
     expect(opener.focus).toHaveBeenCalledTimes(1);
     expect(app.closed).toHaveLength(1);
     expect(notified).toBeGreaterThan(0);
+  });
+
+  test("opening another window cancels the previous opener's pending focus return", () => {
+    host();
+    const opener = { focus: vi.fn() };
+    define("answer", { opener });
+    define("context");
+    kit.open("answer");
+    kit.close("answer");
+    kit.open("context");
+    runLater(kit.TICK_MS);
+    expect(opener.focus).not.toHaveBeenCalled();
   });
 
   test("the kit ticks by itself while a window is open and stops when none is", () => {
@@ -196,13 +218,20 @@ describe("window kit v1: shrinking the app window and focus return", () => {
 });
 
 describe("window kit v1: the window copy", () => {
-  function copy(kind = "answer") {
-    const handles: any[] = [];
-    const cx = { notify: vi.fn(), focus_handle: () => { const h = { focus: vi.fn(), release: vi.fn(), is_focused: () => false }; handles.push(h); return h; }, timer: { after: (_ms: number, task: () => void) => task() } };
-    host(); define(kind);
-    kit.open(kind);
+  function copy(kind = "answer", spec: Record<string, unknown> = {}, options: { focus?: boolean } = {}) {
+    let focused: object | undefined;
+    const cx = {
+      notify: vi.fn(),
+      focus_handle: () => {
+        const handle = { focus: vi.fn(() => { focused = handle; }), release: vi.fn(), is_focused: () => focused === handle };
+        return handle;
+      },
+      timer: { after: (_ms: number, task: () => void) => task() },
+    };
+    host(); define(kind, spec);
+    kit.open(kind, options);
     const win = kit.shared.wins[kind];
-    return { cx, handles, copy: new kit.KitCopy(cx, { kitWindow: kind, overlay: win.overlay }) };
+    return { cx, copy: new kit.KitCopy(cx, { kitWindow: kind, overlay: win.overlay }) };
   }
 
   test("a window has a title bar, a body, a close button and eight resize grips with their cursors", () => {
@@ -218,6 +247,69 @@ describe("window kit v1: the window copy", () => {
     expect(tree.byId("kw-answer-title").handlers.has("on_mouse_down")).toBe(false);
     expect(tree.byId("kw-answer-body").handlers.has("on_mouse_down")).toBe(true);
     expect(tree.byId("kw-answer-close").styles.get("accessibility_label")?.[0]).toBe("Close Your own answer");
+  });
+
+  test("the title can add a muted, truncating detail without changing the registered title", () => {
+    const { copy: c } = copy();
+    define("answer", { titleDetail: () => "print-run.txt" });
+    const title = (c.render() as Element).byId("kw-answer-title");
+    const detail = [...title.walk()].find(node => node.nodes.includes("print-run.txt"));
+    expect(kit.titleOf("answer")).toBe("Your own answer");
+    expect(title.styles.get("accessibility_label")?.[0]).toBe("Your own answer, print-run.txt, window");
+    expect(detail?.styles.get("text_color")?.[0]).toBe("#777777");
+    expect(detail?.styles.has("truncate")).toBe(true);
+    expect(title.styles.has("focus")).toBe(false);
+  });
+
+  test("the form title is regular muted metadata; a dialog title is prominent", () => {
+    const { copy: sheet } = copy("sheet", { title: "Window host check" });
+    const mainTitle = (copy: { render(): Element }, value: string) => [...copy.render().walk()].find(node => node.nodes.includes(value))!;
+    const label = mainTitle(sheet, "Window host check");
+    expect(label.styles.get("font_weight")).toEqual([400]);
+    expect(label.styles.get("text_color")).toEqual(["#777777"]);
+
+    const { copy: dialog } = copy("context", { title: "Print · Context", titleRole: "dialog" });
+    const heading = mainTitle(dialog, "Print · Context");
+    expect(heading.styles.get("font_weight")).toEqual([600]);
+    expect(heading.styles.get("text_color")).toEqual(["#111111"]);
+  });
+
+  test("a dialog opens with keyboard focus on Close, and Home restores focus to the drag title", () => {
+    const { copy: c, cx } = copy("context", { titleRole: "dialog" });
+    const root = c.render() as Element;
+    const close = root.byId("kw-context-close");
+    expect(close.styles.get("tab_stop")).toEqual([true]);
+    expect(close.styles.has("focus_visible")).toBe(true);
+    expect(c.closeButton.is_focused()).toBe(true);
+    expect(c.title.is_focused()).toBe(false);
+
+    const title = root.byId("kw-context-title");
+    const start = kit.rectOf("context");
+    title.fire("on_key_down", { key: "right" }, { stop_propagation() {} });
+    expect(kit.rectOf("context")).toEqual(start);
+    c.title.focus();
+    title.fire("on_key_down", { key: "home" }, { stop_propagation() {} });
+    const replacement = new kit.KitCopy(cx, { kitWindow: "context", overlay: kit.shared.wins.context.overlay });
+    expect(replacement.title.is_focused()).toBe(true);
+    expect(replacement.closeButton.is_focused()).toBe(false);
+  });
+
+  test("a dialog opened without requesting focus leaves its controls unfocused", () => {
+    const { copy: c } = copy("context", { titleRole: "dialog" }, { focus: false });
+    expect(c.closeButton.is_focused()).toBe(false);
+    expect(c.title.is_focused()).toBe(false);
+  });
+
+  test("a definition can replace the close button with its own controls and set the frame's surface", () => {
+    const own = (new Element("div") as unknown as { id(value: string): Element }).id("own-control");
+    const handles: any[] = [];
+    const cx = { notify: vi.fn(), focus_handle: () => { const h = { focus: vi.fn(), release: vi.fn() }; handles.push(h); return h; }, timer: { after: (_ms: number, task: () => void) => task() } };
+    host(); define("sheet", { controls: () => [own], background: () => "#123456" });
+    kit.open("sheet");
+    const tree = new kit.KitCopy(cx, { kitWindow: "sheet", overlay: kit.shared.wins.sheet.overlay }).render() as Element;
+    expect([...tree.walk()].map(node => node.identifier)).toContain("own-control");
+    expect(() => tree.byId("kw-sheet-close")).toThrow();
+    expect([...tree.walk()].some(node => node.styles.get("bg")?.[0] === "#123456")).toBe(true);
   });
 
   test("the close button closes the window", () => {
@@ -242,6 +334,16 @@ describe("window kit v1: the window copy", () => {
     press("escape");
     expect(kit.isOpen("answer")).toBe(false);
     expect(stop).toHaveBeenCalledTimes(5);
+  });
+
+  test("Home moves focus to the replacement title so the same key sequence can continue", () => {
+    const { copy: c, cx } = copy();
+    const title = (c.render() as Element).byId("kw-answer-title");
+    title.fire("on_key_down", { key: "home" }, { stop_propagation() {} });
+    const replacement = new kit.KitCopy(cx, { kitWindow: "answer", overlay: kit.shared.wins.answer.overlay });
+    expect(replacement.title.is_focused()).toBe(true);
+    (replacement.render() as Element).byId("kw-answer-title").fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
+    expect(kit.isOpen("answer")).toBe(false);
   });
 
   test("Escape closes from anywhere in the window, but only for the current copy", () => {
