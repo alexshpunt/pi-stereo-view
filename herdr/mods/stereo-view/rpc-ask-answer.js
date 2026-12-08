@@ -148,6 +148,7 @@ export class AskAnswerBridge {
     const { route } = this;
     this.windowDefinition = {
       title: () => route?.editor.pin()?.subject ?? "Answer",
+      titleRole: "dialog",
       min: [280, 240],
       pref: [720, 560],
       build,
