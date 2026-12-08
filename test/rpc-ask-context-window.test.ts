@@ -1,0 +1,156 @@
+import { describe, expect, test, vi } from "vitest";
+
+const app = vi.hoisted(() => ({ opened: [] as any[], closed: [] as number[], next: 1 }));
+vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
+vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
+vi.mock("herdr", () => ({
+  openOverlay: (spec: any) => { const id = app.next++; app.opened.push({ id, spec }); return id; },
+  closeOverlay: (id: number) => { app.closed.push(id); },
+  props: () => undefined,
+  settings: () => ({ zoom: 1 }),
+  theme: () => ({ background: "#ffffff", foreground: "#111111", muted: "#777777", border: "#dddddd", accent: "#1f62d0", hover: "#0000000c" }),
+  uiPixels: (n: number) => n,
+}));
+
+// @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
+import * as kit from "../herdr/mods/stereo-view/rpc-window-kit.js";
+// @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
+import * as ctxWindow from "../herdr/mods/stereo-view/rpc-ask-context-window.js";
+// @ts-expect-error The Herdr mod ships as JavaScript.
+import { ContextLoader, MAX_CONTEXT } from "../herdr/mods/stereo-view/rpc-ask-context.js";
+
+const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index} of the context`).join("\n");
+const QUESTION = (extra = {}) => ({ id: "q", label: "Print run", prompt: "Confirm?", type: "single", options: [], context: lines(3), ...extra });
+const FLOW = (question: any, flowId = "f1") => ({ flowId, questions: [question] });
+
+function setup(question: any, call: (name: string, fields: any) => Promise<any> = async () => null) {
+  kit.resetForTests();
+  app.opened.length = 0; app.closed.length = 0; app.next = 1;
+  const flow = FLOW(question);
+  let current: any = flow;
+  const wake = vi.fn();
+  const loader = new ContextLoader({ call, wake });
+  kit.registerHost({
+    mod: "stereo-view", viewport: () => ({ w: 1280, h: 800 }), form: () => ({ l: 760, t: 440, r: 1272, b: 740 }),
+    notify: () => {}, later: () => {},
+  });
+  ctxWindow.defineContextWindow(kit, {
+    flow: () => current, loader, typography: () => ({ mono: "Mono", monoSize: 12, uiSize: 13 }), wake,
+  });
+  const jobs: Array<() => void> = [];
+  const copy = () => {
+    const { id, spec } = app.opened.at(-1)!;
+    return new kit.KitCopy({
+      focus_handle: () => ({ focus: vi.fn(), release: vi.fn() }), notify: vi.fn(),
+      timer: { after: (_ms: number, job: () => void) => jobs.push(job) },
+    }, { ...spec.props, overlay: id });
+  };
+  const flushLayout = () => { for (let i = 0; jobs.length && i < 400; i++) jobs.shift()!(); };
+  return { flow, loader, copy, flushLayout, end: () => { current = undefined; } };
+}
+
+const textOf = (element: any) => element.snapshotLines().join("\n");
+
+describe("the context window", () => {
+  test("Open toggles it: a second Open closes it, and it is shown for that question only", () => {
+    const { flow } = setup(QUESTION());
+    const question = flow.questions[0];
+    expect(ctxWindow.isShown(kit, "f1", "q")).toBe(false);
+    expect(ctxWindow.toggleContext(kit, flow, question, {})).toBe(true);
+    expect(ctxWindow.isShown(kit, "f1", "q")).toBe(true);
+    expect(app.opened).toHaveLength(1);
+    expect(app.opened[0].spec.props).toMatchObject({ kitWindow: "context" });
+    expect(ctxWindow.toggleContext(kit, flow, question, {})).toBe(false);
+    expect(ctxWindow.isShown(kit, "f1", "q")).toBe(false);
+  });
+
+  test("a file context also identifies its basename in the floating window title", () => {
+    const { flow, copy } = setup(QUESTION({ contextSource: { kind: "file", name: "brief.txt" } }));
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    expect(textOf(copy().render())).toContain("Print run · Context");
+    expect(kit.shared.defs.context.titleRole).toBe("dialog");
+    expect(kit.shared.defs.context.titleDetail()).toBe("brief.txt");
+  });
+
+  test("opening a different question replaces the dialog without restoring focus to the old opener", () => {
+    const { flow } = setup(QUESTION());
+    const [first] = flow.questions;
+    const second = QUESTION({ id: "second", label: "Stock" });
+    flow.questions.push(second);
+    const focus = vi.fn();
+    ctxWindow.toggleContext(kit, flow, first, { opener: { focus } });
+    ctxWindow.toggleContext(kit, flow, second, {});
+    expect(app.closed).toEqual([1]);
+    expect(app.opened).toHaveLength(2);
+    expect(focus).not.toHaveBeenCalled();
+    expect(ctxWindow.isShown(kit, "f1", "second")).toBe(true);
+  });
+
+  test("it closes by itself when its flow is gone", () => {
+    const { flow, end } = setup(QUESTION());
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    end();
+    ctxWindow.closeContextIfGone(kit);
+    expect(kit.isOpen(ctxWindow.CONTEXT_KIND)).toBe(false);
+  });
+
+  test("the whole context is laid out in rows; a clipped one is read in pages and the window says what it is doing", async () => {
+    const full = lines(2000);
+    const inline = full.slice(0, 8192);
+    const pages: number[] = [];
+    const call = async (name: string, fields: any) => {
+      expect(name).toBe("context");
+      pages.push(fields.offset);
+      return { text: full.slice(fields.offset, fields.offset + fields.limit), from: fields.offset, to: fields.offset + fields.limit, total: full.length };
+    };
+    const { flow, loader, copy, flushLayout } = setup(QUESTION({ context: inline, contextClipped: true, contextLength: full.length }), call);
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    const view = copy();
+    const first = ctxWindow.buildContext(view, kit);
+    expect(textOf(first)).toMatch(/Loading the rest/);
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(pages[0]).toBe(inline.length);
+    expect(loader.entry(flow, flow.questions[0]).text).toBe(full);
+    flushLayout();
+    const done = textOf(ctxWindow.buildContext(view, kit));
+    expect(done).not.toMatch(/Loading the rest/);
+    expect(done).toMatch(/line 1999 of the context/);
+  });
+
+  test("a failed page shows its error with Retry; Retry reads again from where it stopped", async () => {
+    const full = lines(1000);
+    let fail = true;
+    const call = async (_name: string, fields: any) => fail ? null
+      : { text: full.slice(fields.offset, fields.offset + fields.limit), from: fields.offset, to: fields.offset + fields.limit, total: full.length };
+    const { flow, loader, copy } = setup(QUESTION({ context: full.slice(0, 8192), contextClipped: true, contextLength: full.length }), call);
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const view = textOf(ctxWindow.buildContext(copy(), kit));
+    expect(view).toMatch(/could not be read/);
+    expect(view).toMatch(/Retry/);
+    fail = false;
+    loader.retry(flow, flow.questions[0]);
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(loader.entry(flow, flow.questions[0]).state).toBe("done");
+  });
+
+  test("a context longer than the window keeps says so", () => {
+    const total = MAX_CONTEXT + 5000;
+    const { flow, loader, copy, flushLayout } = setup(QUESTION({ context: "x".repeat(MAX_CONTEXT), contextClipped: true, contextLength: total }));
+    const entry = loader.entry(flow, flow.questions[0]);
+    expect(loader.isTruncated(entry)).toBe(true);
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    const view = copy();
+    expect(textOf(ctxWindow.buildContext(view, kit))).toMatch(/Laying out the context/);
+    flushLayout();
+    expect(textOf(ctxWindow.buildContext(view, kit))).toMatch(/Showing the first/);
+  });
+
+  test("a window whose question is gone says so instead of drawing nothing", () => {
+    const { flow, copy, end } = setup(QUESTION());
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    end();
+    expect(textOf(ctxWindow.buildContext(copy(), kit))).toMatch(/no longer available/);
+  });
+});

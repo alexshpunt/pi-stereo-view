@@ -186,6 +186,28 @@ describe("ask bridge hub", () => {
     expect(await answer).toEqual({ aside: false });
   });
 
+  test("the staged image calls pass their chunk fields and nothing else", async () => {
+    const v = await view();
+    hub.subscribe(v.server);
+    const p = await plugin();
+    await v.peer.until(() => v.peer.of("ask.state").some(r => r.connected));
+    const chunk = "A".repeat(64 * 1024);
+    const answer = hub.request(v.server, "image", { flowId: "tool:a", imageId: "i1", mimeType: "image/png", index: 0, count: 1, data: chunk, evil: "x" });
+    await p.until(() => p.records.some(r => r.requestId));
+    const sent = p.records.find(r => r.requestId)!;
+    expect(sent).toMatchObject({ op: "image", flowId: "tool:a", imageId: "i1", mimeType: "image/png", index: 0, count: 1 });
+    expect(sent.data).toHaveLength(chunk.length);
+    expect(sent.evil).toBeUndefined();
+    p.send({ v: 1, requestId: sent.requestId, ok: true, result: { complete: true } });
+    expect(await answer).toEqual({ complete: true });
+    for (const call of ["image-read", "image-drop", "image-paste"]) {
+      const next = hub.request(v.server, call, { flowId: "tool:a", imageId: "i1" });
+      await p.until(() => p.records.some(r => r.op === call));
+      p.send({ v: 1, requestId: p.records.find(r => r.op === call)!.requestId, ok: true, result: {} });
+      expect(await next).toEqual({});
+    }
+  });
+
   test("without an extension nothing is sent (not-connected); a request in flight when the link drops has an unknown outcome", async () => {
     const v = await view();
     hub.subscribe(v.server);

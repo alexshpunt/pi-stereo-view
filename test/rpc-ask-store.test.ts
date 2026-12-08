@@ -62,6 +62,23 @@ describe("ask bridge v1: the view applies the hub's records", () => {
     expect(sanitizeFlow(frozen.flow("tool:a", { questions: Array.from({ length: 300 }, (_, i) => ({ ...frozen.QUESTION, id: `q${i}` })) }))!.questions).toHaveLength(100);
   });
 
+  test("file context exposes only the basename in the view and none in the probe", () => {
+    const asks = store();
+    const question = { ...frozen.QUESTION, context: "Text from a file." };
+    asks.receive(frozen.snapshot("b.1", 0, [frozen.flow("tool:a", {
+      questions: [
+        { ...question, contextSource: { kind: "file", name: "brief.txt", path: "/private/brief.txt" } },
+        { ...question, id: "q2", contextSource: { kind: "file", name: String.raw`C:\private\brief.txt` } },
+        { ...question, id: "q3", contextSource: { kind: "file", name: "/private/brief.txt" } },
+      ],
+    })]));
+    const [file, windowsPath, unixPath] = asks.get("tool:a")!.questions;
+    expect(file.contextSource).toEqual({ kind: "file", name: "brief.txt" });
+    expect(windowsPath.contextSource).toBeUndefined();
+    expect(unixPath.contextSource).toBeUndefined();
+    expect(JSON.stringify(asks.snapshotForProbe())).not.toContain("brief.txt");
+  });
+
   test("the probe snapshot never carries question or answer text", () => {
     const asks = store();
     asks.receive(frozen.snapshot("b.1", 0, [frozen.flow("tool:a", { draft: { secret: "TOPSECRET" } })]));
