@@ -1,9 +1,10 @@
-import { MAX_HISTORY_ENTRIES, RpcHistoryIndex, type HistoryPointer, type HistoryRange, type IndexPage, type IndexState } from "./rpc-history-index.ts";
+import { MAX_HISTORY_ENTRIES, RpcHistoryIndex, type HistoryPointer, type HistoryRange, type IndexPage, type IndexState, type ToolLink } from "./rpc-history-index.ts";
 import { HistorySnapshot, HistorySourceChanged, type SessionBoundary } from "./rpc-history-jsonl.ts";
 import { readHistoryRecord } from "./rpc-history-record.ts";
 import { historyTail } from "./rpc-history-tail.ts";
 import type { HistoryHead } from "./rpc-history-head.ts";
 import type { Entry } from "./rpc-preview-history.ts";
+import type { TranscriptTurnState } from "./transcript-turn.ts";
 
 export type HistoryWindow = {
   entries: Entry[];
@@ -12,6 +13,8 @@ export type HistoryWindow = {
   start?: number;
   total?: number;
   complete: boolean;
+  initialTurn?: TranscriptTurnState;
+  tools?: ToolLink[];
 };
 
 type IndexTarget = { boundary: SessionBoundary; leafId: string | null };
@@ -112,7 +115,8 @@ export class RpcHistoryWindowSource {
 
   private async readRange(boundary: SessionBoundary, range: HistoryRange, signal?: AbortSignal): Promise<HistoryWindow> {
     return { entries: await this.read(boundary, range.entries, signal), pointers: range.entries,
-      before: range.entries[0]?.parentId ?? null, start: range.start, total: range.total, complete: range.complete };
+      before: range.entries[0]?.parentId ?? null, start: range.start, total: range.total, complete: range.complete,
+      initialTurn: range.initialTurn, tools: range.tools };
   }
 
   async close() {

@@ -26,6 +26,7 @@ describe("RPC preview history", () => {
       { id: "compact", parentId: "reply", type: "compaction" }], "compact", cutoff);
 
     expect(history.rows().map(row => row.id)).toEqual(["e:first", "e:reply.0", "e:reply.1", steerRow]);
+    expect(history.aliases).toEqual({ [provisional[1]!.split(".", 1)[0]!]: "e:reply" });
     expect(history.rows().at(-1)).toMatchObject({ kind: "user", text: steer.content });
   });
   it("loads the active saved branch and keeps text and tool calls in message order", () => {

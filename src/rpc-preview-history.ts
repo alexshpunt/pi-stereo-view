@@ -6,6 +6,8 @@ import { savedTerminalEnds, type TerminalEnd } from "./rpc-terminal-notices.ts";
 import { sessionCard, type SessionCard } from "./rpc-session-cards.ts";
 import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
 import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnState } from "./transcript-turn.ts";
+import type { ToolLink } from "./rpc-history-index.ts";
+import type { HistorySpan } from "./rpc-history-jsonl.ts";
 
 export type ContentBlock = {
   type: string;
@@ -18,7 +20,8 @@ export type ContentBlock = {
   arguments?: unknown;
   data?: string;
   mimeType?: string;
-  imageSpan?: import("./rpc-history-jsonl.ts").HistorySpan;
+  imageSpan?: HistorySpan;
+  textSpan?: HistorySpan;
 };
 
 export type Message = {
@@ -26,6 +29,7 @@ export type Message = {
   customType?: string;
   display?: boolean;
   content?: string | ContentBlock[];
+  contentSpan?: HistorySpan;
   toolCallId?: string;
   toolName?: string;
   isError?: boolean;
@@ -68,7 +72,7 @@ export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
-export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow) & { turn?: number };
+export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow) & { turn?: number; textSpans?: HistorySpan[] };
 
 type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work" };
 type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
@@ -167,7 +171,9 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         block.type === "text" ? block.text ?? "" : block.type === "image" ? "[Image attached]" : "").filter(Boolean).join("\n");
       if (text) {
         turn = advanceTranscriptTurn(turn, "input");
-        rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}) });
+        const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(content) ? content.flatMap(block => block.textSpan ? [block.textSpan] : []) : [];
+        rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}),
+          ...(textSpans.length ? { textSpans } : {}) });
       }
       continue;
     }
@@ -185,12 +191,14 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       const rowId = `${id}.${part}`;
       if (block.type === "text" && block.text?.trim()) {
         const header = firstText ? { timestamp, usage: responseUsage || undefined } : {};
-        rows.push({ id: rowId, kind: "assistant", text: block.text, entryId, streaming, ...header });
+        rows.push({ id: rowId, kind: "assistant", text: block.text, entryId, streaming, ...header,
+          ...(block.textSpan ? { textSpans: [block.textSpan] } : {}) });
         firstText = false;
       }
       if (block.type === "thinking" && block.redacted !== true && typeof block.thinking === "string" && stripTerminalSequences(block.thinking).trim()) {
         const growing = !!streaming && part === content.length - 1 && !finishedThinking?.has(part);
-        rows.push({ id: rowId, kind: "reasoning", text: block.thinking, entryId, timestamp, streaming: growing, usage: usageInActivity });
+        rows.push({ id: rowId, kind: "reasoning", text: block.thinking, entryId, timestamp, streaming: growing, usage: usageInActivity,
+          ...(block.textSpan ? { textSpans: [block.textSpan] } : {}) });
         usageInActivity = undefined;
       }
       if (block.type !== "toolCall" || !block.id || !block.name) continue;
@@ -266,10 +274,34 @@ function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState
   return saved;
 }
 
+function linkSavedTools(rows: HistoryRow[], links?: readonly ToolLink[]) {
+  if (!links?.length) return rows;
+  const byCall = new Map(links.map(link => [link.callId, link]));
+  return rows.map(row => {
+    if (row.kind !== "tool" || !row.callId) return row;
+    const link = byCall.get(row.callId);
+    if (!link || link.entryId !== row.entryId && !link.ambiguous) return row;
+    if (link.ambiguous) return { ...row, status: "no-result" as const, callId: undefined, result: undefined,
+      resultEntryId: undefined, nested: undefined, terminals: undefined, usage: undefined, durationMs: undefined };
+    if (!row.result && link.resultEntryId) return { ...row, resultEntryId: link.resultEntryId,
+      status: finalStatus(link.isError === undefined ? undefined : link.isError === 1) };
+    return row;
+  });
+}
+
 /** Project one saved window with identities independent of its position in that window. */
-export function projectHistoryWindow(branch: readonly Entry[], initialTurn = INITIAL_TRANSCRIPT_TURN): HistoryRow[] {
+export function projectHistoryWindow(branch: readonly Entry[], initialTurn = INITIAL_TRANSCRIPT_TURN, links?: readonly ToolLink[]): HistoryRow[] {
   const asks = savedAskCompletions(branch);
-  return projectSaved(branch, initialTurn, true).rows.map(row => row.kind === "tool" ? withAskCompletion(row, asks) : row);
+  return linkSavedTools(projectSaved(branch, initialTurn, true).rows, links)
+    .map(row => row.kind === "tool" ? withAskCompletion(row, asks) : row);
+}
+function sameDelivery(live: Message, saved: Message) {
+  if (live.role !== saved.role || live.toolCallId !== saved.toolCallId) return false;
+  if (typeof live.timestamp === "number" && typeof saved.timestamp === "number") return live.timestamp === saved.timestamp;
+  if (typeof live.content === "string" || typeof saved.content === "string") return live.content === saved.content;
+  const a = live.content?.[0];
+  const b = saved.content?.[0];
+  return a?.type === b?.type && a?.id === b?.id && a?.text === b?.text && a?.thinking === b?.thinking;
 }
 
 /** Keeps the active saved branch and a provisional RPC suffix. Only Pi assigns persisted entry IDs. */
@@ -290,6 +322,7 @@ export class RpcPreviewHistory {
   private readonly now: () => number;
   private readonly stableIds: boolean;
   private serial = 0;
+  aliases: Record<string, string> = {};
 
   constructor(now: () => number = Date.now, stableIds = false) {
     this.now = now;
@@ -299,15 +332,35 @@ export class RpcPreviewHistory {
   /** Capture the provisional cut at the position of Pi's head packet, not after async disk I/O. */
   checkpointCutoff() { return this.serial; }
 
-  replaceWindow(branch: readonly Entry[], leafId: string | null, cutoff: number, initialTurn = INITIAL_TRANSCRIPT_TURN) {
+  replaceWindow(branch: readonly Entry[], leafId: string | null, cutoff: number, initialTurn = INITIAL_TRANSCRIPT_TURN, links?: readonly ToolLink[]) {
     const saved = projectSaved(branch, initialTurn, this.stableIds);
+    const prior = this.cursor;
+    if (leafId !== prior && this.stableIds) {
+      this.aliases = {};
+      const anchor = prior === undefined ? -1 : branch.findIndex(entry => entry.id === prior);
+      if (anchor >= 0 || prior === undefined && branch[0]?.parentId === null) {
+        const written = branch.slice(anchor + 1).filter(entry => entry.type === "message" && entry.message);
+        const ended = this.live.filter(message => (message.serial ?? 0) <= cutoff);
+        // Match only the newly persisted suffix and only in Pi's delivery order.
+        // Consume a disk row once, never pair an abandoned branch or the next steer.
+        let index = 0;
+        for (const live of ended) {
+          const entry = written[index];
+          const message = entry?.message;
+          if (!entry || !message) break;
+          if (!sameDelivery(live.message, message)) continue;
+          this.aliases[`p:${live.rowSerial ?? live.serial}`] = `e:${entry.id}`;
+          index++;
+        }
+      }
+    }
     this.entries.clear();
     this.cursor = leafId ?? undefined;
     this.askCompletions = savedAskCompletions(branch);
     this.savedMessageCount = saved.messageCount;
     this.savedCardCount = saved.cardCount;
     this.savedCallIds = saved.callIds;
-    this.savedRows = saved.rows;
+    this.savedRows = linkSavedTools(saved.rows, links);
     this.savedTurn = saved.turn;
     this.live = this.live.filter(message => (message.serial ?? 0) > cutoff);
     if (!this.live.length && !this.partial) {

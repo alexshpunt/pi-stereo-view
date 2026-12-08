@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
 import { HistorySnapshot, type SessionBoundary } from "./rpc-history-jsonl.ts";
-import { readHistoryIdentity } from "./rpc-history-record.ts";
-import type { HistoryPointer, HistoryRange, IndexPage, IndexReply, IndexRequest, IndexState } from "./rpc-history-index.ts";
+import { readHistoryRecord } from "./rpc-history-record.ts";
+import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnEvent } from "./transcript-turn.ts";
+import type { Entry } from "./rpc-preview-history.ts";
+import type { HistoryPointer, HistoryRange, IndexPage, IndexReply, IndexRequest, IndexState, ToolLink } from "./rpc-history-index.ts";
 
 const CHUNK_COMMIT = 128;
 const ANCHOR_BYTES = 4096;
@@ -20,7 +22,7 @@ async function openIndex() {
     throw new Error("The history index directory is not private.");
   }
   const key = createHash("sha256").update(await realpath(file)).digest("hex");
-  const path = join(root, `history-v1-${key}.sqlite`);
+  const path = join(root, `history-v2-${key}.sqlite`);
   const existing = await lstat(path).catch(error => {
     if (error.code !== "ENOENT") throw error;
     return null;
@@ -32,7 +34,13 @@ async function openIndex() {
     PRAGMA temp_store = FILE;
     PRAGMA temp.cache_size = -1024;
     CREATE TABLE IF NOT EXISTS records(start INTEGER PRIMARY KEY, end INTEGER NOT NULL, type TEXT NOT NULL,
-      id TEXT NOT NULL UNIQUE, parentId TEXT);
+      id TEXT NOT NULL UNIQUE, parentId TEXT, turn INTEGER NOT NULL, worked INTEGER NOT NULL,
+      beforeTurn INTEGER NOT NULL, beforeWork INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS calls(callId TEXT NOT NULL, entryId TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE);
+    CREATE INDEX IF NOT EXISTS call_entry ON calls(entryId);
+    CREATE INDEX IF NOT EXISTS call_id ON calls(callId);
+    CREATE TABLE IF NOT EXISTS results(callId TEXT NOT NULL, entryId TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE, isError INTEGER);
+    CREATE INDEX IF NOT EXISTS result_id ON results(callId);
     CREATE TABLE IF NOT EXISTS saved(singleton INTEGER PRIMARY KEY CHECK (singleton = 1), dev INTEGER NOT NULL, ino INTEGER NOT NULL,
       size INTEGER NOT NULL, resume INTEGER NOT NULL, anchors TEXT NOT NULL, mtime REAL NOT NULL, ctime REAL NOT NULL);
     CREATE TEMP TABLE spine(position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);`);
@@ -40,12 +48,18 @@ async function openIndex() {
 }
 
 const db = await openIndex();
-const insertRecord = db.prepare("INSERT INTO records (start, end, type, id, parentId) VALUES (?, ?, ?, ?, ?)");
+const insertRecord = db.prepare("INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+const parentTurn = db.prepare("SELECT turn, worked FROM records WHERE id = ?");
+const insertCall = db.prepare("INSERT INTO calls VALUES (?, ?)");
+const insertResult = db.prepare("INSERT INTO results VALUES (?, ?, ?)");
 const removeAfter = db.prepare("DELETE FROM records WHERE start >= ?");
 const savedMeta = db.prepare("SELECT dev, ino, size, resume, anchors, mtime, ctime FROM saved WHERE singleton = 1");
 const save = db.prepare("INSERT OR REPLACE INTO saved VALUES (1, ?, ?, ?, ?, ?, ?, ?)");
 const locate = db.prepare("SELECT position FROM spine WHERE id = ?");
-const pageRows = db.prepare("SELECT records.* FROM spine JOIN records USING (id) WHERE position >= ? ORDER BY position LIMIT ?");
+const pageRows = db.prepare("SELECT id, parentId, start, end, type, beforeTurn, beforeWork FROM spine JOIN records USING (id) WHERE position >= ? ORDER BY position LIMIT ?");
+const pageCalls = db.prepare("SELECT callId, entryId FROM calls JOIN spine ON spine.id = calls.entryId WHERE position >= ? AND position < ? LIMIT 256");
+const callCount = db.prepare("SELECT count(*) AS count FROM calls JOIN spine ON spine.id = calls.entryId WHERE callId = ?");
+const resultMatches = db.prepare("SELECT entryId, isError FROM results JOIN spine ON spine.id = results.entryId WHERE callId = ? LIMIT 2");
 const rebuildSpine = db.prepare(`WITH RECURSIVE chain(id, parentId, start, distance) AS (
     SELECT id, parentId, start, 0 FROM records WHERE id = ?
     UNION ALL SELECT parent.id, parent.parentId, parent.start, chain.distance + 1
@@ -71,6 +85,36 @@ async function anchors(snapshot: HistorySnapshot, size: number) {
 
 function post(reply: IndexReply) { port.postMessage(reply); }
 
+function turnEvent(entry: Entry): TranscriptTurnEvent {
+  if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "custom_message" && entry.display) return "work";
+  const message = entry.message;
+  if (entry.type !== "message" || !message) return "none";
+  if (message.role === "user") {
+    const content = message.content;
+    return (typeof content === "string" ? content.length :
+      Array.isArray(content) && content.some(block => block?.type === "image" || block?.text)) ? "input" : "none";
+  }
+  if (message.role !== "assistant") return "none";
+  const parts = Array.isArray(message.content) ? message.content : [];
+  return message.usage || ["aborted", "error", "length"].includes(message.stopReason ?? "") ||
+    parts.some(block => block?.type === "toolCall" || block?.text?.trim() || (block?.thinking?.trim() && !block.redacted)) ? "work" : "none";
+}
+
+function record(entry: Entry, start: number, end: number) {
+  const parent = entry.parentId ? parentTurn.get(entry.parentId) : undefined;
+  const previous = parent ? { turn: Number(parent.turn), worked: parent.worked === 1 } : INITIAL_TRANSCRIPT_TURN;
+  const next = advanceTranscriptTurn(previous, turnEvent(entry));
+  insertRecord.run(start, end, entry.type, entry.id, entry.parentId, next.turn, Number(next.worked), previous.turn, Number(previous.worked));
+  const message = entry.type === "message" ? entry.message : undefined;
+  if (message?.role === "assistant" && Array.isArray(message.content)) {
+    for (const block of message.content) {
+      if (block?.type === "toolCall" && typeof block.id === "string" && block.id.length <= 512) insertCall.run(block.id, entry.id);
+    }
+  } else if (message?.role === "toolResult" && typeof message.toolCallId === "string" && message.toolCallId.length <= 512) {
+    insertResult.run(message.toolCallId, entry.id, typeof message.isError === "boolean" ? Number(message.isError) : null);
+  }
+}
+
 async function ensure({ id, leafId, boundary }: Extract<IndexRequest, { type: "ensure" }>) {
   const snapshot = await HistorySnapshot.open(file, { boundary, allowAppend: true });
   try {
@@ -85,21 +129,27 @@ async function ensure({ id, leafId, boundary }: Extract<IndexRequest, { type: "e
       // Invalidate the old metadata before scanning; recovery after cancellation never reuses a partial update.
       transaction(() => { db.exec("DELETE FROM saved"); removeAfter.run(from); });
       let resume = from;
-      let batch: HistoryPointer[] = [];
+      let batch: { entry: Entry; start: number; end: number }[] = [];
+      let batchBytes = 0;
       const flush = () => {
         if (!batch.length) return;
         transaction(() => {
-          for (const span of batch) insertRecord.run(span.start, span.end, span.type, span.id, span.parentId);
+          for (const span of batch) record(span.entry, span.start, span.end);
         });
         batch = [];
+        batchBytes = 0;
       };
       for await (const span of snapshot.scan({ direction: "forward", from, onProgress: consumed => {
         post({ id, progress: from + consumed });
       } })) {
-        const identity = await readHistoryIdentity(snapshot, span);
-        if (identity) batch.push({ ...identity, ...span });
+        const entry = await readHistoryRecord(snapshot, span);
+        if (entry && typeof entry.type === "string" && entry.type !== "session" && typeof entry.id === "string" && entry.id &&
+            (entry.parentId === null || typeof entry.parentId === "string")) {
+          batch.push({ entry, ...span });
+          batchBytes += span.end - span.start;
+        }
         resume = span.end === boundary.size ? span.start : span.end + 1;
-        if (batch.length >= CHUNK_COMMIT) flush();
+        if (batch.length >= CHUNK_COMMIT || batchBytes >= 1024 * 1024) flush();
       }
       flush();
       const fingerprint = await anchors(snapshot, boundary.size);
@@ -134,7 +184,19 @@ function page(request: IndexPage): HistoryRange | null {
     } else if (request.kind === "after") start = pivot + 1;
     else start = Math.min(Math.max(0, total - limit), Math.max(0, pivot - Math.floor(limit / 2)));
   }
-  return { entries: pageRows.all(start, take) as HistoryPointer[], start, total, complete };
+  const entries = pageRows.all(start, take) as HistoryPointer[];
+  const first = entries[0];
+  const initialTurn = first ? { turn: first.beforeTurn ?? 0, worked: first.beforeWork === 1 } : INITIAL_TRANSCRIPT_TURN;
+  const tools: ToolLink[] = pageCalls.all(start, start + take).map(call => {
+    const callId = call.callId as string;
+    const entryId = call.entryId as string;
+    const matches = resultMatches.all(callId);
+    const ambiguous = Number(callCount.get(callId)?.count) !== 1 || matches.length > 1;
+    const result = ambiguous ? undefined : matches[0];
+    return { callId, entryId, ambiguous, resultEntryId: result?.entryId as string | undefined,
+      isError: typeof result?.isError === "number" ? result.isError : undefined };
+  });
+  return { entries, start, total, complete, initialTurn, tools };
 }
 
 let queue = Promise.resolve();

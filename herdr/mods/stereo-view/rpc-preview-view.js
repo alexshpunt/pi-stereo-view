@@ -550,6 +550,10 @@ export class RpcPreviewView {
     if (this.historyRows !== rows || this.historyKey !== historyKey) {
       this.historyRows = rows;
       this.historyWindow = history;
+      for (const expanded of [this.expanded, this.openReasoning]) for (const id of expanded) {
+        const saved = this.savedRowId(id);
+        if (saved !== id) { expanded.delete(id); expanded.add(saved); }
+      }
       this.historyKey = historyKey;
       for (const column of this.columns) {
         if (column.page?.sessionId && history?.sessionId !== column.page.sessionId) column.page = undefined;
@@ -703,6 +707,14 @@ export class RpcPreviewView {
     if (query) this.loadHistoryWindow(column, query);
   }
 
+  savedRowId(id) {
+    if (!id?.startsWith("p:")) return id;
+    const dot = id.indexOf(".");
+    const base = dot < 0 ? id : id.slice(0, dot);
+    const saved = this.historyWindow?.aliases?.[base];
+    return saved ? saved + (dot < 0 ? "" : id.slice(dot)) : id;
+  }
+
   updateColumn(column, rows) {
     const { rows: previous, index: oldIndex, measured: oldSizes, starts: previousStarts } = column;
     const offset = column.scroll.offset().y;
@@ -727,8 +739,9 @@ export class RpcPreviewView {
     // Keep host calls and interrupted measurement away from the visible list.
     this.fillPositions({ rows, measured, sizes, starts }, column === this.activity);
     Object.assign(column, { rows, index, measured, sizes, starts });
+    if (column.anchor) column.anchor.id = this.savedRowId(column.anchor.id);
     this.restoreColumnScroll(column);
-    const nextAnchor = anchor && index.get(anchor.id);
+    const nextAnchor = anchor && index.get(this.savedRowId(anchor.id));
     if (nextAnchor !== undefined) {
       column.pendingScroll = true;
       column.scroll.scroll_to_offset(Math.max(0, starts[nextAnchor] + anchorOffset));

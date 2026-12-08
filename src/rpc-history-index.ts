@@ -1,10 +1,14 @@
 import { Worker } from "node:worker_threads";
 import type { HistorySpan, SessionBoundary } from "./rpc-history-jsonl.ts";
 import type { HistoryIdentity } from "./rpc-history-record.ts";
+import type { TranscriptTurnState } from "./transcript-turn.ts";
 
 export const MAX_HISTORY_ENTRIES = 128;
-export type HistoryPointer = HistoryIdentity & HistorySpan;
-export type HistoryRange = { entries: HistoryPointer[]; start: number; total: number; complete: boolean };
+export type HistoryPointer = HistoryIdentity & HistorySpan & { beforeTurn?: number; beforeWork?: number };
+export type ToolLink = { callId: string; entryId: string; resultEntryId?: string; isError?: number; ambiguous: boolean };
+export type HistoryRange = {
+  entries: HistoryPointer[]; start: number; total: number; complete: boolean; initialTurn?: TranscriptTurnState; tools?: ToolLink[];
+};
 export type IndexState = { count: number; complete: boolean };
 export type IndexPage = { kind: "tail" | "oldest"; limit: number }
   | { kind: "before" | "around" | "after"; id: string; limit: number }

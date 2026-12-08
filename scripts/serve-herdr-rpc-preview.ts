@@ -12,8 +12,9 @@ import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-l
 import { loadPreferences, watchPreferences } from "../src/preferences.ts";
 import { receiveLines } from "../src/rpc-jsonl.ts";
 import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory, type HistoryHead } from "../src/rpc-history-head.ts";
-import type { SessionBoundary } from "../src/rpc-history-jsonl.ts";
+import { HistorySnapshot, type SessionBoundary } from "../src/rpc-history-jsonl.ts";
 import { RpcHistoryImages, type HistoryBitmap } from "../src/rpc-history-images.ts";
+import { spoolToolCopy, type HistoryCopySpool } from "../src/rpc-history-copy.ts";
 import { MAX_TOOL_BLOCKS } from "../src/rpc-tool-payload.ts";
 import { MAX_HISTORY_ENTRIES, type IndexPage } from "../src/rpc-history-index.ts";
 import { historyExcerpt, MAX_HISTORY_ROWS, packHistory } from "../src/rpc-history-packets.ts";
@@ -82,7 +83,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
       streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
     };
   }
-  const { entryId, copyText: _copyText, ...textRow } = row;
+  const { entryId, copyText: _copyText, textSpans: _textSpans, ...textRow } = row;
   const clean = historyExcerpt(stripTerminalSequences(textRow.text), 16 * 1024);
   return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
 }
@@ -271,7 +272,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         listener.dirty = false;
         const snapshot = wire;
         const ready = { type: "ready", count: snapshot.length, busy, failure, display,
-          history: activeHead && loadedWindow ? windowInfo(loadedWindow, activeHead) : undefined,
+          history: activeHead && loadedWindow ? { ...windowInfo(loadedWindow, activeHead), aliases: history.aliases } : undefined,
           dialog: writer === socket ? dialogs.current : undefined,
           composer: { ...composer, ...pasteState, ...footer.snapshot(), busy,
             ...(busy && askHub.answerWaitId && !shuttingDown && !failure && !dialogs.current ? { canDeferAnswerWait: true } : {}),
@@ -366,7 +367,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const trustedLeaf = captured.head.leafId === null || window.entries.at(-1)?.id === captured.head.leafId;
       activeHead = captured;
       loadedWindow = window;
-      if (trustedLeaf) history.replaceWindow(window.entries, captured.head.leafId, captured.cutoff);
+      if (trustedLeaf) history.replaceWindow(window.entries, captured.head.leafId, captured.cutoff, window.initialTurn, window.tools);
       reportHistory("checkpoint");
       wake();
       void source.indexHead(captured.head).then(async () => {
@@ -375,7 +376,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (!indexed || closing || activeHead !== captured || source !== dataSource) return;
         loadedWindow = indexed;
         if (captured.head.leafId === null || indexed.entries.at(-1)?.id === captured.head.leafId) {
-          history.replaceWindow(indexed.entries, captured.head.leafId, captured.cutoff);
+          history.replaceWindow(indexed.entries, captured.head.leafId, captured.cutoff, indexed.initialTurn, indexed.tools);
         }
         wake();
       }).catch(() => { /* Keep the verified tail available when the older range is unavailable. */ });
@@ -551,6 +552,39 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   function lookupRow(id: string) { return byId.get(id) ?? olderRows.get(id); }
   function lookupVersion(id: string) { return versions.get(id) ?? (olderRows.get(id)?.kind === "tool" ? 1 : undefined); }
 
+  async function savedEntryFor(id: string | undefined, signal: AbortSignal) {
+    const source = dataSource;
+    const captured = activeHead;
+    if (!source || !captured || !id) return;
+    const page = await source.page(captured.head, { kind: "around", id, limit: 1 }, signal);
+    if (captured !== activeHead || page?.entries[0]?.id !== id) return;
+    return { entry: page.entries[0], pointer: page.pointers[0]!, captured };
+  }
+
+  async function hydrateTool(row: HistoryRow | undefined, signal: AbortSignal): Promise<HistoryRow | undefined> {
+    if (row?.kind !== "tool" || row.result || !row.resultEntryId) return row;
+    const result = await savedEntryFor(row.resultEntryId, signal);
+    const message = result?.entry.message;
+    if (!message || message.role !== "toolResult" || message.toolCallId !== row.callId) return row;
+    return { ...row, result: { content: Array.isArray(message.content) ? message.content : undefined,
+      details: message.details, structuredContent: message.structuredContent, usage: message.usage },
+      durationMs: message.durationMs ?? row.durationMs };
+  }
+
+  async function largeToolCopy(row: Extract<HistoryRow, { kind: "tool" }>, field: unknown, signal: AbortSignal) {
+    const path = historyFile;
+    const captured = activeHead;
+    if (!path || !captured?.head.boundary || !row.entryId) return;
+    const [call, result] = await Promise.all([savedEntryFor(row.entryId, signal), savedEntryFor(row.resultEntryId, signal)]);
+    if (captured !== activeHead || !call) return;
+    const part = Number(/\.(\d+)$/.exec(row.id)?.[1]);
+    if (!Number.isSafeInteger(part)) return;
+    const large = [call, result].some(source => source && source.pointer.end - source.pointer.start > 64 * 1024);
+    if (!large) return;
+    const args = { span: call.pointer, part };
+    return spoolToolCopy(directory, path, captured.head.boundary, args, result?.pointer, field, signal);
+  }
+
   async function toolImages(row: HistoryRow | undefined, request: Record<string, unknown>, signal: AbortSignal) {
     const file = historyFile;
     const boundary = activeHead?.head.boundary;
@@ -587,7 +621,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const window = await progressing("reading a history page", (watch, report) =>
         source.page(captured.head, query, AbortSignal.any([signal, watch]), report));
       if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
-      const projected = projectHistoryWindow(window.entries);
+      const projected = projectHistoryWindow(window.entries, window.initialTurn, window.tools);
       const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
       const packet = packHistory(windowInfo(window, captured), projected.map(row => summarize(row, 1)), bias, 128);
       const visible = new Set(packet.rows.map(row => row.id));
@@ -623,40 +657,50 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       void progressing("searching saved history", async (watch, advance) => {
         const signal = AbortSignal.any([watch, closed.signal, sessionSearch.cancel.signal]);
         const match = historyMatch(query);
-        let window: HistoryWindow | null = initial.pointers.length ? initial : await source.page(captured.head,
-          { kind: "tail", limit: MAX_HISTORY_ENTRIES }, signal, advance);
-        let count = 0;
-        let scanned = 0;
-        let emitted = 0;
-        while (window) {
-          signal.throwIfAborted();
-          if (captured !== activeHead || source !== dataSource) throw new Error("History changed. Search again to include the new branch.");
-          const { hits, count: found } = searchHistoryWindow(window, lane, match);
-          count += found;
-          scanned += window.pointers.length;
-          advance((captured.head.boundary?.size ?? 0) + scanned);
-          // Retain match offsets in the App, not transcript rows. Count even when the hit window is full.
-          const visible = hits.slice(0, Math.max(0, 256 - emitted));
-          emitted += visible.length;
-          send(socket, { type: "history-search", token, hits: visible, count, scanned, total: window.total });
-          if (!window.before || !window.pointers.length || window.start === 0) break;
-          const before = window.pointers[0]!.id;
-          window = await source.page(captured.head, { kind: "before", id: before, limit: MAX_HISTORY_ENTRIES }, signal);
-          if (!window) throw new Error("The older history range is not available yet. Search again when indexing finishes.");
-        }
-        send(socket, { type: "history-search", token, count, scanned, done: true });
+        const sourceFile = historyFile;
+        const snapshot = sourceFile && captured.head.boundary ? await HistorySnapshot.open(sourceFile, { boundary: captured.head.boundary, allowAppend: true }) : undefined;
+        let progress = captured.head.boundary?.size ?? 0;
+        try {
+          let window: HistoryWindow | null = initial.pointers.length ? initial : await source.page(captured.head,
+            { kind: "tail", limit: MAX_HISTORY_ENTRIES }, signal, advance);
+          let count = 0;
+          let scanned = 0;
+          let emitted = 0;
+          while (window) {
+            signal.throwIfAborted();
+            if (captured !== activeHead || source !== dataSource) throw new Error("History changed. Search again to include the new branch.");
+            const { hits, count: found } = await searchHistoryWindow(window, lane, match, snapshot, signal, () => advance(++progress));
+            count += found;
+            scanned += window.pointers.length;
+            advance(++progress);
+            // Retain match offsets in the App, not transcript rows. Count even when the hit window is full.
+            const visible = hits.slice(0, Math.max(0, 256 - emitted));
+            emitted += visible.length;
+            send(socket, { type: "history-search", token, hits: visible, count, scanned, total: window.total });
+            if (!window.before || !window.pointers.length || window.start === 0) break;
+            const before = window.pointers[0]!.id;
+            window = await source.page(captured.head, { kind: "before", id: before, limit: MAX_HISTORY_ENTRIES }, signal);
+            if (!window) throw new Error("The older history range is not available yet. Search again when indexing finishes.");
+          }
+          await snapshot?.verify();
+          send(socket, { type: "history-search", token, count, scanned, done: true });
+        } finally { await snapshot?.close(); }
       }).catch(error => {
         if (search === sessionSearch && !sessionSearch.cancel.signal.aborted && !closed.signal.aborted) {
           send(socket, { type: "history-search", token, done: true, error: errorMessage(error) });
         }
       });
     }
-    let transfer: { row: string; text: string; next: number } | undefined;
+    let transfer: { row: string; text?: string; spool?: HistoryCopySpool; next: number } | undefined;
+    let transferRevision = 0;
     let transferTimer: ReturnType<typeof setTimeout> | undefined;
     const clearTransfer = () => {
       clearTimeout(transferTimer);
       transferTimer = undefined;
+      const spool = transfer?.spool;
       transfer = undefined;
+      transferRevision++;
+      void spool?.close().catch(() => undefined);
     };
     socket.on("close", () => {
       search?.cancel.abort();
@@ -852,7 +896,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           result = { text: row.kind === "reasoning" ? row.text : row.copyText ?? row.text };
         } else if (op === "tool-source") {
           if (typeof id !== "string" || message.version !== lookupVersion(id)) throw new Error("The script has changed.");
-          const row = requestedTool(lookupRow(id), message.nested);
+          const row = requestedTool(await hydrateTool(lookupRow(id), closed.signal), message.nested);
           const source = row && exactSpecialtyField(row, "source");
           if (source === undefined) throw new Error("Script source is unavailable.");
           result = toolCopyChunk(source, message.offset);
@@ -861,18 +905,26 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const key = JSON.stringify([id, message.nested, message.field]);
           if (message.offset === 0) {
             clearTransfer();
-            const row = requestedTool(lookupRow(id), message.nested);
+            const revision = transferRevision;
+            const row = requestedTool(await hydrateTool(lookupRow(id), closed.signal), message.nested);
             if (!row) throw new Error("This call is no longer available.");
-            const text = message.field === undefined ? originalToolPayload(row) : exactSpecialtyField(row, message.field);
-            if (text === undefined) throw new Error("This part of the call was not recorded.");
-            transfer = { row: key, text, next: 0 };
+            const spool = message.nested === undefined ? await largeToolCopy(row, message.field, closed.signal) : undefined;
+            if (closed.signal.aborted || revision !== transferRevision) {
+              await spool?.close();
+              throw new Error("The copy was cancelled.");
+            }
+            const text = spool ? undefined : message.field === undefined ? originalToolPayload(row) : exactSpecialtyField(row, message.field);
+            if (text === undefined && !spool) throw new Error("This part of the call was not recorded.");
+            transfer = { row: key, text, spool, next: 0 };
           }
           if (!transfer || transfer.row !== key || message.offset !== transfer.next) {
             throw new Error("The copy expired. Try copying the call again.");
           }
-          const chunk = toolCopyChunk(transfer.text, message.offset);
-          transfer.next += chunk.text.length;
-          if (transfer.next === chunk.total) clearTransfer();
+          const current = transfer;
+          const chunk = current.spool ? await current.spool.chunk(message.offset) : toolCopyChunk(current.text!, message.offset);
+          if (transfer !== current) throw new Error("The copy was cancelled.");
+          current.next += chunk.text.length;
+          if (current.next === chunk.total) clearTransfer();
           else {
             // Retain one immutable snapshot per connection, and only during an explicit copy.
             clearTimeout(transferTimer);
@@ -884,8 +936,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const version = typeof id === "string" ? lookupVersion(id) : undefined;
           if (op === "image" && typeof id === "string") result = await historyImages.chunk(id, message.offset, closed.signal);
           if (op === "tool") {
-            const registered = await toolImages(row, message, closed.signal);
-            result = await assets.request(row, message, block => block.imageSpan && registered.get(block.imageSpan.start));
+            const hydrated = await hydrateTool(row, closed.signal);
+            const registered = await toolImages(hydrated, message, closed.signal);
+            result = await assets.request(hydrated, message, block => block.imageSpan && registered.get(block.imageSpan.start));
           } else if (result === undefined) result = await assets.request(row, message);
           if (op === "tool" && result && typeof result === "object" && "codemode" in result) result = { ...result, sourceVersion: version };
         }

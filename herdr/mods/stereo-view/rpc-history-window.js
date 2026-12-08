@@ -35,4 +35,3 @@ export function historyRequest(window, first, last, offset, viewport, extent) {
   }
   return null;
 }
-EOF

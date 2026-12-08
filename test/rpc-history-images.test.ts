@@ -25,7 +25,7 @@ it("returns content-addressed image chunks from an indexed range instead of reta
     expect(first?.data.length).toBe(512 * 1024);
     expect(first?.total).toBe(encoded.length);
     const second = await images.chunk(image.id, first?.data.length);
-    expect(first?.data + second?.data).toBe(encoded);
+    expect((first?.data ?? "") + (second?.data ?? "")).toBe(encoded);
     images.clear();
     expect(await images.chunk(image.id, 0)).toBeUndefined();
   } finally { await rm(folder, { recursive: true, force: true }); }
