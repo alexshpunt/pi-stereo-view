@@ -161,6 +161,18 @@ def inside_pane(case: Any, label: str, probe: dict[str, Any], patterns: tuple[st
 
 # --- driving the form ------------------------------------------------------------------------------------------------------
 
+def tab_to_pill(case: Any) -> list[str]:
+    # The wide pill comes before the question arrows in focus order; at 280 it comes right after them.
+    case.click_named("Previous question")
+    case.click_named("Next question")
+    trail = []
+    for _ in range(5):
+        case.key("tab" if case.size == "280" else "shift+tab")
+        trail.append(case.focused_id())
+        if trail[-1] == "rpc-ask-queue":
+            break
+    return trail
+
 def next_step(case: Any, step: int) -> None:
     case.click_named("Next")
     case.wait_probe(lambda p: ask_state(p).get("step") == step, f"step {step}", 10)
@@ -298,7 +310,7 @@ def visual(case: Any) -> None:
     case.wait_probe(lambda p: queue_of(p).get("listOpen") is False, "the list to close", 10)
 
     # Keyboard: Tab reaches the pill (ringed), Enter opens and closes the list.
-    trail = case.tab_to("rpc-ask-queue", limit=40, anchor="Previous question|Next question")
+    trail = tab_to_pill(case)
     check(f"[{case.name}] [{opening}] Tab reaches the pending pill (keyboard focus)", trail[-1:] == ["rpc-ask-queue"], {"trail": trail})
     case.shot("queued-focus")
     case.key("enter")
@@ -352,7 +364,7 @@ def visual(case: Any) -> None:
     case.shot("blocking-list")
     case.click_named("Pending forms,*")
     case.wait_probe(lambda p: queue_of(p).get("listOpen") is False, "the list to close", 10)
-    trail = case.tab_to("rpc-ask-queue", limit=40, anchor="Previous question|Next question")
+    trail = tab_to_pill(case)
     check(f"[{case.name}] [{blocking}] Tab reaches the pill of the blocking form", trail[-1:] == ["rpc-ask-queue"], {"trail": trail})
     case.shot("blocking-focus")
 

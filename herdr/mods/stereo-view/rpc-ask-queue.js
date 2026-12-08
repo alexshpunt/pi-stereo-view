@@ -61,12 +61,12 @@ export function queueParts({ controller, ctx, text, flow, narrow, iconButton }) 
     if (!queue.listOpen) return null;
     const rows = queue.items();
     const box = v_flex().id("rpc-ask-queue-list").w_full().min_w(0).flex_none().px(LIST_MARGIN.x).py(LIST_MARGIN.y)
-      .accessibility_label("Pending forms");
+      .role("list").accessibility_label("Pending forms");
     const inner = v_flex().id("rpc-ask-queue-rows").w_full().min_w(0).max_h(LIST_MAX_HEIGHT).p(LIST_PAD).rounded(8).bg(t.background)
       .overflow_y_scroll();
     for (const row of rows) {
       inner.child(h_flex().w_full().min_w(0).items_center().justify_between().gap(4).px(ROW_PAD.x).py(ROW_PAD.y)
-        .accessibility_label(`${row.title}, ${row.state}`)
+        .role("list_item").accessibility_label(`${row.title}, ${row.state}`)
         .child(text().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.title))
         .child(text().flex_none().whitespace_nowrap().text_color(t.muted).child(row.state)));
     }
