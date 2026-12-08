@@ -302,8 +302,9 @@ def visual(case: Any) -> None:
 
     case.click_named("Pending forms,*")
     probe = case.wait_probe(lambda p: queue_of(p).get("listOpen") is True, "the list to open", 10)
-    rows = case.uia_retry(f"{opening}, *", bool, 8)
-    check(f"[{case.name}] [{opening}] the pill opens the list: the form is Open", [r["name"] for r in rows] == [f"{opening}, Open"], rows)
+    rows = queue_of(probe).get("rows")
+    check(f"[{case.name}] [{opening}] the pill opens the list: the form is Open",
+          rows == [{"flowId": flow_id(case, opening), "state": "Open"}], rows)
     time.sleep(0.6)
     case.shot("queued-list")
     case.click_named("Pending forms,*")
@@ -356,10 +357,9 @@ def visual(case: Any) -> None:
     case.shot("blocking-pending")
     case.click_named("Pending forms,*")
     case.wait_probe(lambda p: queue_of(p).get("listOpen") is True, "the list to open", 10)
-    rows = case.uia_retry("*, *", lambda f: any(r["name"].endswith(", Aside") for r in f), 8)
-    names = sorted(r["name"] for r in rows if r["name"].endswith((", Open", ", Queued", ", Aside")))
+    rows = queue_of(case.probe()).get("rows")
     check(f"[{case.name}] [{blocking}] the list shows the blocking form as Open and the put-aside one as Aside",
-          names == sorted([f"{blocking}, Open", f"{opening}, Aside"]), names)
+          rows == [{"flowId": flow_id(case, blocking), "state": "Open"}, {"flowId": flow_id(case, opening), "state": "Aside"}], rows)
     time.sleep(0.6)
     case.shot("blocking-list")
     case.click_named("Pending forms,*")
@@ -406,10 +406,9 @@ def visual(case: Any) -> None:
           and total == 2, {"queue": queue_of(probe), "requests": total})
     case.click_named("Pending forms,*")
     case.wait_probe(lambda p: queue_of(p).get("listOpen") is True, "the list to open", 10)
-    rows = case.uia_retry("*, *", lambda f: any(r["name"].endswith(", Queued") for r in f), 8)
-    names = sorted(r["name"] for r in rows if r["name"].endswith((", Open", ", Queued", ", Aside")))
+    rows = queue_of(case.probe()).get("rows")
     check(f"[{case.name}] [Opening report] the list shows the first form Open and the second Queued, in order",
-          names == sorted([f"{opening}, Open", "Opening report, Queued"]), names)
+          rows == [{"flowId": flow_id(case, opening), "state": "Open"}, {"flowId": flow_id(case, "Opening report"), "state": "Queued"}], rows)
     time.sleep(0.6)
     case.shot("queued-three")
     case.click_named("Pending forms,*")

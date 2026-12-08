@@ -81,6 +81,11 @@ export class AskQueueView {
   }
 
   probe() {
-    return { aside: this.store.aside, pending: this.pendingQuestions(), pendingForms: this.pendingFlows().length, listOpen: this.listOpen, resumable: this.resumable() };
+    return {
+      aside: this.store.aside, pending: this.pendingQuestions(), pendingForms: this.pendingFlows().length,
+      listOpen: this.listOpen, resumable: this.resumable(),
+      // The native probe can check the order of the rendered rows without exposing their titles.
+      rows: this.listOpen ? this.items().map(({ flowId, state }) => ({ flowId, state })) : [],
+    };
   }
 }

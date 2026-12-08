@@ -5,16 +5,15 @@
 // mockup side by side (`compose.py` of the LPT-2297 harness, Pillow). Same method as scripts/native/lpt-2297/compare.mjs.
 //
 //   label             mockup state                                                                   region
-//   queued            case 11, the blocking form cancelled: the background "Greenhouse opening plan"  Activity column
-//                     is the open form with its pill "2 pending" and the "Put questions aside" icon
+//   queued            default: "Greenhouse opening plan", "2 pending" and "Put questions aside"     Activity column
 //   queued-list       the same, the pill's list open ("Open")                                         Activity column
 //   queued-focus      the same, keyboard focus on the pill                                            Activity column
-//   aside             the same, "Put questions aside": the strip with Resume questions                Activity column
-//   blocking-pending  case 11 as it opens: the blocking form with the pill "2 pending"               Activity column
-//   blocking-list     case 11, the pill's list ("Open", "Queued"; the mockup has no "Aside" here)     Activity column
-//   blocking-focus    case 11, keyboard focus on the pill                                            Activity column
-//   hidden            the "queued" state with Activity hidden                                         whole pane
-// `queued-three` has no mockup counterpart (the mockup cannot add a second background form to the open one) and is not compared.
+//   aside             first option chosen, then "Put questions aside": the Resume questions strip     Activity column
+//   blocking-pending  background put aside, Mock blocking call: "Confirm the print run", "2 pending"  Activity column
+//   blocking-list     the same, the pill's list ("Open", "Aside")                                      Activity column
+//   blocking-focus    the same, keyboard focus on the pill                                            Activity column
+//   queued-three      first option chosen, Mock background call: "3 pending" list ("Open", "Queued")  Activity column
+//   hidden            the same, list closed and Activity hidden                                       whole pane
 //
 // node compare.mjs --run RUN_OUT --mockup index.html [--pw DIR_OF_playwright-core] [--chrome EXE] [--themes paper,ink]
 //                  [--sizes wide,280] [--labels ...] [--scale 1.5]
@@ -42,19 +41,29 @@ const { chromium } = require(args.pw ? resolve(args.pw) : "playwright-core");
 const WIDTHS = { wide: 520, "280": 280 };
 const DIVIDER = 8;                  // DIP between the chat pane and the Activity pane in the native App
 const SCALE = Number(args.scale ?? 1.5);
-// Case 11 ("Blocking") opens the blocking form with the background "Greenhouse opening plan" pending behind it; cancelling the
-// blocking form (x, nothing chosen) makes the background form the open one.
-const dismissBlocking = async page => { await page.click("#ask [data-act=dismiss]"); };
-const ringOnPill = (control) => async page => { await page.focus(`#ask [data-act=${control}]`); await page.keyboard.press("Shift+Tab"); };
+const click = (page, action) => page.locator(`[data-act=${action}]`).first().click();
+const pickBench = page => page.locator('#ask [data-act=choose][data-value="0"]').click();
+const ringOnPill = control => async page => {
+  await page.focus(`#ask [data-act=${control}]`);
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Shift+Tab");
+    if (await page.locator("#ask .pending-pill:focus-visible").count()) return;
+  }
+  throw new Error("Could not reach the mockup's pending pill with Shift-Tab");
+};
+const aside = async page => { await pickBench(page); await click(page, "defer"); };
+const blocking = async page => { await aside(page); await click(page, "foreground"); };
+const queuedThree = async page => { await pickBench(page); await click(page, "background"); };
 const STATES = {
-  queued: { after: dismissBlocking },
-  "queued-list": { after: async page => { await dismissBlocking(page); await page.click("#ask [data-act=queue]"); } },
-  "queued-focus": { after: async page => { await dismissBlocking(page); await ringOnPill("defer")(page); } },
-  aside: { after: async page => { await dismissBlocking(page); await page.click("#ask [data-act=defer]"); } },
-  "blocking-pending": {},
-  "blocking-list": { after: async page => { await page.click("#ask [data-act=queue]"); } },
-  "blocking-focus": { after: ringOnPill("dismiss") },
-  hidden: { full: true, hidden: true, after: dismissBlocking },
+  queued: {},
+  "queued-list": { after: page => click(page, "queue") },
+  "queued-focus": { after: ringOnPill("defer") },
+  aside: { after: aside },
+  "blocking-pending": { after: blocking },
+  "blocking-list": { after: async page => { await blocking(page); await click(page, "queue"); } },
+  "blocking-focus": { after: async page => { await blocking(page); await ringOnPill("dismiss")(page); } },
+  "queued-three": { after: async page => { await queuedThree(page); await click(page, "queue"); } },
+  hidden: { full: true, hidden: true, after: queuedThree },
 };
 const labels = (args.labels ?? Object.keys(STATES).join(",")).split(",");
 const themes = (args.themes ?? "paper,ink").split(",");
@@ -93,7 +102,6 @@ try {
     const page = await context.newPage();
     await page.goto(`${pathToFileURL(mockup).href}?variant=mix&theme=${theme}`);
     await page.click('[data-act=notes][aria-pressed="true"]').catch(() => {});
-    await page.click('[data-act=preset][data-value="11"]');
     if (state.hidden) await page.selectOption("#width", "hidden");
     else await page.selectOption("#width", size === "280" ? "narrow" : "wide");
     if (state.after) await state.after(page);
