@@ -89,6 +89,11 @@ function literals(node, rule, checker, trail = new Set()) {
   if (ts.isBinaryExpression(node)) {
     const operator = node.operatorToken.kind;
     if (operator === K.AmpersandAmpersandToken) return find(node.right);
+    // Concatenating a unit onto a resolved numeric token is only an API conversion.
+    if (operator === K.PlusToken && (rule === 'font-size' || rule === 'line-height') &&
+        ts.isStringLiteralLike(node.right) && /^(?:px|pt|em|rem|%)$/.test(node.right.text)) {
+      return find(node.left);
+    }
     if (literalOperators.has(operator)) return [...find(node.left), ...find(node.right)];
   }
   if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(find);

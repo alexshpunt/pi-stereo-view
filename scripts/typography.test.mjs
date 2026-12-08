@@ -51,6 +51,7 @@ test('allows inherited typography, tokens, and non-typographic numbers and text'
     function render(size = role) {
       return div().w(14).gap(uiSize(4)).font_family(fontFamily).text_size(size)
         .line_height(uiSize(typography.lineHeight)).font_weight(typography.weight)
+        .line_height(typography.lineHeightDip + 'px')
         .child(icon("close").size(14)).child('Try "13px" or .font_bold()')
         .child(Editor({ font_size: settings().mono_font_size, width: 48, value: 'Arial' }));
     }

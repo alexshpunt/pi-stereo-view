@@ -52,7 +52,6 @@
   ["herdr/mods/stereo-view/tool-renderers/call-label.js","font-weight","paintCallLabel","font_semibold()",""],
   ["herdr/mods/stereo-view/tool-renderers/call-label.js","line-height","callLabelFit","lineHeight = ctx.callHeight ?? 26","26"],
   ["herdr/mods/stereo-view/tool-renderers/image-dialog.js","font-weight","paintAskImage","font_weight(500)","500"],
-  ["herdr/mods/stereo-view/tool-renderers/terminal-specialty.js","line-height","terminalBlock","line_height(lineHeight + \"px\")","\"px\""],
   ["herdr/mods/stereo-view/tree-interact.js","line-height","","lineHeight: 1","1"],
   ["herdr/mods/stereo-view/tree-panel.js","font-weight","createTreePanels > headerFragment","font_semibold()",""],
   ["herdr/mods/stereo-view/tree-panel.js","font-weight","createTreePanels > lines","font_semibold()",""],
