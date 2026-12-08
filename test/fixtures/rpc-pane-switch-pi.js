@@ -33,6 +33,7 @@ if (args[0] !== "--mode") {
   }
   const lines = createInterface({ input: process.stdin });
   let reserved = false;
+  let settled = false;
   lines.on("line", line => {
     const { type, id, message } = JSON.parse(line);
     if (type === "prompt" && message.startsWith("/herdr-rpc-fence reserve ")) {
@@ -42,6 +43,17 @@ if (args[0] !== "--mode") {
     }
     if (CASE_FAILURE === "history" && type === "get_entries") {
       console.log(JSON.stringify({ type: "response", id, success: false, error: "Private tool output must not appear in the label." }));
+      return;
+    }
+    if (type === "prompt" && message === "Refresh the preview") {
+      console.log(JSON.stringify({ type: "agent_start" }));
+      settled = true;
+      console.log(JSON.stringify({ type: "agent_settled" }));
+    }
+    const refreshType = CASE_FAILURE === "later-history" ? "get_entries"
+      : CASE_FAILURE === "later-composer" ? "get_available_thinking_levels" : undefined;
+    if (settled && type === refreshType) {
+      console.log(JSON.stringify({ type: "response", id, success: false, error: "Could not refresh the preview fixture." }));
       return;
     }
     const data = {

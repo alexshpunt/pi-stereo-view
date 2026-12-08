@@ -37,7 +37,7 @@ function fixture() {
     input: { value: () => text }, pendingCount: () => 0, syncRpcDraft() {}, closeRpc() {},
   };
   return { view, outgoing, report: vi.fn(), timers,
-    ready: () => onLine(JSON.stringify({ type: "ready", count: 0 })),
+    ready: (snapshot: { refreshFailure?: string } = {}) => onLine(JSON.stringify({ type: "ready", count: 0, ...snapshot })),
     lose: () => onExit(),
     draft: (value: string) => { text = value; },
     drain: async () => { for (const job of jobs.splice(0)) await job(); },
@@ -57,6 +57,20 @@ test("one early TUI click waits for the GUI snapshot and starts exactly one grac
     await f.drain();
     expect(f.outgoing).toEqual(["handoff"]);
     expect(f.report.mock.calls).toEqual([["switching"]]);
+  } finally { f.view.close(); }
+});
+
+test("a data refresh failure reaches the view without blocking the graceful return", async () => {
+  const f = fixture();
+  try {
+    f.view.returnTo("tui", f.report);
+    f.ready({ refreshFailure: "History refresh failed" });
+    await f.drain();
+    expect(f.view.refreshFailure).toBe("History refresh failed");
+    expect(f.outgoing).toEqual(["handoff"]);
+    expect(f.report.mock.calls).toEqual([["switching"]]);
+    f.ready();
+    expect(f.view.refreshFailure).toBeUndefined();
   } finally { f.view.close(); }
 });
 

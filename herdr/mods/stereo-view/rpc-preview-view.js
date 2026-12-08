@@ -436,10 +436,12 @@ export class RpcPreviewView {
     // Keep the previous rows visible, but only the new relay's snapshot makes it ready.
     this.ready = false;
     this.failure = undefined;
+    this.refreshFailure = undefined;
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
       this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
-        (rows, busy, failure, composer, dialog, display) => this.updateRows(rows, busy, failure, composer, dialog, display), note => {
+        (rows, busy, failure, composer, dialog, display, refreshFailure) =>
+          this.updateRows(rows, busy, failure, composer, dialog, display, refreshFailure), note => {
           this.terminals.reset();
           this.asks.reset();
           this.failure = note;
@@ -579,20 +581,21 @@ export class RpcPreviewView {
     });
   }
 
-  updateRows(rows, busy, failure, composer, dialog, display) {
+  updateRows(rows, busy, failure, composer, dialog, display, refreshFailure) {
     const displayKey = JSON.stringify(display);
     const displayChanged = this.displayKey !== displayKey;
     this.display = display;
     this.displayKey = displayKey;
     const dialogChanged = this.dialog.update(dialog);
     let changed = false;
-    const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure;
+    const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure || this.refreshFailure !== refreshFailure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
     this.composerState = composer;
     this.composer?.syncRpcDraft();
     if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.busy = busy;
     this.failure = failure;
+    this.refreshFailure = refreshFailure;
     this.ready = true;
     if (this.historyRows !== rows) {
       this.historyRows = rows;
@@ -2697,7 +2700,7 @@ export class RpcPreviewView {
       this.wakeRow(this.detailResizeRow);
       if (!this.detailState.drag) this.detailResizeRow = undefined;
     });
-    const status = this.copyError ?? this.failure ?? this.notice ?? (!this.ready ? "Connecting to Pi…" : null);
+    const status = this.copyError ?? this.failure ?? this.notice ?? this.refreshFailure ?? (!this.ready ? "Connecting to Pi…" : null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)

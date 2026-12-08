@@ -4,8 +4,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -240,6 +241,42 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     const current = await launch(failure, "gui");
     expect(await current.assertTui()).toMatch(reason);
   });
+
+  it.each(["later-history", "later-composer"])(
+    "gracefully returns to the same TUI after a %s refresh failure on an open relay", async failure => {
+      const current = await launch(failure);
+      const route = await current.waitForRoute();
+      const socket = createConnection(route.socket);
+      const lines = createInterface({ input: socket });
+      const incoming = lines[Symbol.asyncIterator]();
+      const send = (packet: object) => socket.write(JSON.stringify(packet) + "\n");
+      async function receive(match: (packet: Record<string, unknown>) => boolean) {
+        for (;;) {
+          const line = await incoming.next();
+          if (line.done) throw new Error("GUI v2 relay closed before replying");
+          const packet = JSON.parse(line.value);
+          if (match(packet)) return packet;
+        }
+      }
+      try {
+        await once(socket, "connect");
+        send({ op: "subscribe", writable: true });
+        await receive(packet => packet.type === "ready");
+        send({ op: "prompt", rq: 1, message: "Refresh the preview" });
+        expect((await receive(packet => packet.rq === 1)).result).toEqual({ ok: true });
+        const snapshot = await receive(packet => packet.type === "ready" && !packet.busy && Boolean(packet.failure || packet.refreshFailure));
+        expect(snapshot.failure).toBeUndefined();
+        expect(snapshot.refreshFailure).toEqual(expect.any(String));
+        expect(snapshot.composer).toMatchObject({ writable: true, sessionId: route.session });
+        send({ op: "handoff", rq: 2, mode: "tui", draft: false, owner: route.owner, session: route.session });
+        expect((await receive(packet => packet.rq === 2)).result).toEqual({ outcome: "switching" });
+        expect(await current.assertTui([...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"])).toBe("");
+      } finally {
+        lines.close();
+        socket.destroy();
+      }
+    },
+  );
 
   it.each([
     ["normal", "tui", ""],

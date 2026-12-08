@@ -165,6 +165,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const sendQueue = new RpcPreviewSendQueue();
   let pasteState: { attached: number; staged: unknown[]; followUpKeys?: string[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
+  let historyFailure: string | undefined;
+  let composerFailure: string | undefined;
+  let attachmentFailure: string | undefined;
   let startupFault: RpcPaneStartupError | undefined;
   let startupPhase: "controls" | "history" | "socket" | "route" = "controls";
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
@@ -228,7 +231,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       while (listener.dirty && !socket.destroyed) {
         listener.dirty = false;
         const snapshot = wire;
-        const state = { busy, failure };
+        const state = { busy, failure, refreshFailure: attachmentFailure ?? historyFailure ?? composerFailure };
+        const writable = writer === socket && !state.failure && !attachmentFailure;
         let from = 0;
         while (from < snapshot.length && listener.sent[from] === snapshot[from]) from++;
         let batch: WireRow[] = [], size = 0;
@@ -256,9 +260,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         await flush();
         send(socket, { type: "ready", count: snapshot.length, ...state, display, dialog: writer === socket ? dialogs.current : undefined,
           composer: { ...composer, ...pasteState, ...footer.snapshot(), busy: state.busy,
-            ...(state.busy && askHub.answerWaitId && !shuttingDown && !state.failure && !dialogs.current ? { canDeferAnswerWait: true } : {}),
+            ...(state.busy && writable && askHub.answerWaitId && !shuttingDown && !dialogs.current ? { canDeferAnswerWait: true } : {}),
             workingMessage: state.busy ? describeWork(snapshot) : undefined,
-            writable: writer === socket && !state.failure } });
+            writable } });
         listener.sent = snapshot;
       }
     } catch (error) {
@@ -319,35 +323,45 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         // delivery can already follow the response in the same stdout chunk.
         history.commit(entries);
       });
+      historyFailure = undefined;
     } catch (error) {
       // Keep the live suffix, so a failed checkpoint can be retried without dropping an accepted turn.
-      failure = errorMessage(error);
+      historyFailure = "Could not refresh the saved history. Showing the last available history.";
       throw error;
-    }
+    } finally { wake(); }
   }
 
   async function refreshComposer(loadCatalogue = false): Promise<void> {
-    const previous = session;
-    session = await rpc("get_state") as SessionState;
-    if (previous && (previous.sessionId !== session.sessionId || previous.model?.id !== session.model?.id ||
-      previous.model?.provider !== session.model?.provider || previous.thinkingLevel !== session.thinkingLevel)) footer.resetTiming();
-    const [available] = await Promise.all([
-      rpc("get_available_thinking_levels") as Promise<{ levels: string[] }>,
-      ...(loadCatalogue ? [rpc("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
-        rpc("get_commands").then(data => {
-          commands = (data as { commands: RpcCommand[] }).commands;
-          writableCommand = commands.some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
-        })] : []),
-    ]);
-    composer = {
-      sessionId: session.sessionId,
-      model: session.model ? modelKey(session.model) : undefined,
-      models: modelList.slice(0, 200).map(model => ({ id: modelKey(model), name: model.name ?? model.id })),
-      thinking: session.thinkingLevel,
-      levels: available.levels,
-      attachments: writableCommand,
-    };
-    wake();
+    try {
+      const current = await rpc("get_state") as SessionState;
+      const [available, models, catalogue] = await Promise.all([
+        rpc("get_available_thinking_levels") as Promise<{ levels: string[] }>,
+        loadCatalogue ? rpc("get_available_models") as Promise<{ models: Model[] }> : undefined,
+        loadCatalogue ? rpc("get_commands") as Promise<{ commands: RpcCommand[] }> : undefined,
+      ]);
+      const nextModels = models?.models ?? modelList;
+      const nextCommands = catalogue?.commands ?? commands;
+      const attachments = nextCommands.some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
+      const nextComposer = {
+        sessionId: current.sessionId,
+        model: current.model ? modelKey(current.model) : undefined,
+        models: nextModels.slice(0, 200).map(model => ({ id: modelKey(model), name: model.name ?? model.id })),
+        thinking: current.thinkingLevel,
+        levels: available.levels,
+        attachments,
+      };
+      if (session && (session.sessionId !== current.sessionId || session.model?.id !== current.model?.id ||
+        session.model?.provider !== current.model?.provider || session.thinkingLevel !== current.thinkingLevel)) footer.resetTiming();
+      session = current;
+      modelList = nextModels;
+      commands = nextCommands;
+      writableCommand = attachments;
+      composer = nextComposer;
+      composerFailure = undefined;
+    } catch (error) {
+      composerFailure = "Could not refresh the composer. Showing the last available settings.";
+      throw error;
+    } finally { wake(); }
   }
 
   function recordTiming(event: RpcEvent): void {
@@ -382,8 +396,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const keys: unknown = state.followUpKeys;
           pasteState = { attached: state.attached, staged: state.staged,
             followUpKeys: Array.isArray(keys) && keys.every(key => typeof key === "string") ? keys : undefined };
-          wake();
-        } catch { failure = "The paste extension returned invalid composer state"; wake(); }
+          attachmentFailure = undefined;
+        } catch { attachmentFailure = "Could not read the Paste Composer attachment state."; }
+        wake();
       } else if (event.method === "setStatus" && event.statusKey === COMPOSER_FOOTER_STATUS && event.statusText) {
         try { footer.configure(event.statusText); }
         catch (error) { console.error("Could not read the Paste Composer footer:", errorMessage(error)); }
@@ -408,7 +423,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     } else if (event.type === "agent_settled") {
       sendQueue.settle();
       const revision = ++activityRevision;
-      void commit().then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
+      // The refreshes retain their last good data and report their own warnings.
+      void commit().catch(() => {}).then(() => refreshComposer()).catch(() => {})
         .finally(() => {
           if (activityRevision === revision) busy = false;
           wake();
@@ -560,12 +576,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             if (message.mode !== "gui" && message.mode !== "tui") throw new Error("Choose GUI v1 or TUI.");
             if (busy || mutation || aborting || dialogs.current || pasteState.staged.length) throw new Error("Finish the current turn, dialog, or attachments before switching.");
             if (writer !== socket || message.draft !== false) throw new Error("Reconnect the GUI v2 composer and send or clear its draft before switching.");
+            if (attachmentFailure) throw new Error("Pi could not verify the attachment state. Check its composer before switching.");
             shuttingDown = true;
             let reservation: string | undefined;
             try {
-              await refreshComposer();
-              if (busy || dialogs.current || pasteState.staged.length || session?.isStreaming || session?.isCompacting ||
-                session?.pendingMessageCount !== 0) throw new Error("Pi has pending work. Wait for it before switching.");
+              // Returning needs live Pi state, not the history or composer catalogue.
+              const currentState = await rpc("get_state") as SessionState;
+              if (busy || dialogs.current || attachmentFailure || pasteState.staged.length || currentState.isStreaming ||
+                currentState.isCompacting || currentState.pendingMessageCount !== 0) throw new Error("Pi has pending work. Wait for it before switching.");
               const beforeExpiry = performance.now() + RETURN_BUDGET_MS;
               reservation = randomUUID();
               transitionFence = undefined;
@@ -613,7 +631,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else if (op === "prompt" || op === "control" || op === "abort") {
           if (writer !== socket) throw new Error("Another view owns the composer");
           if (shuttingDown) throw new Error("Wait for the pane to finish switching.");
-          if (failure) throw new Error(failure);
+          if (failure || attachmentFailure) throw new Error(failure ?? attachmentFailure);
           if (op === "control" && (message.request as { action?: string } | null)?.action === "complete-files") {
             // Read only: keep completion usable while Pi is blocked on the answer and never send a prompt.
             const { prefix } = message.request as { prefix?: unknown };
