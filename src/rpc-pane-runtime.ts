@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { preservesStartupLeaf, savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
+import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
@@ -240,7 +241,7 @@ async function waitForRpcLabel(plan: Plan, pid: number): Promise<void> {
     if (pi?.pid === pid && pi?.session === plan.sessionId && pi?.rpcOwner === process.pid && pi?.inspect === 1) return;
     await sleep(100);
   } while (performance.now() < deadline);
-  throw new PaneError("Timed out waiting for the Pi RPC controls.");
+  throw new RpcPaneStartupError("route-timeout");
 }
 
 /** Serve under the kept pane's built-in supervisor. Never exec from this thread. */
@@ -251,7 +252,7 @@ export async function serveStagedPane(file: string, view: string, directory: str
     labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
     await runBroker(plan, view, { directory, notify }, recovery);
   } catch (error) {
-    notify({ type: "failed", reason: error instanceof PaneError ? error.message : "Pi RPC could not start." });
+    notify({ type: "failed", reason: error instanceof PaneError || error instanceof RpcPaneStartupError ? error.message : "Pi RPC could not start." });
   }
 }
 

@@ -7,10 +7,11 @@ import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Readable } from "node:stream";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
 import { loadPreferences, watchPreferences } from "../src/preferences.ts";
+import { receiveLines } from "../src/rpc-jsonl.ts";
+import { RpcPaneStartupError } from "../src/rpc-pane-startup.ts";
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
 import { toolCallHeader, type ToolCallHeader } from "../src/rpc-tool-specialties.ts";
@@ -48,6 +49,7 @@ type SessionState = {
 };
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
+class RpcTimeoutError extends Error {}
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
@@ -55,21 +57,6 @@ type WireRow = {
   /** Pi's id of a tool call and the saved endings of the background terminals it started (terminal rows, LPT-2256). */
   callId?: string; terminals?: TerminalEnd[];
 } & Partial<ToolCallHeader>;
-
-function receiveLines(stream: Readable, max: number, receive: (line: string) => void, invalid: () => void): void {
-  let pending = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (text: string) => {
-    pending += text;
-    for (let end = pending.indexOf("\n"); end >= 0; end = pending.indexOf("\n")) {
-      if (end > max) { invalid(); return; }
-      const line = pending.slice(0, end);
-      pending = pending.slice(end + 1);
-      receive(line);
-    }
-    if (pending.length > max) invalid();
-  });
-}
 
 function summarize(row: HistoryRow, version: number): WireRow {
   if (row.kind === "tool") {
@@ -167,6 +154,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const footer = new RpcPreviewFooter();
   let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
+  let startupFault: RpcPaneStartupError | undefined;
+  let startupPhase: "controls" | "history" | "socket" | "route" = "controls";
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
   let askCheckpointRunning = false;
   let askCheckpointPending = false;
@@ -186,7 +175,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return new Promise((resolve, reject) => {
       const timer = timeout === 0 ? undefined : setTimeout(() => {
         pending.delete(id);
-        reject(new Error(`Pi did not answer ${type}`));
+        reject(new RpcTimeoutError(`Pi did not answer ${type}`));
       }, timeout ?? REQUEST_TIMEOUT_MS);
       pending.set(id, response => {
         clearTimeout(timer);
@@ -313,7 +302,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       await rpc("get_entries", history.cursor ? { since: history.cursor } : {}, undefined, data => {
         if (!data || !Array.isArray((data as Entries).entries)) throw new Error("Pi did not return session entries");
         const entries = data as Entries;
-        if (!attached && live && !live.preservesStartupLeaf(entries)) throw new Error("Pi reopened a different history position.");
+        if (!attached && live && !live.preservesStartupLeaf(entries)) throw new RpcPaneStartupError("position");
         // Apply the checkpoint at its position in Pi's stdout stream. The next
         // delivery can already follow the response in the same stdout chunk.
         history.commit(entries);
@@ -363,7 +352,13 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
 
   receiveLines(pi.stdout, MAX_PI_LINE, line => {
     let event: RpcEvent & RpcResponse & { id?: string; method?: string; statusKey?: string; statusText?: string; message?: RpcEvent["message"] };
-    try { event = JSON.parse(line); } catch { failure = "Pi returned invalid RPC data"; wake(); return; }
+    try { event = JSON.parse(line); }
+    catch {
+      if (!attached) startupFault ??= new RpcPaneStartupError("malformed");
+      failure = "Pi returned invalid RPC data";
+      wake();
+      return;
+    }
     recordTiming(event);
     if (event.type === "extension_ui_request") {
       if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence") {
@@ -405,7 +400,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         publish();
       } else wake();
     }
-  }, () => { failure = "Pi RPC response exceeds its size limit"; pi.kill(); });
+  }, () => {
+    if (!attached) startupFault ??= new RpcPaneStartupError("oversized");
+    failure = "Pi RPC response exceeds its size limit";
+    pi.kill();
+  });
 
   function notice(message: string): void {
     for (const socket of listeners.keys()) {
@@ -696,8 +695,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       publish();
     }
   };
-  pi.once("error", error => exited(error.message));
+  pi.once("error", error => {
+    if (!attached) startupFault ??= new RpcPaneStartupError("spawn");
+    exited(error.message);
+  });
   pi.once("close", (code, signal) => {
+    if (!attached) startupFault ??= new RpcPaneStartupError("exited");
     const reason = `Pi RPC exited (${code ?? signal ?? "unknown"}).`;
     exited(reason);
     if (attached && live && !receivedSignal) {
@@ -708,22 +711,31 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     await refreshComposer(true);
     if (!session) throw new Error("Pi did not return its session state");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
-      !session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking || !writableCommand)) {
-      throw new Error("Pi RPC did not reopen the expected session, model, reasoning level and composer.");
+      !session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking)) {
+      throw new RpcPaneStartupError("selection");
     }
+    if (live && !writableCommand) throw new RpcPaneStartupError("composer");
     assets.setSession(session.sessionId);
+    startupPhase = "history";
     await commit();
+    if (live && startupFault) throw startupFault;
+    startupPhase = "socket";
     publish();
     server.listen(path);
     await once(server, "listening");
     if (live) {
-      if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new Error("Pi RPC did not start.");
+      startupPhase = "route";
+      if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
       await live.start(path, pi.pid);
-      if (pi.exitCode !== null || pi.signalCode !== null) throw new Error("Pi RPC closed before the view attached.");
+      if (pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
     attached = true;
     wake();
   } catch (error) {
+    // Capture the cause before cleanup can turn it into a child-exit error.
+    const startupError = startupFault ?? (error instanceof RpcPaneStartupError ? error
+      : new RpcPaneStartupError(error instanceof RpcTimeoutError && startupPhase === "history" ? "history-timeout"
+        : error instanceof RpcTimeoutError && startupPhase === "controls" ? "controls-timeout" : startupPhase));
     const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {
@@ -731,7 +743,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       await childClosed;
       clearTimeout(kill);
     }
-    if (!receivedSignal) throw error;
+    if (!receivedSignal) throw live ? startupError : error;
   }
 }
 
