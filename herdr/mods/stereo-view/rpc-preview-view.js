@@ -20,6 +20,7 @@ import { AskFormOccupant } from "./rpc-ask-form.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
 import * as windowKit from "./rpc-window-kit.js";
+import { OVERLAY_CHAT_MAX_WIDTH, OVERLAY_INSET } from "./rpc-ask-page.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
@@ -137,6 +138,8 @@ const TICK_MS = 100;
 const DOCK_MAX_SHARE = 0.5;
 /** What the history keeps of the pane while a blocking form is open: the terminals strip, the form's gaps and some rows. */
 const DOCK_EXCLUSIVE_KEEP = 240;
+/** The maximized ask form leaves this much of its pane's height around it. */
+const OVERLAY_VERTICAL = OVERLAY_INSET.top + OVERLAY_INSET.bottom;
 const RETRY_MS = 1500;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
@@ -229,7 +232,7 @@ export class RpcPreviewView {
     });
     // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => { this.askForm?.storeChanged(); this.ensureAskFocus(); this.wake(false); },
+      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.wake(false); },
       onResync: () => this.client?.subscribeAsk(),
     });
     this.askForm = new AskFormController({
@@ -261,8 +264,10 @@ export class RpcPreviewView {
       later: (ms, task) => this.cx.timer.after(ms, task),
     };
     windowKit.registerHost(this.windowHost);
-    this.dockHost.register(new AskFormOccupant({ controller: this.askForm }));
-    // The put-aside queue's "Resume questions" strip (LPT-2300).
+    // `context` is what the occupant draws with outside the dock: the sheet lives in a window of the kit.
+    this.askOccupant = new AskFormOccupant({ controller: this.askForm, context: () => this.dockContext(this.dockPlacement(), theme()) });
+    this.dockHost.register(this.askOccupant);
+    // The put-aside queue’s "Resume questions" strip (LPT-2300).
     this.dockHost.register(new AskResumeStrip({ controller: this.askForm }));
     this.unregisterPopupHost = registerTerminalPopupHost({
       store: this.terminals,
@@ -325,6 +330,8 @@ export class RpcPreviewView {
     if (this.closed) return;
     if (history && !this.activity) this.generation++;
     this.cx.notify();
+    // What a floating window shows (the sheet) comes from this view's state: redraw the open ones with it.
+    if (windowKit.openKinds().length) windowKit.invalidate();
   }
 
   wakeRich() {
@@ -773,7 +780,8 @@ export class RpcPreviewView {
     const pane = placement === "chat" ? this.height + this.dockMeasuredChat : this.height;
     // A blocking form is what the reader has to deal with: it may take all but DOCK_EXCLUSIVE_KEEP of the pane, as the
     // mockup's foreground form does (`max-height: min(100dvh - 200px, 650px)`); the form itself stops at 650.
-    if (this.dockHost.exclusiveShown) return Math.max(Math.floor(pane * DOCK_MAX_SHARE), Math.floor(pane - DOCK_EXCLUSIVE_KEEP));
+    // A form the reader dragged taller keeps only two rows of the feed above it (`exclusiveKeep`).
+    if (this.dockHost.exclusiveShown) return Math.max(Math.floor(pane * DOCK_MAX_SHARE), Math.floor(pane - this.dockHost.exclusiveKeep(DOCK_EXCLUSIVE_KEEP)));
     return Math.floor(pane * DOCK_MAX_SHARE);
   }
 
@@ -784,10 +792,15 @@ export class RpcPreviewView {
   ensureAskFocus() {
     const flow = this.askForm?.flow();
     if ((!flow && !this.askForm?.queue.resumable()) || typeof this.cx?.focus_handle !== "function") return;
-    const options = Math.max(0, ...(flow?.questions ?? []).map(question => question.options.length));
+    const questions = flow?.questions ?? [];
+    const options = Math.max(0, ...questions.map(question => question.options.length));
     const keys = [...QUEUE_FOCUS_KEYS, "rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit",
+      // Window sizes (slice W): the controls that change them, the handle, and the page layout's own controls.
+      "rpc-ask-sheet", "rpc-ask-max", "rpc-ask-restore", "rpc-ask-handle", "rpc-ask-back",
       ...Array.from({ length: options }, (_, index) => `rpc-ask-option-${index}`),
-      ...(flow?.questions ?? []).map((_, index) => `rpc-ask-edit-${index}`)];
+      ...questions.map((_, index) => `rpc-ask-edit-${index}`),
+      ...questions.flatMap((question, qi) => question.options.map((_, oi) => `rpc-ask-q${qi}-option-${oi}`)),
+      ...Array.from({ length: questions.length + 1 }, (_, index) => `rpc-ask-outline-${index}`)];
     for (const key of keys) if (!this.dockFocus.has(key)) this.dockFocus.set(key, this.cx.focus_handle());
   }
 
@@ -798,6 +811,9 @@ export class RpcPreviewView {
       wake: () => this.wake(false),
       // The floating-window kit (window kit v1) and the tracker an occupant reports its rectangle to (windows open beside it).
       windows: windowKit, formBox: this.formBox,
+      // The pane the dock sits in (the form's handle and its limits), and the room of a form drawn over the whole pane.
+      paneHeight: placement === "chat" ? this.height + this.dockMeasuredChat : this.height,
+      overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
       focusHandle: key => this.dockFocus.get(key),
       // A mod icon by file name, tinted like the action icons.
@@ -2425,6 +2441,18 @@ export class RpcPreviewView {
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
+      // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
+      // and its jump control, and moves nothing under it: it takes no room in the dock and the history keeps its size.
+      if (this.dockHost.overlayShown) {
+        const placement = split.open ? "activity" : "chat";
+        const frames = this.dockHost.renderOverlay(this.dockContext(placement, t));
+        const { top, bottom, side } = OVERLAY_INSET;
+        for (const frame of frames) {
+          area.child(h_flex().id("rpc-ask-overlay").absolute().top(top).bottom(bottom).left(split.open ? chatWidth + DIVIDER_WIDTH : 0).right(0)
+            .px(side).items_start().justify_center()
+            .child(v_flex().flex_1().h_full().min_w(0).min_h(0).when(!split.open, el => el.max_w(OVERLAY_CHAT_MAX_WIDTH)).child(frame)));
+        }
+      }
       if (split.canOpen) area.child(this.activityToggle(t, split));
     }
     return app.when(header !== null, el => el.child(header)).child(area).when(!!chatDock, el => el.child(chatDock))

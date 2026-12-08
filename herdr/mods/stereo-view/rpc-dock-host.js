@@ -19,6 +19,10 @@
 // Mode policy: a hidden occupant is "hidden"; an exclusive one is "expanded"; a normal one becomes "strip" while an exclusive
 // occupant is visible and otherwise follows its own preference. The host never writes a preference, so the choice comes back
 // when the exclusive occupant goes away.
+//
+// A third priority, "overlay" (LPT-2299, the ask form maximized): the occupant is not in the stack. It takes no room, never
+// forces another occupant to a strip and is drawn by the view over the whole pane with `renderOverlay(ctx)`, whose elements
+// the view places. Its mode is "overlay"; `shown` and `exclusiveShown` do not count it.
 import { h_flex, v_flex } from "gpui-base";
 
 export const DOCK_GAP = 8;
@@ -46,7 +50,8 @@ export class DockHost {
       let mode = "hidden";
       let forced = false;
       if (visible.includes(occupant)) {
-        if (occupant.priority === "exclusive") mode = "expanded";
+        if (occupant.priority === "overlay") mode = "overlay";
+        else if (occupant.priority === "exclusive") mode = "expanded";
         else if (exclusive) { mode = "strip"; forced = true; }
         else mode = occupant.preferredMode?.() === "strip" ? "strip" : "expanded";
       }
@@ -59,12 +64,27 @@ export class DockHost {
     return [...this.occupants.values()].some(occupant => occupant.priority === "exclusive" && occupant.visible());
   }
 
-  /** Whether anything is shown, so the view can skip its dock area. */
-  get shown() { return this.resolve().some(({ mode }) => mode !== "hidden"); }
+  /** The smallest part of its pane that an exclusive occupant leaves above it, or `fallback` (a form dragged taller wants less kept). */
+  exclusiveKeep(fallback) {
+    const keeps = [...this.occupants.values()].filter(occupant => occupant.priority === "exclusive" && occupant.visible())
+      .map(occupant => occupant.paneKeep?.()).filter(Number.isFinite);
+    return keeps.length ? Math.min(fallback, ...keeps) : fallback;
+  }
+
+  /** Whether anything is in the stack (an overlay is not), so the view can skip its dock area. */
+  get shown() { return this.resolve().some(({ mode }) => mode !== "hidden" && mode !== "overlay"); }
+
+  /** Whether an occupant is drawn over the pane (the maximized form). */
+  get overlayShown() { return this.resolve().some(({ mode }) => mode === "overlay"); }
+
+  /** The overlay occupants' elements, top first, or an empty list. The view places them over the pane. */
+  renderOverlay(ctx) {
+    return this.resolve().filter(({ mode }) => mode === "overlay").map(({ occupant }) => occupant.render("overlay", { ...ctx, forced: false }));
+  }
 
   /** The stack of rendered occupants, or null when nothing is visible. */
   render(ctx) {
-    const shown = this.resolve().filter(({ mode }) => mode !== "hidden");
+    const shown = this.resolve().filter(({ mode }) => mode !== "hidden" && mode !== "overlay");
     if (!shown.length) return null;
     const { top, side, bottom } = DOCK_PAD;
     // The room one occupant may fill: the view's budget for the whole stack minus the stack's padding and gaps. Optional:

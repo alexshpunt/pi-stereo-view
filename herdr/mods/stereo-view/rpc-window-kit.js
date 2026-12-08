@@ -13,9 +13,10 @@
 //
 // Nothing here knows the form, its drafts or its texts; `snapshot()` carries rectangles, kinds and counts only.
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { Button, v_flex, h_flex } from "gpui-base";
 import { closeOverlay, openOverlay, props as modProps, settings, theme, uiPixels } from "herdr";
 import { RESIZE_CURSOR, RESIZE_DIRS, autoRect, clampRect, inside, keyRect, overhang, resizeRect } from "./rpc-window-geometry.js";
+import { guiTypography } from "./rpc-typography.js";
 
 export { RESIZE_DIRS } from "./rpc-window-geometry.js";
 /** Transparent ring around the visible frame: the outer half of the grips and the shadow live in it. */
@@ -37,7 +38,9 @@ const GRIP_CORNER = 16;
  * @typedef {{ x: number, y: number, w: number, h: number }} Rect
  * @typedef {{ l: number, t: number, r: number, b: number }} Box
  * @typedef {{ title: string | (() => string), min: [number, number], pref: [number, number], build: (copy: KitCopy) => any,
- *   opener?: { focus(): void }, onClose?: (kind: string) => void }} KitWindowSpec
+ *   opener?: { focus(): void }, onClose?: (kind: string) => void,
+ *   titleRole?: "form" | "dialog", titleDetail?: () => string | undefined, controls?: (copy: KitCopy) => any[], background?: (theme: any) => string }} KitWindowSpec
+ * `controls` replaces the title bar's close button; `background` is the frame's surface (default: the theme's popover).
  */
 export const shared = {
   /** @type {{ mod: string, viewport(): { w: number, h: number }, form(): Box | null, notify(): void, later(ms: number, task: () => void): void, event?: (name: string, data: object) => void } | undefined} */
@@ -51,9 +54,10 @@ export const shared = {
   /** Kinds, last touched last. */
   order: [],
   resize: undefined,
-  /** The opener's focus handle, focused from the next tick. */
+  /** The deferred focus return, invalidated if another window takes focus. */
   restore: undefined,
-  focusKind: undefined,
+  /** @type {{ kind: string, control: "title" | "close" } | undefined} */
+  pendingFocus: undefined,
   generation: 0,
   pressed: false,
   ticking: false,
@@ -89,6 +93,7 @@ export function registerHost(host) {
 export function unregisterHost(host) {
   if (shared.host !== host) return;
   for (const kind of Object.keys(shared.wins)) close(kind, { restore: false });
+  shared.restore = undefined;
   shared.host = undefined;
 }
 
@@ -113,11 +118,17 @@ export function invalidate() {
 export class FormBox {
   constructor() { this.size = undefined; this.origin = undefined; }
 
-  /** Add the observers to the form's root element. Returns it. */
+  /** A pointer move over the window (from the element's `on_window_mouse_move`): the origin is where the pointer is minus where it is in the element. */
+  observe(event) {
+    this.origin = { x: event.position.x - (event.local_position?.x ?? 0), y: event.position.y - (event.local_position?.y ?? 0) };
+  }
+
+  /** The element's size from layout (from its `on_size_change`). */
+  resized(size) { this.size = { w: size.width, h: size.height }; }
+
+  /** Add both observers to an element that has no handlers of its own for them. Returns it. */
   track(element) {
-    return element
-      .on_size_change(size => { this.size = { w: size.width, h: size.height }; })
-      .on_window_mouse_move(event => { this.origin = { x: event.position.x - (event.local_position?.x ?? 0), y: event.position.y - (event.local_position?.y ?? 0) }; });
+    return element.on_size_change(size => this.resized(size)).on_window_mouse_move(event => this.observe(event));
   }
 
   box() {
@@ -132,7 +143,10 @@ function targetRect(kind) {
   const bounds = viewport();
   const memory = shared.memory[kind];
   if (memory) return clampRect(memory, bounds, def.min);
-  return autoRect(kind, def, bounds, shared.host.form(), { answerOpen: kind === "sheet" && isOpen("answer"), answerMoved: Boolean(shared.memory.answer) && isOpen("answer") });
+  // While the form is a sheet, use its live window rectangle, not the last dock or maximized rectangle.
+  const sheet = kind !== "sheet" && isOpen("sheet") ? rectOf("sheet") : undefined;
+  const form = sheet ? { l: sheet.x, t: sheet.y, r: sheet.x + sheet.w, b: sheet.y + sheet.h } : shared.host.form();
+  return autoRect(kind, def, bounds, form, { answerOpen: kind === "sheet" && isOpen("answer"), answerMoved: Boolean(shared.memory.answer) && isOpen("answer") });
 }
 
 function overlaySpec(kind, rect) {
@@ -149,19 +163,32 @@ export function open(kind, { opener, focus = true } = {}) {
   if (!shared.host || !shared.defs[kind]) throw new Error(`window kit: no host or no definition for ${kind}`);
   if (opener) shared.defs[kind].opener = opener;
   if (isOpen(kind)) { raise(kind); return shared.wins[kind].rect; }
+  shared.restore = undefined;
   const rect = targetRect(kind);
   const t0 = now();
   const overlay = openOverlay(overlaySpec(kind, rect));
   shared.wins[kind] = { overlay, rect, seen: undefined, swaps: 0, closed: false, openedAt: t0 };
   shared.order = [...shared.order.filter(k => k !== kind), kind];
-  shared.focusKind = focus ? kind : undefined;
+  const def = shared.defs[kind];
+  shared.pendingFocus = focus ? { kind, control: def.titleRole === "dialog" && !def.controls ? "close" : "title" } : undefined;
   shared.stats.opens++;
   log("open", { kind, rect, ms: Math.round(now() - t0) });
   startTicking();
   return rect;
 }
 
-/** Close it. `restore` hands the keyboard back to the opener (from the host's next tick). */
+/** The periodic geometry tick can run too soon while the opener is still absent (the sheet hides the dock form). */
+function restoreOpener(handle) {
+  const restore = () => {
+    if (shared.restore !== restore) return;
+    shared.restore = undefined;
+    try { handle.focus(); log("restore-focus"); } catch (error) { log("restore-focus-error", { message: String(error?.message ?? error) }); }
+  };
+  shared.restore = restore;
+  shared.host?.later(TICK_MS, restore);
+}
+
+/** Close it. `restore` hands the keyboard back after the host has redrawn the opener. */
 export function close(kind, { restore = true } = {}) {
   const win = shared.wins[kind];
   if (!win || win.closed) return;
@@ -171,7 +198,7 @@ export function close(kind, { restore = true } = {}) {
   if (shared.resize?.kind === kind) shared.resize = undefined;
   try { closeOverlay(win.overlay); } catch (error) { log("close-error", { kind, message: String(error?.message ?? error) }); }
   shared.stats.closes++;
-  if (restore && def?.opener) shared.restore = def.opener;
+  if (restore && def?.opener) restoreOpener(def.opener);
   def?.onClose?.(kind);
   log("close", { kind });
   shared.host?.notify();
@@ -179,6 +206,7 @@ export function close(kind, { restore = true } = {}) {
 
 /** Last touched on top. The App raises a window on any press; this keeps the kit's own order in step. */
 export function raise(kind) {
+  shared.restore = undefined;
   shared.order = [...shared.order.filter(k => k !== kind), kind];
 }
 
@@ -188,6 +216,8 @@ export function swap(kind, rect, reason) {
   if (!win || win.closed) return;
   const t0 = now();
   const old = win.overlay;
+  // The new copy takes keyboard focus after a keyboard move or Home, even though its title is a new element.
+  if (reason === "resize-end" || reason === "key" || reason === "reset") shared.pendingFocus = { kind, control: "title" };
   win.overlay = openOverlay(overlaySpec(kind, rect));
   win.rect = rect;
   win.seen = undefined; // the old copy's report is stale; the new copy reports on the next pointer move
@@ -195,7 +225,6 @@ export function swap(kind, rect, reason) {
   shared.stats.swaps++;
   // The old copy goes after the new one painted; a timer of the host keeps running while the copies come and go.
   shared.host.later(CLOSE_OLD_MS, () => { try { closeOverlay(old); } catch { /* already gone */ } });
-  if (reason === "resize-end" || reason === "key") shared.focusKind = kind;
   log("swap", { kind, reason, rect, ms: Math.round((now() - t0) * 10) / 10 });
 }
 
@@ -220,20 +249,15 @@ function startTicking() {
   if (shared.ticking || !shared.host) return;
   shared.ticking = true;
   const loop = () => {
-    if (!shared.host || !openKinds().length && !shared.restore) { shared.ticking = false; return; }
+    if (!shared.host || !openKinds().length) { shared.ticking = false; return; }
     try { tick(); } catch (error) { log("tick-error", { message: String(error?.message ?? error) }); }
     shared.host?.later(TICK_MS, loop);
   };
   shared.host.later(TICK_MS, loop);
 }
 
-/** The host's tick (run by the kit itself while a window is open): gives the keyboard back to an opener, fits windows into a smaller App window. */
+/** The host's tick, run by the kit while a window is open, fits windows into a smaller App window. */
 export function tick() {
-  if (shared.restore) {
-    const handle = shared.restore;
-    shared.restore = undefined;
-    try { handle.focus(); log("restore-focus"); } catch (error) { log("restore-focus-error", { message: String(error?.message ?? error) }); }
-  }
   const bounds = viewport();
   for (const kind of Object.keys(shared.wins)) {
     const win = shared.wins[kind];
@@ -263,7 +287,7 @@ export function snapshot() {
 
 /** Test helper: forget everything (module state outlives a test). */
 export function resetForTests() {
-  Object.assign(shared, { host: undefined, defs: {}, wins: {}, memory: {}, order: [], resize: undefined, restore: undefined, focusKind: undefined,
+  Object.assign(shared, { host: undefined, defs: {}, wins: {}, memory: {}, order: [], resize: undefined, restore: undefined, pendingFocus: undefined,
     generation: 0, pressed: false, ticking: false, log: [], stats: { swaps: 0, opens: 0, closes: 0 } });
   shared.copies.clear();
 }
@@ -296,7 +320,7 @@ function gripFrame(dir) {
   }
 }
 
-/** One copy's view state: the focus handle of the title bar and the observers. Created in the overlay view's init. */
+/** One copy's view state: title and Close focus, and the window observers. Created in the overlay view's init. */
 export class KitCopy {
   constructor(cx, props = modProps()) {
     const info = copyOf(props);
@@ -304,11 +328,14 @@ export class KitCopy {
     this.overlay = info.overlay;
     this.cx = cx;
     this.title = cx.focus_handle();
+    this.closeButton = cx.focus_handle();
     this.version = 0;
     shared.copies.set(this.overlay, this);
-    if (shared.focusKind === this.kind) {
-      shared.focusKind = undefined;
-      cx.timer.after(0, () => { try { this.title.focus(); } catch { /* the copy is already gone */ } });
+    const pending = shared.pendingFocus;
+    if (pending?.kind === this.kind) {
+      shared.pendingFocus = undefined;
+      const handle = pending.control === "close" ? this.closeButton : this.title;
+      cx.timer.after(0, () => { if (this.current) handle.focus(); });
     }
   }
 
@@ -318,7 +345,9 @@ export class KitCopy {
   /** The copy goes away (its overlay closed). */
   dispose() {
     if (shared.copies.get(this.overlay) === this) shared.copies.delete(this.overlay);
-    try { this.title.release?.(); } catch { /* already released */ }
+    for (const handle of [this.title, this.closeButton]) {
+      try { handle.release?.(); } catch { /* already released */ }
+    }
   }
 
   get win() { return shared.wins[this.kind]; }
@@ -386,9 +415,7 @@ export class KitCopy {
     if (!r) return;
     const final = r.wanted ?? this.win.rect;
     shared.memory[this.kind] = final;
-    shared.focusKind = this.kind;
     if (final.x !== this.win.rect.x || final.y !== this.win.rect.y || final.w !== this.win.rect.w || final.h !== this.win.rect.h) swap(this.kind, final, "resize-end");
-    else shared.focusKind = undefined;
     log("resize-end", { kind: this.kind, final });
   }
 
@@ -418,19 +445,39 @@ export class KitCopy {
       if (frame.height !== undefined) el.h(frame.height);
       return el;
     });
+    const title = titleOf(kind);
+    const detail = def.titleDetail?.();
+    const dialog = def.titleRole === "dialog";
+    const fonts = guiTypography(settings());
+    const words = h_flex().flex_1().min_w(0).gap(8).items_center()
+      .when(Number.isFinite(fonts.uiSize), el => el.text_size(fonts.uiSize))
+      .when(Boolean(fonts.ui), el => el.font_family(fonts.ui))
+      .child(div().min_w(0).truncate().font_weight(dialog ? 600 : 400).text_color(dialog ? t.foreground : t.muted)
+        .when(Boolean(detail), el => el.max_w("68%")).child(title));
+    if (detail) words.child(div().flex_1().min_w(0).truncate().text_color(t.muted)
+      .when(Boolean(fonts.mono), el => el.font_family(fonts.mono)).child(detail));
     const titleBar = h_flex().id(`kw-${kind}-title`).flex_none().h(TITLE_H).items_center().gap(6).pl(12).pr(6).cursor_grab()
-      .track_focus(this.title).tab_stop(true).focus(s => s.border_b_2().border_color(t.accent))
-      .on_key_down((event, cx) => this.key(event, cx))
-      .accessibility_label(`${titleOf(kind)}, window`)
-      .child(icon("tab-grip", t.muted))
-      .child(div().flex_1().min_w(0).truncate().font_weight(600).text_color(t.foreground).child(titleOf(kind)))
-      .child(div().id(`kw-${kind}-close`).flex_none().size(24).rounded(6).flex().items_center().justify_center().cursor_pointer()
-        .hover(s => s.bg(t.hover)).accessibility_label(`Close ${titleOf(kind)}`).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => close(kind))
-        .child(icon("rpc-close", t.muted)));
+      .track_focus(this.title).tab_stop(true)
+      .on_key_down((event, cx) => { if (this.title.is_focused()) this.key(event, cx); })
+      .accessibility_label(detail ? `${title}, ${detail}, window` : `${title}, window`)
+      .child(icon("tab-grip", t.muted)).child(words);
+    if (typeof titleBar.focus_visible === "function") titleBar.focus_visible(style => style.border_2().rounded(6).border_color(t.accent));
+    // `def.controls()` replaces the close button (the sheet has Restore and the form's dismiss instead); its controls keep their presses.
+    const custom = def.controls?.(this);
+    if (custom) for (const control of custom) titleBar.child(div().flex_none().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(control));
+    else {
+      const button = Button.new(`kw-${kind}-close`).flex_none().size(24).p(0).rounded(6).items_center().justify_center().cursor_pointer()
+        .track_focus(this.closeButton).tab_stop(true)
+        .hover(s => s.bg(t.hover)).accessibility_label(`Close ${title}`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => close(kind))
+        .child(icon("rpc-close", t.muted));
+      if (typeof button.focus_visible === "function") button.focus_visible(style => style.border_2().border_color(t.accent));
+      titleBar.child(button);
+    }
     const body = div().id(`kw-${kind}-body`).flex_1().min_h(0).flex().flex_col().overflow_hidden()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // the body keeps its presses (selection, scrolling, fields); only the title drags
       .child(def.build(this));
-    const frame = v_flex().absolute().top(MARGIN).left(MARGIN).right(MARGIN).bottom(MARGIN).bg(t.popover ?? t.surface ?? t.background).border_1()
+    const frame = v_flex().absolute().top(MARGIN).left(MARGIN).right(MARGIN).bottom(MARGIN).bg(def.background?.(t) ?? t.popover ?? t.surface ?? t.background).border_1()
       .border_color(t.border).rounded(12).shadow_lg().overflow_hidden().text_color(t.foreground)
       .child(titleBar).child(body);
     const root = div().id(`kw-${kind}`).size_full().relative().key_context("KitWindow")

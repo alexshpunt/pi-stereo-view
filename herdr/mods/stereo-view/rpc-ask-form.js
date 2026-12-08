@@ -11,11 +11,14 @@
 // the handle, the sheet and Maximize (W); the context's Open and images (C); the pending pill and the queue (B); the answer
 // editor in the composer (E).
 import { div } from "gpui-kit";
-import { Button, h_flex, v_flex } from "gpui-base";
-import { rpcActionColor, rpcRowSurface } from "./rpc-turn-colors.js";
+import { Button, ScrollHandle, h_flex, v_flex } from "gpui-base";
+import { settings } from "herdr";
+import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { isAnswered, reviewStep } from "./rpc-ask-form-model.js";
 import { queueParts } from "./rpc-ask-queue.js";
+import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
+import { SHEET_KIND, renderPage, sheetWindow } from "./rpc-ask-page.js";
 
 export const ASK_FORM_ID = "ask";
 // Mockup styles.css (`.ask`, `.mix-head`, `.ask-body`, `.ask-foot`, `.choice`, `.context.peek`); px there, DIP here.
@@ -40,6 +43,8 @@ const LINE_RATIO = 1.43;
 const MAX_HEIGHT = 650;
 const MIN_HEIGHT = 140;
 const STALE_OPACITY = 0.55;
+/** The resize handle's strip along the form's top edge (mockup `.mix-handle`). */
+const HANDLE_HEIGHT = 10;
 const CLEAR = "#00000000";
 
 /**
@@ -65,15 +70,95 @@ export function askPalette(t) {
 const line = size => Math.round(size * LINE_RATIO);
 
 export class AskFormOccupant {
-  /** @param {{ controller: import("./rpc-ask-form-model.js").AskFormController, order?: number }} options */
-  constructor({ controller, order = 10 }) {
+  /**
+   * @param {{ controller: import("./rpc-ask-form-model.js").AskFormController, order?: number, ui?: AskFormUi,
+   *   context?: () => object }} options `context()` gives the dock's drawing context (theme, typography, icons, focus handles)
+   *   for what is drawn outside the dock, in the sheet's window.
+   */
+  constructor({ controller, order = 10, ui = new AskFormUi(), context }) {
     this.controller = controller;
     this.id = ASK_FORM_ID;
     this.order = order;
-    this.priority = "exclusive";
+    /** The form's size (dock, sheet, maximized), its remembered height and the press on its handle (rpc-ask-form-ui.js). */
+    this.ui = ui;
+    this.context = context;
+    /** The window kit and the form's rectangle, from the dock's context of the last render. */
+    this.windows = undefined;
+    this.formBox = undefined;
+    this.baseOfLastRender = undefined;
+    /** The form's own height in DIP, from layout, and whether the pointer is on the handle. */
+    this.formHeight = 0;
+    this.handleHover = false;
+    /** A question to bring into view on the next render of a page layout (the sheet and the maximized form). */
+    this.reveal = undefined;
+    this.pageScroll = ScrollHandle.new();
+    this.outlineScroll = ScrollHandle.new();
   }
 
-  visible() { return this.controller.visible(); }
+  /** "exclusive" in the dock (the terminals become a strip), "overlay" when maximized over the pane. */
+  get priority() {
+    const flow = this.controller.flow();
+    return flow && this.ui.size(flow.flowId) === "max" ? "overlay" : "exclusive";
+  }
+
+  /** The form is in the dock or over the pane; in the sheet it lives in a window of the kit and the dock shows nothing. */
+  visible() {
+    const flow = this.controller.flow();
+    return flow !== undefined && this.ui.size(flow.flowId) !== "sheet";
+  }
+
+  /** The room an exclusive form leaves above it: a form the reader dragged taller keeps only two rows of the feed. */
+  paneKeep() { return this.ui.height === null ? undefined : FEED_KEEP + FEED_GAP; }
+
+  size() {
+    const flow = this.controller.flow();
+    return flow ? this.ui.size(flow.flowId) : "dock";
+  }
+
+  /**
+   * Change the form's size: "dock", "sheet" (opens the sheet window) or "max". The reader's choice of controls keeps the form
+   * state, so switching never loses an answer. Returns true when the size changed.
+   */
+  setSize(size) {
+    const flow = this.controller.flow();
+    if (!flow) return false;
+    const was = this.ui.size(flow.flowId);
+    if (!this.ui.setSize(flow.flowId, size)) return false;
+    if (was === "sheet") this.windows?.close(SHEET_KIND, { restore: false });
+    this.reveal = size === "dock" ? undefined : this.controller.form()?.step;
+    if (size === "sheet") this.openSheet();
+    // Focus goes to the control that undoes the change, once the next frame has drawn it.
+    const focusId = size === "dock" ? (was === "max" ? "rpc-ask-max" : "rpc-ask-sheet") : size === "max" ? "rpc-ask-restore" : undefined;
+    if (focusId) this.controller.after(0, () => { try { this.baseOfLastRender?.focusHandle?.(focusId)?.focus(); } catch { /* the handle is gone */ } });
+    this.controller.wake();
+    return true;
+  }
+
+  /** Back to the compact form (Restore). */
+  restore() { return this.setSize("dock"); }
+
+  /** Called when the store changed: the sheet belongs to the flow that opened it, not to its successor. */
+  sync() {
+    const flowId = this.controller.flow()?.flowId;
+    if (this.sheetFlowId !== flowId && this.windows?.isOpen(SHEET_KIND)) this.windows.close(SHEET_KIND, { restore: false });
+    for (const id of this.ui.sizes.keys()) if (!this.controller.store.get(id)) this.ui.forget(id);
+  }
+
+  /** The sheet's window of the kit (defined on first use). */
+  openSheet() {
+    const { windows } = this;
+    if (!windows) return;
+    this.sheetFlowId = this.controller.flow()?.flowId;
+    windows.define(SHEET_KIND, sheetWindow(this));
+    windows.open(SHEET_KIND, { opener: this.baseOfLastRender?.focusHandle?.("rpc-ask-sheet") });
+  }
+
+  /** The sheet window's own close (Restore, Escape): put the flow that opened it back in the dock. */
+  sheetClosed() {
+    const id = this.sheetFlowId;
+    this.sheetFlowId = undefined;
+    if (id && this.ui.size(id) === "sheet" && this.ui.setSize(id, "dock")) this.controller.wake();
+  }
 
   /** The controller's counts and ids, plus the id of the control that has keyboard focus (`focused`, null when none). */
   probe() {
@@ -84,7 +169,12 @@ export class AskFormOccupant {
     return { ...this.controller.probe(), focused, focusControls: [...(this.tracked?.keys() ?? [])] };
   }
 
-  render(_mode, base) {
+  render(mode, base) {
+    this.windows = base.windows ?? this.windows;
+    this.formBox = base.formBox ?? this.formBox;
+    this.baseOfLastRender = base;
+    // Maximized: the page layout over the whole pane (the view places it); the sheet draws in its window of the kit.
+    if (mode === "overlay") return renderPage(this, base, "max");
     const { controller } = this;
     const flow = controller.flow();
     const form = controller.form();
@@ -110,25 +200,27 @@ export class AskFormOccupant {
     const stale = controller.stale;
     const active = controller.canAct(form);
     const cap = Number.isFinite(ctx.height) ? Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.floor(ctx.height))) : MAX_HEIGHT;
+    // A height the reader dragged replaces the natural cap (mockup: `max-height: none`), within the pane and the dock's room.
+    const sized = this.ui.heightFor(ctx.paneHeight, ctx.height);
     const onReview = form.step === reviewStep(flow);
     const question = onReview ? undefined : flow.questions[form.step];
-    const ink = rpcActionColor(t);
 
     const keys = this.keyHandler(question, ctx, active);
     ctx.keys = keys;
-    const iconButton = (id, name, label, onClick, width = CONTROL) => focusRing(
+    // `always`: a window-size control works while the form cannot act (disconnected, sending): it only changes the view.
+    const iconButton = (id, name, label, onClick, width = CONTROL, always = false) => focusRing(
       track(Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
         .hover(style => style.bg(t.hover)), id), ctx.ring)
       .on_key_down(keys())
       .accessibility_label(label)
-      .on_click(() => { if (active) onClick(); })
-      .child(ctx.icon(name, ink).size(ICON));
+      .tooltip(label)
+      .on_click(() => { if (active || always) onClick(); })
+      .child(ctx.icon(name, palette.icon).size(ICON));
 
     // Line 1: the form name and the dismiss button. Line 2: where you are (question first, counter and arrows last).
     const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions");
-    // The pending pill, the queue list and, for a queued form, "Put questions aside" instead of cancel (LPT-2300; rpc-ask-queue.js).
+    // The pending pill, the queue list and, for queued forms, "Put questions aside" (LPT-2300).
     const queue = queueParts({ controller, ctx, text, flow, narrow: narrow(ctx), iconButton });
-    const dismiss = queue.dismiss();
     const answered = flow.questions.filter(item => isAnswered(form, item)).length;
     const counter = onReview ? `${answered} of ${flow.questions.length} answered` : `${form.step + 1} of ${flow.questions.length}`;
     const trail = h_flex().w_full().min_w(0).min_h(TRAIL_HEIGHT).items_center().gap(6).pr(HEAD_PAD.right + 2)
@@ -141,21 +233,80 @@ export class AskFormOccupant {
     const trailPill = queue.pill("trail");
     const lineOne = h_flex().w_full().min_w(0).items_center().gap(6).child(title);
     if (titlePill) lineOne.child(titlePill);
-    lineOne.child(dismiss);
+    lineOne.child(iconButton("rpc-ask-sheet", "ask-sheet", "Open as a sheet", () => this.setSize("sheet"), CONTROL, true))
+      .child(iconButton("rpc-ask-max", "ask-max", "Maximize", () => this.setSize("max"), CONTROL, true))
+      .child(queue.dismiss());
     if (trailPill) trail.child(trailPill);
     const header = v_flex().id("rpc-ask-header").w_full().flex_none().min_w(0)
       .pl(narrow(ctx) ? NARROW_SIDE : HEAD_PAD.left).pr(HEAD_PAD.right).pt(HEAD_PAD.top).pb(HEAD_PAD.bottom)
-      .child(lineOne)
-      .child(trail);
+      .child(lineOne).child(trail);
 
     const body = onReview ? this.review(flow, form, ctx, text) : this.question(question, form, ctx, text);
     const scroll = div().id("rpc-ask-body").w_full().min_w(0).min_h(0).flex_1().overflow_y_scroll()
       .child(v_flex().w_full().min_w(0).pl(narrow(ctx) ? NARROW_SIDE : BODY_PAD.x).pr(narrow(ctx) ? NARROW_SIDE : BODY_PAD.x).pt(BODY_PAD.top).pb(BODY_PAD.bottom).child(body));
 
-    return v_flex().id("rpc-ask-form").w_full().min_w(0).max_h(cap).rounded(RADIUS).overflow_hidden().bg(rpcRowSurface(t))
+    const root = v_flex().id("rpc-ask-form").relative().w_full().min_w(0).rounded(RADIUS).overflow_hidden().bg(rpcRowSurface(t))
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(stale, el => el.opacity(STALE_OPACITY))
-      .child(header).child(queue.list() ?? div()).child(scroll).child(this.footer(form, onReview, ctx, text, active));
+      .when(sized === undefined, el => el.max_h(cap)).when(sized !== undefined, el => el.h(sized).flex_none())
+      .child(header).child(queue.list() ?? div()).child(scroll).child(this.footer(form, onReview, ctx, text, active))
+      .child(this.handle(ctx, sized));
+    return this.trackForm(root, ctx);
+  }
+
+  /**
+   * The form's rectangle for the windows that open beside it and the form's own height for the handle, and the drag: while the
+   * handle is pressed the whole window reports the pointer (the press began on a 10 px strip, the pointer leaves it at once).
+   */
+  trackForm(root, ctx) {
+    const zoom = settings().zoom || 1;
+    const move = event => {
+      this.formBox?.observe(event);
+      if (!this.ui.drag) return;
+      if (event.pressed_button !== "left") { this.endDrag(); return; }
+      this.ui.moveDrag(event.position.y / zoom, ctx.paneHeight);
+      this.controller.wake();
+    };
+    const el = root.on_size_change(size => {
+      this.formBox?.resized(size);
+      const height = size.height / zoom;
+      if (Math.abs(height - this.formHeight) > 0.5) this.formHeight = height;
+    }).on_window_mouse_move(move).on_window_mouse_up("left", () => this.endDrag());
+    return el;
+  }
+
+  endDrag() {
+    if (this.ui.endDrag()) this.controller.wake();
+  }
+
+  /**
+   * The resize handle on the form's top edge (mockup `.mix-handle`): a 10 px strip across the form, inset 24 px, with a small bar.
+   * Drag it, or focus it and press Up, Down, PageUp, PageDown (taller or shorter), Home, End, Enter (natural height).
+   */
+  handle(ctx, sized) {
+    const { palette } = ctx;
+    const dragging = this.ui.drag !== undefined;
+    const hot = this.handleHover || dragging;
+    const focused = this.tracked?.get("rpc-ask-handle")?.is_focused?.() ?? false;
+    const bar = div().mt(3).h(3).rounded(2).bg(focused ? palette.accent : hot ? palette.icon : palette.line).w(hot || focused ? 44 : 32);
+    const strip = h_flex().id("rpc-ask-handle").absolute().top(0).left(24).right(24).h(HANDLE_HEIGHT).items_start().justify_center()
+      .cursor_ns_resize().role("splitter").accessibility_label("Resize questions").tooltip("Drag to resize")
+      .on_hover(hovered => { if (this.handleHover !== hovered) { this.handleHover = hovered; this.controller.wake(); } })
+      .on_mouse_down("left", (event, cx) => {
+        cx.stop_propagation();
+        const zoom = settings().zoom || 1;
+        this.ui.beginDrag(event.position.y / zoom, sized ?? this.formHeight);
+        this.controller.wake();
+      })
+      .on_key_down((event, cx) => {
+        const key = String(event.keystroke ?? event.key ?? "");
+        const next = keyHeight(key, sized ?? this.formHeight, ctx.paneHeight);
+        if (next === undefined) { ctx.keys()(event, cx); return; }
+        cx.stop_propagation?.();
+        this.ui.setHeight(next, ctx.paneHeight);
+        this.controller.wake();
+      });
+    return ctx.track(strip.child(bar), "rpc-ask-handle");
   }
 
   /**
@@ -170,11 +321,13 @@ export class AskFormOccupant {
     return optionIndex => (event, click) => {
       const stroke = String(event.keystroke ?? event.key ?? "");
       const handled = () => { click?.stop_propagation?.(); };
+      // Restoring a page is a view operation, even when the form cannot act (disconnected or sending).
+      if (stroke === "escape" && ctx.escape) { handled(); ctx.escape(); return; }
       if (!active) return;
       if (stroke === "escape") { handled(); controller.dismiss(); return; }
       if (stroke === "left") { handled(); ctx.stepTo(() => controller.back()); return; }
       if (stroke === "right") { handled(); ctx.stepTo(() => controller.next()); return; }
-      if ((stroke === "up" || stroke === "down") && optionIndex !== undefined) {
+      if ((stroke === "up" || stroke === "down") && optionIndex !== undefined && !ctx.page) {
         handled();
         const to = (optionIndex + (stroke === "down" ? 1 : count - 1)) % count;
         ctx.focusHandle?.(`rpc-ask-option-${to}`)?.focus();
@@ -190,6 +343,60 @@ export class AskFormOccupant {
     };
   }
 
+  /**
+   * The drawing context of a page layout (the sheet and the maximized form): the dock's context plus the palette, the focus
+   * ring, tracked controls, the text helper and the keys. `escape` is what Escape does there. The compact form builds the same
+   * pieces inline in render().
+   */
+  pageContext(base, { escape, width, keepTracked = false } = {}) {
+    const { controller } = this;
+    const { t, typography } = base;
+    const palette = askPalette(t);
+    // The kit builds the sheet title controls first, then its body. Both belong to the same keyboard order and focus probe.
+    if (!keepTracked || !this.tracked) this.tracked = new Map();
+    const track = (element, id) => {
+      const handle = base.focusHandle?.(id);
+      if (!handle) return element;
+      this.tracked.set(id, handle);
+      return element.track_focus(handle).tab_stop(true);
+    };
+    const stepTo = change => {
+      const previous = controller.form()?.step;
+      change();
+      const step = controller.form()?.step;
+      this.reveal = step;
+      if (step === undefined || step === previous) return;
+      // Next and the outline disappear in maximized Review; Back and the review rows disappear on the way out.
+      // Keep focus in the form so Tab and Escape do not fall through to Pi after a redraw.
+      const review = reviewStep(flow);
+      const pane = this.size();
+      if (pane === "max" && (step === review || previous === review)) {
+        // Focus the shared header control while it is still mounted. The App can drop a focus request on the incoming Back
+        // or outline if the next tree has not laid out yet (a zero-delay task is not a layout boundary).
+        base.focusHandle?.("rpc-ask-restore")?.focus();
+        return;
+      }
+      const anchor = step === review ? "rpc-ask-back" : `rpc-ask-outline-${step}`;
+      controller.after(0, () => {
+        const current = controller.form();
+        if (current?.flowId !== flow.flowId || current.step !== step || this.size() !== pane) return;
+        // On an ordinary question change keep the control that already has focus, if it is still in the page.
+        if (step !== review && previous !== review && [...this.tracked.values()].some(handle => handle.is_focused())) return;
+        base.focusHandle?.(anchor)?.focus();
+      });
+    };
+    const ctx = { ...base, width: width ?? base.width, palette, ring: { accent: palette.focus }, track, stepTo, page: true, escape };
+    const size = typography.uiSize;
+    const text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
+    const flow = controller.flow();
+    const form = controller.form();
+    const active = controller.canAct(form);
+    const onReview = form.step === reviewStep(flow);
+    const question = onReview ? undefined : flow.questions[form.step];
+    ctx.keys = this.keyHandler(question, ctx, active);
+    return { ctx, text, flow, form, active, onReview, question };
+  }
+
   /** One question of the compact form: prompt, context peek, the choice mode and the options. The parts are shared with the page layout (rpc-ask-page.js). */
   question(question, form, ctx, text) {
     const column = v_flex().w_full().min_w(0).child(this.prompt(question, ctx, text));
@@ -202,6 +409,14 @@ export class AskFormOccupant {
   prompt(question, ctx, text) {
     return h_flex().w_full().min_w(0).min_h(PROMPT_ROW).items_start().pt(PROMPT_TOP).mb(8)
       .child(text().flex_1().min_w(0).whitespace_normal().font_semibold().text_color(ctx.t.foreground).child(question.prompt));
+  }
+
+  /** The prompt in a section of the page layout: the question's number (marked while it is the current question) and the prompt. */
+  pagePrompt(question, index, current, ctx, text) {
+    const { t, palette } = ctx;
+    return h_flex().w_full().min_w(0).items_start().gap(8).mb(8)
+      .child(text().flex_none().min_w(16).pt(PROMPT_TOP).text_color(current ? palette.accent : t.muted).when(current, el => el.font_semibold()).child(String(index + 1)))
+      .child(text().flex_1().min_w(0).pt(PROMPT_TOP).whitespace_normal().font_semibold().text_color(t.foreground).child(question.prompt));
   }
 
   /** "Choose one" or "Choose any". */
@@ -243,7 +458,7 @@ export class AskFormOccupant {
   }
 
   /** The context's first lines, always visible (mockup `contextPeek`); opening it in full is slice C's. */
-  peek(question, ctx, text) {
+  peek(question, ctx, text, { flush = false } = {}) {
     const { t } = ctx;
     const lines = (question.context ?? "").split("\n").filter(item => item.trim()).slice(0, PEEK_LINES);
     if (!lines.length) return null;
@@ -258,7 +473,7 @@ export class AskFormOccupant {
     const box = v_flex().id("rpc-ask-context").w_full().min_w(0).rounded(8).border_1().border_color(ctx.palette.line).overflow_hidden()
       .bg(t.background).accessibility_label("Question context")
       .child(head).child(divider).child(v_flex().w_full().min_w(0).px(8).pt(6).pb(8).child(content));
-    return v_flex().w_full().min_w(0).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
+    return v_flex().w_full().min_w(0).mb(flush ? 0 : 8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
   }
 
   review(flow, form, ctx, text) {
@@ -287,7 +502,8 @@ export class AskFormOccupant {
     return list;
   }
 
-  footer(form, onReview, ctx, text, active) {
+  /** `lead` is a line at the start of the question footer (the page layouts: "2 of 3 answered"). */
+  footer(form, onReview, ctx, text, active, { lead } = {}) {
     const { controller } = this;
     const { t } = ctx;
     const button = (id, label, onClick, { primary = false, danger = false, enabled = active } = {}) => {
@@ -309,6 +525,7 @@ export class AskFormOccupant {
         .child(div().flex_1())
         .child(button("rpc-ask-submit", submit, () => controller.review("submit"), { primary: true, enabled: controller.canSubmit(form) }));
     } else {
+      if (lead) actions.child(text().flex_none().px(4).text_color(t.muted).child(lead));
       actions.child(div().flex_1()).child(button("rpc-ask-continue", "Next", () => ctx.stepTo(() => controller.next()), { primary: true }));
     }
     const status = this.status(form, ctx, text);
