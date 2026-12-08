@@ -52,6 +52,7 @@ async function launch(failure: string, view = "tui", login?: "live" | "cold", re
   const loginExec = join(dir, "login-exec.sh");
   const loginShell = "/bin/bash";
   const prefix = ["/bin/sh", loginExec, loginShell];
+  let launchArgv: string[];
   const keepRequests: Record<string, unknown>[] = [];
   const readyRequests: ReadyRequest[] = [];
   const launchScope = "original-launch-scope";
@@ -122,7 +123,7 @@ exec "$@"`);
           }
         }
         const result = method === "hello" ? { features: ["recovery_record", "exit_fallback", ...(readiness !== "old-core" ? ["exit_fallback_ready", "exit_fallback_fenced_recovery"] : [])] }
-          : method === "terminal.get" ? { ...readCore(), keep: true, recovery: { revision: 1 },
+          : method === "terminal.get" ? { ...readCore(), argv: launchArgv, keep: true, recovery: { revision: 1 },
             exit_fallback: readiness && readiness !== "unarmed" && readiness !== "old-core" ? { argv: ["/bin/bash", "-li"], env_policy: "login" } : null }
             : {};
         socket.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
@@ -164,8 +165,8 @@ process.once("exit", () => {
   }
   const readCore = () => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as CoreRecord : undefined;
   const readStaged = () => JSON.parse(readFileSync(stagedFile, "utf8")) as { command: string[]; folder: string; env: Record<string, string> };
-  pane = spawnPane([...(login ? prefix : []), process.execPath, "--input-type=module", "--eval", stage],
-    dir, { ...env, CASE_STAGE_ONLY: login === "cold" ? "yes" : "" });
+  launchArgv = [...(login ? prefix : []), process.execPath, "--input-type=module", "--eval", stage];
+  pane = spawnPane(launchArgv, dir, { ...env, CASE_STAGE_ONLY: login === "cold" ? "yes" : "" });
   if (login === "cold") {
     const [exit] = await once(pane, "exit");
     expect(exit, stderr).toBe(0);
@@ -173,7 +174,8 @@ process.once("exit", () => {
     expect(record.command.slice(0, 3)).toEqual([process.execPath, runtime, "recover"]);
     expect(record.env).toEqual({ PI_OFFLINE: "1" });
     // App adds the prefix on the original Core's fence commit; the holder launches that command in a fresh environment.
-    pane = spawnPane([...prefix, ...record.command], record.folder, { ...env, ...record.env, CASE_COLD: "yes", HC_SCOPE: recoveredScope });
+    launchArgv = [...prefix, ...record.command];
+    pane = spawnPane(launchArgv, record.folder, { ...env, ...record.env, CASE_COLD: "yes", HC_SCOPE: recoveredScope });
     writeFileSync(file, JSON.stringify({ ...readCore(), pid: pane.pid }));
   }
   const originalPid = pane.pid;
