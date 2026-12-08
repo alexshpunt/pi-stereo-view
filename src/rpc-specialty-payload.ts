@@ -13,8 +13,8 @@ export function requestedTool(root: HistoryRow | undefined, nested: unknown): To
   return root.nested?.calls.find(call => call.id === nested);
 }
 
-function bitmap(block: ContentBlock, register: RegisterImage) {
-  return typeof block.data === "string" ? register(block.data) : undefined;
+function bitmap(block: ContentBlock, register: RegisterImage, lazy?: (block: ContentBlock) => unknown) {
+  return typeof block.data === "string" ? register(block.data) : lazy?.(block);
 }
 
 function previewDirectory(path: string | undefined) {
@@ -30,11 +30,11 @@ function codemodeArgs(value: unknown) {
   return Object.keys(args).length ? args : undefined;
 }
 
-export function previewSpecialty(row: ToolRow, register: RegisterImage) {
+export function previewSpecialty(row: ToolRow, register: RegisterImage, lazy?: (block: ContentBlock) => unknown) {
   const ask = completedAsk(row);
   if (ask) {
     const content = askResultImages(ask, row.result?.content, MAX_TOOL_BLOCKS)
-      .map(block => ({ type: "image", bitmap: bitmap(block, register) }));
+      .map(block => ({ type: "image", bitmap: bitmap(block, register, lazy) }));
     const preview = compactToolPreview({ args: undefined, details: askResultPreview(ask), content });
     return { ...preview, ask: true, originalCopy: true };
   }
@@ -57,7 +57,7 @@ export function previewSpecialty(row: ToolRow, register: RegisterImage) {
   const source = scriptSource(row);
   const decoded = codemodeOutput(row.result?.content).slice(0, MAX_TOOL_BLOCKS + 1);
   const preview = compactToolPreview({ args: undefined, content: decoded.map(part => part.kind === "image"
-    ? { type: "image", bitmap: bitmap(part.block, register) } : { type: part.kind, text: part.text }) });
+    ? { type: "image", bitmap: bitmap(part.block, register, lazy) } : { type: part.kind, text: part.text }) });
   return { codemode: true, source: source !== undefined && Buffer.byteLength(JSON.stringify(source)) <= SOURCE_INLINE_BYTES ? source : undefined,
     sourceLength: source?.length, hasResult: Boolean(row.result),
     nested: row.nested && { calls: nestedHeaders(row.nested), incomplete: row.nested.incomplete },

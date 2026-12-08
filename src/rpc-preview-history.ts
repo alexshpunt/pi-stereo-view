@@ -18,6 +18,7 @@ export type ContentBlock = {
   arguments?: unknown;
   data?: string;
   mimeType?: string;
+  imageSpan?: import("./rpc-history-jsonl.ts").HistorySpan;
 };
 
 export type Message = {

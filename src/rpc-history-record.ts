@@ -3,12 +3,13 @@ import { StringDecoder } from "node:string_decoder";
 import type { Entry } from "./rpc-preview-history.ts";
 
 export type HistoryIdentity = { type: string; id: string; parentId: string | null };
-type Select = { preview?: boolean; fields?: Record<string, Select>; items?: Select };
+type Select = { preview?: boolean; span?: boolean; fields?: Record<string, Select>; items?: Select };
 const scalar: Select = {};
 const preview: Select = { preview: true };
 const identityFields = { type: scalar, id: scalar, parentId: scalar };
 const content: Select = { preview: true, items: { fields: {
   type: scalar, text: preview, thinking: preview, redacted: scalar, id: scalar, name: scalar, mimeType: scalar,
+  data: { span: true },
   arguments: { fields: { path: preview, command: preview, cwd: preview, code: preview, query: preview, url: preview } },
 } } };
 const entryFields: Record<string, Select> = {
@@ -69,7 +70,7 @@ class SelectiveRecordReader {
     return this.source[this.index++]!;
   }
 
-  private async string(read: boolean, preview = false) {
+  private async string(read: boolean, preview = false, span = false) {
     const start = this.offset;
     this.index++; // opening quote
     while (await this.fill()) {
@@ -81,6 +82,7 @@ class SelectiveRecordReader {
       }
       this.index = token.index + 1;
       if (token[0] === '"') {
+        if (span) return { start: start + 1, end: this.offset - 1 };
         if (!read) return undefined;
         const bytes = await this.snapshot.read({ start, end: this.offset }, FIELD_BYTES, this.signal);
         if (bytes) return decode(bytes);
@@ -134,7 +136,7 @@ class SelectiveRecordReader {
   private async value(depth: number, selected?: Select): Promise<unknown> {
     if (depth >= MAX_JSON_DEPTH) throw new Error("An oversized history record exceeds the supported JSON depth.");
     const token = await this.token();
-    if (token === '"') return this.string(!!selected, selected?.preview);
+    if (token === '"') return this.string(!!selected, selected?.preview, selected?.span);
     if (token === "{") return this.object(depth + 1, selected?.fields);
     if (token === "[") return this.array(depth + 1, selected?.items);
     const literal = token === "n" ? "null" : token === "t" ? "true" : token === "f" ? "false" : "";
@@ -201,7 +203,19 @@ export async function readHistoryRecord(snapshot: HistorySnapshot, span: History
   try {
     const bytes = await snapshot.read(span, RECORD_BYTES, signal);
     const record = bytes ? decode(bytes) : await new SelectiveRecordReader(snapshot, span, signal).read(entryFields);
-    return record && typeof record === "object" ? record as Entry : null;
+    if (!record || typeof record !== "object") return null;
+    const entry = record as Entry;
+    if (!bytes) {
+      for (const blocks of [entry.message?.content, entry.content]) {
+        if (!Array.isArray(blocks)) continue;
+        for (const block of blocks) {
+          if (block?.type !== "image" || !block.data || typeof block.data !== "object") continue;
+          block.imageSpan = block.data as HistorySpan;
+          delete block.data;
+        }
+      }
+    }
+    return entry;
   } catch (error) {
     if (error instanceof MalformedRecord) return null;
     throw error;

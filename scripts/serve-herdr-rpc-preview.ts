@@ -13,9 +13,12 @@ import { loadPreferences, watchPreferences } from "../src/preferences.ts";
 import { receiveLines } from "../src/rpc-jsonl.ts";
 import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory, type HistoryHead } from "../src/rpc-history-head.ts";
 import type { SessionBoundary } from "../src/rpc-history-jsonl.ts";
+import { RpcHistoryImages, type HistoryBitmap } from "../src/rpc-history-images.ts";
+import { MAX_TOOL_BLOCKS } from "../src/rpc-tool-payload.ts";
 import { MAX_HISTORY_ENTRIES, type IndexPage } from "../src/rpc-history-index.ts";
 import { historyExcerpt, MAX_HISTORY_ROWS, packHistory } from "../src/rpc-history-packets.ts";
 import { HistoryStalled, progressing, watchPiHistoryRead } from "../src/rpc-history-progress.ts";
+import { historyMatch, searchHistoryWindow, type SearchLane } from "../src/rpc-history-search.ts";
 import { RpcHistoryWindowSource, type HistoryWindow } from "../src/rpc-history-window.ts";
 import { RpcPaneStartupError } from "../src/rpc-pane-startup.ts";
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
@@ -141,6 +144,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
   const history = new RpcPreviewHistory(Date.now, true);
   const assets = new RpcPreviewAssets(process.cwd());
+  const historyImages = new RpcHistoryImages();
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
   const clients = new Set<Socket>();
   const writableSubscribers = new Set<Socket>();
@@ -354,6 +358,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         dataSource = new RpcHistoryWindowSource(file, historyIndexRoot);
         historyFile = file;
         olderRows.clear();
+        historyImages.clear();
       }
       const source = dataSource;
       const window = await source.tail(captured.head, signal, progress);
@@ -546,6 +551,20 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   function lookupRow(id: string) { return byId.get(id) ?? olderRows.get(id); }
   function lookupVersion(id: string) { return versions.get(id) ?? (olderRows.get(id)?.kind === "tool" ? 1 : undefined); }
 
+  async function toolImages(row: HistoryRow | undefined, request: Record<string, unknown>, signal: AbortSignal) {
+    const file = historyFile;
+    const boundary = activeHead?.head.boundary;
+    const registered = new Map<number, HistoryBitmap>();
+    if (!file || !boundary) return registered;
+    const tool = requestedTool(row, request.nested);
+    for (const block of tool?.result?.content?.slice(0, MAX_TOOL_BLOCKS) ?? []) {
+      if (!block?.imageSpan) continue;
+      const bitmap = await historyImages.register(file, boundary, block.imageSpan, signal);
+      if (bitmap) registered.set(block.imageSpan.start, bitmap);
+    }
+    return registered;
+  }
+
   function historyQuery(request: Record<string, unknown>): IndexPage {
     const limit = MAX_HISTORY_ENTRIES;
     if (request.kind === "oldest" || request.kind === "tail") return { kind: request.kind, limit };
@@ -584,6 +603,54 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const server = createServer(socket => {
     clients.add(socket);
     const closed = new AbortController();
+    let search: { token: number; cancel: AbortController } | undefined;
+
+    function startSearch(message: Record<string, unknown>) {
+      if (!Number.isSafeInteger(message.token) || typeof message.query !== "string" ||
+          message.query.length > 512 || !["chat", "activity", "all"].includes(String(message.lane))) return;
+      search?.cancel.abort();
+      const sessionSearch = search = { token: message.token as number, cancel: new AbortController() };
+      const token = sessionSearch.token;
+      const query = message.query.trim();
+      const source = dataSource;
+      const captured = activeHead;
+      const initial = loadedWindow;
+      if (!query || !source || !captured || !initial) {
+        send(socket, { type: "history-search", token, done: true, count: 0 });
+        return;
+      }
+      const lane = message.lane as SearchLane;
+      void progressing("searching saved history", async (watch, advance) => {
+        const signal = AbortSignal.any([watch, closed.signal, sessionSearch.cancel.signal]);
+        const match = historyMatch(query);
+        let window: HistoryWindow | null = initial.pointers.length ? initial : await source.page(captured.head,
+          { kind: "tail", limit: MAX_HISTORY_ENTRIES }, signal, advance);
+        let count = 0;
+        let scanned = 0;
+        let emitted = 0;
+        while (window) {
+          signal.throwIfAborted();
+          if (captured !== activeHead || source !== dataSource) throw new Error("History changed. Search again to include the new branch.");
+          const { hits, count: found } = searchHistoryWindow(window, lane, match);
+          count += found;
+          scanned += window.pointers.length;
+          advance((captured.head.boundary?.size ?? 0) + scanned);
+          // Retain match offsets in the App, not transcript rows. Count even when the hit window is full.
+          const visible = hits.slice(0, Math.max(0, 256 - emitted));
+          emitted += visible.length;
+          send(socket, { type: "history-search", token, hits: visible, count, scanned, total: window.total });
+          if (!window.before || !window.pointers.length || window.start === 0) break;
+          const before = window.pointers[0]!.id;
+          window = await source.page(captured.head, { kind: "before", id: before, limit: MAX_HISTORY_ENTRIES }, signal);
+          if (!window) throw new Error("The older history range is not available yet. Search again when indexing finishes.");
+        }
+        send(socket, { type: "history-search", token, count, scanned, done: true });
+      }).catch(error => {
+        if (search === sessionSearch && !sessionSearch.cancel.signal.aborted && !closed.signal.aborted) {
+          send(socket, { type: "history-search", token, done: true, error: errorMessage(error) });
+        }
+      });
+    }
     let transfer: { row: string; text: string; next: number } | undefined;
     let transferTimer: ReturnType<typeof setTimeout> | undefined;
     const clearTransfer = () => {
@@ -592,6 +659,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       transfer = undefined;
     };
     socket.on("close", () => {
+      search?.cancel.abort();
       closed.abort();
       clearTransfer();
       listeners.delete(socket);
@@ -625,6 +693,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       if (op === "terminal-subscribe") { hub.subscribe(socket); return; }
       if (op === "ask-subscribe") { askHub.subscribe(socket); return; }
+      if (op === "history-search") {
+        if (listeners.has(socket)) startSearch(message);
+        return;
+      }
+      if (op === "history-search-cancel") {
+        if (search && search.token === message.token) search.cancel.abort();
+        return;
+      }
       if (op === "history-observe") {
         if (HISTORY_METRICS && ["ready", "paint"].includes(String(message.point)) && Number.isSafeInteger(message.generation) &&
             (message.lane === "chat" || message.lane === "activity") && Number.isSafeInteger(message.count) &&
@@ -806,7 +882,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else {
           const row = typeof id === "string" ? lookupRow(id) : undefined;
           const version = typeof id === "string" ? lookupVersion(id) : undefined;
-          result = await assets.request(row, message);
+          if (op === "image" && typeof id === "string") result = await historyImages.chunk(id, message.offset, closed.signal);
+          if (op === "tool") {
+            const registered = await toolImages(row, message, closed.signal);
+            result = await assets.request(row, message, block => block.imageSpan && registered.get(block.imageSpan.start));
+          } else if (result === undefined) result = await assets.request(row, message);
           if (op === "tool" && result && typeof result === "object" && "codemode" in result) result = { ...result, sourceVersion: version };
         }
         if (!acknowledged) send(socket, { type: "response", rq, result: result ?? null });
@@ -824,6 +904,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     stopPreferences();
     dialogs.close();
     assets.close();
+    historyImages.clear();
     hub.close();
     askHub.close();
     await dataSource?.close().catch(() => undefined);

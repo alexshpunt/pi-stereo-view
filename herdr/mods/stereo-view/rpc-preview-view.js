@@ -51,6 +51,7 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { historyGaps, historyRequest } from "./rpc-history-window.js";
+import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
   rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
@@ -471,6 +472,8 @@ export class RpcPreviewView {
     this.askContexts.close();
     this.closed = true;
     this.client?.close();
+    this.historySearch?.bar.dispose();
+    this.historySearch = undefined;
     this.livePages?.hide(true);
     for (const column of this.columns) column.scroll.release();
     for (const handle of this.clockFocus.values()) handle.release();
@@ -552,9 +555,73 @@ export class RpcPreviewView {
         if (column.page?.sessionId && history?.sessionId !== column.page.sessionId) column.page = undefined;
       }
       changed = this.syncHistoryColumns();
+      for (const column of this.visibleColumns()) this.observeHistory("ready", column);
     }
     if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
+  }
+
+  observeHistory(point, column, range) {
+    const history = column.page ?? this.historyWindow;
+    if (!history?.debug) return;
+    const rows = column.rows.filter(row => row.kind !== "history-gap");
+    const y = column.scroll.offset().y;
+    const at = column.starts.findIndex(top => top > y) - 1;
+    const anchorAt = Math.max(0, at, range?.start ?? 0);
+    const anchor = column.rows[anchorAt];
+    const observation = { point, lane: column === this.activity ? "activity" : "chat", generation: history.generation,
+      count: rows.length, first: rows[0]?.id, last: rows.at(-1)?.id,
+      anchor: anchor?.kind !== "history-gap" ? anchor?.id : undefined, offset: y - (column.starts[anchorAt] ?? 0) };
+    const key = JSON.stringify(observation);
+    if (column.lastHistoryObservation?.[point] === key) return;
+    (column.lastHistoryObservation ??= {})[point] = key;
+    this.client?.observeHistory(observation);
+  }
+
+  openHistorySearch() {
+    if (this.historySearch) { this.historySearch.bar.focus(); return; }
+    const model = { hits: [], current: 0, count: 0, pending: false, query: "" };
+    const move = direction => {
+      if (!model.hits.length) return;
+      model.current = (model.current + direction - 1 + model.hits.length) % model.hits.length + 1;
+      const hit = model.hits[model.current - 1];
+      const column = hit.lane === "activity" && this.activity ? this.activity : this.chat;
+      if (column.index.has(hit.id)) this.landHistoryRow(column, hit.id);
+      else this.loadHistoryWindow(column, { kind: "around", entry: hit.entry }, () => this.landHistoryRow(column, hit.id), { supersede: true });
+      this.wake();
+    };
+    model.bar = createSearchBar("rpc-history", {
+      query: query => {
+        model.query = query;
+        model.hits = [];
+        model.current = 0;
+        model.count = 0;
+        model.error = undefined;
+        model.pending = !!query.trim();
+        this.client?.cancelHistorySearch();
+        if (model.pending) this.client?.findHistory(query, "all", packet => {
+          if (this.historySearch !== model) return;
+          const empty = model.hits.length === 0;
+          if (Array.isArray(packet.hits)) model.hits.push(...packet.hits.slice(0, 256 - model.hits.length));
+          model.count = packet.count ?? model.count;
+          model.pending = !packet.done;
+          model.error = packet.error || undefined;
+          model.progress = packet.scanned;
+          if (empty && model.hits.length) move(1);
+          this.wake();
+        });
+        this.wake();
+      },
+      next: () => move(1),
+      previous: () => move(-1),
+      close: next => {
+        this.client?.cancelHistorySearch();
+        this.historySearch = undefined;
+        next.timer.after(0, () => { model.bar.dispose(); this.composer?.input.focus(); this.wake(); });
+      },
+    });
+    this.historySearch = model;
+    this.wake();
   }
 
   syncHistoryColumns() {
@@ -1097,6 +1164,7 @@ export class RpcPreviewView {
       const { first, limit } = column === this.chat ? chat : activity;
       for (let i = first; i < column.rows.length && column.starts[i] < limit; i++) {
         const row = column.rows[i];
+        if (row.kind === "history-gap") continue;
         if (this.canGoTo(row, "clock")) clockIds.add(row.id);
         if (column === this.activity) {
           controlIds.add(`rpc-disclosure-${row.id}`);
@@ -1208,27 +1276,38 @@ export class RpcPreviewView {
     const restoreEditor = this.goToEditorFocus === row.id;
     this.goToEditorFocus = undefined;
     if (restoreEditor) this.composer?.input.focus();
-    const target = rpcCounterpart(this.projectedRows, row.id);
-    if (!target) return;
-    const column = target.column === "chat" ? this.chat : this.activity;
-    const index = column?.index.get(target.id);
-    if (index === undefined) return;
+    const source = this.activity?.index.has(row.id) ? this.activity : this.chat;
+    const target = rpcCounterpart(source.historyProjection ?? this.projectedRows, row.id);
+    const column = target ? target.column === "chat" ? this.chat : this.activity : source === this.chat ? this.activity : this.chat;
+    if (!column) return;
+    if (target && this.landHistoryRow(column, target.id)) return;
+    const entry = row.entryId ?? (row.id.startsWith("e:") ? row.id.slice(2).split(".", 1)[0] : undefined);
+    if (!entry || !this.historyWindow) return;
+    this.loadHistoryWindow(column, { kind: "around", entry }, () => {
+      const match = rpcCounterpart(column.historyProjection ?? [], row.id);
+      if (match) this.landHistoryRow(column, match.id);
+    }, { supersede: true });
+  }
+
+  landHistoryRow(column, id) {
+    const index = column?.index.get(id);
+    if (index === undefined) return false;
     if (column === this.activity && !this.splitLayout().open) {
       if (!this.splitLayout().canOpen) return;
       this.setActivityOpen(true);
     }
     column.follow = false;
-    column.anchor = { id: target.id, offset: undefined };
+    column.anchor = { id, offset: undefined };
     this.rebuildPositions(column);
-    const destination = this.goToFlash = { id: target.id, turn: column.rows[index].turn };
+    const destination = this.goToFlash = { id, turn: column.rows[index].turn };
     this.cx.timer.after(GO_TO_HIGHLIGHT_MS, () => {
       if (this.goToFlash !== destination) return;
       this.goToFlash = undefined;
       this.wake();
     });
     this.wake();
+    return true;
   }
-
   rememberGoToFocus(row) {
     this.goToEditorFocus = this.composer?.fieldFocused ? row.id : undefined;
   }
@@ -2524,6 +2603,7 @@ export class RpcPreviewView {
     for (let index = range.start; index < range.end; index++) {
       const row = rows[index];
       const { id, turn } = row;
+      if (row.kind === "history-gap") { keys.push(`${contextKey}:gap:${id}:${sizes[index]}`); continue; }
       const previousTurn = rows[index - 1]?.turn;
       const open = (activity || row.kind === "tool") && this.activityExpanded(row);
       const expandedTool = open && row.kind === "tool";
@@ -2595,7 +2675,10 @@ export class RpcPreviewView {
       const viewportHeight = this.activity ? this.viewportHeight(column) : this.height - (jump?.band ?? 0);
       const viewport = div().relative().w_full().h(viewportHeight)
         .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
-          range => rows.slice(range.start, range.end).map(row => this.row(column, row, t)),
+          range => {
+            if ((column.page ?? this.historyWindow)?.debug) this.cx.timer.after(0, () => this.observeHistory("paint", column, range));
+            return rows.slice(range.start, range.end).map(row => this.row(column, row, t));
+          },
           this.columnCacheOptions(column, t)).w_full().h(viewportHeight).track_scroll(scroll));
       // Leave the legacy single-lane view's fade and scrollbar in their existing order.
       if (!this.activity) viewport.child(window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
@@ -2621,6 +2704,11 @@ export class RpcPreviewView {
     const t = theme();
     const { ui, uiSize } = this.typography();
     const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(ui).text_size(uiSize)
+      .when(!!this.activity && !!this.historyWindow && !this.dialog.dialog, el => el.on_key_down((event, cx) => {
+        if (!event.modifiers?.control || event.key?.toLowerCase() !== "f") return;
+        this.openHistorySearch();
+        cx.stop_propagation();
+      }))
       // Composer Input bindings are more specific and retain Pi's Tab and
       // Shift+Tab behavior; Tab can continue from its adjacent controls.
       .when(!!this.activity && !this.dialog.dialog, root => root.key_context(PREVIEW_TAB_CONTEXT)
@@ -2716,7 +2804,9 @@ export class RpcPreviewView {
       }
       if (split.canOpen) area.child(this.activityToggle(t, split));
     }
-    return app.when(header !== null, el => el.child(header)).child(area).when(!!chatDock, el => el.child(chatDock))
+    return app.when(header !== null, el => el.child(header))
+      .when(!!this.historySearch, el => el.child(this.historySearch.bar.render(this.historySearch, t)))
+      .child(area).when(!!chatDock, el => el.child(chatDock))
       .when(footer !== null, el => el.child(footer));
   }
 }

@@ -7,6 +7,27 @@ const call = (id: string, name: string) => ({ type: "toolCall", id, name, argume
 const t = (text: string) => ({ type: "text", text });
 
 describe("RPC preview history", () => {
+  it("reconciles a saved compaction checkpoint without dropping a steer received during its disk read", () => {
+    const history = new RpcPreviewHistory(Date.now, true);
+    const first = { id: "first", type: "message", parentId: null, message: saved };
+    history.replaceWindow([first], first.id, history.checkpointCutoff());
+    const reply = { role: "assistant", content: [t("Saved reply"), call("read", "read")] };
+    history.receive({ type: "message_start", message: reply });
+    const provisional = history.rows().map(row => row.id);
+    history.receive({ type: "message_end", message: reply });
+    expect(history.rows().map(row => row.id)).toEqual(provisional);
+    const cutoff = history.checkpointCutoff();
+    const steer = { role: "user", content: "Steer accepted during the checkpoint" };
+    history.receive({ type: "message_start", message: steer });
+    history.receive({ type: "message_end", message: steer });
+    const steerRow = history.rows().at(-1)?.id;
+
+    history.replaceWindow([first, { id: "reply", parentId: first.id, type: "message", message: reply },
+      { id: "compact", parentId: "reply", type: "compaction" }], "compact", cutoff);
+
+    expect(history.rows().map(row => row.id)).toEqual(["e:first", "e:reply.0", "e:reply.1", steerRow]);
+    expect(history.rows().at(-1)).toMatchObject({ kind: "user", text: steer.content });
+  });
   it("loads the active saved branch and keeps text and tool calls in message order", () => {
     const history = new RpcPreviewHistory();
     history.commit({ leafId: "tool", entries: [

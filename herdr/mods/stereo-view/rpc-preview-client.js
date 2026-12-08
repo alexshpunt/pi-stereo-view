@@ -94,6 +94,8 @@ export class RpcPreviewClient {
     } else if (typeof packet.type === "string" && packet.type.startsWith("ask.")) {
       // The ask picture must never take the history connection down with it.
       try { this.onAsk?.(packet); } catch { /* A bad ask record is dropped. */ }
+    } else if (packet.type === "history-search") {
+      if (this.search && this.search.token === packet.token) this.search.update(packet);
     } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);
     else if (packet.type === "response") this.pending.get(packet.rq)?.(packet.result);
   }
@@ -112,13 +114,31 @@ export class RpcPreviewClient {
     return new Promise(resolve => {
       const finish = result => { if (this.pending.delete(rq)) resolve(result); };
       this.pending.set(rq, finish);
-      this.cx.timer.after(ASSET_TIMEOUT_MS, () => finish(null));
+      if (op !== "history-page") this.cx.timer.after(ASSET_TIMEOUT_MS, () => finish(null));
       try { this.stream.write(line); }
       catch { finish(null); }
     });
   }
 
   historyPage(query) { return this.request("history-page", query); }
+
+  findHistory(query, lane, update) {
+    this.cancelHistorySearch();
+    if (!this.closed) {
+      const token = ++this.sequence;
+      this.search = { token, update };
+      this.stream.write(JSON.stringify({ op: "history-search", token, query, lane }));
+    }
+  }
+
+  cancelHistorySearch() {
+    if (!this.closed && this.search) this.stream.write(JSON.stringify({ op: "history-search-cancel", token: this.search.token }));
+    this.search = undefined;
+  }
+
+  observeHistory(observation) {
+    if (!this.closed) this.stream.write(JSON.stringify({ op: "history-observe", ...observation }));
+  }
 
   replyDiagram(id, { from, hash }, width, theme) { return this.request("diagram", { id, from, hash, width, theme }); }
   replyLivePage(id, { from, hash }) { return this.request("livePage", { id, from, hash }); }
