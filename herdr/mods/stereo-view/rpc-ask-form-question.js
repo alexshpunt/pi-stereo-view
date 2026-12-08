@@ -223,7 +223,11 @@ function writingLine(ctx, question, kind, value) {
   const editor = ctx.form.editor;
   const where = ctx.answers?.available() ? ctx.answers.where() : null;
   if (!editor || !where || editor.kind !== kind || editor.questionId !== question.id) return null;
-  if (kind === "option") return editor.value === value ? `Writing a note in the ${where}…` : null;
+  if (kind === "option") {
+    if (editor.value !== value) return null;
+    // Keep the destination visible without adding a row to the narrow dock when the note moves into the window.
+    return ctx.compact ? `Note in the ${where}…` : `Writing a note in the ${where}…`;
+  }
   return `Writing in the ${where}…`;
 }
 

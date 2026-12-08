@@ -227,7 +227,8 @@ export class AskFormOccupant {
     // on the header's Next question arrow, which every step has, so Tab keeps walking from inside the form.
     const stepTo = change => { change(); focus("rpc-ask-next"); };
     const size = typography.uiSize;
-    const ctx = { ...base, palette, ring: { accent: palette.focus }, track, stepTo, focus, controller, flow, form, size,
+    const compact = narrow(base);
+    const ctx = { ...base, compact, palette, ring: { accent: palette.focus }, track, stepTo, focus, controller, flow, form, size,
       active: controller.canAct(form), formHeight: this.formHeight };
     ctx.text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
     ctx.lineHeight = line(size);
@@ -247,12 +248,11 @@ export class AskFormOccupant {
     const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions")
       .when((flow.title ?? "").length > LONG_LABEL * 2, el => el.tooltip(flow.title));
     // The pending pill, queue list and background form's put-aside action (LPT-2300).
-    const queue = queueParts({ controller, ctx, text, flow, narrow: narrow(ctx), iconButton: ctx.iconButton });
+    const queue = queueParts({ controller, ctx, text, flow, narrow: compact, iconButton: ctx.iconButton });
     const answered = flow.questions.filter(item => isAnswered(form, item)).length;
     const steps = stepsOf(flow, form);
     // The counter counts the questions that are still in the walk; on Review it says how many are answered.
     const counter = onReview ? `${answered} of ${flow.questions.length} answered` : `${steps.indexOf(form.step) + 1} of ${steps.length - 1}`;
-    const compact = narrow(ctx);
     const trail = h_flex().w_full().min_w(0).min_h(TRAIL_HEIGHT).items_center().gap(compact ? 2 : 6).pr(compact ? 0 : HEAD_PAD.right + 2)
       .child(this.crumb(question ? question.label : "Review", form, ctx, onReview))
       .child(h_flex().flex_none().items_center()

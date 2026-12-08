@@ -821,7 +821,7 @@ def s3_option(case: Case, base: dict[str, Any]) -> None:
     case.click_named("Add note for Open the east bench")
     probe = wait_editor(case, "option", "the option note editor")
     time.sleep(0.8)
-    writing = case.uia_retry("*Writing a note*", bool, 4)
+    writing = case.uia_retry("*in the message box*", bool, 4)
     check(f"[{n}] 3 option: the option row says the note is written in the message box (UI Automation text)", bool(writing) or None,
           writing or "the row text is not exposed to UI Automation; see the crop")
     dump(case, "optnote-open")
