@@ -50,12 +50,14 @@ import { rpcTurnStripeGeometry, rpcTurnStripeSpans, rpcTurnStripeWidth } from ".
 import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
+import { historyGaps, historyRequest } from "./rpc-history-window.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
   rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
 
 const TRANSCRIPT_LIST = "rpc-preview-history";
 const ACTIVITY_LIST = "rpc-preview-activity";
+const HISTORY_PAGE_RETRY_MS = 250; // Keep loading feedback visible without polling the index at frame rate.
 const PREVIEW_TAB_CONTEXT = "StereoPreviewFocus";
 const NEXT_CONTROL = "stereo_preview_focus_next";
 const PREVIOUS_CONTROL = "stereo_preview_focus_previous";
@@ -432,7 +434,7 @@ export class RpcPreviewView {
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
       this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
-        (rows, busy, failure, composer, dialog, display) => this.updateRows(rows, busy, failure, composer, dialog, display), note => {
+        (rows, busy, failure, composer, dialog, display, history) => this.updateRows(rows, busy, failure, composer, dialog, display, history), note => {
           this.terminals.reset();
           this.asks.reset();
           this.failure = note;
@@ -517,7 +519,7 @@ export class RpcPreviewView {
     });
   }
 
-  updateRows(rows, busy, failure, composer, dialog, display) {
+  updateRows(rows, busy, failure, composer, dialog, display, history) {
     const displayKey = JSON.stringify(display);
     const displayChanged = this.displayKey !== displayKey;
     this.display = display;
@@ -531,58 +533,125 @@ export class RpcPreviewView {
     this.busy = busy;
     this.failure = failure;
     this.ready = true;
-    if (this.historyRows !== rows) {
+    const historyKey = history && JSON.stringify(history);
+    if (this.historyRows !== rows || this.historyKey !== historyKey) {
       this.historyRows = rows;
-      this.receivedTools = new Map(rows.filter(row => row.kind === "tool").map(row => [row.id, row]));
-      if (this.activity) {
-        const projected = this.projectedRows = this.guiHistory.project(rows);
-        const inActivity = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
-        const chatChanged = this.syncChatRows();
-        const activityChanged = this.updateColumn(this.activity, projected.filter(inActivity));
-        changed = chatChanged || activityChanged;
-        if (changed) this.pruneRowFocus();
-        for (const id of this.openReasoning) if (!this.activity.index.has(id)) this.openReasoning.delete(id);
-      } else {
-        changed = this.updateColumn(this.chat, rows.filter(row => row.kind !== "reasoning"));
+      this.historyWindow = history;
+      this.historyKey = historyKey;
+      for (const column of this.columns) {
+        if (column.page?.sessionId && history?.sessionId !== column.page.sessionId) column.page = undefined;
       }
-      const tools = this.activity ?? this.chat;
-      for (const id of this.expanded) {
-        const kind = tools.rows[tools.index.get(id)]?.kind;
-        if (kind !== "tool" && kind !== "delivery") this.expanded.delete(id);
-      }
+      changed = this.syncHistoryColumns();
     }
     if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
   }
 
+  syncHistoryColumns() {
+    const chat = this.syncChatRows();
+    const activity = this.activity ? this.paintHistoryRows(this.activity) : false;
+    this.receivedTools = new Map(this.columns.flatMap(column => column.rows.filter(row => row.kind === "tool").map(row => [row.id, row])));
+    this.projectedRows = [...new Map(this.columns.flatMap(column => column.historyProjection ?? []).map(row => [row.id, row])).values()];
+    if (chat || activity) this.pruneRowFocus();
+    return chat || activity;
+  }
+
   /** Keep completed questions and session notices readable when Activity is hidden. */
-  syncChatRows() {
-    const hidden = !this.splitLayout().open;
-    const chat = this.projectedRows.filter(row => {
+  syncChatRows() { return this.paintHistoryRows(this.chat); }
+
+  paintHistoryRows(column) {
+    const window = column.page ?? this.historyWindow;
+    const source = column.page?.rows ?? this.historyRows;
+    const projected = column.historyProjection = this.guiHistory?.project(source) ?? source;
+    const hidden = this.activity && !this.splitLayout().open;
+    const lane = projected.filter(row => {
+      if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
+      if (!this.activity) return row.kind !== "reasoning";
       if (row.kind === "reasoning") return false;
       if (row.kind === "delivery") return hidden && !!row.delivery.title;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
     });
-    return this.updateColumn(this.chat, chat);
+    const [older, newer] = historyGaps(window);
+    return this.updateColumn(column, [older, ...lane, newer].filter(Boolean));
+  }
+
+  loadHistoryWindow(column, query, after, { supersede = false } = {}) {
+    const client = this.client;
+    if (!client || client.closed || (column.pageRequest && !supersede)) return;
+    if (!supersede && (column.retryHistoryAt ?? 0) > Date.now()) return;
+    const token = column.pageRequest = {};
+    column.historyError = undefined;
+    this.wake();
+    void client.historyPage(query).then(page => {
+      if (this.closed || this.client !== client || column.pageRequest !== token) return;
+      if (page?.pending) {
+        column.retryHistoryAt = Date.now() + HISTORY_PAGE_RETRY_MS;
+        return;
+      }
+      if (!Array.isArray(page?.rows)) {
+        column.historyError = page?.error ?? "This history range is unavailable.";
+        column.retryHistoryAt = Date.now() + HISTORY_PAGE_RETRY_MS;
+        this.wake();
+        return;
+      }
+      const offset = column.scroll.offset().y;
+      const at = column.starts.findIndex(y => y > offset) - 1;
+      const anchor = column.rows[at];
+      column.follow = false;
+      column.page = query.kind === "tail" ? undefined : page;
+      this.syncHistoryColumns();
+      if (after) after();
+      else if (query.kind === "tail") {
+        column.follow = true;
+        this.scrollEnd(column);
+      } else if (!anchor || anchor.kind === "history-gap" || !column.index.has(anchor.id)) {
+        const [earlier] = historyGaps(column.page);
+        column.pendingScroll = true;
+        column.scroll.scroll_to_offset(query.kind === "before"
+          ? Math.max(0, column.starts.at(-1) - this.viewportHeight(column)) : earlier?.height ?? 0);
+      }
+      this.wake(true);
+    }).catch(() => {
+      if (column.pageRequest !== token) return;
+      column.historyError = "Could not load this history range.";
+      this.wake();
+    }).finally(() => { if (column.pageRequest === token) column.pageRequest = undefined; });
+  }
+
+  trackHistoryWindow(column, offset) {
+    const window = column.page ?? this.historyWindow;
+    if (!window || column.follow) return;
+    const query = historyRequest(window, column.rows[0], column.rows.at(-1), offset, this.viewportHeight(column), column.starts.at(-1));
+    if (query) this.loadHistoryWindow(column, query);
   }
 
   updateColumn(column, rows) {
-    const { rows: previous, index: oldIndex, measured: oldSizes } = column;
+    const { rows: previous, index: oldIndex, measured: oldSizes, starts: previousStarts } = column;
+    const offset = column.scroll.offset().y;
+    const at = !column.follow && !column.anchor ? previousStarts.findIndex(top => top > offset) - 1 : -1;
+    const anchor = previous[at]?.kind !== "history-gap" ? previous[at] : undefined;
+    const anchorOffset = anchor ? offset - previousStarts[at] : 0;
     rows = reconcilePreviewRows(previous, rows, this.expanded);
     if (rows === previous) return false;
     column.rows = rows;
     column.index = new Map(rows.map((row, i) => [row.id, i]));
     column.measured = Float64Array.from(rows, row => {
       const i = oldIndex.get(row.id);
-      return previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column);
+      return row.kind !== "history-gap" && previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column);
     });
     column.sizes = new Float64Array(rows.length);
     this.rebuildPositions(column);
+    const nextAnchor = anchor && column.index.get(anchor.id);
+    if (nextAnchor !== undefined) {
+      column.pendingScroll = true;
+      column.scroll.scroll_to_offset(Math.max(0, column.starts[nextAnchor] + anchorOffset));
+    }
     return true;
   }
 
   estimate(row, column) {
+    if (row.kind === "history-gap") return row.height;
     if (row.kind === "tool" && column !== this.activity) return this.toolHeight();
     const { uiSize } = this.typography();
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
@@ -750,7 +819,7 @@ export class RpcPreviewView {
         column.hoverOffset = offset;
         if (column.anchor && !column.pendingScroll &&
           Math.abs(offset - column.anchor.offset) > END_SLOP) column.anchor = undefined;
-        const atEnd = nearEnd(column.scroll);
+        const atEnd = column.rows.at(-1)?.kind !== "history-gap" && nearEnd(column.scroll);
         const pastTop = offset > 0;
         if (this.activity && (column.atEnd !== atEnd || column.pastTop !== pastTop)) {
           column.atEnd = atEnd;
@@ -767,6 +836,7 @@ export class RpcPreviewView {
           column.follow = atEnd;
           this.wake();
         }
+        this.trackHistoryWindow(column, offset);
       }
       if (this.activity && this.splitLayout().open && this.showActivityLabels(this.activity) !== this.activityLabels) this.wake();
       this.syncVisible();
@@ -1980,6 +2050,7 @@ export class RpcPreviewView {
   }
 
   row(column, row, t) {
+    if (row.kind === "history-gap") return div().w_full().h(row.height).bg(t.background);
     const zoom = settings().zoom || 1;
     const width = this.bodyWidth(column);
     const { ui, uiSize, mono, monoSize } = this.typography();
@@ -2375,7 +2446,15 @@ export class RpcPreviewView {
       .border_1().border_color(t.border).bg(t.raised ?? t.surface)
       .text_size(this.metadataSize()).accessibility_label(activity ? "Jump to latest activity" : "Jump to latest")
       .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
-      .on_click((_event, cx) => { cx.stop_propagation(); column.follow = true; this.scrollEnd(column); this.wake(); })
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        column.pageRequest = undefined;
+        column.page = undefined;
+        column.follow = true;
+        this.syncHistoryColumns();
+        this.scrollEnd(column);
+        this.wake();
+      })
       .child("Jump to latest");
     const ring = style => style.border_2().border_color(t.accent);
     return h_flex().h(jump.band).w_full().pt(JUMP_GUTTER).pb(jump.gap).items_center().bg(t.background)

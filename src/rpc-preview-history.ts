@@ -60,7 +60,7 @@ export type ToolStatus = "generating" | "queued" | "running" | "completed" | "fa
 export type ToolResult = { content?: ContentBlock[]; details?: unknown; structuredContent?: unknown; usage?: RecordedUsage };
 type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
 /** `callId` is Pi's tool call id, set only when exactly one call in the branch has it: it links a row to its background terminal. */
-export type ToolRow = ToolTiming & { id: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; callId?: string;
+export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId?: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; callId?: string;
   originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree;
   /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
   terminals?: TerminalEnd[] };
@@ -69,7 +69,7 @@ export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timest
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
 export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow) & { turn?: number };
 
-type EventMessage = { message: Message; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work" };
+type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work" };
 type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
 const LATEST_RESULTS = 128;
 type SavedStart = { messageCount: number; time: number | undefined };
@@ -89,7 +89,7 @@ function messageTime(timestamp: number | undefined, savedAt: string | undefined)
 
 function project(messages: readonly EventMessage[], executions: ReadonlyMap<string, Execution>,
   options: { start: number; cardStart: number; savedStarts?: ReadonlyMap<string, SavedStart | null>; initialTurn: TranscriptTurnState;
-    nested: ReadonlyMap<string, ToolTree>; terminals?: ReadonlyMap<string, TerminalEnd[]>; savedCallIds?: ReadonlySet<string> }) {
+    nested: ReadonlyMap<string, ToolTree>; terminals?: ReadonlyMap<string, TerminalEnd[]>; savedCallIds?: ReadonlySet<string>; stableIds?: boolean }) {
   const rows: HistoryRow[] = [];
   const { start, savedStarts, nested, terminals } = options;
   let turn = options.initialTurn;
@@ -113,22 +113,24 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
   const hasTool = (id: string) => callIds.has(id) || options.savedCallIds?.has(id) === true;
   let messageIndex = 0;
   let cardCount = 0;
-  for (const { message, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly } of messages) {
+  for (const { message, serial, rowSerial, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly } of messages) {
     if (boundaryOnly) {
       turn = advanceTranscriptTurn(turn, boundaryOnly);
       continue;
     }
+    const stableId = options.stableIds ? entryId ? `e:${entryId}` : serial !== undefined ? `p:${rowSerial ?? serial}` : undefined : undefined;
     if (message.role === "custom") {
       const card = sessionCard(message, hasTool);
       if (card) {
         turn = advanceTranscriptTurn(turn, "work");
-        rows.push({ ...card, id: `s${options.cardStart + cardCount++}`, kind: "session-card", entryId,
+        const cardId = options.cardStart + cardCount++;
+        rows.push({ ...card, id: stableId ?? `s${cardId}`, kind: "session-card", entryId,
           timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn });
       }
       continue;
     }
     const index = messageIndex++;
-    const id = `m${start + index}`;
+    const id = stableId ?? `m${start + index}`;
     if (message.role === "toolResult") {
       const key = message.toolCallId ?? "";
       const call = calls.get(key);
@@ -139,6 +141,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
           call.durationMs = undefined;
         } else {
           call.status = finalStatus(message.isError);
+          if (options.stableIds) call.resultEntryId = entryId;
           call.result = { content: Array.isArray(message.content) ? message.content : [], details: message.details,
             structuredContent: message.structuredContent !== undefined ? message.structuredContent : call.result?.structuredContent };
           // Pi derives this from the tool's own monotonic execution. Its starting
@@ -163,7 +166,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         block.type === "text" ? block.text ?? "" : block.type === "image" ? "[Image attached]" : "").filter(Boolean).join("\n");
       if (text) {
         turn = advanceTranscriptTurn(turn, "input");
-        rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn });
+        rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}) });
       }
       continue;
     }
@@ -199,6 +202,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         : { startedAt: execution?.startedAt, startSource: execution?.startSource };
       const status = execution?.status ?? (savedStarts ? "no-result" : generating?.has(part) ? "generating" : "queued");
       const call: ToolRow = { id: rowId, kind: "tool", name: block.name, status, ...(unique ? { callId: block.id } : {}),
+        ...(options.stableIds ? { entryId } : {}),
         args: execution?.args ?? block.arguments ?? {}, result: execution?.result, ...timing,
         ownerTimestamp: savedStarts ? timestamp : undefined, durationMs: execution?.durationMs,
         nested: unique && !ambiguousResults.has(block.id) ? nested.get(block.id) : undefined,
@@ -233,6 +237,40 @@ function activeBranch(leafId: string | null, lookup: (id: string) => Entry | und
   return branch.reverse();
 }
 
+function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState, stableIds: boolean) {
+  const messages: EventMessage[] = [];
+  const savedStarts = new Map<string, SavedStart | null>();
+  let messageCount = 0;
+  for (const entry of branch) {
+    if (entry.type === "message" && entry.message) {
+      messages.push({ message: entry.message, entryId: entry.id, savedAt: entry.timestamp });
+      if (entry.message.role !== "custom") messageCount++;
+    } else if (entry.type === "custom_message" && entry.display === true) {
+      const { customType, display, content, details } = entry;
+      messages.push({ message: { role: "custom", customType, display, content, details }, entryId: entry.id, savedAt: entry.timestamp });
+    } else if (entry.type === "branch_summary" || entry.type === "compaction") {
+      messages.push({ message: { role: entry.type }, boundaryOnly: "work" });
+    } else if (entry.type === "custom" && entry.customType === TOOL_START_ENTRY && entry.data && typeof entry.data === "object") {
+      const { toolCallId, time } = entry.data as { toolCallId?: unknown; time?: unknown };
+      if (typeof toolCallId !== "string" || !toolCallId) continue;
+      const value = typeof time === "number" ? messageTime(time, undefined) : undefined;
+      savedStarts.set(toolCallId, savedStarts.has(toolCallId) ? null : { messageCount, time: value });
+    }
+  }
+  const saved = project(messages, new Map(), {
+    start: 0, cardStart: 0, savedStarts, initialTurn, stableIds, nested: savedNested(branch),
+    // Read from the whole branch first, so a notice saved before its launch's result still finds its row.
+    terminals: savedTerminalEnds(branch),
+  });
+  return saved;
+}
+
+/** Project one saved window with identities independent of its position in that window. */
+export function projectHistoryWindow(branch: readonly Entry[], initialTurn = INITIAL_TRANSCRIPT_TURN): HistoryRow[] {
+  const asks = savedAskCompletions(branch);
+  return projectSaved(branch, initialTurn, true).rows.map(row => row.kind === "tool" ? withAskCompletion(row, asks) : row);
+}
+
 /** Keeps the active saved branch and a provisional RPC suffix. Only Pi assigns persisted entry IDs. */
 export class RpcPreviewHistory {
   private entries = new Map<string, Entry>();
@@ -249,9 +287,32 @@ export class RpcPreviewHistory {
   cursor?: string;
 
   private readonly now: () => number;
+  private readonly stableIds: boolean;
+  private serial = 0;
 
-  constructor(now: () => number = Date.now) {
+  constructor(now: () => number = Date.now, stableIds = false) {
     this.now = now;
+    this.stableIds = stableIds;
+  }
+
+  /** Capture the provisional cut at the position of Pi's head packet, not after async disk I/O. */
+  checkpointCutoff() { return this.serial; }
+
+  replaceWindow(branch: readonly Entry[], leafId: string | null, cutoff: number, initialTurn = INITIAL_TRANSCRIPT_TURN) {
+    const saved = projectSaved(branch, initialTurn, this.stableIds);
+    this.entries.clear();
+    this.cursor = leafId ?? undefined;
+    this.askCompletions = savedAskCompletions(branch);
+    this.savedMessageCount = saved.messageCount;
+    this.savedCardCount = saved.cardCount;
+    this.savedCallIds = saved.callIds;
+    this.savedRows = saved.rows;
+    this.savedTurn = saved.turn;
+    this.live = this.live.filter(message => (message.serial ?? 0) > cutoff);
+    if (!this.live.length && !this.partial) {
+      this.executions.clear();
+      this.nested = new LiveNested();
+    }
   }
 
   /** A transaction boundary: replace the complete provisional suffix with Pi's saved truth. */
@@ -260,30 +321,7 @@ export class RpcPreviewHistory {
     this.cursor = entries.at(-1)?.id ?? this.cursor;
     const branch = activeBranch(leafId, id => this.entries.get(id));
     this.askCompletions = savedAskCompletions(branch);
-    const messages: EventMessage[] = [];
-    const savedStarts = new Map<string, SavedStart | null>();
-    let messageCount = 0;
-    for (const entry of branch) {
-      if (entry.type === "message" && entry.message) {
-        messages.push({ message: entry.message, entryId: entry.id, savedAt: entry.timestamp });
-        if (entry.message.role !== "custom") messageCount++;
-      } else if (entry.type === "custom_message" && entry.display === true) {
-        const { customType, display, content, details } = entry;
-        messages.push({ message: { role: "custom", customType, display, content, details }, entryId: entry.id, savedAt: entry.timestamp });
-      } else if (entry.type === "branch_summary" || entry.type === "compaction") {
-        messages.push({ message: { role: entry.type }, boundaryOnly: "work" });
-      } else if (entry.type === "custom" && entry.customType === TOOL_START_ENTRY && entry.data && typeof entry.data === "object") {
-        const { toolCallId, time } = entry.data as { toolCallId?: unknown; time?: unknown };
-        if (typeof toolCallId !== "string" || !toolCallId) continue;
-        const value = typeof time === "number" ? messageTime(time, undefined) : undefined;
-        savedStarts.set(toolCallId, savedStarts.has(toolCallId) ? null : { messageCount, time: value });
-      }
-    }
-    const saved = project(messages, new Map(), {
-      start: 0, cardStart: 0, savedStarts, initialTurn: INITIAL_TRANSCRIPT_TURN, nested: savedNested(branch),
-      // Read from the whole branch first, so a notice saved before its launch's result still finds its row.
-      terminals: savedTerminalEnds(branch),
-    });
+    const saved = projectSaved(branch, INITIAL_TRANSCRIPT_TURN, this.stableIds);
     this.savedMessageCount = saved.messageCount;
     this.savedCardCount = saved.cardCount;
     this.savedCallIds = saved.callIds;
@@ -294,6 +332,10 @@ export class RpcPreviewHistory {
     // have started by the time Pi answers the previous turn's checkpoint.
     this.executions.clear();
     this.nested = new LiveNested();
+  }
+
+  refreshWindowAsk(branch: readonly Entry[]) {
+    this.askCompletions = savedAskCompletions(branch);
   }
 
   /** An ask can close while Pi is idle or still streaming. Only refresh its
@@ -308,7 +350,7 @@ export class RpcPreviewHistory {
   receive(event: RpcEvent): boolean {
     const { message, type, toolCallId, toolName } = event;
     if (type === "message_start" && message && message.role !== "toolResult") {
-      this.partial = { message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content },
+      this.partial = { serial: ++this.serial, message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content },
         streaming: message.role === "assistant", generating: new Set(), finishedThinking: new Set() };
       return true;
     }
@@ -349,7 +391,8 @@ export class RpcPreviewHistory {
       return true;
     }
     if (type === "message_end" && message) {
-      this.live.push({ message });
+      const serial = ++this.serial;
+      this.live.push({ message, serial, ...(message.role !== "toolResult" && this.partial ? { rowSerial: this.partial.serial } : {}) });
       if (message.role !== "toolResult") this.partial = undefined;
       return true;
     }
@@ -372,7 +415,7 @@ export class RpcPreviewHistory {
     const liveMessages = this.partial ? [...this.live, this.partial] : this.live;
     const rows = [...this.savedRows, ...project(liveMessages, this.executions, {
       start: this.savedMessageCount, cardStart: this.savedCardCount, savedCallIds: this.savedCallIds,
-      initialTurn: this.savedTurn, nested: this.nested.treesByRoot,
+      initialTurn: this.savedTurn, nested: this.nested.treesByRoot, stableIds: this.stableIds,
     }).rows];
     // The saved and the live part are projected apart: a call id that shows up in both belongs to no row.
     const seen = new Map<string, ToolRow>();

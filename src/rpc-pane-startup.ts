@@ -8,6 +8,8 @@ const messages = {
   history: "Pi RPC could not load the saved session history.",
   "history-bridge": "Pi RPC did not report the active session’s history boundary. Check that Stereo View loaded in Pi.",
   "history-timeout": "Timed out loading the saved Pi session history over RPC.",
+  "writer-stalled": "No progress for 10 seconds while opening the saved session in Pi RPC.",
+  "history-stalled": "No progress for 10 seconds while reading the saved history window.",
   position: "Pi RPC reopened a different history position.",
   oversized: "A Pi RPC startup response exceeded its size limit.",
   malformed: "Pi returned invalid RPC data during startup.",

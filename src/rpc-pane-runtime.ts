@@ -6,7 +6,7 @@ import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
-import { preservesStartupLeaf, savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
+import { savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
@@ -34,6 +34,8 @@ type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: R
 
 type BrokerNotice =
   | { type: "ready" }
+  | { type: "startup-phase"; phase: number; label: string }
+  | { type: "startup-progress"; phase: number; value: number }
   | { type: "returning"; args: string[] }
   | { type: "exit"; mode: string; args: string[]; reason?: string }
   | { type: "failed"; reason: string };
@@ -189,7 +191,8 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
   await serveRpcPane([], {
     identity: plan,
     sessionBoundary: boundary,
-    preservesStartupLeaf: entries => preservesStartupLeaf(plan.sessionFile, boundary, plan.leafId, entries),
+    startupPhase: (phase, label) => supervision.notify({ type: "startup-phase", phase, label }),
+    startupProgress: (phase, value) => supervision.notify({ type: "startup-progress", phase, value }),
     directory: supervision.directory,
     // The shell exec retains flock's inherited descriptor. Node's execve
     // closes extra descriptors, so it must not sit between flock and Pi.

@@ -87,7 +87,7 @@ export class RpcPreviewClient {
       rows.length = packet.count;
       this.rows = rows;
       this.staged = undefined;
-      this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog, packet.display);
+      this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog, packet.display, packet.history);
     } else if (typeof packet.type === "string" && packet.type.startsWith("terminal.")) {
       // The terminal picture must never take the history connection down with it.
       try { this.onTerminal?.(packet); } catch { /* A bad terminal record is dropped. */ }
@@ -117,6 +117,8 @@ export class RpcPreviewClient {
       catch { finish(null); }
     });
   }
+
+  historyPage(query) { return this.request("history-page", query); }
 
   replyDiagram(id, { from, hash }, width, theme) { return this.request("diagram", { id, from, hash, width, theme }); }
   replyLivePage(id, { from, hash }) { return this.request("livePage", { id, from, hash }); }

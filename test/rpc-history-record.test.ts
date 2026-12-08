@@ -3,7 +3,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { HistorySnapshot } from "../src/rpc-history-jsonl.ts";
-import { readHistoryIdentity } from "../src/rpc-history-record.ts";
+import { readHistoryIdentity, readHistoryRecord } from "../src/rpc-history-record.ts";
+
+it("keeps image metadata and later parts of a large entry without retaining a data URI or full block", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "stereo-history-preview-"));
+  const file = join(folder, "session.jsonl");
+  const content = [{ type: "image", mimeType: "image/png", data: "data-marker".repeat(90_000) },
+    { type: "text", text: '🦁\\"\n'.repeat(90_000) }, { type: "toolCall", id: "call", name: "test", arguments: { path: "file" } }];
+  try {
+    await writeFile(file, JSON.stringify({ type: "message", id: "entry", parentId: null, message: { role: "assistant", content } }));
+    const snapshot = await HistorySnapshot.open(file);
+    try {
+      const row = await readHistoryRecord(snapshot, { start: 0, end: snapshot.boundary.size });
+      const blocks = row?.message?.content;
+      expect(blocks).toMatchObject([{ type: "image", mimeType: "image/png" }, { type: "text" }, content[2]]);
+      expect(JSON.stringify(blocks)).not.toContain("data-marker");
+      expect(Array.isArray(blocks) && blocks[1]?.text).toMatch(/…$/);
+      expect(JSON.stringify(blocks).length).toBeLessThan(5000);
+    } finally { await snapshot.close(); }
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
 
 async function identity(line: string) {
   const dir = await mkdtemp(join(tmpdir(), "stereo-history-record-"));

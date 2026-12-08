@@ -6,19 +6,23 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
 import { loadPreferences, watchPreferences } from "../src/preferences.ts";
 import { receiveLines } from "../src/rpc-jsonl.ts";
 import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory, type HistoryHead } from "../src/rpc-history-head.ts";
 import type { SessionBoundary } from "../src/rpc-history-jsonl.ts";
+import { MAX_HISTORY_ENTRIES, type IndexPage } from "../src/rpc-history-index.ts";
+import { historyExcerpt, MAX_HISTORY_ROWS, packHistory } from "../src/rpc-history-packets.ts";
+import { HistoryStalled, progressing, watchPiHistoryRead } from "../src/rpc-history-progress.ts";
+import { RpcHistoryWindowSource, type HistoryWindow } from "../src/rpc-history-window.ts";
 import { RpcPaneStartupError } from "../src/rpc-pane-startup.ts";
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
 import { toolCallHeader, type ToolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
-import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
+import { projectHistoryWindow, RpcPreviewHistory, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
 import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
@@ -34,10 +38,10 @@ const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
 const MAX_CONCURRENT_REQUESTS = 24;
 const MAX_RECORD = 1024 * 1024;
+const HISTORY_METRICS = process.env.PI_STEREO_HISTORY_METRICS === "1";
 const MAX_QUEUED = 8 * MAX_RECORD;
 const TOOL_EXCERPT = 64 * 1024;
 const BATCH_MS = 60;
-const ROW_BATCH = 32;
 const REQUEST_TIMEOUT_MS = 10_000;
 // The Pi reservation lasts 15s from receipt. Leave a margin before its expiry.
 const RETURN_BUDGET_MS = 10_000;
@@ -69,14 +73,14 @@ function summarize(row: HistoryRow, version: number): WireRow {
       terminals: row.terminals, ...toolCallHeader(row), version };
   }
   if (row.kind === "reasoning") {
-    const text = stripTerminalSequences(row.text);
+    const text = historyExcerpt(stripTerminalSequences(row.text), 4096);
     return {
       id: row.id, kind: row.kind, turn: row.turn, text, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
       streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
     };
   }
   const { entryId, copyText: _copyText, ...textRow } = row;
-  const clean = stripTerminalSequences(textRow.text);
+  const clean = historyExcerpt(stripTerminalSequences(textRow.text), 16 * 1024);
   return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
 }
 
@@ -114,8 +118,9 @@ export type LivePane = {
   directory?: string;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
   sessionBoundary: SessionBoundary;
+  startupPhase(phase: number, label: string): void;
+  startupProgress(phase: number, value: number): void;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
-  preservesStartupLeaf(entries: Entries): boolean;
   start(socket: string, pid: number): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
@@ -129,10 +134,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const hub = await TerminalBridgeHub.listen(directory);
   const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint);
   const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
-    live?.launch.args ?? ["--mode", "rpc", ...args], {
+    live?.launch.args ?? ["--mode", "rpc", "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args], {
       stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env() },
     });
-  const history = new RpcPreviewHistory();
+  const history = new RpcPreviewHistory(Date.now, true);
   const assets = new RpcPreviewAssets(process.cwd());
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
   const clients = new Set<Socket>();
@@ -160,8 +165,19 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let startupFault: RpcPaneStartupError | undefined;
-  let requestedHead: { id: string; head?: HistoryHead } | undefined;
-  let startupPhase: "controls" | "history" | "socket" | "route" = "controls";
+  type CapturedHead = { head: HistoryHead; cutoff: number; revision: number };
+  const requestedHeads = new Map<string, CapturedHead | undefined>();
+  let headRevision = 0;
+  let settledHead: CapturedHead | undefined;
+  let dataSource: RpcHistoryWindowSource | undefined;
+  let historyFile: string | undefined;
+  let activeHead: CapturedHead | undefined;
+  let loadedWindow: HistoryWindow | undefined;
+  let savingTail = Promise.resolve();
+  const olderRows = new Map<string, HistoryRow>();
+  let pageReaders = 0;
+  let startupPhase: "writer" | "controls" | "history" | "socket" | "route" = "writer";
+  let startupProgressPhase = 0;
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
   let askCheckpointRunning = false;
   let askCheckpointPending = false;
@@ -173,8 +189,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let receivedSignal = false;
   const preferencesFile = join(live?.launch.env?.PI_CODING_AGENT_DIR ?? process.env.PI_CODING_AGENT_DIR ??
     join(homedir(), ".pi", "agent"), "transcript.json");
+  const historyIndexRoot = join(preferencesFile, "..", "herdr-orchestration", "history-index");
   let display = await loadPreferences(preferencesFile).catch(() => undefined);
   const stopPreferences = watchPreferences(preferencesFile, next => { display = next; wake(); });
+
+  function advanceStartup(label: string) {
+    const phase = ++startupProgressPhase;
+    live?.startupPhase(phase, label);
+    return (value: number) => live?.startupProgress(phase, value);
+  }
 
   function rpc(type: string, fields: object = {}, timeout?: number, onResponse?: (data: unknown) => void): Promise<unknown> {
     const id = String(++requestId);
@@ -212,6 +235,24 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     socket.write(line + "\n");
   }
 
+  function reportHistory(point: string) {
+    if (!HISTORY_METRICS) return;
+    const rows = history.rows().slice(-MAX_HISTORY_ROWS);
+    const workLane = (row: HistoryRow) => row.kind === "tool" || row.kind === "reasoning" || row.kind === "session-card";
+    const activity = rows.filter(workLane);
+    const chat = rows.filter(row => !workLane(row));
+    const lane = (list: HistoryRow[]) => ({ count: list.length, first: list[0]?.id, last: list.at(-1)?.id,
+      saved: list.filter(row => row.id.startsWith("e:")).length });
+    console.error(JSON.stringify({ diagnostic: "stereo-history", point, generation: activeHead?.revision,
+      start: loadedWindow?.start, total: loadedWindow?.total, chat: lane(chat), activity: lane(activity) }));
+  }
+
+  function windowInfo(window: HistoryWindow, captured: CapturedHead) {
+    return { generation: captured.revision, sessionId: captured.head.sessionId, debug: HISTORY_METRICS || undefined,
+      before: window.before, start: window.start, total: window.total,
+      first: window.pointers[0]?.id, last: window.pointers.at(-1)?.id, complete: window.complete, sourceCount: window.pointers.length };
+  }
+
   async function sendRows(socket: Socket): Promise<void> {
     const listener = listeners.get(socket);
     if (!listener) return;
@@ -222,38 +263,19 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       while (listener.dirty && !socket.destroyed) {
         listener.dirty = false;
         const snapshot = wire;
-        const state = { busy, failure };
+        const ready = { type: "ready", count: snapshot.length, busy, failure, display,
+          history: activeHead && loadedWindow ? windowInfo(loadedWindow, activeHead) : undefined,
+          dialog: writer === socket ? dialogs.current : undefined,
+          composer: { ...composer, ...pasteState, ...footer.snapshot(), busy,
+            ...(busy && askHub.answerWaitId && !shuttingDown && !failure && !dialogs.current ? { canDeferAnswerWait: true } : {}),
+            workingMessage: busy ? describeWork(snapshot) : undefined,
+            writable: writer === socket && !failure } };
+        const { rows, ...framing } = packHistory({ type: "rows", at: 0, ready }, snapshot);
         let from = 0;
-        while (from < snapshot.length && listener.sent[from] === snapshot[from]) from++;
-        let batch: WireRow[] = [], size = 0;
-        const flush = async () => {
-          if (!batch.length) return;
-          send(socket, { type: "rows", at: from, rows: batch });
-          from += batch.length;
-          batch = [];
-          size = 0;
-          if (!socket.destroyed && socket.writableNeedDrain) await new Promise<void>(resolve => {
-            const done = () => { socket.off("drain", done); socket.off("close", done); resolve(); };
-            socket.once("drain", done).once("close", done);
-          });
-        };
-        for (let i = from; i < snapshot.length && !socket.destroyed; i++) {
-          const row = snapshot[i]!;
-          const cost = Buffer.byteLength(JSON.stringify(row));
-          const item = cost < MAX_RECORD / 2 ? row
-            : row.kind === "reasoning" ? { ...row, thoughtHtml: undefined, text: row.text?.slice(0, 64 * 1024).replace(/[\uD800-\uDBFF]$/, "") }
-              : { ...row, rich: false, text: "This message exceeds the preview's size limit." };
-          if (size + cost > MAX_RECORD / 2 || batch.length >= ROW_BATCH) await flush();
-          batch.push(item);
-          size += cost;
-        }
-        await flush();
-        send(socket, { type: "ready", count: snapshot.length, ...state, display, dialog: writer === socket ? dialogs.current : undefined,
-          composer: { ...composer, ...pasteState, ...footer.snapshot(), busy: state.busy,
-            ...(state.busy && askHub.answerWaitId && !shuttingDown && !state.failure && !dialogs.current ? { canDeferAnswerWait: true } : {}),
-            workingMessage: state.busy ? describeWork(snapshot) : undefined,
-            writable: writer === socket && !state.failure } });
-        listener.sent = snapshot;
+        while (from < rows.length && listener.sent[from] === rows[from]) from++;
+        if (from < rows.length) send(socket, { type: framing.type, at: from, rows: rows.slice(from) });
+        send(socket, ready);
+        listener.sent = rows;
       }
     } catch (error) {
       console.error("Could not send preview history:", errorMessage(error));
@@ -264,7 +286,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   function publish(): void {
     if (publishTimer) clearTimeout(publishTimer);
     publishTimer = undefined;
-    const next = history.rows();
+    const next = history.rows().slice(-MAX_HISTORY_ROWS);
     let from = 0;
     while (from < next.length && sameRow(rows[from], next[from]!)) from++;
     const previous = wire;
@@ -285,56 +307,78 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
 
   function scheduleAskCheckpoint(): void {
     askCheckpointPending = true;
-    if (askCheckpointRunning) return;
+    if (askCheckpointRunning || !attached) return;
     askCheckpointRunning = true;
     void (async () => {
       while (askCheckpointPending && !closing && !shuttingDown) {
         askCheckpointPending = false;
-        const since = history.cursor;
         try {
-          const data = await rpc("get_entries", since ? { since } : {});
-          if (data && Array.isArray((data as Entries).entries)) {
-            if (history.refreshAskCompletions(data as Entries, since)) wake();
-            else askCheckpointPending = true;
-          }
-        } catch { /* The next ordinary checkpoint can recover; never log private entries. */ }
+          const captured = await requestHistoryHead();
+          const source = dataSource;
+          if (!source) continue;
+          const window = await source.tail(captured.head);
+          if (source !== dataSource || (activeHead?.revision ?? 0) > captured.revision) continue;
+          history.refreshWindowAsk(window.entries);
+          wake();
+        } catch { /* The next saved checkpoint can recover; never log private entries. */ }
       }
       askCheckpointRunning = false;
     })();
   }
 
-  async function requestHistoryHead(baseLeaf?: string | null): Promise<HistoryHead> {
+  async function requestHistoryHead(baseLeaf?: string | null): Promise<CapturedHead> {
     if (!historyBridge) throw new RpcPaneStartupError("history-bridge");
-    const request = { id: randomUUID(), head: undefined as HistoryHead | undefined };
-    requestedHead = request;
+    const id = randomUUID();
+    requestedHeads.set(id, undefined);
     try {
-      const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: request.id, baseLeaf })}` });
-      if ((result as { disposition?: string })?.disposition !== "handled" || !request.head ||
-          request.head.sessionId !== session?.sessionId) throw new RpcPaneStartupError("history-bridge");
-      return request.head;
-    } finally { if (requestedHead === request) requestedHead = undefined; }
+      const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: id, baseLeaf })}` });
+      const captured = requestedHeads.get(id);
+      if ((result as { disposition?: string })?.disposition !== "handled" || captured?.head.sessionId !== session?.sessionId) {
+        throw new RpcPaneStartupError("history-bridge");
+      }
+      if (!captured) throw new RpcPaneStartupError("history-bridge");
+      return captured;
+    } finally { requestedHeads.delete(id); }
   }
 
-  async function commit(): Promise<void> {
-    try {
-      await rpc("get_entries", history.cursor ? { since: history.cursor } : {}, undefined, data => {
-        if (!data || !Array.isArray((data as Entries).entries)) throw new Error("Pi did not return session entries");
-        const entries = data as Entries;
-        if (!attached && live && !live.preservesStartupLeaf(entries)) throw new RpcPaneStartupError("position");
-        // Apply the checkpoint at its position in Pi's stdout stream. The next
-        // delivery can already follow the response in the same stdout chunk.
-        history.commit(entries);
-      });
-    } catch (error) {
-      // Keep the live suffix, so a failed checkpoint can be retried without dropping an accepted turn.
-      failure = errorMessage(error);
-      throw error;
-    }
+  function commit(captured: CapturedHead, signal?: AbortSignal, progress?: (n: number) => void): Promise<void> {
+    const file = session?.sessionFile;
+    const run = savingTail.then(async () => {
+      if (closing || !file || file !== session?.sessionFile || captured.head.sessionId !== session?.sessionId ||
+          (activeHead?.revision ?? 0) >= captured.revision) return;
+      if (historyFile !== file || !dataSource) {
+        void dataSource?.close().catch(() => undefined);
+        dataSource = new RpcHistoryWindowSource(file, historyIndexRoot);
+        historyFile = file;
+        olderRows.clear();
+      }
+      const source = dataSource;
+      const window = await source.tail(captured.head, signal, progress);
+      if (closing || source !== dataSource) return;
+      const trustedLeaf = captured.head.leafId === null || window.entries.at(-1)?.id === captured.head.leafId;
+      activeHead = captured;
+      loadedWindow = window;
+      if (trustedLeaf) history.replaceWindow(window.entries, captured.head.leafId, captured.cutoff);
+      reportHistory("checkpoint");
+      wake();
+      void source.indexHead(captured.head).then(async () => {
+        if (closing || activeHead !== captured || source !== dataSource) return;
+        const indexed = await source.page(captured.head, { kind: "tail", limit: MAX_HISTORY_ENTRIES });
+        if (!indexed || closing || activeHead !== captured || source !== dataSource) return;
+        loadedWindow = indexed;
+        if (captured.head.leafId === null || indexed.entries.at(-1)?.id === captured.head.leafId) {
+          history.replaceWindow(indexed.entries, captured.head.leafId, captured.cutoff);
+        }
+        wake();
+      }).catch(() => { /* Keep the verified tail available when the older range is unavailable. */ });
+    });
+    savingTail = run.catch(() => undefined);
+    return run;
   }
 
-  async function refreshComposer(loadCatalogue = false): Promise<void> {
+  async function refreshComposer(loadCatalogue = false, initial?: SessionState): Promise<void> {
     const previous = session;
-    session = await rpc("get_state") as SessionState;
+    session = initial ?? await rpc("get_state") as SessionState;
     if (previous && (previous.sessionId !== session.sessionId || previous.model?.id !== session.model?.id ||
       previous.model?.provider !== session.model?.provider || previous.thinkingLevel !== session.thinkingLevel)) footer.resetTiming();
     const [available] = await Promise.all([
@@ -383,7 +427,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (event.type === "extension_ui_request") {
       if (event.method === "setStatus" && event.statusKey === HISTORY_STATUS) {
         const head = event.statusText && parseHistoryHead(event.statusText);
-        if (head && requestedHead && head.phase === "requested" && head.request === requestedHead.id) requestedHead.head = head;
+        if (head) {
+          const captured = { head, cutoff: history.checkpointCutoff(), revision: ++headRevision };
+          if (head.phase === "requested" && head.request && requestedHeads.has(head.request)) requestedHeads.set(head.request, captured);
+          else if (head.phase === "settled") settledHead = captured;
+        }
       } else if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence") {
         transitionFence = event.statusText;
       } else if (event.method === "setStatus" && event.statusKey === COMPOSER_STATUS && event.statusText) {
@@ -413,13 +461,18 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
+      reportHistory("agent_settled");
       const revision = ++activityRevision;
-      void commit().then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
+      const captured = settledHead;
+      settledHead = undefined;
+      const saved = captured && attached ? commit(captured) : Promise.resolve();
+      void saved.then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
         .finally(() => {
           if (activityRevision === revision) busy = false;
           wake();
         });
     } else if (history.receive(event)) {
+      if (event.type === "message_end") reportHistory("message_end");
       const message = event.message;
       if (event.type === "message_end" && message?.role === "assistant" &&
           (message.stopReason === "error" || message.stopReason === "aborted" ||
@@ -472,8 +525,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
       }
       if (direct || (result as { disposition?: string })?.disposition === "handled") {
-        await commit();
         await refreshComposer(Boolean(command));
+        await commit(await requestHistoryHead());
         if (direct) busy = Boolean(session?.isStreaming || session?.isCompacting);
       }
       return result;
@@ -487,8 +540,47 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
+  function lookupRow(id: string) { return byId.get(id) ?? olderRows.get(id); }
+  function lookupVersion(id: string) { return versions.get(id) ?? (olderRows.get(id)?.kind === "tool" ? 1 : undefined); }
+
+  function historyQuery(request: Record<string, unknown>): IndexPage {
+    const limit = MAX_HISTORY_ENTRIES;
+    if (request.kind === "oldest" || request.kind === "tail") return { kind: request.kind, limit };
+    if (request.kind === "at" && typeof request.start === "number" && Number.isSafeInteger(request.start) && request.start >= 0) {
+      return { kind: "at", start: request.start, limit };
+    }
+    if (["before", "after", "around"].includes(String(request.kind)) && typeof request.entry === "string" && request.entry.length <= 512) {
+      return { kind: request.kind as "before" | "after" | "around", id: request.entry, limit };
+    }
+    throw new Error("Invalid history window request.");
+  }
+
+  async function historyPage(message: Record<string, unknown>, signal: AbortSignal) {
+    const source = dataSource;
+    const captured = activeHead;
+    if (!source || !captured || pageReaders >= 2) return { pending: true };
+    const query = historyQuery(message);
+    pageReaders++;
+    try {
+      const window = await progressing("reading a history page", (watch, report) =>
+        source.page(captured.head, query, AbortSignal.any([signal, watch]), report));
+      if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
+      const projected = projectHistoryWindow(window.entries);
+      const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
+      const packet = packHistory(windowInfo(window, captured), projected.map(row => summarize(row, 1)), bias, 128);
+      const visible = new Set(packet.rows.map(row => row.id));
+      for (const row of projected) if (visible.has(row.id)) {
+        olderRows.delete(row.id);
+        olderRows.set(row.id, row);
+      }
+      while (olderRows.size > MAX_HISTORY_ROWS * 2) olderRows.delete(olderRows.keys().next().value!);
+      return packet;
+    } finally { pageReaders--; }
+  }
+
   const server = createServer(socket => {
     clients.add(socket);
+    const closed = new AbortController();
     let transfer: { row: string; text: string; next: number } | undefined;
     let transferTimer: ReturnType<typeof setTimeout> | undefined;
     const clearTransfer = () => {
@@ -497,6 +589,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       transfer = undefined;
     };
     socket.on("close", () => {
+      closed.abort();
       clearTransfer();
       listeners.delete(socket);
       clients.delete(socket);
@@ -521,11 +614,22 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       if (op === "terminal-subscribe") { hub.subscribe(socket); return; }
       if (op === "ask-subscribe") { askHub.subscribe(socket); return; }
+      if (op === "history-observe") {
+        if (HISTORY_METRICS && ["ready", "paint"].includes(String(message.point)) && Number.isSafeInteger(message.generation) &&
+            (message.lane === "chat" || message.lane === "activity") && Number.isSafeInteger(message.count) &&
+            typeof message.offset === "number" && Number.isFinite(message.offset)) {
+          const key = (value: unknown) => typeof value === "string" && /^[ep]:[\w:.-]{1,512}$/.test(value) ? value : undefined;
+          console.error(JSON.stringify({ diagnostic: "stereo-history-app", point: message.point, lane: message.lane,
+            count: message.count, generation: message.generation, first: key(message.first), last: key(message.last),
+            anchor: key(message.anchor), offset: message.offset }));
+        }
+        return;
+      }
       // Spike-only hook: lets a test prove that the extension dials again.
       if (op === "ask-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       void (async () => {
@@ -648,15 +752,17 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             } finally { mutation = false; }
           }
           result ??= { ok: true };
+        } else if (op === "history-page") {
+          result = await historyPage(message, closed.signal);
         } else if (op === "copy") {
-          const row = typeof id === "string" ? byId.get(id) : undefined;
+          const row = typeof id === "string" ? lookupRow(id) : undefined;
           if (!row || row.kind === "tool" || row.kind === "notice") {
             throw new Error("This message is no longer available");
           }
           result = { text: row.kind === "reasoning" ? row.text : row.copyText ?? row.text };
         } else if (op === "tool-source") {
-          if (typeof id !== "string" || message.version !== versions.get(id)) throw new Error("The script has changed.");
-          const row = requestedTool(byId.get(id), message.nested);
+          if (typeof id !== "string" || message.version !== lookupVersion(id)) throw new Error("The script has changed.");
+          const row = requestedTool(lookupRow(id), message.nested);
           const source = row && exactSpecialtyField(row, "source");
           if (source === undefined) throw new Error("Script source is unavailable.");
           result = toolCopyChunk(source, message.offset);
@@ -665,7 +771,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const key = JSON.stringify([id, message.nested, message.field]);
           if (message.offset === 0) {
             clearTransfer();
-            const row = requestedTool(byId.get(id), message.nested);
+            const row = requestedTool(lookupRow(id), message.nested);
             if (!row) throw new Error("This call is no longer available.");
             const text = message.field === undefined ? originalToolPayload(row) : exactSpecialtyField(row, message.field);
             if (text === undefined) throw new Error("This part of the call was not recorded.");
@@ -684,8 +790,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           }
           result = chunk;
         } else {
-          const row = typeof id === "string" ? byId.get(id) : undefined;
-          const version = typeof id === "string" ? versions.get(id) : undefined;
+          const row = typeof id === "string" ? lookupRow(id) : undefined;
+          const version = typeof id === "string" ? lookupVersion(id) : undefined;
           result = await assets.request(row, message);
           if (op === "tool" && result && typeof result === "object" && "codemode" in result) result = { ...result, sourceVersion: version };
         }
@@ -706,6 +812,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     assets.close();
     hub.close();
     askHub.close();
+    await dataSource?.close().catch(() => undefined);
     for (const socket of clients) socket.destroy();
     server.close();
     if (publishTimer) clearTimeout(publishTimer);
@@ -741,8 +848,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   });
   try {
-    await refreshComposer(true);
-    if (!session) throw new Error("Pi did not return its session state");
+    const opened = await progressing("opening the saved session in Pi RPC", async (signal, report) => {
+      if (pi.pid && live) watchPiHistoryRead(pi.pid, live.sessionBoundary, signal, report);
+      return await rpc("get_state", {}, 0) as SessionState;
+    }, advanceStartup("opening the saved session in Pi RPC"));
+    if (!opened?.sessionId) throw new RpcPaneStartupError("controls");
+    startupPhase = "controls";
+    advanceStartup("loading Pi RPC controls");
+    await refreshComposer(true, opened);
+    if (!session) throw new RpcPaneStartupError("controls");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
       !session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking)) {
       throw new RpcPaneStartupError("selection");
@@ -750,31 +864,38 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (live && !writableCommand) throw new RpcPaneStartupError("composer");
     assets.setSession(session.sessionId);
     startupPhase = "history";
-    if (live) {
-      const head = await requestHistoryHead(live.identity.leafId);
-      if (!await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, head)) {
+    await progressing("reading the saved history window", async (signal, report) => {
+      const captured = await requestHistoryHead(live?.identity.leafId);
+      report(1); // The writer's correlated head arrived, independent of the index.
+      if (live && !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head)) {
         throw new RpcPaneStartupError("position");
       }
-    }
-    await commit();
+      report(2);
+      await commit(captured, signal, bytes => report(2 + bytes));
+    }, advanceStartup("reading the saved history window"));
     if (live && startupFault) throw startupFault;
     startupPhase = "socket";
+    advanceStartup("opening the private GUI v2 connection");
     publish();
     server.listen(path);
     await once(server, "listening");
     if (live) {
       startupPhase = "route";
+      advanceStartup("connecting the Pi RPC process to Herdr");
       if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
       await live.start(path, pi.pid);
       if (pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
     attached = true;
+    if (askCheckpointPending) scheduleAskCheckpoint();
     wake();
   } catch (error) {
     // Capture the cause before cleanup can turn it into a child-exit error.
     const startupError = startupFault ?? (error instanceof RpcPaneStartupError ? error
-      : new RpcPaneStartupError(error instanceof RpcTimeoutError && startupPhase === "history" ? "history-timeout"
-        : error instanceof RpcTimeoutError && startupPhase === "controls" ? "controls-timeout" : startupPhase));
+      : new RpcPaneStartupError(error instanceof HistoryStalled && startupPhase === "writer" ? "writer-stalled"
+        : error instanceof HistoryStalled && startupPhase === "history" ? "history-stalled"
+          : error instanceof RpcTimeoutError && startupPhase === "controls" ? "controls-timeout"
+            : startupPhase === "writer" ? "controls" : startupPhase));
     const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {
