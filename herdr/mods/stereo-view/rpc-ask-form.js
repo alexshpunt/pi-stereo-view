@@ -287,7 +287,10 @@ export class AskFormOccupant {
       .px(side).pt(BODY_PAD.top).pb(BODY_PAD.bottom).overflow_y_scroll().track_scroll(this.bodyScroll)
       .child(body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
-    if (form.editor) scroll.child(editorBox(ctx, question).flex_none());
+    if (form.editor) {
+      const editor = editorBox(ctx, question);
+      if (editor) scroll.child(editor.flex_none());
+    }
 
     // The question menu floats over the body, just under the header. Paint it last, above the body. The menu's click
     // handlers stop propagation separately: a painted overlay does not occlude hitboxes behind it in GPUI.

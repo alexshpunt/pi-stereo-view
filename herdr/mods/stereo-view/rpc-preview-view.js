@@ -258,10 +258,10 @@ export class RpcPreviewView {
       images: this.askImages,
       contexts: this.askContexts,
       writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
-      // The form's own editor for notes and a custom answer (until slice E moves answer text into the composer). A native
-      // state may only be made in an event handler, and the controller opens an editor only from one.
+      // Only older embedded composers need the in-form editor. Do not fork field state or focus when answer mode is available.
       editorHost: {
         create: ({ text }) => {
+          if (this.askAnswer?.available()) return undefined;
           // Keep the panel's Save row in view at a short dock height; longer text scrolls inside the input.
           const state = TextareaState.new({ value: text, placeholder: "Type your answer here", rows: 3 });
           this.cx.timer.after(50, () => {
@@ -889,6 +889,7 @@ export class RpcPreviewView {
       // The pane the dock sits in (the form's handle and its limits), and the room of a form drawn over the whole pane.
       paneHeight: placement === "chat" ? this.height + this.dockMeasuredChat : this.height,
       overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
+      answers: this.askAnswer,
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
       focusHandle: key => this.dockFocus.get(key),
       // The full-size view of an answer image (slice C): the tool image dialog, over the dock. `tile` is a ready one from FormImages.

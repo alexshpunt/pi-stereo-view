@@ -126,7 +126,9 @@ export function choiceList(ctx, question, opts = {}) {
     // One line under the label, as the mockup's: "Recommended · one per tray" (the mark and the option's own description).
     if (option.recommended) label.child(text().whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
     else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
-    if (hasText(optionNote)) label.child(notePreview(ctx, optionNote));
+    const writing = writingLine(ctx, question, "option", option.value);
+    if (writing) label.child(text().whitespace_normal().text_color(t.muted).child(writing));
+    else if (hasText(optionNote)) label.child(notePreview(ctx, optionNote));
     const optionPictures = attachedLine(ctx, attached(ctx, question, "option", option.value));
     if (optionPictures) label.child(optionPictures);
     list.child(choiceRow(ctx, { index, on, multi, label, id: optionId(index), name: option.label, pick, keys,
@@ -141,9 +143,9 @@ export function choiceList(ctx, question, opts = {}) {
   const writingOwn = form.editor?.kind === "custom" && form.editor.questionId === question.id;
   const ownName = hasOwn && !writingOwn ? "Your own answer" : "Write your own";
   const ownLabel = v_flex().flex_1().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(ownName));
-  // The mockup points to the message box; until slice E, the answer is edited below the options.
   if (writingOwn) {
-    ownLabel.child(text().whitespace_normal().text_color(t.muted).child("Writing below…"));
+    const where = writingLine(ctx, question, "custom");
+    if (where || !ctx.answers?.available()) ownLabel.child(text().whitespace_normal().text_color(t.muted).child(where ?? "Writing below…"));
   } else if (hasText(own)) {
     ownLabel.child(div().w_full().min_w(0).max_h(ctx.lineHeight * CUSTOM_LINES).overflow_hidden()
       .child(text().whitespace_normal().text_color(t.muted).child(own)));
@@ -213,6 +215,18 @@ export function contextPeek(ctx, question) {
   return v_flex().w_full().min_w(0).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
 }
 
+/**
+ * While the message composer or the answer window holds the text of this option (its note, or the custom answer), the row says
+ * so under its label, as the mockup's `optionLabel` does; null otherwise.
+ */
+function writingLine(ctx, question, kind, value) {
+  const editor = ctx.form.editor;
+  const where = ctx.answers?.available() ? ctx.answers.where() : null;
+  if (!editor || !where || editor.kind !== kind || editor.questionId !== question.id) return null;
+  if (kind === "option") return editor.value === value ? `Writing a note in the ${where}…` : null;
+  return `Writing in the ${where}…`;
+}
+
 const EDITOR_LABELS = { custom: "Your own answer", question: "Question note" };
 
 /** The editor's name for what is being written (mockup `editorLabel`). */
@@ -234,6 +248,7 @@ function saveEditor(ctx, options = {}) {
 
 /** The in-form editor (mockup `.editor`): its name, text and Save actions. Esc saves and closes. */
 export function editorBox(ctx, question) {
+  if (ctx.answers?.available()) return null;
   const { controller, form, t, palette, text, flow } = ctx;
   const { editor } = form;
   const target = question ?? flow.questions.find(item => item.id === editor.questionId);
