@@ -555,12 +555,15 @@ export class RpcPreviewView {
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
   }
 
-  /** Completed questions remain readable in Chat when Activity is hidden.
-   * Keep their original chronological position and disclosure ID. */
+  /** Keep completed questions and session notices readable when Activity is hidden. */
   syncChatRows() {
     const hidden = !this.splitLayout().open;
-    const chat = this.projectedRows.filter(row => row.kind !== "reasoning" && row.kind !== "delivery" &&
-      (row.kind !== "tool" || hidden && (row.askStatus === "answered" || row.askStatus === "cancelled")));
+    const chat = this.projectedRows.filter(row => {
+      if (row.kind === "reasoning") return false;
+      if (row.kind === "delivery") return hidden && !!row.delivery.title;
+      if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
+      return true;
+    });
     return this.updateColumn(this.chat, chat);
   }
 
@@ -1322,7 +1325,7 @@ export class RpcPreviewView {
 
   copyButton(row, t, parent, visible = true) {
     const copied = this.copies.get(row.id);
-    const label = row.kind === "delivery" ? "Copy Herdr message"
+    const label = row.kind === "delivery" ? (row.delivery.title && !row.delivery.herdr ? "Copy session notice" : "Copy Herdr message")
       : row.kind === "tool" ? "Copy original tool payload"
         : row.kind === "reasoning" ? "Copy thought"
           : row.kind === "user" ? "Copy user message" : "Copy Pi reply";
@@ -1460,10 +1463,13 @@ export class RpcPreviewView {
     const { delivery } = row;
     const clock = this.visibleClock(row);
     const open = this.expanded.has(row.id);
-    // The old envelope has no authenticated route. Preserve the sender label,
-    // but do not turn unverified saved text into a contact action.
+    // Sender labels are display-only, not contact routes.
     const sender = delivery.name ? `${delivery.name} · ${delivery.address}` : delivery.address;
-    const unavailable = "Sender unavailable: unverified delivery in saved history";
+    const title = delivery.title ?? "Message";
+    const caption = delivery.caption ?? sender;
+    const tooltip = delivery.title ? [title, caption].filter(Boolean).join(" · ")
+      : `${sender} · Sender unavailable: unverified delivery in saved history`;
+    const description = delivery.title ? tooltip : `Herdr message · ${tooltip}`;
 
     const { ui, uiSize, monoSize } = this.typography();
     const compact = this.activityTextWidth(this.bodyWidth(column), uiSize, false) < NARROW_ACTIVITY_BODY_MIN;
@@ -1480,17 +1486,16 @@ export class RpcPreviewView {
     }
     header.child(this.toolFocus(Button.new(`rpc-delivery-${row.id}`).min_w(0).flex_1().h(this.toolHeight())
       .justify_start().rounded(TOOL_RADIUS).cursor_pointer().text_color(t.muted)
-      .accessibility_label(`${open ? "Collapse" : "Expand"} Herdr message · ${sender} · ${unavailable}`)
+      .accessibility_label(`${open ? "Collapse" : "Expand"} ${description}`)
       .on_click(() => {
         this.toggleDisclosure(column, row);
         this.wake();
       }).child(h_flex().w_full().min_w(0).h(this.toolHeight()).items_center().gap(this.activityColumnGap())
         .text_size(this.metadataSize()).child(leading)
-        .child(this.deliveryLabel("Message", div().flex_none().font_semibold().text_color(t.foreground))
-          .tooltip(`${sender} · ${unavailable}`))
-        .child(this.deliveryLabel(sender, div().min_w(0).truncate())
-          .tooltip(`${sender} · ${unavailable}`)
-          .when(open, label => label.flex_1()).when(!open, label => label.max_w("55%")))
+        .child(this.deliveryLabel(title, div().flex_none().font_semibold().text_color(t.foreground)
+          .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate())).tooltip(tooltip))
+        .when(!!caption, el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
+          .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
         .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface)));

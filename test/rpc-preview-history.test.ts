@@ -122,6 +122,52 @@ describe("RPC preview history", () => {
     expect(history.rows()[3]).toMatchObject({ status: "completed", result: { content: [t("Final output")] } });
   });
 });
+describe("RPC session cards", () => {
+  it("keeps visible notices before their replies through live delivery and saved replay without starting a turn", () => {
+    const timestamp = Date.parse("2026-12-08T12:02:43.261Z");
+    const replica = { role: "custom", customType: "herdr-replica", display: true, timestamp,
+      content: '<hc from="t5 build-helper">Replica in herdr:t5 stopped (idle).\n\nreply: BUILD_CHECKED</hc>',
+      details: { kind: "replica", status: "idle", terminal: "t5", name: "build-helper" } };
+    const wait = { role: "custom", customType: "herdr-agents-wait", display: true, timestamp,
+      content: [t('<hc from="t6 test-helper">herdr:t6 stopped.\n\nreply: TESTS_PASSED</hc>')],
+      details: { status: "stopped", agents: ["herdr:t6", "herdr:t7"] } };
+    const hidden = { ...wait, display: false, content: [t("Internal context must stay hidden")] };
+    const other = { role: "custom", customType: "workspace-notice", display: true, timestamp, content: "Workspace changed." };
+    const answer = { role: "assistant", content: [t("Acknowledged.")] };
+    const next = { role: "user", content: "Next task" };
+    const seed = { type: "message", id: "human", parentId: null, message: saved };
+    const branch = [replica, answer, hidden, wait, answer, other, next].map(({ role, timestamp: _time, ...message }: Message, i) => ({
+      id: `e${i}`, parentId: i ? `e${i - 1}` : seed.id, timestamp: new Date(timestamp).toISOString(),
+      ...(role === "custom" ? { type: "custom_message", ...message } : { type: "message", message: { role, ...message } }),
+    }));
+    const history = new RpcPreviewHistory();
+    history.commit({ entries: [seed], leafId: seed.id });
+    history.receive({ type: "message_start", message: replica });
+    const first = { id: "s0", kind: "session-card", turn: 1, timestamp, title: "Replica stopped", text: replica.content };
+    expect(history.rows().at(-1)).toMatchObject(first);
+    // Pi can answer the previous checkpoint between this notice's start and end.
+    history.commit({ entries: [], leafId: seed.id });
+    expect(history.rows().at(-1)).toMatchObject(first);
+    for (const message of [replica, answer, hidden, wait, answer, other, next]) {
+      history.receive({ type: "message_end", message });
+    }
+    const live = history.rows();
+    expect(live.map(row => [row.kind, row.turn])).toEqual([
+      ["user", 1], ["session-card", 1], ["assistant", 1], ["session-card", 1], ["assistant", 1], ["session-card", 1], ["user", 2],
+    ]);
+    expect(live[3]).toMatchObject({ title: "Herdr agents stopped", caption: "herdr:t6, herdr:t7", text: wait.content[0]?.text });
+    expect(live[5]).toMatchObject({ title: "workspace-notice", text: "Workspace changed." });
+    history.commit({ entries: branch, leafId: "e6" });
+    const replay = history.rows();
+    expect(replay.map(row => [row.id, row.kind, row.turn])).toEqual(live.map(row => [row.id, row.kind, row.turn]));
+    expect(replay[3]).toMatchObject({ entryId: "e3", timestamp });
+    history.commit({ entries: [], leafId: "e6" });
+    expect(history.rows()).toEqual(replay);
+    const reopened = new RpcPreviewHistory();
+    reopened.commit({ entries: [seed, ...branch], leafId: "e6" });
+    expect(reopened.rows()).toEqual(replay);
+  });
+});
 describe("RPC tool activity", () => {
   it("shows Pi's measured duration when execution ends, not a wall-clock estimate", () => {
     const history = new RpcPreviewHistory(() => 5_000);

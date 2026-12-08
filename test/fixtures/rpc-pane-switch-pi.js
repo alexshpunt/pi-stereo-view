@@ -40,6 +40,10 @@ if (args[0] !== "--mode") {
       console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",
         statusText: "reserved:" + message.split(" ").at(-1) }));
     }
+    if (CASE_FAILURE === "history" && type === "get_entries") {
+      console.log(JSON.stringify({ type: "response", id, success: false, error: "Private tool output must not appear in the label." }));
+      return;
+    }
     const data = {
       get_state: { sessionFile, sessionId, model: { provider: "offline", id: reserved ? "new" : "fixture" },
         thinkingLevel: reserved ? "low" : "off", isStreaming: false, isCompacting: false, pendingMessageCount: 0 },

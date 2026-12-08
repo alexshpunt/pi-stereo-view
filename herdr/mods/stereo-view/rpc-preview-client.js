@@ -78,7 +78,7 @@ export class RpcPreviewClient {
       const rows = this.staged ??= this.rows.slice();
       if (!Number.isSafeInteger(packet.at) || packet.at < 0 || packet.at > rows.length || !Array.isArray(packet.rows)) throw new Error("Bad history offset");
       for (const [i, row] of packet.rows.entries()) {
-        if (typeof row?.id !== "string" || !["user", "assistant", "notice", "tool", "reasoning"].includes(row.kind)) throw new Error("Bad history row");
+        if (typeof row?.id !== "string" || !["user", "assistant", "notice", "tool", "reasoning", "session-card"].includes(row.kind)) throw new Error("Bad history row");
         rows[packet.at + i] = row;
       }
     } else if (packet.type === "ready") {

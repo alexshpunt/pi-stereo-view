@@ -6,11 +6,14 @@ type PreviewFields = Omit<RpcHistoryRow, "kind"> & {
 };
 
 export type RpcPreviewRow = PreviewFields & {
-  kind: Exclude<RpcHistoryRow["kind"], "delivery">;
+  kind: Exclude<RpcHistoryRow["kind"], "delivery"> | "session-card";
+  title?: string;
+  caption?: string;
+  herdr?: true;
   [key: string]: unknown;
 };
 
-export type RpcDelivery = { address: string; name?: string; body: string };
+export type RpcDelivery = { address?: string; name?: string; body: string; title?: string; caption?: string; herdr?: true };
 export type RpcDeliveryRow = PreviewFields & {
   kind: "delivery";
   turn: number;

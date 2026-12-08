@@ -225,7 +225,8 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     ["import", /broker.*load/i],
     ["legacy-import", /broker.*load/i],
     ["broker-exit", /broker.*23/i],
-    ["child", /RPC.*start/i],
+    ["child", /Pi RPC exited during startup/i],
+    ["history", /^Pi RPC could not load the saved session history\. Reopening the saved Pi session in the terminal\.$/],
     ["label", /timed out.*RPC controls/i],
   ] as const)("reopens the original TUI after a %s failure", async (failure, reason) => {
     const current = await launch(failure, "gui");
@@ -330,7 +331,7 @@ describe.skipIf(process.platform !== "linux")("switching an App login-launched p
 
   it("falls back to the saved TUI without retrying a definitive readiness refusal", async () => {
     const current = await launch("normal", "tui", "cold", "refused");
-    await current.assertTui();
+    expect(await current.assertTui()).toContain("Core could not confirm that GUI v2 was ready.");
     expect(current.readyRequests).toHaveLength(1);
   });
 

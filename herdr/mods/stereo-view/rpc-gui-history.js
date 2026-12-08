@@ -4,7 +4,7 @@ import { displayedText, herdrDelivery } from "./rpc-message-text.js";
 /** @typedef {import("./rpc-gui-history.js").RpcDeliveryRow} RpcDeliveryRow */
 /** @typedef {import("./rpc-gui-history.js").RpcDelivery} RpcDelivery */
 
-/** Interpret text-only delivery envelopes in GUI v2, not in the broker or TUI. */
+/** Place visible session cards and older Herdr delivery prompts in the work lane. */
 export class RpcGuiHistory {
   /** @type {WeakMap<RpcPreviewRow, { delivery: RpcDelivery | null }>} */
   #envelopes = new WeakMap();
@@ -20,9 +20,9 @@ export class RpcGuiHistory {
       const current = typeof row.turn === "number" ? row.turn : sourceTurn;
       const advance = Math.max(0, current - sourceTurn);
       sourceTurn = current;
-      const delivery = row.kind === "user" ? this.#delivery(row) : null;
+      const delivery = row.kind === "user" || row.kind === "session-card" ? this.#delivery(row) : null;
 
-      if (delivery) {
+      if (delivery && row.kind === "user") {
         // The broker counted this as input. Keep any additional boundaries for
         // hidden history events, and treat the delivery itself as work here.
         turn += Math.max(0, advance - 1);
@@ -50,7 +50,14 @@ export class RpcGuiHistory {
   #delivery(row) {
     let cached = this.#envelopes.get(row);
     if (!cached) {
-      cached = { delivery: herdrDelivery(displayedText(row)) };
+      const text = displayedText(row);
+      if (row.kind === "session-card") {
+        const envelope = row.herdr ? herdrDelivery(text) : null;
+        cached = { delivery: { ...envelope, body: envelope?.body ?? text ?? "",
+          title: row.title ?? "Session notice", caption: row.caption, herdr: row.herdr } };
+      } else {
+        cached = { delivery: herdrDelivery(text) };
+      }
       this.#envelopes.set(row, cached);
     }
     return cached.delivery;
