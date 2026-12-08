@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fixture = join(root, "test/fixtures/rpc-pane-switch-pi.js");
 let dir: string;
+let socketDir: string | undefined;
 let pane: ChildProcess | undefined;
 let core: Server | undefined;
 
@@ -26,6 +28,8 @@ afterEach(async () => {
     await closed;
   }
   core = undefined;
+  if (socketDir) rmSync(socketDir, { recursive: true, force: true });
+  socketDir = undefined;
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -44,15 +48,15 @@ async function launch(failure: string, view = "tui", login?: "live" | "cold", re
   const hc = join(dir, "hc.cjs");
   const marker = file + ".tui";
   const stagedFile = file + ".staged";
-  const loginExec = join(dir, "login exec.sh");
+  const loginExec = join(dir, "login-exec.sh");
   const loginShell = "/bin/bash";
   const prefix = ["/bin/sh", loginExec, loginShell];
   const keepRequests: Record<string, unknown>[] = [];
   const readyRequests: ReadyRequest[] = [];
   const launchScope = "original-launch-scope";
   const recoveredScope = "recovered-launch-scope";
-  const env: NodeJS.ProcessEnv = { ...(login ? { PATH: "/usr/bin:/bin" } : process.env), CASE_FILE: file, CASE_FAILURE: failure,
-    HC_TERMINAL_ID: "t9", HC_SCOPE: launchScope, HOME: dir, PI_CODING_AGENT_DIR: undefined, PI_OFFLINE: "1" };
+  const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", CASE_FILE: file, CASE_FAILURE: failure,
+    HC_TERMINAL_ID: "t9", HC_SCOPE: launchScope, HOME: dir, PI_OFFLINE: "1" };
   const args = ["--session", sessionFile, "--no-tools", "--model", "offline/fixture", "--thinking", "off"];
   cpSync(join(root, "src"), join(dir, "src"), { recursive: true });
   cpSync(join(root, "scripts/serve-herdr-rpc-preview.ts"), join(dir, "scripts/serve-herdr-rpc-preview.ts"));
@@ -75,6 +79,7 @@ if (operation === "label") {
 console.log(JSON.stringify(record));
 `, { mode: 0o700 });
   if (login) {
+    readiness ??= "armed";
     // The test supplies App's script contract without reading a user's login files.
     writeFileSync(loginExec, `shell=$1
 shift
@@ -84,14 +89,17 @@ export CASE_LOGIN_VALUE="${login}-profile" PATH="/fixture-login/bin:$PATH"
 printf 'login\\n' >> "$CASE_FILE.login"
 if [ "$CASE_COLD" = yes ]; then cd / || exit 1; fi
 exec "$@"`);
-    env.HC_TERMINAL_SOCKET = join(dir, "core.sock");
+    socketDir = mkdtempSync(join(tmpdir(), "stereo-switch-"));
+    env.HC_TERMINAL_SOCKET = join(socketDir, "core.sock");
     core = createServer(socket => {
       let input = "";
       socket.setEncoding("utf8");
       socket.on("data", chunk => {
         input += chunk;
-        if (!input.includes("\n")) return;
-        const { method, params, id } = JSON.parse(input);
+        const end = input.indexOf("\n");
+        if (end < 0) return;
+        const { method, params, id } = JSON.parse(input.slice(0, end));
+        input = input.slice(end + 1);
         if (method === "terminal.keep") keepRequests.push(params);
         if (method === "terminal.recovery_ready") {
           const request: ReadyRequest = { params, route: readCore()?.labels["herdr.rpc"] };
@@ -108,15 +116,15 @@ exec "$@"`);
           }
           if (readiness === "old-holder" || readiness === "refused" || (readiness === "core-busy" && readyRequests.length === 1)) {
             const kind = readiness === "old-holder" ? "unsupported" : readiness === "refused" ? "invalid_params" : "unavailable";
-            socket.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, data: { kind } } }) + "\n");
+            socket.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, data: { kind } } }) + "\n");
             return;
           }
         }
-        const result = method === "hello" ? { features: ["recovery_record", "exit_fallback", ...(readiness && readiness !== "old-core" ? ["exit_fallback_ready"] : [])] }
+        const result = method === "hello" ? { features: ["recovery_record", "exit_fallback", ...(readiness !== "old-core" ? ["exit_fallback_ready", "exit_fallback_fenced_recovery"] : [])] }
           : method === "terminal.get" ? { ...readCore(), keep: true, recovery: { revision: 1 },
             exit_fallback: readiness && readiness !== "unarmed" && readiness !== "old-core" ? { argv: ["/bin/bash", "-li"], env_policy: "login" } : null }
             : {};
-        socket.end(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+        socket.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
       });
     });
     const listening = once(core, "listening");
@@ -161,10 +169,10 @@ process.once("exit", () => {
     const [exit] = await once(pane, "exit");
     expect(exit, stderr).toBe(0);
     const record = readStaged();
-    expect(record.command.slice(0, 3)).toEqual(prefix);
+    expect(record.command.slice(0, 3)).toEqual([process.execPath, runtime, "recover"]);
     expect(record.env).toEqual({ PI_OFFLINE: "1" });
-    // The holder starts a new process from the saved argv, not from the original Pi's environment.
-    pane = spawnPane(record.command, record.folder, { ...env, ...record.env, CASE_COLD: "yes", HC_SCOPE: recoveredScope });
+    // App adds the prefix on the original Core's fence commit; the holder launches that command in a fresh environment.
+    pane = spawnPane([...prefix, ...record.command], record.folder, { ...env, ...record.env, CASE_COLD: "yes", HC_SCOPE: recoveredScope });
     writeFileSync(file, JSON.stringify({ ...readCore(), pid: pane.pid }));
   }
   const originalPid = pane.pid;
@@ -258,7 +266,7 @@ describe.skipIf(process.platform !== "linux")("switching an App login-launched p
     const current = await launch("normal", "tui", login);
     const route = await current.waitForRoute();
     const staged = current.readStaged();
-    expect(staged.command.slice(0, 3)).toEqual(current.prefix);
+    expect(staged.command.slice(0, 3)).toEqual([process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover"]);
     expect(staged.env).toEqual({ PI_OFFLINE: "1" });
     const recovered = login === "cold";
     const count = recovered ? 2 : 1;
@@ -272,10 +280,10 @@ describe.skipIf(process.platform !== "linux")("switching an App login-launched p
     const returnedArgs = [...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"];
     expect(await current.assertTui(returnedArgs)).toBe("");
     current.assertLoginCount(count);
-    const keep = (recover: typeof staged) => ({ terminal: "t9", keep: true, expect_revision: 1, recover });
+    const keep = (recover: typeof staged) => ({ terminal: "t9", expect_revision: 1, recover });
     // The keep calls change only ordinary recovery, never Core's separate exit fallback.
     expect(current.keepRequests).toEqual([
-      ...(recovered ? [keep(staged)] : []),
+      ...(recovered ? [keep({ ...staged, command: [...current.prefix, ...staged.command] })] : []),
       keep({ command: [...current.prefix, process.execPath, fixture, ...returnedArgs], folder: current.dir, env: staged.env }),
     ]);
   });

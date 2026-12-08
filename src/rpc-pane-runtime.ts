@@ -10,7 +10,7 @@ import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { preservesStartupLeaf, savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
-import { confirmRecoveryReady, keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
+import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-pane-keep.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
@@ -99,10 +99,10 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
     sessionBoundary: sessionBoundary(sessionFile) };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const fallback: Fallback = { hc, cwd: plan.cwd, entry: input.entry, args: input.args, env };
-  const command = recoverCommand(process.env, file, currentView, JSON.stringify(fallback));
+  const command = recoverCommand(file, currentView, JSON.stringify(fallback));
   // Capture the fallback before committing the fence; a broken package can't take it away after exec.
   const start = stageSupervisor(plan, file, currentView);
-  // Core installs this command atomically with the input fence, not before.
+  // App authorizes any login prefix on the Core connection that commits the fence.
   return {
     recover: command,
     // The same command as the Core's recovery record (crash report 2.1): argv, folder and the allow-listed environment.
@@ -118,15 +118,8 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   return () => exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
 }
 
-/** App supplies these paths after login. Only a fresh launch needs to run the profile again. */
-function coldRecoveryCommand(env: NodeJS.ProcessEnv, command: string[]): string[] {
-  const script = env.HERDR_PI_LOGIN_EXEC;
-  const shell = env.HERDR_PI_LOGIN_SHELL;
-  return script && shell && isAbsolute(script) && isAbsolute(shell) ? ["/bin/sh", script, shell, ...command] : command;
-}
-
-function recoverCommand(env: NodeJS.ProcessEnv, file: string, view: string, fallback: string): string[] {
-  return coldRecoveryCommand(env, [process.execPath, RUNTIME, "recover", file, view, fallback]);
+function recoverCommand(file: string, view: string, fallback: string): string[] {
+  return [process.execPath, RUNTIME, "recover", file, view, fallback];
 }
 
 function loadPlan(file: string): Plan {
@@ -281,8 +274,12 @@ export async function serveStagedPane(file: string, view: string, directory: str
 /** After a deliberate return to the terminal the Core must reopen the plain Pi on a loss. */
 function keepPlainPi(plan: Plan, args: string[]): Promise<unknown> {
   const env = storedLaunchEnvironment(plan.env) ?? {};
-  const command = coldRecoveryCommand(process.env, [process.execPath, plan.entry, ...args]);
-  return keepRecovery(socketCore(process.env.HC_TERMINAL_SOCKET ?? ""), plan.terminal, { command, folder: plan.cwd, env });
+  const command = [process.execPath, plan.entry, ...args];
+  return keepPaneRecovery(plan.terminal, { command, folder: plan.cwd, env });
+}
+
+function keepPaneRecovery(terminal: string, record: RecoveryRecord): Promise<void> {
+  return keepRecovery(process.env.HC_TERMINAL_SOCKET ?? "", terminal, process.pid, record, process.env);
 }
 
 const realHost: Host = {
@@ -291,7 +288,7 @@ const realHost: Host = {
   chdir: dir => process.chdir(dir),
   labels: setLabels,
   waitForWriter,
-  keep: (terminal, record) => keepRecovery(socketCore(process.env.HC_TERMINAL_SOCKET ?? ""), terminal, record),
+  keep: keepPaneRecovery,
   serve: async (plan, file, view, recovery) => stageSupervisor(plan, file, view, recovery)(),
   reopen,
   checkEntry: entry => accessSync(entry, constants.R_OK),
@@ -348,7 +345,7 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   }
   const note = restored.length ? ` Restored launch settings: ${restored.join(", ")}.` : "";
   // First, so a loss before the reopened Pi has started still finds a command (the old Core consumed it at relaunch).
-  const command = recoverCommand(host.env, file, view, rawFallback ?? "");
+  const command = recoverCommand(file, view, rawFallback ?? "");
   await host.keep(plan.terminal, { command, folder: plan.cwd, env }).catch(() => { /* The record is still there on a Core that keeps it. */ });
   host.waitForWriter(plan);
   try {
