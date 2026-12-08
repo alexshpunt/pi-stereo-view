@@ -4,10 +4,12 @@ import { createInterface } from "node:readline";
 const { CASE_FILE, CASE_FAILURE, HC_TERMINAL_ID, PI_HERDR_RPC_OWNER } = process.env;
 const args = process.argv.slice(2);
 const sessionFile = args[args.indexOf("--session") + 1];
+const login = process.env.CASE_LOGIN_VALUE ? { login: process.env.CASE_LOGIN_VALUE, path: process.env.PATH,
+  loginExec: process.env.HERDR_PI_LOGIN_EXEC, loginShell: process.env.HERDR_PI_LOGIN_SHELL } : {};
 
 if (args[0] !== "--mode") {
   writeFileSync(CASE_FILE + ".tui.next", JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
-    terminal: HC_TERMINAL_ID, view: process.env.PI_HERDR_PANE_VIEW, fence: process.env.PI_HERDR_PANE_FENCE }));
+    terminal: HC_TERMINAL_ID, view: process.env.PI_HERDR_PANE_VIEW, fence: process.env.PI_HERDR_PANE_FENCE, ...login }));
   renameSync(CASE_FILE + ".tui.next", CASE_FILE + ".tui");
   process.stdin.resume();
 } else {
@@ -19,6 +21,7 @@ if (args[0] !== "--mode") {
       rpcOwner: Number(PI_HERDR_RPC_OWNER), inspect: 1 });
     record.parent = process.ppid;
     record.recovered = args.includes("--herdr-workflow-recovery");
+    record.child = { cwd: process.cwd(), sessionFile, ...login };
     writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
     renameSync(CASE_FILE + ".next", CASE_FILE);
   }

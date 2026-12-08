@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { createConnection, createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,6 +11,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const fixture = join(root, "test/fixtures/rpc-pane-switch-pi.js");
 let dir: string;
 let pane: ChildProcess | undefined;
+let core: Server | undefined;
 
 afterEach(async () => {
   if (pane && pane.exitCode === null && pane.signalCode === null) {
@@ -19,12 +20,18 @@ afterEach(async () => {
     await closed;
   }
   pane = undefined;
+  if (core?.listening) {
+    const closed = once(core, "close");
+    core.close();
+    await closed;
+  }
+  core = undefined;
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
 type CoreRecord = { pid: number; parent?: number; terminal: string; state: string; labels: Record<string, string> };
 
-function launch(failure: string, view = "tui") {
+async function launch(failure: string, view = "tui", login?: "live" | "cold") {
   // Keep the copied package inside the repository so it resolves the real dependencies.
   mkdirSync(join(root, ".tmp"), { recursive: true });
   dir = mkdtempSync(join(root, ".tmp", "rpc-switch-"));
@@ -33,6 +40,13 @@ function launch(failure: string, view = "tui") {
   const sessionFile = join(dir, "session with spaces.jsonl");
   const hc = join(dir, "hc.cjs");
   const marker = file + ".tui";
+  const stagedFile = file + ".staged";
+  const loginExec = join(dir, "login exec.sh");
+  const loginShell = "/bin/bash";
+  const prefix = ["/bin/sh", loginExec, loginShell];
+  const keepRequests: Record<string, unknown>[] = [];
+  const env: NodeJS.ProcessEnv = { ...(login ? { PATH: "/usr/bin:/bin" } : process.env), CASE_FILE: file, CASE_FAILURE: failure,
+    HC_TERMINAL_ID: "t9", HOME: dir, PI_CODING_AGENT_DIR: undefined, PI_OFFLINE: "1" };
   const args = ["--session", sessionFile, "--no-tools", "--model", "offline/fixture", "--thinking", "off"];
   cpSync(join(root, "src"), join(dir, "src"), { recursive: true });
   cpSync(join(root, "scripts/serve-herdr-rpc-preview.ts"), join(dir, "scripts/serve-herdr-rpc-preview.ts"));
@@ -54,6 +68,34 @@ if (operation === "label") {
 }
 console.log(JSON.stringify(record));
 `, { mode: 0o700 });
+  if (login) {
+    // The test supplies App's script contract without reading a user's login files.
+    writeFileSync(loginExec, `shell=$1
+shift
+test "$shell" = "${loginShell}" || exit 1
+export HERDR_PI_LOGIN_EXEC="$0" HERDR_PI_LOGIN_SHELL="$shell"
+export CASE_LOGIN_VALUE="${login}-profile" PATH="/fixture-login/bin:$PATH"
+printf 'login\\n' >> "$CASE_FILE.login"
+if [ "$CASE_COLD" = yes ]; then cd / || exit 1; fi
+exec "$@"`);
+    env.HC_TERMINAL_SOCKET = join(dir, "core.sock");
+    core = createServer(socket => {
+      let input = "";
+      socket.setEncoding("utf8");
+      socket.on("data", chunk => {
+        input += chunk;
+        if (!input.includes("\n")) return;
+        const { method, params, id } = JSON.parse(input);
+        if (method === "terminal.keep") keepRequests.push(params);
+        const result = method === "hello" ? { features: ["recovery_record", "exit_fallback"] }
+          : method === "terminal.get" ? { recovery: { revision: 1 } } : {};
+        socket.end(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+      });
+    });
+    const listening = once(core, "listening");
+    core.listen(env.HC_TERMINAL_SOCKET);
+    await listening;
+  }
   const stage = `
 import { rmSync, writeFileSync } from "node:fs";
 import { stageRpcPane } from ${JSON.stringify(runtime)};
@@ -63,9 +105,12 @@ writeFileSync(CASE_FILE, JSON.stringify({ pid: process.pid, terminal: HC_TERMINA
 const staged = stageRpcPane(${JSON.stringify({ entry: fixture, args, sessionFile, sessionId: "session-1",
     leafId: null, model: "offline/fixture", thinking: "off" })}, process.cwd(), ${JSON.stringify(hc)}, ${JSON.stringify(view)}, "test-input-fence");
 const broker = ${JSON.stringify(join(dir, "scripts/serve-herdr-rpc-preview.ts"))};
-if (CASE_FAILURE === "import" || CASE_FAILURE === "legacy-import") rmSync(broker);
+if (CASE_FAILURE === "import" || CASE_FAILURE === "legacy-import" || CASE_FAILURE === "cold-import") rmSync(broker);
 if (CASE_FAILURE === "import") rmSync(${JSON.stringify(join(dir, "src/rpc-pane-supervisor.mjs"))}, { force: true });
 if (CASE_FAILURE === "broker-exit") writeFileSync(broker, "export function serveRpcPane() { process.exit(23); }");
+writeFileSync(${JSON.stringify(stagedFile)}, JSON.stringify(staged.record));
+if (CASE_FAILURE === "cold-plan") rmSync(staged.recover.at(-3));
+if (process.env.CASE_STAGE_ONLY === "yes") process.exit(0);
 process.once("exit", () => {
   if (CASE_FAILURE === "recovered-return-timeout") {
     return process.execve(process.execPath, staged.recover, process.env);
@@ -75,14 +120,27 @@ process.once("exit", () => {
   process.execve(process.execPath, [process.execPath, runtime, "broker", file, view], process.env);
 });
 `;
-  pane = spawn(process.execPath, ["--input-type=module", "--eval", stage], {
-    cwd: dir, env: { ...process.env, CASE_FILE: file, CASE_FAILURE: failure, HC_TERMINAL_ID: "t9" },
-    stdio: ["pipe", "ignore", "pipe"],
-  });
   let stderr = "";
-  pane.stderr?.on("data", data => { stderr += String(data); });
-  const originalPid = pane.pid;
+  function spawnPane(command: string[], cwd: string, env: NodeJS.ProcessEnv) {
+    const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ["pipe", "ignore", "pipe"] });
+    child.stderr?.on("data", data => { stderr += String(data); });
+    return child;
+  }
   const readCore = () => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as CoreRecord : undefined;
+  const readStaged = () => JSON.parse(readFileSync(stagedFile, "utf8")) as { command: string[]; folder: string; env: Record<string, string> };
+  pane = spawnPane([...(login ? prefix : []), process.execPath, "--input-type=module", "--eval", stage],
+    dir, { ...env, CASE_STAGE_ONLY: login === "cold" ? "yes" : "" });
+  if (login === "cold") {
+    const [exit] = await once(pane, "exit");
+    expect(exit, stderr).toBe(0);
+    const record = readStaged();
+    expect(record.command.slice(0, 3)).toEqual(prefix);
+    expect(record.env).toEqual({ PI_OFFLINE: "1" });
+    // The holder starts a new process from the saved argv, not from the original Pi's environment.
+    pane = spawnPane(record.command, record.folder, { ...env, ...record.env, CASE_COLD: "yes" });
+    writeFileSync(file, JSON.stringify({ ...readCore(), pid: pane.pid }));
+  }
+  const originalPid = pane.pid;
   async function until<T>(check: () => T | undefined): Promise<T> {
     const deadline = performance.now() + 38_000;
     do {
@@ -93,15 +151,40 @@ process.once("exit", () => {
     } while (performance.now() < deadline);
     throw new Error(`The pane did not switch: ${JSON.stringify(readCore())}\n${stderr}`);
   }
-  async function assertTui(expectedArgs = args, mode = "tui") {
+  async function assertTui(expectedArgs = args, mode = "tui", fence: string | null = "test-input-fence") {
     const result = await until(() => existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : undefined);
     expect(result).toEqual({ args: expectedArgs, cwd: dir, pid: originalPid,
-      terminal: "t9", view: mode, fence: "test-input-fence" });
+      terminal: "t9", view: mode, ...(fence ? { fence } : {}),
+      ...(login ? { login: `${login}-profile`, path: "/fixture-login/bin:/usr/bin:/bin", loginExec, loginShell } : {}) });
     expect(readCore()).toMatchObject({ pid: originalPid, terminal: "t9", state: "live",
       labels: { "herdr.rpc": "" } });
     return readCore()?.labels["herdr.rpc.error"];
   }
-  return { args, until, readCore, assertTui };
+  function assertLoginCount(count: number) {
+    expect(readFileSync(file + ".login", "utf8")).toBe("login\n".repeat(count));
+  }
+  function waitForRoute() {
+    return until(() => {
+      const label = readCore()?.labels["herdr.rpc"];
+      return label ? JSON.parse(label) as { owner: number; socket: string; session: string } : undefined;
+    });
+  }
+  return { args, until, readCore, assertTui, assertLoginCount, readStaged, keepRequests, prefix, waitForRoute, dir };
+}
+
+async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
+  const socket = createConnection(route.socket);
+  try {
+    await once(socket, "connect");
+    socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
+    socket.write(JSON.stringify({ op: "handoff", rq: 1, mode, draft: false,
+      owner: route.owner, session: route.session }) + "\n");
+    await expect(once(socket, "data").then(async ([first]) => {
+      let output = String(first);
+      for await (const chunk of socket) output += String(chunk);
+      return output.split("\n").filter(Boolean).map(line => JSON.parse(line)).find(item => item.rq === 1)?.result;
+    })).resolves.toEqual({ outcome: "switching" });
+  } finally { socket.destroy(); }
 }
 
 describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI and GUI v2", () => {
@@ -112,7 +195,7 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     ["child", /RPC.*start/i],
     ["label", /timed out.*RPC controls/i],
   ] as const)("reopens the original TUI after a %s failure", async (failure, reason) => {
-    const current = launch(failure, "gui");
+    const current = await launch(failure, "gui");
     expect(await current.assertTui()).toMatch(reason);
   });
 
@@ -123,29 +206,51 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     ["recovered-return-timeout", "tui", /timed out.*return/i],
   ] as const)(
     "reopens the same TUI with the selected model after %s", async (failure, mode, reason) => {
-      const current = launch(failure);
-      const route = await current.until(() => {
-        const label = current.readCore()?.labels["herdr.rpc"];
-        return label ? JSON.parse(label) as { owner: number; socket: string; session: string } : undefined;
-      });
+      const current = await launch(failure);
+      const route = await current.waitForRoute();
       expect(route.owner).toBe(pane?.pid);
       expect(current.readCore()).toMatchObject({
         parent: pane?.pid, recovered: failure === "recovered-return-timeout",
       });
-      const socket = createConnection(route.socket);
-      try {
-        await once(socket, "connect");
-        socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
-        socket.write(JSON.stringify({ op: "handoff", rq: 1, mode, draft: false,
-          owner: route.owner, session: route.session }) + "\n");
-        await expect(once(socket, "data").then(async ([first]) => {
-          let output = String(first);
-          for await (const chunk of socket) output += String(chunk);
-          return output.split("\n").filter(Boolean).map(line => JSON.parse(line)).find(item => item.rq === 1)?.result;
-        })).resolves.toEqual({ outcome: "switching" });
-      } finally { socket.destroy(); }
+      await handoff(route, mode);
       const note = await current.assertTui([...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"]);
       if (reason) expect(note).toMatch(reason);
       else expect(note).toBe("");
     });
+});
+
+describe.skipIf(process.platform !== "linux")("switching an App login-launched pane", () => {
+  it.each(["live", "cold"] as const)("uses the %s login environment until the next recovery", async login => {
+    const current = await launch("normal", "tui", login);
+    const route = await current.waitForRoute();
+    const staged = current.readStaged();
+    expect(staged.command.slice(0, 3)).toEqual(current.prefix);
+    expect(staged.env).toEqual({ PI_OFFLINE: "1" });
+    const recovered = login === "cold";
+    const count = recovered ? 2 : 1;
+    expect(route).toMatchObject({ owner: pane?.pid, session: "session-1" });
+    expect(current.readCore()).toMatchObject({ parent: pane?.pid, recovered,
+      child: { cwd: current.dir, sessionFile: current.args[1], login: `${login}-profile`,
+        path: "/fixture-login/bin:/usr/bin:/bin", loginExec: current.prefix[1], loginShell: current.prefix[2] } });
+    current.assertLoginCount(count);
+
+    await handoff(route, "tui");
+    const returnedArgs = [...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"];
+    expect(await current.assertTui(returnedArgs)).toBe("");
+    current.assertLoginCount(count);
+    const keep = (recover: typeof staged) => ({ terminal: "t9", keep: true, expect_revision: 1, recover });
+    // The keep calls change only ordinary recovery, never Core's separate exit fallback.
+    expect(current.keepRequests).toEqual([
+      ...(recovered ? [keep(staged)] : []),
+      keep({ command: [...current.prefix, process.execPath, fixture, ...returnedArgs], folder: current.dir, env: staged.env }),
+    ]);
+  });
+
+  it.each(["cold-import", "cold-plan"])("opens the cold TUI on the same saved session after %s", async failure => {
+    const current = await launch(failure, "tui", "cold");
+    const missingPlan = failure === "cold-plan";
+    const args = missingPlan ? [...current.args, "--herdr-workflow-recovery"] : current.args;
+    expect(await current.assertTui(args, "tui", missingPlan ? null : "test-input-fence")).toBeTruthy();
+    current.assertLoginCount(2);
+  });
 });

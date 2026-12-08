@@ -31,6 +31,7 @@ function writePlan(overrides: Record<string, unknown> = {}, name = "plan.json"):
 }
 
 const fallback = () => JSON.stringify({ hc: "/usr/bin/hc", cwd: dir, entry, args: ["--session", session], env: { PI_CODING_AGENT_DIR: "/agent" } });
+const login = { HERDR_PI_LOGIN_EXEC: "/installed/login exec.sh", HERDR_PI_LOGIN_SHELL: "/usr/bin/bash" };
 
 function host(options: { env?: NodeJS.ProcessEnv; serve?: Host["serve"]; checkEntry?: Host["checkEntry"]; keep?: Host["keep"]; exec?: Host["exec"] } = {}) {
   const calls = { labels: [] as Record<string, string>[], keeps: [] as unknown[], served: [] as { view: string; recovery: Parameters<Host["serve"]>[3] }[], execs: [] as Exec[], waited: 0, chdir: [] as string[] };
@@ -114,6 +115,34 @@ describe("recovering a GUI v2 pane", () => {
     expect(calls.keeps).toEqual([{ command: [process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover", file, "tui", fallback()], folder: dir, env: { PI_OFFLINE: "1" } }]);
   });
 
+  it("re-arms cold GUI recovery through the target login launcher without storing its live markers", async () => {
+    const file = writePlan({ env: { PI_OFFLINE: "1" } });
+    const { host: h, calls } = host({ env: { ...login, HC_TERMINAL_ID: "t9", PATH: "/login/bin" } });
+    await recoverPane(file, "tui", fallback(), h);
+    expect(calls.keeps).toEqual([{
+      command: ["/bin/sh", login.HERDR_PI_LOGIN_EXEC, login.HERDR_PI_LOGIN_SHELL,
+        process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover", file, "tui", fallback()],
+      folder: dir, env: { PI_OFFLINE: "1" },
+    }]);
+    expect(calls.served).toHaveLength(1);
+    expect(calls.execs).toEqual([]);
+    expect(calls.chdir).toEqual([dir]);
+  });
+
+  it.each([
+    { HERDR_PI_LOGIN_EXEC: login.HERDR_PI_LOGIN_EXEC },
+    { ...login, HERDR_PI_LOGIN_SHELL: "bash" },
+    { ...login, HERDR_PI_LOGIN_EXEC: "login-exec.sh" },
+  ])("keeps a direct recovery when the login paths are incomplete or relative (%j)", async env => {
+    const file = writePlan();
+    const { host: h, calls } = host({ env: { ...env, HC_TERMINAL_ID: "t9" } });
+    await recoverPane(file, "tui", fallback(), h);
+    expect(calls.keeps).toEqual([{
+      command: [process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover", file, "tui", fallback()],
+      folder: dir, env: {},
+    }]);
+  });
+
   it("goes on when the Core cannot be re-armed", async () => {
     const { host: h, calls } = host({ keep: async () => { throw new Error("Core did not answer."); } });
     await recoverPane(writePlan(), "tui", fallback(), h);
@@ -166,6 +195,14 @@ describe("recovering a GUI v2 pane", () => {
       expect(calls.labels.at(-1)).toMatchObject({ "herdr.view": "tui", "herdr.rpc": "", "herdr.pi": "" });
       expect(calls.labels.at(-1)!["herdr.rpc.error"]).toContain("missing or unreadable");
       expect(calls.served).toHaveLength(0);
+    });
+
+    it("reuses the cold login environment to open the saved TUI without running the profile again", async () => {
+      const { host: h } = host({ env: { ...login, PATH: "/login/bin", HC_TERMINAL_ID: "t9" } });
+      const call = await reopened(h);
+      expect(call.program).toBe(process.execPath);
+      expect(call.args).toEqual([entry, "--session", session, "--herdr-workflow-recovery"]);
+      expect(call.env).toMatchObject({ ...login, PATH: "/login/bin" });
     });
 
     it("does the same for an unknown plan version", async () => {

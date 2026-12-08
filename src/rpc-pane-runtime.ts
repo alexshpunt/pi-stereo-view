@@ -96,7 +96,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
     sessionBoundary: sessionBoundary(sessionFile) };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const fallback: Fallback = { hc, cwd: plan.cwd, entry: input.entry, args: input.args, env };
-  const command = recoverCommand(file, currentView, JSON.stringify(fallback));
+  const command = recoverCommand(process.env, file, currentView, JSON.stringify(fallback));
   // Capture the fallback before committing the fence; a broken package can't take it away after exec.
   const start = stageSupervisor(plan, file, currentView);
   // Core installs this command atomically with the input fence, not before.
@@ -115,7 +115,16 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   return () => exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
 }
 
-const recoverCommand = (file: string, view: string, fallback: string) => [process.execPath, RUNTIME, "recover", file, view, fallback];
+/** App supplies these paths after login. Only a fresh launch needs to run the profile again. */
+function coldRecoveryCommand(env: NodeJS.ProcessEnv, command: string[]): string[] {
+  const script = env.HERDR_PI_LOGIN_EXEC;
+  const shell = env.HERDR_PI_LOGIN_SHELL;
+  return script && shell && isAbsolute(script) && isAbsolute(shell) ? ["/bin/sh", script, shell, ...command] : command;
+}
+
+function recoverCommand(env: NodeJS.ProcessEnv, file: string, view: string, fallback: string): string[] {
+  return coldRecoveryCommand(env, [process.execPath, RUNTIME, "recover", file, view, fallback]);
+}
 
 function loadPlan(file: string): Plan {
   let plan: Plan;
@@ -257,8 +266,9 @@ export async function serveStagedPane(file: string, view: string, directory: str
 
 /** After a deliberate return to the terminal the Core must reopen the plain Pi on a loss. */
 function keepPlainPi(plan: Plan, args: string[]): Promise<unknown> {
-  const env = typeof plan.env === "string" ? {} : plan.env;
-  return keepRecovery(socketCore(process.env.HC_TERMINAL_SOCKET ?? ""), plan.terminal, { command: [process.execPath, plan.entry, ...args], folder: plan.cwd, env });
+  const env = storedLaunchEnvironment(plan.env) ?? {};
+  const command = coldRecoveryCommand(process.env, [process.execPath, plan.entry, ...args]);
+  return keepRecovery(socketCore(process.env.HC_TERMINAL_SOCKET ?? ""), plan.terminal, { command, folder: plan.cwd, env });
 }
 
 const realHost: Host = {
@@ -308,12 +318,14 @@ function reopenTui(fallback: Fallback | undefined, reason: string, host: Host): 
 export async function recoverPane(file: string, view: string, rawFallback: string | undefined, host: Host = realHost): Promise<void> {
   const fallback = parseFallback(rawFallback);
   let plan: Plan;
+  let env: Record<string, string>;
   let restored: string[];
   let position: ReturnType<typeof savedSessionPosition>;
   try {
     plan = loadPlan(file);
     host.checkEntry(plan.entry);
-    const result = restoreLaunchEnvironment(host.env, storedLaunchEnvironment(plan.env));
+    env = storedLaunchEnvironment(plan.env) ?? {};
+    const result = restoreLaunchEnvironment(host.env, env);
     restored = result.restored;
     Object.assign(host.env, result.env);
     position = savedSessionPosition(plan.sessionFile);
@@ -322,10 +334,12 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   }
   const note = restored.length ? ` Restored launch settings: ${restored.join(", ")}.` : "";
   // First, so a loss before the reopened Pi has started still finds a command (the old Core consumed it at relaunch).
-  const command = recoverCommand(file, view, rawFallback ?? "");
-  await host.keep(plan.terminal, { command, folder: plan.cwd, env: typeof plan.env === "string" ? {} : plan.env }).catch(() => { /* The record is still there on a Core that keeps it. */ });
+  const command = recoverCommand(host.env, file, view, rawFallback ?? "");
+  await host.keep(plan.terminal, { command, folder: plan.cwd, env }).catch(() => { /* The record is still there on a Core that keeps it. */ });
   host.waitForWriter(plan);
   try {
+    // The login shell can change directories. The saved pane folder still belongs to the session.
+    host.chdir(plan.cwd);
     host.labels(plan.hc, plan.terminal, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
     // The Core's recovery command started this pane, so its Pi continues an interrupted turn.
     await host.serve(plan, file, view, { position, note: note.trim() });

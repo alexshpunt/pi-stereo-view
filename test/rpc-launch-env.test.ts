@@ -10,6 +10,7 @@ describe("GUI v2 launch environment allow-list", () => {
     expect([...DENIED_VARIABLES]).toEqual([
       "PI_HERDR_RPC_OWNER", "PI_HERDR_PANE_FENCE", "PI_HERDR_PANE_VIEW", "PI_HERDR_PANE_ERROR", "PI_HERDR_PANE_RECOVERY",
       "HERDR_PLANNOTATOR_SOCKET", "HERDR_PLANNOTATOR_TOKEN", "HERDR_PLANNOTATOR_SESSION_ID",
+      "HERDR_PI_LOGIN_EXEC", "HERDR_PI_LOGIN_SHELL",
     ]);
   });
 
@@ -48,7 +49,8 @@ describe("GUI v2 launch environment allow-list", () => {
   it("reads a stored plan value again before it is applied", () => {
     expect(storedLaunchEnvironment("a hash")).toBeUndefined();
     expect(storedLaunchEnvironment(undefined)).toBeUndefined();
-    expect(storedLaunchEnvironment({ PI_OFFLINE: "1", PI_API_KEY: "leak", PATH: "/evil" })).toEqual({ PI_OFFLINE: "1" });
+    expect(storedLaunchEnvironment({ PI_OFFLINE: "1", PI_API_KEY: "leak", PATH: "/evil",
+      HERDR_PI_LOGIN_EXEC: "/injected/script", HERDR_PI_LOGIN_SHELL: "/injected/shell" })).toEqual({ PI_OFFLINE: "1" });
     expect(() => storedLaunchEnvironment({ PI_OFFLINE: 1 })).toThrow("Invalid pane recovery plan.");
     expect(() => storedLaunchEnvironment(["x"])).toThrow("Invalid pane recovery plan.");
   });
