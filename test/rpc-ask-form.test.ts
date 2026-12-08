@@ -510,6 +510,8 @@ describe("the form in the real view", () => {
     y = 80;
     view.syncDock();
     expect(scrollParts()).toEqual(["rpc-ask-body-fade-top"]);
+    const topFade = draw().byId("rpc-ask-body-fade-top");
+    expect(topFade.styles.get("h")).toEqual(view.topHistoryFade(paper).styles.get("h"));
   });
   test("a flow from the hub opens the form in the dock, in Activity and in Chat; its answer leaves as an ask request", async () => {
     const { view, send, draw, written } = liveView();

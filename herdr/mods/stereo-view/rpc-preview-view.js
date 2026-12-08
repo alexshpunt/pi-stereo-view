@@ -160,6 +160,12 @@ function paintOverflowFade(color, start, axis = "x", from = color + "00", to = c
     axis === "y" ? (start ? 0 : 180) : (start ? GRADIENT_LEFT : GRADIENT_RIGHT), from, to));
 }
 
+function paintTopScrollFade(color, height = TOP_HISTORY_FADE_HEIGHT) {
+  const transparent = `${color.slice(0, 7)}00`;
+  return window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE, color, transparent))
+    .absolute().top_0().left_0().w_full().h(Math.min(TOP_HISTORY_FADE_HEIGHT, height));
+}
+
 function nearEnd(scroll) {
   return scroll.offset().y + scroll.viewport_size().height >= scroll.content_size().height - END_SLOP;
 }
@@ -915,7 +921,7 @@ export class RpcPreviewView {
       overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
       answers: this.askAnswer,
       viewportHeight: this.dockViewportHeight(),
-      paintOverflowFade,
+      paintOverflowFade, paintTopScrollFade,
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
       focusHandle: key => this.dockFocus.get(key),
       // The full-size view of an answer image (slice C): the tool image dialog, over the dock. `tile` is a ready one from FormImages.
@@ -2355,10 +2361,7 @@ export class RpcPreviewView {
   }
 
   topHistoryFade(t) {
-    const transparent = `${t.background.slice(0, 7)}00`;
-    const background = Background.linear_gradient(HISTORY_FADE_ANGLE, t.background, transparent);
-    return window.paint_path(RECT_SHAPE, background).absolute().top_0().left_0().w_full()
-      .h(Math.min(TOP_HISTORY_FADE_HEIGHT, this.height));
+    return paintTopScrollFade(t.background, this.height);
   }
 
   rowCacheKeys(column, range, contextKey) {

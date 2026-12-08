@@ -305,12 +305,9 @@ export class AskFormOccupant {
     scroll.child(div().id("rpc-ask-body-end-space").h(BODY_PAD.bottom).flex_none());
     const surface = rpcRowSurface(t);
     const viewportBody = v_flex().id("rpc-ask-body-clip").relative().flex_1().min_h(0).w_full().overflow_hidden().child(scroll);
-    if (ctx.paintOverflowFade) {
-      if (this.bodyTopClipped) viewportBody.child(ctx.paintOverflowFade(surface, true, "y").id("rpc-ask-body-fade-top")
-        .absolute().top_0().left_0().w_full().h(BODY_FADE));
-      if (this.bodyBottomClipped) viewportBody.child(ctx.paintOverflowFade(surface, false, "y").id("rpc-ask-body-fade-bottom")
-        .absolute().bottom_0().left_0().w_full().h(BODY_FADE));
-    }
+    if (this.bodyTopClipped && ctx.paintTopScrollFade) viewportBody.child(ctx.paintTopScrollFade(surface).id("rpc-ask-body-fade-top"));
+    if (this.bodyBottomClipped && ctx.paintOverflowFade) viewportBody.child(ctx.paintOverflowFade(surface, false, "y")
+      .id("rpc-ask-body-fade-bottom").absolute().bottom_0().left_0().w_full().h(BODY_FADE));
     if (this.bodyTopClipped || this.bodyBottomClipped) viewportBody.child(Scrollbar.vertical("rpc-ask-body")
       .absolute().inset_0().viewport_from_layout().mode("hover"));
 
