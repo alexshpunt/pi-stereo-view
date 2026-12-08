@@ -20,6 +20,16 @@ const NOTE_LINES = 2;
 const CUSTOM_LINES = 3;
 const CLEAR = "#00000000";
 
+const EDITOR_CONTEXT = "StereoAskEditor";
+const NEXT_CONTROL = "stereo_ask_editor_focus_next";
+const PREVIOUS_CONTROL = "stereo_ask_editor_focus_previous";
+
+// Match at the native Textarea's Input depth to override its indent bindings only in this field.
+export const ASK_EDITOR_TAB_BINDINGS = [
+  { keystroke: "tab", action: NEXT_CONTROL, context: `${EDITOR_CONTEXT} > Input` },
+  { keystroke: "shift-tab", action: PREVIOUS_CONTROL, context: `${EDITOR_CONTEXT} > Input` },
+];
+
 /** The label of the type toggle (mockup `typeLabel`). */
 export const typeLabel = (type, guard) => (type === "single" ? "Allow multiple" : guard === "type" ? "Confirm switch" : "Allow only one");
 
@@ -184,6 +194,15 @@ export function editorBox(ctx, question) {
   const { editor } = form;
   const target = question ?? flow.questions.find(item => item.id === editor.questionId);
   const field = div().id("rpc-ask-editor-field").w_full().min_w(0).rounded(6).border_1().border_color(palette.line).bg(t.background).px(8).py(4)
+    .key_context(EDITOR_CONTEXT)
+    .on_action(NEXT_CONTROL, () => {
+      globalThis.window.focus_next();
+      controller.wake();
+    })
+    .on_action(PREVIOUS_CONTROL, () => {
+      globalThis.window.focus_prev();
+      controller.wake();
+    })
     .on_key_down((event, click) => {
       if (String(event.keystroke ?? event.key ?? "") !== "escape") return;
       click?.stop_propagation?.();
