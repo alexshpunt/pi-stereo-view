@@ -112,6 +112,7 @@ export type LivePane = {
   directory?: string;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
+  spawn?(program: string, args: string[], env: NodeJS.ProcessEnv): import("../src/rpc-pane-process.ts").RpcPaneProcess;
   preservesStartupLeaf(entries: Entries): boolean;
   start(socket: string, pid: number): Promise<void>;
   ready(signal: AbortSignal): Promise<void>;
@@ -126,14 +127,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
   const hub = await TerminalBridgeHub.listen(directory);
   const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint);
-  const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
-    live?.launch.args ?? ["--mode", "rpc", ...args], {
-      stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", ...hub.env(), ...askHub.env() },
-    });
+  const program = live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi");
+  const childArgs = live?.launch.args ?? ["--mode", "rpc", ...args];
+  const env = { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", ...hub.env(), ...askHub.env() };
+  const pi = live?.spawn ? live.spawn(program, childArgs, env)
+    : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
   const history = new RpcPreviewHistory();
   const assets = new RpcPreviewAssets(process.cwd());
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
   const clients = new Set<Socket>();
+  const writableSubscribers = new Set<Socket>();
   const pending = new Map<string, (response: RpcResponse) => void>();
   let requestId = 0;
   let rows: HistoryRow[] = [];
@@ -141,6 +144,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let byId = new Map<string, HistoryRow>();
   let versions = new Map<string, number | undefined>();
   let busy = false;
+  let activityRevision = 0;
   let writer: Socket | undefined;
   let writableCommand = false;
   let commands: RpcCommand[] = [];
@@ -388,11 +392,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       pending.get(event.id)?.(event);
       pending.delete(event.id);
     } else if (event.type === "agent_start") {
+      activityRevision++;
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
+      const revision = ++activityRevision;
       void commit().then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
-        .finally(() => { busy = false; wake(); });
+        .finally(() => {
+          if (activityRevision === revision) busy = false;
+          wake();
+        });
     } else if (history.receive(event)) {
       const message = event.message;
       if (event.type === "message_end" && message?.role === "assistant" &&
@@ -429,16 +438,18 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return result;
   }
 
-  async function submit(text: string, acknowledge: () => void): Promise<unknown> {
+  async function submit(text: string, behavior: "steer" | "followUp", acknowledge: () => void): Promise<unknown> {
     const input = routeRpcInput(text, commands);
     const command = input.type === "prompt" && input.command;
     const direct = input.type !== "prompt" || command;
-    busy = true;
+    if (busy && direct) throw new Error("Wait for Pi to finish before running a command.");
+    if (direct) busy = true;
     directBash = input.type === "bash";
     if (command) acknowledgeDialog = acknowledge;
     wake();
     try {
-      const result = await rpc(input.type, input.fields, direct ? 0 : undefined);
+      // Pi decides whether to start a turn or queue this prompt. The broker view may lag a turn boundary.
+      const result = await rpc(input.type, direct ? input.fields : { ...input.fields, streamingBehavior: behavior }, direct ? 0 : undefined);
       if (directBash) {
         const { output, exitCode, cancelled } = result as { output?: string; exitCode?: number; cancelled?: boolean };
         notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
@@ -446,11 +457,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (direct || (result as { disposition?: string })?.disposition === "handled") {
         await commit();
         await refreshComposer(Boolean(command));
-        busy = Boolean(session?.isStreaming || session?.isCompacting);
+        if (direct) busy = Boolean(session?.isStreaming || session?.isCompacting);
       }
       return result;
     } catch (error) {
-      busy = Boolean(session?.isStreaming || session?.isCompacting);
+      if (direct) busy = Boolean(session?.isStreaming || session?.isCompacting);
       throw error;
     } finally {
       acknowledgeDialog = undefined;
@@ -472,7 +483,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       clearTransfer();
       listeners.delete(socket);
       clients.delete(socket);
-      if (writer === socket) { writer = undefined; wake(); }
+      writableSubscribers.delete(socket);
+      if (writer === socket) {
+        // A replacement App can subscribe before the old relay exits.
+        writer = writableSubscribers.values().next().value;
+        wake();
+      }
     });
     socket.on("error", () => socket.destroy());
     let reading = 0;
@@ -483,7 +499,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (!message || typeof message !== "object") { socket.destroy(); return; }
       const { op, rq, id } = message;
       if (op === "subscribe") {
-        if (message.writable === true && !writer) { writer = socket; wake(); }
+        if (message.writable === true) {
+          writableSubscribers.add(socket);
+          if (!writer) { writer = socket; wake(); }
+        }
         if (listeners.has(socket)) return;
         publish();
         listeners.set(socket, { sent: [], writing: false, dirty: false });
@@ -503,7 +522,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       void (async () => {
         let result: unknown;
         if (op === "handoff" || op === "herdr-stop") {
-          if (!live || attached === false || shuttingDown || failure) throw new Error("The Pi GUI v2 process is unavailable.");
+          if (!live || attached === false || shuttingDown || failure) {
+            send(socket, { type: "response", rq, result: { error: "The Pi GUI v2 process is unavailable.", unavailable: true } });
+            return;
+          }
           if (message.owner !== process.pid || message.session !== session?.sessionId) throw new Error("The current Pi identity changed.");
           if (op === "herdr-stop") {
             if (dialogs.current) throw new Error("Pi is waiting for an answer. Cancel or answer its dialog first.");
@@ -583,8 +605,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             mutation = true;
             try {
               if (op === "prompt") {
-                const waitId = busy && message.deferAnswerWait === true ? askHub.answerWaitId : undefined;
-                if (busy && !waitId) throw new Error("Pi is already working");
+                const behavior = message.streamingBehavior ?? "steer";
+                if (behavior !== "steer" && behavior !== "followUp") throw new Error("Unknown message delivery mode.");
+                const answerWait = busy ? askHub.answerWaitId : undefined;
+                const waitId = message.deferAnswerWait === true && behavior === "steer" ? answerWait : undefined;
+                if (answerWait && !waitId) throw new Error("Put the questions aside before queueing this message.");
                 if (typeof message.message !== "string") throw new Error("A prompt is required");
                 const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
                 if (!text) throw new Error("A prompt is required");
@@ -593,7 +618,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                   acknowledged = true;
                   send(socket, { type: "response", rq, result: { ok: true } });
                 };
-                result = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge) : await submit(text, acknowledge);
+                result = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge) : await submit(text, behavior, acknowledge);
               } else {
                 const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
@@ -680,7 +705,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     server.close();
     if (publishTimer) clearTimeout(publishTimer);
     if (pi.stdin.writable) pi.stdin.end();
-    await rm(directory, { recursive: true, force: true });
+    if (!live?.directory) await rm(directory, { recursive: true, force: true });
   }
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.once(signal, () => {

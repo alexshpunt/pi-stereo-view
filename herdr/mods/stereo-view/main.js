@@ -337,7 +337,10 @@ export default class StereoView extends View {
         for (;;) {
           const command = await nextCommand();
           if (command === "focus" && isShown()) this.rpcPreview.takeFocus();
-          if (command === "rpc-return:gui" || command === "rpc-return:tui") this.rpcPreview.returnTo(command.slice("rpc-return:".length));
+          const handoff = /^rpc-return:(gui|tui)(?::([^:]+))?$/.exec(command ?? "");
+          if (handoff) this.rpcPreview.returnTo(handoff[1], handoff[2] ? outcome => {
+            run("pane.view_result", { request: handoff[2], outcome });
+          } : undefined);
         }
       });
       return;

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -123,7 +123,7 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
     await Promise.all(children.map(stop));
     await rm(cwd, { force: true, recursive: true });
   }
-  return { start, open, stop, close };
+  return { start, open, stop, close, session };
 }
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
@@ -172,6 +172,34 @@ it("completes project files for the writer without sending a Pi message while it
     expect(await writer.result(3)).toEqual({ items: [] });
     const rows = await writer.until((_rows, busy) => !busy);
     expect(rows.filter(row => row.kind === "user").map(row => row.text)).toEqual(["Inspect the fixture."]);
+  } finally {
+    await preview.close();
+  }
+}, 15_000);
+
+it("accepts each composer send once while Pi works, including an explicit follow-up", async () => {
+  const preview = await previewFixture({ startDelay: 1000 });
+  try {
+    const { socket } = await preview.start();
+    const writer = preview.open(socket);
+    await writer.until(settled(0));
+    const first = "History marker first";
+    const steer = "History marker steer\nKeep this line.";
+    const followUp = "History marker follow-up";
+    writer.send({ op: "prompt", rq: 1, message: first });
+    expect(await writer.result(1)).toMatchObject({ disposition: "started" });
+    await writer.until((_rows, busy) => busy);
+    writer.send({ op: "prompt", rq: 2, message: " \n " });
+    expect(await writer.result(2)).toMatchObject({ error: expect.any(String) });
+    writer.send({ op: "prompt", rq: 3, message: steer });
+    expect(await writer.result(3)).toMatchObject({ disposition: "queued" });
+    writer.send({ op: "prompt", rq: 4, message: followUp, streamingBehavior: "followUp" });
+    expect(await writer.result(4)).toMatchObject({ disposition: "queued" });
+    await writer.until((rows, busy) => !busy && rows.some(row => row.text === followUp));
+    const history = (await readFile(preview.session, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+    const messages = history.filter(entry => entry.type === "message" && entry.message.role === "user")
+      .map(({ message }) => typeof message.content === "string" ? message.content : message.content.map((block: { text?: string }) => block.text).join(""));
+    expect(messages).toEqual([first, steer, followUp]);
   } finally {
     await preview.close();
   }
