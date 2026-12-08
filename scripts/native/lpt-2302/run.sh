@@ -26,7 +26,8 @@ readonly python=${HERDR_NATIVE_PYTHON:-/mnt/c/Users/user/AppData/Local/Programs/
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner= scenarios=answers
+original=("$@")
+out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner= scenarios=answers private_xclip=
 while (($#)); do
   case $1 in
     --out) out=$2; shift 2 ;;
@@ -38,6 +39,7 @@ while (($#)); do
     --themes) themes=$2; shift 2 ;;
     --sizes) sizes=$2; shift 2 ;;
     --scenarios) scenarios=$2; shift 2 ;;
+    --private-xclip) private_xclip=$2; shift 2 ;;
     --desktop) desktop=$2; shift 2 ;;
     --pd-tool) pd_tool=$2; shift 2 ;;
     --owner) owner=$2; shift 2 ;;
@@ -50,6 +52,18 @@ if [[ $scenarios == chords ]]; then
   [[ -z $desktop && ${LPT2302_DESKTOP_LOCKED:-} == 1 ]] || fail 'The chords run requires desktop-lock.sh and the visible desktop.'
 elif [[ -z $desktop || -z $owner ]]; then
   fail 'Use --desktop NAME --pd-tool PATH --owner LABEL to run on a private desktop.'
+fi
+if [[ $scenarios == x11-attach ]]; then
+  [[ $private_xclip == /* && -x $private_xclip ]] || fail 'x11-attach requires --private-xclip /absolute/path/to/xclip'
+  if [[ ${LPT2302_XVFB_CHILD:-} != 1 ]]; then
+    command -v xvfb-run >/dev/null || fail 'x11-attach requires xvfb-run'
+    # The fixture must never enter the Windows or WSLg clipboard.
+    exec env -u DISPLAY -u XAUTHORITY -u WAYLAND_DISPLAY \
+      TMPDIR=/tmp LPT2302_XVFB_CHILD=1 xvfb-run --auto-servernum --server-args='-screen 0 640x480x24 -nolisten tcp' \
+      bash "$here/run.sh" "${original[@]}"
+  fi
+  [[ ${DISPLAY:-} =~ ^:[0-9]+$ && ${XAUTHORITY:-} =~ ^/tmp/xvfb-run\.[a-zA-Z0-9]+/Xauthority$ && -f $XAUTHORITY ]] ||
+    fail 'Private Xvfb display and authority required'
 fi
 [[ $out == /mnt/[a-z]/* ]] || fail 'The output must be on a Windows-mounted volume.'
 [[ -x $stand/bin/herdr-core && -x $stand/pi-dist/node_modules/.bin/pi ]] || fail "The stand lacks bin/herdr-core or pi-dist: $stand"
@@ -90,9 +104,17 @@ printf 'sleep_after = 0\nnotes = false\n' > "$runtime/config/herdr-core/config.t
 
 # The Core wrapper and the environment of every process it starts: no inherited secrets, no user profile.
 # SPIKE_ALLOW_DISCONNECT lets the harness cut the extension's connection (the broker's spike-only `ask-test-disconnect`).
-readonly env_block="HOME='$runtime/home' USER=\"\$(id -un)\" LOGNAME=\"\$(id -un)\" PATH='$stand/pi-dist/node_modules/.bin:$runtime/bin:/usr/bin:/bin:$(dirname "$(command -v node)")' LANG=C.UTF-8 TERM=xterm-256color TZ=CET-1 \
+env_block="HOME='$runtime/home' USER=\"\$(id -un)\" LOGNAME=\"\$(id -un)\" PATH='$stand/pi-dist/node_modules/.bin:$runtime/bin:/usr/bin:/bin:$(dirname "$(command -v node)")' LANG=C.UTF-8 TERM=xterm-256color TZ=CET-1 \
   XDG_CONFIG_HOME='$runtime/config' XDG_STATE_HOME='$runtime/state' XDG_RUNTIME_DIR='$runtime/run' \
   PI_CODING_AGENT_DIR='$runtime/agent' PI_OFFLINE=1 LPT2253_REQUEST_LOG='$runtime/requests.log' SPIKE_ALLOW_DISCONNECT=1"
+if [[ $scenarios == x11-attach ]]; then
+  ln -s -- "$private_xclip" "$runtime/bin/xclip"
+  convert -size 160x96 gradient:'#155e75-#facc15' -strip "PNG24:$out/x11-fixture.png"
+  env -i HOME="$runtime/home" PATH=/usr/bin:/bin DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+    "$runtime/bin/xclip" -selection clipboard -t image/png -i < "$out/x11-fixture.png"
+  env_block+=" DISPLAY='$DISPLAY' XAUTHORITY='$XAUTHORITY'"
+fi
+readonly env_block
 cat > "$runtime/bin/hc" <<EOF
 #!/bin/sh
 exec /usr/bin/env -i $env_block \\

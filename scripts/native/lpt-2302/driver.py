@@ -1136,7 +1136,7 @@ def main() -> None:
         feed.mkdir(parents=True, exist_ok=True)
         (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
     os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
-    if args.scenarios not in ("answers", "explore", "chords", "window", "window-keyboard", "completion", "sheet"):
+    if args.scenarios not in ("answers", "explore", "chords", "window", "window-keyboard", "completion", "sheet", "x11-attach"):
         raise RuntimeError(f"Unknown scenarios: {args.scenarios}")
     first = True
     for theme in args.themes.split(","):
@@ -1145,6 +1145,8 @@ def main() -> None:
                 run_explore(theme, size)
             elif args.scenarios == "chords":
                 run_chords(theme, size)
+            elif args.scenarios == "x11-attach":
+                run_x11_attach(theme, size)
             elif args.scenarios in ("window", "window-keyboard"):
                 run_window(theme, size, args.scenarios == "window-keyboard")
             elif args.scenarios == "completion":
@@ -1270,24 +1272,60 @@ def run_image_paste(case: Case, probe: dict[str, Any]) -> None:
             check(f"[{n}] 7 chords: Ctrl+V with a real image", None, "clipboard already held data; left it untouched")
             return
         chord(case.app.window, 0x11, ord("V"))
-        probe = case.wait_probe(lambda p: ed(p).get("images") == 1, "one image chip in the answer", 20)
-        check(f"[{n}] 7 chords: Ctrl+V adds one note image and no message attachment",
-              comp(probe).get("answering") is True and comp(probe).get("staged") == 0 and form_text(probe, "bench", "noteImages") == 1,
-              {"answerChips": ed(probe).get("images"), "noteImages": form_text(probe, "bench", "noteImages")})
-        case.shot("answer-image")
+        check_image_chip(case, "Ctrl+V")
+    check_image_draft_and_remove(case, "Ctrl+V")
+
+
+def check_image_chip(case: Case, source: str) -> None:
+    probe = case.wait_probe(lambda p: ed(p).get("images") == 1, "one image chip in the answer", 20)
+    check(f"[{case.name}] {source}: one note image and no message attachment",
+          comp(probe).get("answering") is True and comp(probe).get("staged") == 0 and form_text(probe, "bench", "noteImages") == 1,
+          {"answerChips": ed(probe).get("images"), "noteImages": form_text(probe, "bench", "noteImages")})
+    case.shot("answer-image")
+
+
+def wait_for_note_images(case: Case, expected: int) -> bool:
     deadline = time.monotonic() + 15
-    saved = False
     while time.monotonic() < deadline:
         draft = (case.hub_flow(case.title) or {}).get("draft") or {}
-        if ((draft.get("answers") or {}).get("bench") or {}).get("noteImages") == 1:
-            saved = True
-            break
+        note = (draft.get("answers") or {}).get("bench")
+        if note is not None and note.get("noteImages") == expected:
+            return True
         time.sleep(0.25)
-    check(f"[{n}] 7 chords: the extension's note draft holds the image", saved, None)
+    return False
+
+
+def check_image_draft_and_remove(case: Case, source: str) -> None:
+    check(f"[{case.name}] {source}: the extension's note draft holds the image", wait_for_note_images(case, 1), None)
     case.click_named("Remove *")
     probe = case.wait_probe(lambda p: ed(p).get("images") == 0, "the image chip to be removed", 10)
-    check(f"[{n}] 7 chords: removing the chip updates the answer rather than the message",
-          form_text(probe, "bench", "noteImages") == 0 and comp(probe).get("staged") == 0, None)
+    check(f"[{case.name}] {source}: removing the chip updates the answer rather than the message",
+          form_text(probe, "bench", "noteImages") == 0 and comp(probe).get("staged") == 0 and wait_for_note_images(case, 0), None)
+    case.shot("answer-image-removed")
+
+
+def run_x11_attach(theme: str, size: str) -> None:
+    """Drive the answer editor's attach button using an image in a private X11 selection."""
+    case = Case(theme, size)
+    try:
+        start_case(case)
+        case.type_text(ORDINARY)
+        case.wait_probe(lambda p: same_text(comp(p).get("ordinary"), ORDINARY), "ordinary draft")
+        base = open_ask(case, TITLE)
+        case.click_named("Add question note")
+        wait_editor(case, "question", "answer mode before pasting an image")
+        typed(case, "Keep this note.", "Keep this note.", "private X11 image")
+        case.click_named("Paste an image")
+        check_image_chip(case, "Paste an image")
+        check_image_draft_and_remove(case, "Paste an image")
+        ordinary_ok(case, "Paste an image")
+        nothing_sent(case, base, "Paste an image")
+    except Exception as error:  # noqa: BLE001
+        check(f"[{case.name}] private X11 image completed", False, str(error)[:900])
+        case.shot("x11-attach-failure")
+        dump(case, "x11-attach-failure")
+    finally:
+        case.close()
 
 
 def run_chords(theme: str, size: str) -> None:
