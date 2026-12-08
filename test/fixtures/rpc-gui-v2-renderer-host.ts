@@ -173,7 +173,10 @@ export const base = {
   v_flex,
   Button: { new: element("Button") },
   Scrollbar: { horizontal: element("Scrollbar.horizontal"), vertical: element("Scrollbar.vertical") },
-  ScrollHandle: { new: scrollHandle },
+  ScrollHandle: { new: () => {
+    const { scroll_to_offset: _offset, scroll_to_bottom: _bottom, ...plain } = scrollHandle();
+    return plain;
+  } },
   TextView: { html: element("TextView.html"), markdown: element("TextView.markdown") },
   AnsiRows: element("AnsiRows"),
   VirtualListScrollHandle: { new: scrollHandle },

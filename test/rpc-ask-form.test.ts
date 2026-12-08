@@ -9,6 +9,8 @@ import { AskStore } from "../herdr/mods/stereo-view/rpc-ask-store.js";
 import { AskFormController } from "../herdr/mods/stereo-view/rpc-ask-form-model.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
+// @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
+import { renderPage } from "../herdr/mods/stereo-view/rpc-ask-page.js";
 import { defaults } from "../src/preferences.ts";
 import { Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as frozen from "./fixtures/terminal-bridge-v1/records.ts";
@@ -35,7 +37,9 @@ const PRINT = bridge.flow("f1", {
 beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
+const texts = (tree: Element) => [...tree.walk()]
+  .filter(node => !String(node.identifier ?? "").startsWith("rpc-ask-crumb-measure-"))
+  .flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
 const ids = (tree: Element) => [...tree.walk()].map(node => node.identifier).filter(Boolean);
 const label = (tree: Element, id: string) => tree.byId(id).styles.get("accessibility_label")?.[0];
 
@@ -66,6 +70,29 @@ function form() {
   return { calls, store, controller, occupant, host, ctx, draw, wake, settle: () => new Promise(resolve => setTimeout(resolve, 0)) };
 }
 
+describe("notes in the sheet and maximized page", () => {
+  test.each(["sheet", "max"])("%s opens the note for the clicked section, not the current question", surface => {
+    const { store, controller, occupant, ctx } = form();
+    const starter = PRINT.questions[0]!;
+    store.receive(bridge.snapshot("e1", 1, [{ ...PRINT, questions: [starter, { ...starter, id: "second", label: "Second" }] }]));
+    const page = (): Element => renderPage(occupant, ctx, surface, { width: 520, height: 440 });
+    page().byId("rpc-ask-q1-note").fire("on_click");
+    expect(controller.form()).toMatchObject({ step: 1, editor: { kind: "question", questionId: "second" } });
+    expect(page().byId("rpc-ask-editor-box")).toBeDefined();
+    controller.setEditorText("For the second question");
+    page().byId("rpc-ask-save").fire("on_click");
+    page().byId("rpc-ask-q0-option-note-1").fire("on_click");
+    expect(controller.form()).toMatchObject({ step: 0, editor: { kind: "option", questionId: "print", value: "24" } });
+    controller.setEditorText("For the first option marked 24");
+    page().byId("rpc-ask-save").fire("on_click");
+    expect(controller.form().answers).toMatchObject({ print: { optionNotes: { "24": "For the first option marked 24" } }, second: { note: "For the second question" } });
+    controller.skip();
+    page().byId("rpc-ask-q0-note").fire("on_click");
+    expect(controller.form()).toMatchObject({ step: 1, skipped: ["print"], editor: null });
+
+  });
+});
+
 describe("the ask_user form as a dock occupant", () => {
   test("it is an exclusive occupant: the terminals shrink to a strip beside it, and come back after it", () => {
     const { host, store, controller } = form();
@@ -83,7 +110,7 @@ describe("the ask_user form as a dock occupant", () => {
       "Confirm the print run", "Queue", "Print", "1 of 1",
       "How many labels should I print?",
       "Context", "There are 12 trays on the east bench.\nPrinting can’t start until you choose a quantity.\nThird line.",
-      "Choose one", "12 labels", "Recommended", "24 labels", "Do not print", "Next",
+      "Choose one", "Allow multiple", "12 labels", "Recommended", "24 labels", "Do not print", "Write your own", "Skip", "Next",
     ]);
     expect(ids(ask)).toEqual(expect.arrayContaining(["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]));
     expect(label(tree, "rpc-ask-dismiss")).toBe("Cancel blocking form");
@@ -93,6 +120,20 @@ describe("the ask_user form as a dock occupant", () => {
     // Question label before the counter, as the accepted mockup orders the trail.
     const flat = texts(ask);
     expect(flat.indexOf("Print")).toBeLessThan(flat.indexOf("1 of 1"));
+  });
+
+  test("the trail shows a tooltip only while the question label is clipped; Review never needs it", () => {
+    const { draw, controller, ctx } = form();
+    ctx.width = 280;
+    const tree = draw();
+    tree.byId("rpc-ask-crumb-measure-0").fire("on_size_change", { width: 26 });
+    tree.byId("rpc-ask-crumb-text-0").fire("on_size_change", { width: 19 });
+    expect(draw().byId("rpc-ask-jump").styles.get("tooltip")?.[0]).toBe("Print");
+    draw().byId("rpc-ask-crumb-text-0").fire("on_size_change", { width: 26 });
+    expect(draw().byId("rpc-ask-jump").styles.has("tooltip")).toBe(false);
+    controller.next();
+    expect(texts(draw().byId("rpc-ask-jump"))).toContain("Review");
+    expect(draw().byId("rpc-ask-jump").styles.has("tooltip")).toBe(false);
   });
 
   test("a pick selects the option and does not advance; the option says so for the accessibility tree", async () => {
@@ -124,18 +165,18 @@ describe("the ask_user form as a dock occupant", () => {
     const { draw, occupant, ctx } = form();
     const handles = new Map<string, { focus: () => void; is_focused: () => boolean }>();
     let focused = "";
-    for (const id of ["rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]) {
+    for (const id of ["rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-option-3", "rpc-ask-continue"]) {
       handles.set(id, { focus: () => { focused = id; }, is_focused: () => focused === id });
     }
     (ctx as any).focusHandle = (id: string) => handles.get(id);
     const key = (id: string, keystroke: string) => draw().byId(id).fire("on_key_down", { keystroke }, { stop_propagation: () => {} });
     draw();
     expect(occupant.probe().focused).toBeNull();
-    expect(occupant.probe().focusControls).toEqual(["rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]);
+    expect(occupant.probe().focusControls).toEqual(["rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-option-3", "rpc-ask-continue"]);
     key("rpc-ask-option-0", "down");
     expect(occupant.probe().focused).toBe("rpc-ask-option-1");
-    key("rpc-ask-option-0", "up"); // wraps to the last option
-    expect(occupant.probe().focused).toBe("rpc-ask-option-2");
+    key("rpc-ask-option-0", "up"); // wraps to the last row, "Write your own"
+    expect(occupant.probe().focused).toBe("rpc-ask-option-3");
     // Next goes to Review, where Next is gone: focus stays on the header's Next question arrow.
     draw().byId("rpc-ask-continue").fire("on_click");
     expect(occupant.probe().focused).toBe("rpc-ask-next");
@@ -172,14 +213,16 @@ describe("the ask_user form as a dock occupant", () => {
     expect(controller.visible()).toBe(false);
   });
 
-  test("Submit answers is unavailable and says so while the question has no answer", () => {
-    const { draw } = form();
+  test("a question left unanswered is reported as Unanswered and may still be submitted (as in the TUI)", async () => {
+    const { draw, calls, settle } = form();
     draw().byId("rpc-ask-continue").fire("on_click");
     const tree = draw();
-    expect(label(tree, "rpc-ask-submit")).toBe("Submit answers, unavailable");
+    expect(label(tree, "rpc-ask-submit")).toBe("Submit answers");
     expect(texts(tree.byId("rpc-ask-form"))).toContain("↳ Unanswered");
     tree.byId("rpc-ask-submit").fire("on_click");
-    expect(draw().byId("rpc-ask-form")).toBeDefined();
+    draw().byId("rpc-ask-submit").fire("on_click");
+    await settle();
+    expect(calls.find(call => call.name === "submit")?.fields.response).toEqual({ kind: "answer", answers: {} });
   });
 
   test("the question name on Review goes back to that question", () => {
@@ -223,6 +266,182 @@ describe("the ask_user form as a dock occupant", () => {
     expect(ids(draw())).not.toContain("rpc-ask-context");
   });
 
+  describe("questions, notes and the Review of slice Q", () => {
+    const THREE = bridge.flow("f1", {
+      title: "Plan",
+      questions: ["a", "b", "c"].map(id => ({
+        id, label: `Name ${id}`, prompt: `Question ${id}?`, type: "single",
+        options: [{ value: "x", label: `${id}-x` }, { value: "y", label: `${id}-y` }],
+      })),
+    });
+    function three() {
+      const context = form();
+      context.store.receive(bridge.changed("e1", 1, bridge.flow("f1", { ...THREE, createdAt: 10 })));
+      const key = (id: string, keystroke: string) => context.draw().byId(id).fire("on_key_down", { keystroke }, { stop_propagation: () => {} });
+      return { ...context, key };
+    }
+
+    test("every question has a note button, every option its own, and the last row writes your own answer", () => {
+      const { draw } = three();
+      const tree = draw();
+      expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-ask-note", "rpc-ask-option-note-0", "rpc-ask-option-note-1", "rpc-ask-option-2"]));
+      expect(label(tree, "rpc-ask-note")).toBe("Add question note");
+      expect(label(tree, "rpc-ask-option-note-1")).toBe("Add note for b-y".replace("b", "a"));
+      expect(texts(tree.byId("rpc-ask-form"))).toContain("Write your own");
+    });
+
+    test("a saved note shows as a preview under the question and changes the button to Edit", () => {
+      const { draw, controller } = three();
+      controller.openEditor("question");
+      controller.setEditorText("check with ops");
+      controller.saveEditor();
+      const tree = draw();
+      expect(texts(tree.byId("rpc-ask-form"))).toContain("Note · check with ops");
+      expect(label(tree, "rpc-ask-note")).toBe("Edit question note");
+    });
+
+    test("the note button opens an editor with Save; the custom answer's editor has Save & continue, which moves on", () => {
+      const { draw, controller } = three();
+      draw().byId("rpc-ask-note").fire("on_click");
+      expect(controller.form().editor).toMatchObject({ kind: "question" });
+      let tree = draw();
+      expect(texts(tree.byId("rpc-ask-editor-box"))).toEqual(["Question note", "Save"]);
+      expect(texts(tree.byId("rpc-ask-footer"))).toEqual(["Skip", "Next"]);
+      controller.setEditorText("n");
+      tree.byId("rpc-ask-save").fire("on_click");
+      expect(controller.form().editor).toBeNull();
+      draw().byId("rpc-ask-option-2").fire("on_click"); // "Write your own"
+      expect(controller.form().editor).toMatchObject({ kind: "custom" });
+      tree = draw();
+      expect(texts(tree.byId("rpc-ask-editor-box"))).toContain("Save & continue");
+      controller.setEditorText("mine");
+      const writing = draw();
+      expect(label(writing, "rpc-ask-option-2")).toBe("Write your own");
+      expect(texts(writing.byId("rpc-ask-option-2"))).toContain("Writing below…");
+      writing.byId("rpc-ask-save-next").fire("on_click");
+      expect(controller.form().step).toBe(1);
+      expect(controller.form().answers.a).toMatchObject({ note: "n", customText: "mine", customSelected: true });
+    });
+
+    test("a growing note preview re-reveals the editor panel and its Save buttons", () => {
+      const { draw, occupant } = three();
+      draw().byId("rpc-ask-note").fire("on_click");
+      const scroll = draw().byId("rpc-ask-body");
+      const reveal = vi.spyOn(occupant.bodyScroll, "scroll_to_item");
+      draw().byId("rpc-ask-step-content").fire("on_size_change", { height: 300 });
+      expect(reveal).toHaveBeenCalledOnce();
+      const [index] = reveal.mock.calls[0];
+      expect((scroll.nodes[Number(index)] as Element).identifier).toBe("rpc-ask-editor-box");
+    });
+
+    test("the question name opens a menu of every question; choosing one goes there and closes it", () => {
+      const { draw, controller } = three();
+      draw().byId("rpc-ask-jump").fire("on_click");
+      const tree = draw();
+      const list = tree.byId("rpc-ask-jump-list");
+      expect(texts(list)).toEqual(expect.arrayContaining(["Name a", "Name b", "Name c", "Review"]));
+      const stop = vi.fn();
+      tree.byId("rpc-ask-jump-2").fire("on_click", {}, { stop_propagation: stop });
+      expect(stop).toHaveBeenCalledOnce();
+      expect(controller.form().step).toBe(2);
+      expect(ids(draw())).not.toContain("rpc-ask-jump-list");
+    });
+
+    test("the menu focuses the current step, follows arrows and Home/End, and returns focus to the trail", () => {
+      const { draw, controller, occupant, ctx, key } = three();
+      const handles = new Map<string, { focus: () => void; is_focused: () => boolean }>();
+      let focused = "";
+      (ctx as typeof ctx & { focusHandle?: (id: string) => unknown }).focusHandle = (id: string) => {
+        if (!handles.has(id)) handles.set(id, { focus: () => { focused = id; }, is_focused: () => focused === id });
+        return handles.get(id);
+      };
+      controller.skip(); // "a" is no longer in the menu.
+      controller.next(); // "c" is current.
+      draw().byId("rpc-ask-jump").fire("on_click");
+      const list = draw().byId("rpc-ask-jump-list");
+      expect(occupant.probe().focused).toBe("rpc-ask-jump-2");
+      const reveal = vi.spyOn(occupant.jumpScroll, "scroll_to_item");
+      list.fire("on_size_change", { height: 84 });
+      expect(reveal).toHaveBeenLastCalledWith(1);
+      const press = (stroke: string, target: string) => {
+        key(focused, stroke);
+        expect(focused).toBe(target);
+      };
+      press("home", "rpc-ask-jump-1");
+      press("up", "rpc-ask-jump-3"); // wrap to Review, not the skipped question
+      press("down", "rpc-ask-jump-1");
+      press("end", "rpc-ask-jump-3");
+      expect(reveal).toHaveBeenLastCalledWith(2);
+      expect(controller.form().step).toBe(2); // Focus is not choice.
+      press("escape", "rpc-ask-jump");
+      expect(controller.form().jump).toBe(false);
+      for (const stroke of ["tab", "shift-tab"]) {
+        draw().byId("rpc-ask-jump").fire("on_click");
+        press(stroke, "rpc-ask-jump");
+        expect(controller.form().jump).toBe(false);
+      }
+    });
+
+    test("the question menu paints over the body and footer and absorbs clicks on its padding", () => {
+      const { draw } = three();
+      draw().byId("rpc-ask-jump").fire("on_click");
+      const tree = draw();
+      const stop = vi.fn();
+      tree.byId("rpc-ask-jump-list").fire("on_click", {}, { stop_propagation: stop });
+      expect(stop).toHaveBeenCalledOnce();
+      const ask = tree.byId("rpc-ask-form");
+      const order = ask.nodes.map((child: unknown) => (child as Element).identifier);
+      expect(order.at(-1)).toBe("rpc-ask-jump-list");
+      expect(order.indexOf("rpc-ask-body")).toBeLessThan(order.indexOf("rpc-ask-jump-list"));
+      expect(order.indexOf("rpc-ask-footer")).toBeLessThan(order.indexOf("rpc-ask-jump-list"));
+    });
+
+    test("the counter counts the questions that are shown, and Review counts the answered ones of all", () => {
+      const { draw, controller } = three();
+      expect(texts(draw().byId("rpc-ask-form"))).toContain("1 of 3");
+      controller.skip();
+      expect(texts(draw().byId("rpc-ask-form"))).toContain("1 of 2");
+      controller.pick(0);
+      controller.go(3);
+      expect(texts(draw().byId("rpc-ask-form"))).toContain("1 of 3 answered");
+    });
+
+    test("Review: answered, unanswered and skipped questions, a note, and both Review note buttons", () => {
+      const { draw, controller } = three();
+      controller.pick(1);
+      controller.openEditor("option", 0);
+      controller.setEditorText("not this");
+      controller.saveEditor();
+      controller.next();
+      controller.skip(); // b is skipped, on to c, which stays unanswered
+      controller.go(3);
+      const tree = draw();
+      const review = texts(tree.byId("rpc-ask-form"));
+      expect(review).toEqual(expect.arrayContaining(["· Answered", "↳ a-y", "a-x (not selected) · Note", "not this", "· Skipped", "· Unanswered", "↳ Unanswered"]));
+      expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-ask-comment-submit", "rpc-ask-comment-cancel"]));
+      controller.openEditor("comment", "submit");
+      controller.setEditorText("fine");
+      controller.saveEditor();
+      expect(texts(draw().byId("rpc-ask-form"))).toContain("fine");
+    });
+
+    test("keys: n and shift-n write notes, d skips, t changes the type, ctrl-c is the same as Escape", () => {
+      const { draw, controller, key, calls } = three();
+      key("rpc-ask-option-0", "t");
+      expect(controller.form().types).toEqual({ a: "multi" });
+      key("rpc-ask-option-1", "n"); // on an option: that option's note
+      expect(controller.form().editor).toMatchObject({ kind: "option", value: "y" });
+      key("rpc-ask-option-0", "shift-n"); // the question's note
+      expect(controller.form().editor).toMatchObject({ kind: "question" });
+      key("rpc-ask-option-0", "ctrl-c");
+      expect(controller.form().editor).toBeNull();
+      key("rpc-ask-option-0", "d");
+      expect(controller.form().skipped).toEqual(["a"]);
+      expect(draw().byId("rpc-ask-form")).toBeDefined();
+      expect(calls.filter(call => call.name === "cancel")).toHaveLength(0);
+    });
+  });
+
   test("the probe leaves the questions and answers out", () => {
     const { occupant } = form();
     expect(JSON.stringify(occupant.probe())).not.toContain("labels");
@@ -260,6 +479,35 @@ describe("the form in the real view", () => {
     const draft = written.find(line => line.op === "ask" && line.call === "draft");
     expect(draft).toMatchObject({ flowId: "f1", baseRevision: 1, draft: { v: 1, step: 0, answers: { print: { values: ["24"] } } } });
     expect(draft.opId).toMatch(/\S/);
+  });
+
+  test("the preview's Tab actions close a focused question menu but do not capture Tab elsewhere", () => {
+    const next = vi.fn(), previous = vi.fn();
+    vi.stubGlobal("window", { ...windowHost, focus_next: next, focus_prev: previous });
+    const { view, send, draw } = liveView();
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [PRINT]));
+    view.syncDock();
+    let focused = "";
+    for (const id of ["rpc-ask-jump", "rpc-ask-jump-0", "rpc-ask-option-0"]) {
+      view.dockFocus.set(id, { focus: () => { focused = id; }, is_focused: () => focused === id });
+    }
+    for (const reverse of [false, true]) {
+      draw().byId("rpc-ask-jump").fire("on_click");
+      draw();
+      expect(focused).toBe("rpc-ask-jump-0");
+      view.moveControlFocus(reverse);
+      expect(view.askForm.form().jump).toBe(false);
+      expect(focused).toBe("rpc-ask-jump");
+    }
+    expect(next).not.toHaveBeenCalled();
+    expect(previous).not.toHaveBeenCalled();
+    draw().byId("rpc-ask-jump").fire("on_click");
+    draw();
+    focused = "rpc-ask-option-0";
+    view.moveControlFocus(false);
+    expect(next).toHaveBeenCalledOnce();
+    expect(view.askForm.form().jump).toBe(true);
   });
 
   test("a read-only view (it does not own the composer) shows the form and sends nothing", () => {
