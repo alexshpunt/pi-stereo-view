@@ -127,6 +127,30 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
 
+it("completes project files for the writer without sending a Pi message while it works", async () => {
+  const preview = await previewFixture({ startDelay: 700 });
+  try {
+    const { socket } = await preview.start();
+    const writer = preview.open(socket);
+    await writer.until(settled(0));
+    const reader = preview.open(socket);
+    await reader.until(settled(0));
+    // File names are returned only to the view that owns the composer.
+    reader.send({ op: "control", rq: 1, request: { action: "complete-files", prefix: "prev" } });
+    expect(await reader.result(1)).toMatchObject({ error: expect.any(String) });
+    writer.send({ op: "prompt", rq: 1, message: "Inspect the fixture." });
+    await writer.until((_rows, busy) => busy);
+    writer.send({ op: "control", rq: 2, request: { action: "complete-files", prefix: "prev" } });
+    expect(await writer.result(2)).toEqual({ items: ["preview.txt"] });
+    writer.send({ op: "control", rq: 3, request: { action: "complete-files", prefix: "../" } });
+    expect(await writer.result(3)).toEqual({ items: [] });
+    const rows = await writer.until((_rows, busy) => !busy);
+    expect(rows.filter(row => row.kind === "user").map(row => row.text)).toEqual(["Inspect the fixture."]);
+  } finally {
+    await preview.close();
+  }
+}, 15_000);
+
 it("matches the saved GUI v2 broker golden", async () => {
   const preview = await previewFixture({ regression: true });
   try {

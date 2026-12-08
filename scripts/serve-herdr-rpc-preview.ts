@@ -19,6 +19,7 @@ import { RpcPreviewHistory, type Entries, type HistoryRow, type RpcEvent } from 
 import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
+import { completeAnswerFiles } from "../src/rpc-answer-files.ts";
 import { RpcDialogs } from "../src/rpc-dialogs.ts";
 import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
 import { AskBridgeHub } from "../src/ask-bridge-hub.ts";
@@ -528,7 +529,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           if (writer !== socket) throw new Error("Another view owns the composer");
           if (shuttingDown) throw new Error("Wait for the pane to finish switching.");
           if (failure) throw new Error(failure);
-          if (op === "abort") {
+          if (op === "control" && (message.request as { action?: string } | null)?.action === "complete-files") {
+            // Read only: keep completion usable while Pi is blocked on the answer and never send a prompt.
+            const { prefix } = message.request as { prefix?: unknown };
+            result = { items: await completeAnswerFiles(process.cwd(), prefix) };
+          } else if (op === "abort") {
             if (!aborting) {
               aborting = true;
               try { await rpc(directBash ? "abort_bash" : "abort"); }

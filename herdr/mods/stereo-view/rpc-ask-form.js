@@ -24,7 +24,7 @@ import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
 import { SHEET_KIND, renderPage, sheetWindow } from "./rpc-ask-page.js";
-import { askImageKeys, reviewImageKey } from "./rpc-ask-form-image-strip.js";
+import { askImageKeys, imageStrip, previewTile, reviewImageKey } from "./rpc-ask-form-image-strip.js";
 
 export const ASK_FORM_ID = "ask";
 // Mockup styles.css (`.ask`, `.mix-head`, `.ask-body`, `.ask-foot`, `.choice`, `.context.peek`); px there, DIP here.
@@ -227,7 +227,8 @@ export class AskFormOccupant {
     // on the header's Next question arrow, which every step has, so Tab keeps walking from inside the form.
     const stepTo = change => { change(); focus("rpc-ask-next"); };
     const size = typography.uiSize;
-    const ctx = { ...base, palette, ring: { accent: palette.focus }, track, stepTo, focus, controller, flow, form, size,
+    const compact = narrow(base);
+    const ctx = { ...base, compact, palette, ring: { accent: palette.focus }, track, stepTo, focus, controller, flow, form, size,
       active: controller.canAct(form), formHeight: this.formHeight };
     ctx.text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
     ctx.lineHeight = line(size);
@@ -247,12 +248,11 @@ export class AskFormOccupant {
     const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions")
       .when((flow.title ?? "").length > LONG_LABEL * 2, el => el.tooltip(flow.title));
     // The pending pill, queue list and background form's put-aside action (LPT-2300).
-    const queue = queueParts({ controller, ctx, text, flow, narrow: narrow(ctx), iconButton: ctx.iconButton });
+    const queue = queueParts({ controller, ctx, text, flow, narrow: compact, iconButton: ctx.iconButton });
     const answered = flow.questions.filter(item => isAnswered(form, item)).length;
     const steps = stepsOf(flow, form);
     // The counter counts the questions that are still in the walk; on Review it says how many are answered.
     const counter = onReview ? `${answered} of ${flow.questions.length} answered` : `${steps.indexOf(form.step) + 1} of ${steps.length - 1}`;
-    const compact = narrow(ctx);
     const trail = h_flex().w_full().min_w(0).min_h(TRAIL_HEIGHT).items_center().gap(compact ? 2 : 6).pr(compact ? 0 : HEAD_PAD.right + 2)
       .child(this.crumb(question ? question.label : "Review", form, ctx, onReview))
       .child(h_flex().flex_none().items_center()
@@ -287,7 +287,10 @@ export class AskFormOccupant {
       .px(side).pt(BODY_PAD.top).pb(BODY_PAD.bottom).overflow_y_scroll().track_scroll(this.bodyScroll)
       .child(body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
-    if (form.editor) scroll.child(editorBox(ctx, question).flex_none());
+    if (form.editor) {
+      const editor = editorBox(ctx, question);
+      if (editor) scroll.child(editor.flex_none());
+    }
 
     // The question menu floats over the body, just under the header. Paint it last, above the body. The menu's click
     // handlers stop propagation separately: a painted overlay does not occlude hitboxes behind it in GPUI.
@@ -356,6 +359,24 @@ export class AskFormOccupant {
         this.controller.wake();
       });
     return ctx.track(strip.child(bar), "rpc-ask-handle");
+  }
+
+  /** The answer editor lives outside the form but uses the same native image chips. */
+  renderAnswerImages(base, tiles, remove) {
+    const form = this.controller.form();
+    if (!form) return null;
+    const { t, typography } = base;
+    const palette = askPalette(t);
+    const size = typography.uiSize;
+    // These controls belong to the composer or its overlay, not the dock's keyboard walk.
+    const ctx = { ...base, form, palette, ring: { accent: palette.focus }, active: this.controller.canAct(form),
+      track: el => el, keys: () => () => {}, text: () => div().text_size(size).line_height(`${line(size)}px`) };
+    this.setupButtons(ctx);
+    return imageStrip(ctx, tiles, {
+      onPreview: (tile, title) => previewTile(ctx, tile, title),
+      onRemove: tile => remove(tile.id),
+      onRetry: tile => this.controller.images?.retry(tile.id),
+    });
   }
 
   setupButtons(ctx) {

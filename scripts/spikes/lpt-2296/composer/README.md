@@ -15,7 +15,9 @@ without ever sending the answer as a message. Results and the proposed contract:
 
 The code under test is not in this folder: `answer-mode.js`, `answer-editor.js`, `answer-route.js`, `answer-window.js` and the
 edits of `main.js` live in pi-agent-paste (`herdr/mods/paste-composer/`); the pane-scoped link is in
-`herdr/mods/stereo-view/composer-route.js` (`ANSWER_OPS`, `createAnswerTransport`, `registerAnswerRoute`).
+`herdr/mods/stereo-view/composer-route.js` (`ANSWER_OPS`, `createAnswerTransport`, `registerAnswerRoute`) as it was in the spike. The
+production link (LPT-2302) replaced those broker operations: the form owns the draft, so the editor's calls go straight to
+`herdr/mods/stereo-view/rpc-ask-answer.js`, and the spike host here no longer runs against `develop`.
 
 ## Unit tests
 
