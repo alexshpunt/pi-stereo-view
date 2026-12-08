@@ -143,14 +143,22 @@ const SUMMARY_WIDTH_VARIANTS = 4;
 const TICK_MS = 100;
 /** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
 const DOCK_MAX_SHARE = 0.5;
-/** What the history keeps of the pane while a blocking form is open: the terminals strip, the form's gaps and some rows. */
-const DOCK_EXCLUSIVE_KEEP = 240;
+/** Variant F's natural history minimum: clamp(72px, 48dvh - 200px, 154px). */
+const ASK_FEED_MIN = 72;
+const ASK_FEED_MAX = 154;
+const ASK_FEED_SHARE = 0.48;
+const ASK_FEED_INSET = 200;
 /** The maximized ask form leaves this much of its pane's height around it. */
 const OVERLAY_VERTICAL = OVERLAY_INSET.top + OVERLAY_INSET.bottom;
 const RETRY_MS = 1500;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
 
+
+function paintOverflowFade(color, start, axis = "x", from = color + "00", to = color) {
+  return window.paint_path(RECT_SHAPE, Background.linear_gradient(
+    axis === "y" ? (start ? 0 : 180) : (start ? GRADIENT_LEFT : GRADIENT_RIGHT), from, to));
+}
 
 function nearEnd(scroll) {
   return scroll.offset().y + scroll.viewport_size().height >= scroll.content_size().height - END_SLOP;
@@ -817,6 +825,7 @@ export class RpcPreviewView {
   /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
   syncDock() {
     if (!this.activity) return;
+    this.askOccupant?.syncBodyScroll();
     const shown = this.dockHost.shown;
     if (shown !== this.dockWasShown) {
       this.dockWasShown = shown;
@@ -831,17 +840,22 @@ export class RpcPreviewView {
     this.wake(false);
   }
 
-  /**
-   * What the whole dock stack may take of its pane: half of it. The pane is the history area, which the dock itself shrinks
-   * (Activity: the list above it; Chat: the area above the dock), so Chat adds the measured dock back to stay stable.
-   */
+  dockViewportHeight() {
+    const size = window.viewport_size?.();
+    return size?.height > 0 ? size.height / (settings().zoom || 1) : undefined;
+  }
+
+  /** The pane is already above the composer. For Chat, add back the dock's own height before budgeting the stack. */
   dockMaxHeight(placement) {
     const pane = placement === "chat" ? this.height + this.dockMeasuredChat : this.height;
-    // A blocking form is what the reader has to deal with: it may take all but DOCK_EXCLUSIVE_KEEP of the pane, as the
-    // mockup's foreground form does (`max-height: min(100dvh - 200px, 650px)`); the form itself stops at 650.
-    // A form the reader dragged taller keeps only two rows of the feed above it (`exclusiveKeep`).
-    if (this.dockHost.exclusiveShown) return Math.max(Math.floor(pane * DOCK_MAX_SHARE), Math.floor(pane - this.dockHost.exclusiveKeep(DOCK_EXCLUSIVE_KEEP)));
-    return Math.floor(pane * DOCK_MAX_SHARE);
+    const half = Math.floor(pane * DOCK_MAX_SHARE);
+    if (!this.dockHost.exclusiveShown) return half;
+    // While the composer holds an answer, F lets history give up room before shrinking the question.
+    const viewport = this.dockViewportHeight();
+    const naturalKeep = viewport === undefined ? ASK_FEED_MAX
+      : Math.max(ASK_FEED_MIN, Math.min(ASK_FEED_MAX, viewport * ASK_FEED_SHARE - ASK_FEED_INSET));
+    const keep = this.composer?.answering?.() ? 0 : this.dockHost.exclusiveKeep(naturalKeep);
+    return Math.max(half, Math.floor(pane - keep));
   }
 
   /**
@@ -900,6 +914,8 @@ export class RpcPreviewView {
       paneHeight: placement === "chat" ? this.height + this.dockMeasuredChat : this.height,
       overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
       answers: this.askAnswer,
+      viewportHeight: this.dockViewportHeight(),
+      paintOverflowFade,
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
       focusHandle: key => this.dockFocus.get(key),
       // The full-size view of an answer image (slice C): the tool image dialog, over the dock. `tile` is a ready one from FormImages.
@@ -2038,8 +2054,7 @@ export class RpcPreviewView {
         },
         beforeDetailResize: () => { column.follow = false; column.pendingScroll = true; this.detailResizeRow = row; },
         focusDetailGrip: (grip, id, ring) => this.trackActivityControl(this.keyboardFocus(grip, id, ring), id),
-        paintOverflowFade: (color, start, axis = "x", from = color + "00", to = color) => window.paint_path(RECT_SHAPE,
-          Background.linear_gradient(axis === "y" ? (start ? 0 : 180) : (start ? GRADIENT_LEFT : GRADIENT_RIGHT), from, to)),
+        paintOverflowFade,
         imageFocus: this.toolImageFocus,
         openImage: (bitmap, key) => {
           if (!openToolImage(bitmap, this.assets.get(bitmap.id))) return;
