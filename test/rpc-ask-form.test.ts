@@ -75,12 +75,12 @@ describe("the ask_user form as a dock occupant", () => {
     expect(Object.fromEntries(host.resolve().map(({ occupant, mode }: any) => [occupant.id, mode]))).toEqual({ terminals: "expanded", ask: "hidden" });
   });
 
-  test("question step: two-line header (name and dismiss, then the question first and the counter last), context, choices, Next", () => {
+  test("question step: two-line header (name, queue pill and dismiss, then the question first and the counter last), context, choices, Next", () => {
     const { draw } = form();
     const tree = draw();
     const ask = tree.byId("rpc-ask-form");
     expect(texts(ask)).toEqual([
-      "Confirm the print run", "Print", "1 of 1",
+      "Confirm the print run", "Queue", "Print", "1 of 1",
       "How many labels should I print?",
       "Context", "There are 12 trays on the east bench.\nPrinting can’t start until you choose a quantity.\nThird line.",
       "Choose one", "12 labels", "Recommended", "24 labels", "Do not print", "Next",

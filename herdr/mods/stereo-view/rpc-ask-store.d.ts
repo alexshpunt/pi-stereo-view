@@ -29,6 +29,11 @@ export interface AskFlow {
   title?: string;
   draft?: unknown;
   draftOmitted?: true;
+  /** A form of the extension's background queue (LPT-2300), with the queue's request id. */
+  background?: true;
+  requestId?: string;
+  /** The place at the surface: the lowest number owns it. */
+  order?: number;
 }
 
 export type AskOperationStatus = "sending" | "done" | "refused" | "uncertain" | "not-sent" | "not-applied";
@@ -51,6 +56,8 @@ export class AskStore {
   epoch: string;
   seq: number;
   session: string | null;
+  /** The background queue is put aside: its forms stay, but they do not take the surface. */
+  aside: boolean;
   desynced: boolean;
   revision: number;
   readonly stale: boolean;
@@ -66,8 +73,8 @@ export class AskStore {
   op(opId: string): AskOperation | undefined;
   uncertain(): (AskOperation & { opId: string })[];
   snapshotForProbe(): {
-    connected: boolean; stale: boolean; epoch: string; seq: number; revision: number;
-    flows: { flowId: string; revision: number; questions: number; hasDraft: boolean }[];
+    connected: boolean; stale: boolean; epoch: string; seq: number; revision: number; aside: boolean;
+    flows: { flowId: string; revision: number; questions: number; hasDraft: boolean; background: boolean; order?: number }[];
     closed: { flowId: string; outcome: string; opId?: string }[];
     ops: { opId: string; kind: string; status: string }[];
   };

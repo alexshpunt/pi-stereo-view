@@ -40,6 +40,9 @@ export function sanitizeFlow(raw) {
   };
   const title = text(raw.title, 500);
   if (title) flow.title = title;
+  // Queue fields (LPT-2300, additive): a background form carries the queue's request id; `order` is its place at the surface.
+  if (raw.background === true) { flow.background = true; flow.requestId = text(raw.requestId, LIMITS.id) ?? flow.flowId; }
+  if (Number.isFinite(raw.order)) flow.order = raw.order;
   if (raw.draft !== undefined) flow.draft = raw.draft;
   if (raw.draftOmitted === true) flow.draftOmitted = true;
   return flow;
@@ -66,6 +69,8 @@ export class AskStore {
     this.epoch = "";
     this.seq = -1;
     this.session = null;
+    /** The background queue is put aside (LPT-2300): its forms stay, but they do not take the surface. */
+    this.aside = false;
     this.flows = new Map();
     /** Closed flows this view saw, newest last: flowId -> { outcome, opId }. */
     this.closed = new Map();
@@ -119,6 +124,7 @@ export class AskStore {
     this.epoch = record.epoch;
     this.seq = record.seq;
     this.session = typeof record.session === "string" ? record.session : null;
+    this.aside = record.aside === true;
     this.desynced = false;
     this.flows = new Map();
     for (const raw of record.flows.slice(0, LIMITS.flows)) {
@@ -143,8 +149,14 @@ export class AskStore {
     this.onResync?.();
   }
 
-  /** The open flows, oldest first: the first one owns the surface (FIFO). */
-  open() { return [...this.flows.values()].sort((a, b) => a.createdAt - b.createdAt || (a.flowId < b.flowId ? -1 : 1)); }
+  /**
+   * The open flows in the order they take the surface (FIFO): the first one owns it. `order` is the extension's place number
+   * (a resumed queue takes a new place behind forms that arrived meanwhile); without it, the creation time.
+   */
+  open() {
+    const place = flow => flow.order ?? flow.createdAt;
+    return [...this.flows.values()].sort((a, b) => place(a) - place(b) || a.createdAt - b.createdAt || (a.flowId < b.flowId ? -1 : 1));
+  }
   get(flowId) { return this.flows.get(flowId); }
 
   // Operations ----------------------------------------------------------------------------
@@ -195,8 +207,10 @@ export class AskStore {
   /** For native probes and tests, never the product: counts and ids, no question or answer text. */
   snapshotForProbe() {
     return {
-      connected: this.hubConnected, stale: this.stale, epoch: this.epoch, seq: this.seq, revision: this.revision,
-      flows: this.open().map(({ flowId, revision, questions, draft }) => ({ flowId, revision, questions: questions.length, hasDraft: draft !== undefined })),
+      connected: this.hubConnected, stale: this.stale, epoch: this.epoch, seq: this.seq, revision: this.revision, aside: this.aside,
+      flows: this.open().map(({ flowId, revision, questions, draft, background, order }) => ({
+        flowId, revision, questions: questions.length, hasDraft: draft !== undefined, background: background === true, order,
+      })),
       closed: [...this.closed.entries()].map(([flowId, value]) => ({ flowId, ...value })),
       ops: [...this.ops.entries()].map(([opId, { kind, status }]) => ({ opId, kind, status })),
     };

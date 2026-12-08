@@ -132,7 +132,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const path = join(directory, "s");
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
   const hub = await TerminalBridgeHub.listen(directory);
-  const askHub = await AskBridgeHub.listen(directory);
+  const askHub = await AskBridgeHub.listen(directory, wake);
   const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
     live?.launch.args ?? ["--mode", "rpc", ...args], {
       stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", ...hub.env(), ...askHub.env() },
@@ -241,6 +241,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         await flush();
         send(socket, { type: "ready", count: snapshot.length, ...state, display, dialog: writer === socket ? dialogs.current : undefined,
           composer: { ...composer, ...pasteState, ...footer.snapshot(), busy: state.busy,
+            ...(state.busy && askHub.answerWaitId && !shuttingDown && !state.failure && !dialogs.current ? { canDeferAnswerWait: true } : {}),
             workingMessage: state.busy ? describeWork(snapshot) : undefined,
             writable: writer === socket && !state.failure } });
         listener.sent = snapshot;
@@ -375,6 +376,21 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
+  async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void): Promise<unknown> {
+    const input = routeRpcInput(text, commands);
+    if (input.type !== "prompt" || input.command) throw new Error("Send a message, or put the questions aside before running a command.");
+    // Pi runs input hooks and validates the real prompt before reporting that it was queued. Never release the wait for
+    // a refused, handled, or unconfirmed prompt, or for any prompt that did not come from the writable composer.
+    const result = await rpc("prompt", { ...input.fields, streamingBehavior: "steer" });
+    if ((result as { disposition?: string })?.disposition === "queued") {
+      // A slow or lost defer acknowledgment must not make an already-queued prompt look unsent.
+      acknowledge();
+      const deferred = await askHub.deferAnswerWait(waitId) as { error?: unknown };
+      if (deferred.error) notice("Message queued. Put the questions aside to release the wait.");
+    }
+    return result;
+  }
+
   async function submit(text: string, acknowledge: () => void): Promise<unknown> {
     const input = routeRpcInput(text, commands);
     const command = input.type === "prompt" && input.command;
@@ -502,7 +518,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else if (op === "ask") {
           const call = String(message.call);
           // Only the view that owns the composer may change a form; any view may read.
-          if (["draft", "submit", "cancel"].includes(call) && writer !== socket) throw new Error("Another view owns the composer");
+          if (["draft", "submit", "cancel", "queue"].includes(call) && writer !== socket) throw new Error("Another view owns the composer");
           result = await askHub.request(socket, call, message);
         } else if (op === "dialog") {
           if (writer !== socket || failure) throw new Error("This view cannot answer the Pi dialog.");
@@ -524,15 +540,17 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             mutation = true;
             try {
               if (op === "prompt") {
-                if (busy) throw new Error("Pi is already working");
+                const waitId = busy && message.deferAnswerWait === true ? askHub.answerWaitId : undefined;
+                if (busy && !waitId) throw new Error("Pi is already working");
                 if (typeof message.message !== "string") throw new Error("A prompt is required");
                 const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
                 if (!text) throw new Error("A prompt is required");
-                result = await submit(text, () => {
+                const acknowledge = () => {
                   if (acknowledged) return;
                   acknowledged = true;
                   send(socket, { type: "response", rq, result: { ok: true } });
-                });
+                };
+                result = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge) : await submit(text, acknowledge);
               } else {
                 const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {

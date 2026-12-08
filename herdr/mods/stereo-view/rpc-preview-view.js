@@ -17,6 +17,8 @@ import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-pop
 import { AskStore } from "./rpc-ask-store.js";
 import { AskFormController } from "./rpc-ask-form-model.js";
 import { AskFormOccupant } from "./rpc-ask-form.js";
+import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
+import { AskResumeStrip } from "./rpc-ask-resume.js";
 import * as windowKit from "./rpc-window-kit.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
@@ -260,6 +262,8 @@ export class RpcPreviewView {
     };
     windowKit.registerHost(this.windowHost);
     this.dockHost.register(new AskFormOccupant({ controller: this.askForm }));
+    // The put-aside queue's "Resume questions" strip (LPT-2300).
+    this.dockHost.register(new AskResumeStrip({ controller: this.askForm }));
     this.unregisterPopupHost = registerTerminalPopupHost({
       store: this.terminals,
       // The popup outlives a reconnect of the hub socket: it asks the current client every time.
@@ -779,11 +783,11 @@ export class RpcPreviewView {
    */
   ensureAskFocus() {
     const flow = this.askForm?.flow();
-    if (!flow || typeof this.cx?.focus_handle !== "function") return;
-    const options = Math.max(0, ...flow.questions.map(question => question.options.length));
-    const keys = ["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit",
+    if ((!flow && !this.askForm?.queue.resumable()) || typeof this.cx?.focus_handle !== "function") return;
+    const options = Math.max(0, ...(flow?.questions ?? []).map(question => question.options.length));
+    const keys = [...QUEUE_FOCUS_KEYS, "rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit",
       ...Array.from({ length: options }, (_, index) => `rpc-ask-option-${index}`),
-      ...flow.questions.map((_, index) => `rpc-ask-edit-${index}`)];
+      ...(flow?.questions ?? []).map((_, index) => `rpc-ask-edit-${index}`)];
     for (const key of keys) if (!this.dockFocus.has(key)) this.dockFocus.set(key, this.cx.focus_handle());
   }
 

@@ -15,6 +15,8 @@
 //
 // Questions, answers and drafts may be private: nothing here logs or traces them.
 
+import { AskQueueView } from "./rpc-ask-queue-model.js";
+
 export const DRAFT_VERSION = 1;
 /** The ask_user settings of Herdr Settings (LPT-2240), at their defaults until a later slice reads them over the bridge. */
 export const DEFAULT_BEHAVIOUR = { confirmDismissWhenDirty: true, doublePressReviewShortcuts: true };
@@ -78,6 +80,8 @@ export class AskFormController {
     this.finished = new Map();
     this.retained = undefined;
     this.closed = false;
+    /** The background queue as this view shows it (LPT-2300): which flows take the surface, the pending count, aside and resume. */
+    this.queue = new AskQueueView(this);
   }
 
   close() { this.closed = true; }
@@ -86,7 +90,7 @@ export class AskFormController {
 
   /** The flow that owns the surface: the oldest open one this view has not finished; while the view's socket is down, the last one. */
   flow() {
-    const open = this.store.open().find(flow => !this.finished.has(flow.flowId));
+    const open = this.store.open().find(flow => !this.finished.has(flow.flowId) && this.queue.shows(flow));
     if (open) return this.retained = open;
     // The relay was lost: the store forgot its flows until the next snapshot. Keep showing the last picture, honestly stale.
     if (this.retained && !this.store.ready && !this.finished.has(this.retained.flowId)) return this.retained;
@@ -250,6 +254,8 @@ export class AskFormController {
     const flow = this.flow();
     const form = this.form();
     if (!flow || !this.canAct(form)) return;
+    // A queued form is not cancelled by the header's button or Escape: they put the whole queue aside, drafts kept.
+    if (this.queue.isBackground(flow)) { void this.queue.putAside(); return; }
     const dirty = Object.keys(draftOf(form).answers).length > 0;
     if (this.behaviour.confirmDismissWhenDirty && dirty && form.guard !== "dismiss") {
       form.guard = "dismiss";
@@ -369,6 +375,7 @@ export class AskFormController {
       visible: Boolean(flow), flowId: flow?.flowId, stale: this.stale, step: form?.step, phase: form?.phase,
       answered: form ? Object.keys(draftOf(form).answers).length : 0, draftRevision: form?.draftRevision,
       draftDirty: form?.draftDirty, guard: form?.guard, finished: this.finished.size,
+      background: flow?.background === true, queue: this.queue.probe(),
     };
   }
 }
