@@ -1,6 +1,6 @@
 // Timing and usage can arrive at the checkpoint that persists a row.
 // Only retain the old object when its presentation is unchanged.
-const DISPLAY_FIELDS = ["turn", "clock", "timestamp", "startedAt", "startSource", "duration", "durationMs", "exitCode", "usage"];
+const DISPLAY_FIELDS = ["turn", "clock", "timestamp", "startedAt", "startSource", "duration", "durationMs", "exitCode", "askStatus", "usage"];
 
 /** The saved endings of a row's terminals compare by value: each wire record parses to new objects. */
 const sameTerminals = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);

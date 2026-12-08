@@ -1,0 +1,88 @@
+import { describe, expect, test } from "vitest";
+import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
+import { RpcPreviewHistory, type Entry, type ToolRow } from "../src/rpc-preview-history.ts";
+import { originalToolPayload } from "../src/rpc-tool-payload.ts";
+import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
+
+const title = "Greenhouse opening plan";
+const comment = "Keep the east bench closed.";
+const call: Entry = { id: "call", parentId: null, type: "message", message: { role: "assistant",
+  content: [{ type: "toolCall", id: "tool1", name: "ask_user", arguments: { title } }] } };
+const queued: Entry = { id: "queued", parentId: call.id, type: "custom", customType: "ask:queued", timestamp: "2026-01-02T03:04:05.000Z",
+  data: { version: 1, requestId: "request", toolCallId: "tool1" } };
+const receipt: Entry = { id: "receipt", parentId: queued.id, type: "message", message: { role: "toolResult", toolCallId: "tool1",
+  isError: false, durationMs: 4, details: { status: "queued", requestId: "request" }, content: [{ type: "text", text: "Queued" }] } };
+const answered = { title, cancelled: false, comment, questions: [{ id: "bench", label: "Bench" }],
+  answers: { bench: { values: ["west"], labels: ["West bench"], note: "Open before noon." } } };
+const cancelled = { ...answered, cancelled: true, answers: {} };
+const completion = (result: typeof answered | typeof cancelled = cancelled, requestId = "request"): Entry => ({
+  id: "completion", parentId: receipt.id, type: "custom", customType: "ask:queue-completed", timestamp: "2026-01-02T03:04:43.000Z",
+  data: { requestId, result, display: true },
+});
+const ask = (history: RpcPreviewHistory) => history.rows().find(row => row.kind === "tool") as ToolRow;
+
+function loadQueued() {
+  const history = new RpcPreviewHistory();
+  history.commit({ entries: [call, queued, receipt], leafId: receipt.id });
+  return history;
+}
+
+describe("completed asks in RPC history", () => {
+  test("checkpoint on close updates the original row without replacing an in-flight reply", async () => {
+    const history = loadQueued();
+    const before = ask(history);
+    expect(toolCallHeader(before)).not.toHaveProperty("askStatus");
+    history.receive({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "Working on another turn" }] } });
+    const saved = completion();
+    expect(history.refreshAskCompletions({ entries: [saved], leafId: saved.id }, history.cursor)).toBe(true);
+    const row = ask(history);
+    expect(row.id).toBe(before.id);
+    expect(history.cursor).toBe(receipt.id);
+    expect(history.rows().some(item => item.kind === "assistant" && item.text === "Working on another turn")).toBe(true);
+    const header = toolCallHeader(row);
+    expect(header).toMatchObject({ askStatus: "cancelled", hint: title, durationMs: 38_000 });
+    expect(JSON.stringify(header)).not.toContain(comment);
+    expect(JSON.parse(originalToolPayload(row)).details).toEqual(cancelled);
+    const assets = new RpcPreviewAssets("/");
+    try {
+      expect(await assets.request(row, { op: "tool" })).toMatchObject({ ask: true, details: { title, comment }, originalCopy: true });
+    } finally { assets.close(); }
+  });
+
+  test("after restarting, an answered background ask replaces its receipt on the original call", async () => {
+    const history = new RpcPreviewHistory();
+    const saved = completion(answered);
+    history.commit({ entries: [call, queued, receipt, saved], leafId: saved.id });
+    const row = ask(history);
+    expect(toolCallHeader(row)).toMatchObject({ askStatus: "answered", durationMs: 38_000 });
+    const assets = new RpcPreviewAssets("/");
+    try {
+      expect(await assets.request(row, { op: "tool" })).toMatchObject({ ask: true, details: {
+        comment, questions: [{ label: "Bench", answer: "West bench", note: "Open before noon." }],
+      } });
+    } finally { assets.close(); }
+  });
+
+  test("a real blocking result uses the same presentation and its recorded duration", () => {
+    const history = new RpcPreviewHistory();
+    const final: Entry = { ...receipt, parentId: call.id,
+      message: { ...receipt.message!, details: answered, durationMs: 1234 } };
+    history.commit({ entries: [call, final], leafId: final.id });
+    expect(toolCallHeader(ask(history))).toMatchObject({ askStatus: "answered", hint: title, durationMs: 1234 });
+  });
+
+  test("orphan, duplicate, stale and off-branch completions cannot relabel a receipt", () => {
+    const history = loadQueued();
+    const saved = completion();
+    const other = { ...saved, id: "other-completion", parentId: saved.id };
+    for (const [entries, leafId] of [
+      [[completion(cancelled, "unrelated")], saved.id], [[saved], receipt.id], [[saved, other], other.id],
+    ] as const) {
+      history.refreshAskCompletions({ entries: [...entries], leafId }, receipt.id);
+      expect(toolCallHeader(ask(history))).not.toHaveProperty("askStatus");
+    }
+    history.commit({ entries: [saved], leafId: saved.id });
+    expect(history.refreshAskCompletions({ entries: [], leafId: receipt.id }, receipt.id)).toBe(false);
+    expect(toolCallHeader(ask(history))).toHaveProperty("askStatus", "cancelled");
+  });
+});

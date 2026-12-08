@@ -8,14 +8,13 @@ const WAITING = new Set(["generating", "queued", "running"]);
 const STATUS = { generating: "Writing", queued: "Queued", running: "Running", completed: "Done", failed: "Failed", "no-result": "No result" };
 
 export function callMetrics(row, showDuration = true) {
-  // A queued ask's tool result is only a receipt; live ask state replaces the call's completion metrics.
-  if (row.askStatus) return { duration: "", exit: row.askStatus, metrics: row.askStatus };
+  const done = row.askStatus === "answered" || row.askStatus === "cancelled";
+  // A live background ask's tool duration only measures its queue receipt.
   const ms = row.durationMs;
-  const duration = showDuration && (Number.isFinite(ms) && ms >= 0
+  const duration = showDuration && (!row.askStatus || done) && (Number.isFinite(ms) && ms >= 0
     ? ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms"
     : row.duration);
-  // A row that started a background terminal says how the terminal is doing in place of the launch call's own result.
-  const exit = row.terminal ? row.terminal.label : Number.isSafeInteger(row.exitCode) ? "exit " + row.exitCode : "";
+  const exit = row.askStatus ?? (row.terminal ? row.terminal.label : Number.isSafeInteger(row.exitCode) ? "exit " + row.exitCode : "");
   return { duration, exit, metrics: [duration, exit].filter(Boolean).join(" · ") };
 }
 
@@ -80,7 +79,8 @@ export function paintCallLabel(gpui, row, ctx) {
     metricHeight, beforeMetric, afterMetric } = callLabelFit(row, ctx);
   const waiting = WAITING.has(row.status);
   const queued = row.status === "queued" || row.status === "generating";
-  const color = waiting ? t.working ?? t.accent : row.status === "completed" ? t.ansi2 ?? t.done
+  const color = waiting ? t.working ?? t.accent : row.askStatus === "cancelled" ? t.danger ?? t.ansi1
+    : row.status === "completed" ? t.ansi2 ?? t.done
     : row.status === "failed" ? t.danger ?? t.ansi1 : t.unknown ?? t.muted;
   const tint = ctx.detailTint ?? t.muted;
   const danger = detailColors(t, ctx.toolSurface ?? t.surface).dangerText;

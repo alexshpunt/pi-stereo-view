@@ -5,6 +5,7 @@ import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
 import { DETAIL_FOLD_NARROW_INSET as NARROW_SECTION_STEP, DETAIL_FOLD_OUTSET as FOLD_OUTSET,
   DETAIL_FOLD_TARGET as TARGET, paintDetailDisclosure, paintDetailSection } from "./section-fold.js";
 import { shellPanel } from "./terminal-specialty.js";
+import { paintAskResult } from "./ask-specialty.js";
 import { ToolDetailsCache } from "./cache.js";
 import { collectToolCopy } from "./copy.js";
 import { describeToolDetails, detectText } from "./model.js";
@@ -296,6 +297,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
 }
 
 export function paintSpecializedTool(gpui, row, data, ctx, renderChild) {
+  if (data.ask === true) return paintAskResult(gpui, row, data, ctx);
   if (data.codemode) return scriptPanel(gpui, row, data, ctx, renderChild);
   if (data.terminal) return shellPanel(gpui, row, data, ctx);
 }

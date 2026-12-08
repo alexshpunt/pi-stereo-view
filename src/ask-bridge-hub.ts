@@ -57,16 +57,18 @@ export class AskBridgeHub {
   readonly path: string;
 
   private readonly onWaitChanged?: () => void;
+  private readonly onClosed?: () => void;
 
-  private constructor(path: string, onWaitChanged?: () => void) {
+  private constructor(path: string, onWaitChanged?: () => void, onClosed?: () => void) {
     this.path = path;
     this.onWaitChanged = onWaitChanged;
+    this.onClosed = onClosed;
     this.server = createServer(socket => this.accept(socket));
   }
 
   /** Listen inside `directory`, which the caller created with mode 0700. */
-  static async listen(directory: string, onWaitChanged?: () => void): Promise<AskBridgeHub> {
-    const hub = new AskBridgeHub(join(directory, "a"), onWaitChanged);
+  static async listen(directory: string, onWaitChanged?: () => void, onClosed?: () => void): Promise<AskBridgeHub> {
+    const hub = new AskBridgeHub(join(directory, "a"), onWaitChanged, onClosed);
     await new Promise<void>((resolve, reject) => {
       hub.server.once("error", reject);
       hub.server.listen(hub.path, () => resolve());
@@ -193,6 +195,7 @@ export class AskBridgeHub {
         this.flows.delete(flowId);
         this.broadcast({ type: "ask.closed", epoch: this.epoch, seq: this.seq, flowId, outcome: String(record.outcome),
           ...(typeof record.opId === "string" ? { opId: record.opId } : {}) });
+        this.onClosed?.();
       }
     } else if (typeof record.requestId === "string") {
       const item = this.pending.get(record.requestId);

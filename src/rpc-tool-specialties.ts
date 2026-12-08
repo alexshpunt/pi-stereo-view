@@ -1,3 +1,4 @@
+import { completedAsk } from "./rpc-ask-history.ts";
 import type { ContentBlock, ToolRow, ToolStatus } from "./rpc-preview-history.ts";
 import type { NestedRow, ToolTree } from "./rpc-preview-nested.ts";
 import { singleLine } from "./tool-description.ts";
@@ -208,7 +209,8 @@ function shellResult(row: ToolRow) {
   return { details, structured, family, output, durationMs, exitCode, explicitExit, status };
 }
 
-export type ToolCallHeader = { status: ToolStatus; hint: string; durationMs?: number; exitCode?: number };
+export type ToolCallHeader = { status: ToolStatus; hint: string; durationMs?: number; exitCode?: number;
+  askStatus?: "answered" | "cancelled" };
 
 /** A bounded, single-line projection of the retained arguments. Put supplied
  * options first so a long primary value cannot hide all of them. */
@@ -217,6 +219,9 @@ export function toolCallHeader(row: ToolRow): ToolCallHeader {
   const input = row.originalArgs ?? row.args;
   const args = record(input);
   const preview = (value: string, limit: number) => singleLine(value.slice(0, limit + 1)).slice(0, limit);
+  const ask = completedAsk(row);
+  if (ask) return { status: "completed", askStatus: ask.cancelled ? "cancelled" : "answered",
+    hint: preview(str(ask.title) || str(args.title) || "Questions", HEADER_BUDGET), durationMs: row.durationMs };
   const primary = MAIN_ARGUMENTS.find(key => typeof args[key] === "string" && args[key]);
   const parts: string[] = [];
   if (typeof input === "string") parts.push(preview(input, HEADER_BUDGET));
