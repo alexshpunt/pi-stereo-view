@@ -79,9 +79,9 @@ export class AskFormController {
 
   // Which flow is shown ----------------------------------------------------------------------
 
-  /** The flow that owns the surface: the oldest open one this view has not finished; while the view's socket is down, the last one. */
+  /** The flow that owns the surface, or the last one while the view's socket is down. */
   flow() {
-    const open = this.store.open().find(flow => !this.finished.has(flow.flowId) && this.queue.shows(flow));
+    const open = this.queue.front();
     if (open) return this.retained = open;
     // The relay was lost: the store forgot its flows until the next snapshot. Keep showing the last picture, honestly stale.
     if (this.retained && !this.store.ready && !this.finished.has(this.retained.flowId)) return this.retained;
