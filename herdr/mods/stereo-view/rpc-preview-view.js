@@ -353,6 +353,10 @@ export class RpcPreviewView {
         this.composer = createRpcComposer({
           ...(answer ? { answer } : {}),
           state: () => this.composerState,
+          replyRequired: () => {
+            const flow = this.askForm.flow();
+            return !!flow && !flow.background;
+          },
           writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
           draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
           width: MAX_TRANSCRIPT_WIDTH,
@@ -1919,6 +1923,17 @@ export class RpcPreviewView {
     };
   }
 
+  /** Only a live flow can relabel a transcript row, and only its exact tool call owns that state. */
+  shownAskRow(row) {
+    if (row.kind !== "tool" || row.name !== "ask_user" || !row.callId || this.askForm.stale) return undefined;
+    const flow = this.asks.get(`tool:${row.callId}`);
+    if (!flow || flow.toolCallId !== row.callId || this.askForm.finished.has(flow.flowId)) return undefined;
+    const open = this.askForm.flow()?.flowId === flow.flowId;
+    const askStatus = flow.background && this.asks.aside ? "aside" : !open ? "queued"
+      : flow.background ? "waiting" : "reply required";
+    return { ...row, askStatus, status: open ? "running" : "queued", hint: flow.title ?? "Questions" };
+  }
+
   /** `shown` is the row as the label reads it: the same call, with the state of the terminals it started (rpc-terminal-rows.js). */
   activityHeader(row, open, width, t, surface, endInset = 0, shown = row) {
     const clock = this.visibleClock(row);
@@ -1999,7 +2014,7 @@ export class RpcPreviewView {
       const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
-      const shown = activityRow ? shownRow(row, this.terminals) : row;
+      const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
       const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
       const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface, width - ICON - TOOL_LABEL_GAP);
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
@@ -2386,6 +2401,7 @@ export class RpcPreviewView {
       const clock = this.turnHover.owns("clock", id);
       const header = this.turnHover.owns("header", id);
       const rowMetric = activity && this.visibleUsage(row);
+      const askRow = activity ? this.shownAskRow(row) : undefined;
       const focusedByPointer = this.pointerFocusedTool;
       // Use the state read by row(), not a scroll position or a wake counter.
       // In particular, the separator can include a stripe from the previous turn.
@@ -2404,6 +2420,7 @@ export class RpcPreviewView {
         this.activityControlFocus.has(`rpc-terminal-${id}`), this.terminalLink(row)?.id ?? null,
         rowMetric ? metricBudget : null, !!rowMetric && (row.kind === "tool" || open) && this.activityLabels,
         activity ? shownRowKey(row, this.terminals) : null,
+        askRow?.askStatus, askRow?.hint,
         open, this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
         expandedTool ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,

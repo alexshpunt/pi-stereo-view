@@ -465,6 +465,27 @@ function liveView() {
 }
 
 describe("the form in the real view", () => {
+  test("Activity identifies live asks by call ID and keeps a queued receipt distinct from a required reply", () => {
+    const { send, draw } = liveView();
+    const rows = [
+      { id: "queued-call", kind: "tool", name: "ask_user", callId: "same-title-1", status: "completed", hint: "title: Opening plan", durationMs: 42, turn: 1 },
+      { id: "blocking-call", kind: "tool", name: "ask_user", callId: "same-title-2", status: "running", hint: "title: Opening plan", turn: 2 },
+      { id: "old-call", kind: "tool", name: "ask_user", callId: "same-title-3", status: "completed", hint: "title: Opening plan", turn: 3 },
+    ];
+    const queued = bridge.background("tool:same-title-1", 1, { toolCallId: "same-title-1", title: "Opening plan" });
+    const blocking = bridge.flow("tool:same-title-2", { toolCallId: "same-title-2", title: "Opening plan", order: 2 });
+    send({ type: "reset" });
+    send({ type: "rows", at: 0, rows });
+    send({ type: "ready", count: rows.length, display: defaults, composer: { writable: true } });
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [queued, blocking]));
+    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · queued · Opening plan");
+    expect(label(draw(), "rpc-tool-blocking-call")).toContain("ask_user · reply required · Opening plan");
+    expect(label(draw(), "rpc-tool-old-call")).toContain("ask_user · Done · title: Opening plan");
+    send(bridge.closed("e1", 1, blocking.flowId, "answered"));
+    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · waiting · Opening plan");
+  });
+
   test("the composer gives a docked question the available height without taking room from terminal-only docks", () => {
     vi.stubGlobal("window", { ...windowHost, viewport_size: () => ({ width: 1280, height: 930 }) });
     const { view, send, draw } = liveView();
