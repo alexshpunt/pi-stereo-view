@@ -5,6 +5,8 @@ import { AskStore } from "../herdr/mods/stereo-view/rpc-ask-store.js";
 import { AskFormController } from "../herdr/mods/stereo-view/rpc-ask-form-model.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
+// @ts-expect-error The same untyped native mod also renders the sheet and maximized page.
+import { renderPage } from "../herdr/mods/stereo-view/rpc-ask-page.js";
 import { Element, setHostTheme, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
@@ -34,12 +36,18 @@ function answerModeForm() {
   store.receive(bridge.state(true));
   store.receive(bridge.snapshot("e1", 0, [FLOW]));
   const host = new DockHost();
-  host.register(new AskFormOccupant({ controller }));
+  const occupant = new AskFormOccupant({ controller });
+  host.register(occupant);
   let where: string | null = "message box";
   const answers = { available: () => true, where: () => where };
   const ctx = { t: paper, typography, placement: "activity" as const, width: 520, wake: () => {}, height: 600, answers,
     fold: (open: boolean) => new Element("fold", [open]), icon: (name: string) => new Element("icon", [name]) };
-  return { controller, draw: () => host.render(ctx) as Element, setWhere: (value: string | null) => { where = value; } };
+  return {
+    controller,
+    draw: () => host.render(ctx) as Element,
+    drawSheet: () => renderPage(occupant, ctx, "sheet", { width: 720, height: 560 }) as Element,
+    setWhere: (value: string | null) => { where = value; },
+  };
 }
 
 describe("the form while the composer's answer mode owns the text editors", () => {
@@ -53,6 +61,18 @@ describe("the form while the composer's answer mode owns the text editors", () =
     expect(texts(draw())).toContain("Writing a note in the answer window…");
     controller.openEditor("custom");
     expect(texts(draw())).toContain("Writing in the answer window…");
+  });
+
+  test("the sheet and its Review omit their in-form editor while the floating answer holds the draft", () => {
+    const { controller, drawSheet, setWhere } = answerModeForm();
+    setWhere("answer window");
+    controller.openEditor("option", 1);
+    expect(texts(drawSheet())).toContain("Writing a note in the answer window…");
+    expect(texts(drawSheet())).not.toContain("Save");
+    controller.saveEditor();
+    controller.go(1);
+    controller.openEditor("comment", "submit");
+    expect(texts(drawSheet())).not.toContain("Save note");
   });
 
   test("the Review notes draw too", () => {

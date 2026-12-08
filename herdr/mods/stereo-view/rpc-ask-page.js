@@ -192,12 +192,13 @@ function sections(occupant, pc) {
     })));
     if (skipped) section.child(text().pl(indent).text_color(ctx.t.muted).child("Skipped"));
     page.child(section);
-    if (!onReview && form.editor?.questionId === question.id) {
+    const editorElement = !onReview && form.editor?.questionId === question.id ? editorBox(ctx, question) : null;
+    if (editorElement) {
       // The editor is a direct child of the scroller so revealing it does not depend on the section height.
       const index = qi + 1;
       occupant.pageEditor = { scroll: occupant.pageScroll, index };
       section.on_size_change(() => { if (occupant.controller.form()?.editor === form.editor) { occupant.revealEditor(); ctx.wake(); } });
-      page.child(v_flex().w_full().min_w(0).pl(indent).pb(8).child(editorBox(ctx, question)));
+      page.child(v_flex().w_full().min_w(0).pl(indent).pb(8).child(editorElement));
     }
   });
   if (occupant.reveal !== undefined && occupant.reveal < flow.questions.length) occupant.pageScroll.scroll_to_item(occupant.reveal);
@@ -207,7 +208,9 @@ function sections(occupant, pc) {
 /** The sheet's Review, over the page: its head with the way back, the review of every question, Cancel form and Submit answers. */
 function appendReviewEditor(occupant, pc, body, index) {
   if (pc.form.editor?.kind !== "comment") return;
-  body.track_scroll(occupant.reviewScroll).child(editorBox(pc.ctx));
+  const editor = editorBox(pc.ctx);
+  if (!editor) return;
+  body.track_scroll(occupant.reviewScroll).child(editor);
   occupant.pageEditor = { scroll: occupant.reviewScroll, index };
 }
 
