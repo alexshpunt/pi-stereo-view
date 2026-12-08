@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const { CASE_FILE, CASE_FAILURE, HC_TERMINAL_ID, PI_HERDR_RPC_OWNER } = process.env;
@@ -6,8 +6,9 @@ const args = process.argv.slice(2);
 const sessionFile = args[args.indexOf("--session") + 1];
 
 if (args[0] !== "--mode") {
-  writeFileSync(CASE_FILE + ".tui", JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
+  writeFileSync(CASE_FILE + ".tui.next", JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
     terminal: HC_TERMINAL_ID, view: process.env.PI_HERDR_PANE_VIEW, fence: process.env.PI_HERDR_PANE_FENCE }));
+  renameSync(CASE_FILE + ".tui.next", CASE_FILE + ".tui");
   process.stdin.resume();
 } else {
   if (CASE_FAILURE === "child") process.exit(21);
@@ -17,7 +18,8 @@ if (args[0] !== "--mode") {
     record.labels["herdr.pi"] = JSON.stringify({ pid: process.pid, session: sessionId,
       rpcOwner: Number(PI_HERDR_RPC_OWNER), inspect: 1 });
     record.parent = process.ppid;
-    writeFileSync(CASE_FILE, JSON.stringify(record));
+    writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
+    renameSync(CASE_FILE + ".next", CASE_FILE);
   }
   const lines = createInterface({ input: process.stdin });
   let reserved = false;

@@ -1,14 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, realpathSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, readlinkSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { serveRpcPane, type LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { preservesStartupLeaf, savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
 import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
+const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
+const LABEL_WAIT_MS = 5_000;
 const FLOCK = "/usr/bin/flock";
 const SETPRIV = "/usr/bin/setpriv";
 const ROUTE = "herdr.rpc";
@@ -26,6 +29,14 @@ type Plan = LivePane["identity"] & { version: number; entry: string; args: strin
 
 /** What a TUI needs to reopen the same session and folder without the plan. It travels in the recovery command itself. */
 type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: Record<string, string> };
+
+type BrokerNotice =
+  | { type: "ready" }
+  | { type: "returning"; args: string[] }
+  | { type: "exit"; mode: string; args: string[]; reason?: string }
+  | { type: "failed"; reason: string };
+
+type Supervision = { directory: string; notify(message: BrokerNotice): void };
 
 /** An error whose message is safe to show: it never carries a path or an argument. */
 class PaneError extends Error {}
@@ -84,13 +95,22 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const fallback: Fallback = { hc, cwd: plan.cwd, entry: input.entry, args: input.args, env };
   const command = recoverCommand(file, currentView, JSON.stringify(fallback));
+  // Capture the fallback before committing the fence; a broken package can't take it away after exec.
+  const start = stageSupervisor(plan, file, currentView);
   // Core installs this command atomically with the input fence, not before.
   return {
     recover: command,
     // The same command as the Core's recovery record (crash report 2.1): argv, folder and the allow-listed environment.
     record: { command, folder: plan.cwd, env } satisfies RecoveryRecord,
-    start: () => exec(process.execPath, [RUNTIME, "broker", file, currentView]),
+    start,
   };
+}
+
+function stageSupervisor(plan: Plan, file: string, view: string): () => never {
+  const { lock, cwd, entry, args, hc, terminal, fence } = plan;
+  const source = readFileSync(SUPERVISOR, "utf8");
+  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence });
+  return () => exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
 }
 
 const recoverCommand = (file: string, view: string, fallback: string) => [process.execPath, RUNTIME, "recover", file, view, fallback];
@@ -135,7 +155,10 @@ export function rpcChildArgs(plan: { args: string[] }, recovered: boolean): stri
   return ["--mode", "rpc", ...plan.args, ...(recovered ? ["--herdr-workflow-recovery"] : [])];
 }
 
-async function runBroker(plan: Plan, file: string, mode: string, recovered = false): Promise<void> {
+async function runBroker(plan: Plan, file: string, mode: string, recovered = false, supervision?: Supervision): Promise<void> {
+  const { serveRpcPane } = await import("../scripts/serve-herdr-rpc-preview.ts").catch(() => {
+    throw new PaneError("The GUI v2 broker could not load.");
+  });
   const boundary = plan.sessionBoundary;
   if (!boundary) throw new Error("Missing saved Pi history boundary.");
   let desired = mode;
@@ -144,22 +167,20 @@ async function runBroker(plan: Plan, file: string, mode: string, recovered = fal
   await serveRpcPane([], {
     identity: plan,
     preservesStartupLeaf: entries => preservesStartupLeaf(plan.sessionFile, boundary, plan.leafId, entries),
-    // `launch` starts exactly one child per serveRpcPane call (the only `spawn` in serve-herdr-rpc-preview.ts). When that child
-    // closes, `exit` below replaces this process with a terminal Pi that has no recovery flag, so a crash, a quit or a mode
-    // switch never starts a second child with it. A /reload stays inside the same child process.
+    directory: supervision?.directory,
     // The shell exec retains flock's inherited descriptor. Node's execve
     // closes extra descriptors, so it must not sit between flock and Pi.
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
-      "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child", String(process.pid),
+      "/bin/sh", "-c", 'test "$PPID" = "$1" && test -d "$2" || exit 1; shift 2; exec "$@"', "pi-rpc-child",
+      // PDEATHSIG tracks the spawning thread. Check it after arming the signal
+      // as well, in case the worker died before setpriv could arm it.
+      String(process.pid), join("/proc", readlinkSync("/proc/thread-self")),
       process.execPath, plan.entry, ...rpcChildArgs(plan, recovered)], env: { ...process.env, [OWNER]: String(process.pid) } },
     async start(socket, pid) {
-      const record = core<{ labels: Record<string, string> }>(plan.hc, ["get", plan.terminal, "--json"]);
-      const pi = JSON.parse(record.labels["herdr.pi"] ?? "null");
-      if (pi?.pid !== pid || pi?.session !== plan.sessionId || pi?.rpcOwner !== process.pid || pi?.inspect !== 1) {
-        throw new Error("The managed Pi did not establish its Herdr RPC controls.");
-      }
+      await waitForRpcLabel(plan, pid);
       labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket }),
-        "herdr.rpc.transition": "", "herdr.view": "gui-v2" });
+        "herdr.rpc.transition": "", "herdr.rpc.error": "", "herdr.view": "gui-v2" });
+      supervision?.notify({ type: "ready" });
     },
     status(next) {
       if (next === status) return;
@@ -170,7 +191,8 @@ async function runBroker(plan: Plan, file: string, mode: string, recovered = fal
     async exit(reason) {
       // The user chose the terminal: a loss from here on reopens the plain Pi, not GUI v2 again.
       if (desired === "tui") await keepPlainPi(plan, resumeArgs).catch(() => { /* The next loss then reopens GUI v2, which falls back by itself. */ });
-      reopen(plan, file, desired, reason, resumeArgs);
+      if (supervision) supervision.notify({ type: "exit", mode: desired, args: resumeArgs, reason });
+      else reopen(plan, file, desired, reason, resumeArgs);
     },
     stop(next, selection, deadline) {
       // An expired or rejected return leaves the running writer's recovery mode alone.
@@ -185,8 +207,31 @@ async function runBroker(plan: Plan, file: string, mode: string, recovered = fal
       desired = next;
       // Model and reasoning can have changed while the RPC pane was active.
       resumeArgs = [...plan.args.slice(0, -4), "--model", selection.model, "--thinking", selection.thinking];
+      supervision?.notify({ type: "returning", args: resumeArgs });
     },
   });
+}
+
+async function waitForRpcLabel(plan: Plan, pid: number): Promise<void> {
+  const deadline = performance.now() + LABEL_WAIT_MS;
+  do {
+    const record = core<{ labels: Record<string, string> }>(plan.hc, ["get", plan.terminal, "--json"]);
+    const pi = JSON.parse(record.labels["herdr.pi"] || "null");
+    if (pi?.pid === pid && pi?.session === plan.sessionId && pi?.rpcOwner === process.pid && pi?.inspect === 1) return;
+    await sleep(100);
+  } while (performance.now() < deadline);
+  throw new PaneError("Timed out waiting for the Pi RPC controls.");
+}
+
+/** Serve the interactive switch under the kept pane's built-in supervisor. Never exec from this thread. */
+export async function serveStagedPane(file: string, view: string, directory: string, notify: Supervision["notify"]): Promise<void> {
+  try {
+    const plan = loadPlan(file);
+    labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
+    await runBroker(plan, file, view, false, { directory, notify });
+  } catch (error) {
+    notify({ type: "failed", reason: error instanceof PaneError ? error.message : "Pi RPC could not start." });
+  }
 }
 
 /** After a deliberate return to the terminal the Core must reopen the plain Pi on a loss. */
@@ -274,12 +319,10 @@ async function main([action, file, option, extra]: string[]): Promise<void> {
   if (!file || !option || process.platform !== "linux") throw new Error("Invalid managed Pi pane launch.");
   if (action === "recover") await recoverPane(file, option, extra);
   else if (action === "broker") {
+    // A Pi that loaded the previous release before an update still uses this command.
     const plan = loadPlan(file);
-    try {
-      labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
-      await runBroker(plan, file, option);
-    }
-    catch { reopen(plan, file, "tui", "GUI v2 could not start. The saved terminal session was reopened."); }
+    try { stageSupervisor(plan, file, option)(); }
+    catch { reopen(plan, file, "tui", "The GUI v2 supervisor could not load."); }
   } else throw new Error("Unknown managed Pi pane launch.");
 }
 

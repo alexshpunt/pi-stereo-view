@@ -119,6 +119,7 @@ function describeWork(rows: WireRow[]): string {
 }
 
 export type LivePane = {
+  directory?: string;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   preservesStartupLeaf(entries: Entries): boolean;
@@ -129,7 +130,7 @@ export type LivePane = {
 };
 
 export async function serveRpcPane(args: string[], live?: LivePane): Promise<void> {
-  const directory = await mkdtemp("/tmp/pi-rpc-preview-");
+  const directory = live?.directory ?? await mkdtemp("/tmp/pi-rpc-preview-");
   const path = join(directory, "s");
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
   const hub = await TerminalBridgeHub.listen(directory);
@@ -685,7 +686,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   pi.once("close", code => {
     exited(`Pi RPC exited (${code ?? "signal"})`);
     if (attached && live && !receivedSignal) {
-      void close().finally(() => live.exit(shuttingDown ? undefined : "Pi RPC closed. Returning to the saved terminal session."));
+      void close().finally(() => live.exit(shuttingDown ? undefined : "Pi RPC closed unexpectedly."));
     }
   });
   try {
@@ -701,8 +702,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     server.listen(path);
     await once(server, "listening");
     if (live) {
-      if (!pi.pid) throw new Error("Pi RPC did not start.");
+      if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new Error("Pi RPC did not start.");
       await live.start(path, pi.pid);
+      if (pi.exitCode !== null || pi.signalCode !== null) throw new Error("Pi RPC closed before the view attached.");
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
     attached = true;
     wake();

@@ -3,11 +3,12 @@ import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 
-const root = new URL("..", import.meta.url).pathname;
-const fixture = join(root, "test/fixtures/rpc-pane-switch-pi.mjs");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const fixture = join(root, "test/fixtures/rpc-pane-switch-pi.js");
 let dir: string;
 let pane: ChildProcess | undefined;
 
@@ -35,7 +36,7 @@ function launch(failure: string, view = "tui") {
   const args = ["--session", sessionFile, "--no-tools", "--model", "offline/fixture", "--thinking", "off"];
   cpSync(join(root, "src"), join(dir, "src"), { recursive: true });
   cpSync(join(root, "scripts/serve-herdr-rpc-preview.ts"), join(dir, "scripts/serve-herdr-rpc-preview.ts"));
-  cpSync(join(root, "herdr/mods/stereo-view/rpc-preview-limits.js"), join(dir, "herdr/mods/stereo-view/rpc-preview-limits.js"));
+  cpSync(join(root, "herdr/mods/stereo-view"), join(dir, "herdr/mods/stereo-view"), { recursive: true });
   writeFileSync(sessionFile, JSON.stringify({ type: "session", id: "session-1" }) + "\n");
   writeFileSync(hc, `#!${process.execPath}
 const fs = require("node:fs");
@@ -48,7 +49,8 @@ if (operation === "label") {
     const i = field.indexOf("=");
     record.labels[field.slice(0, i)] = field.slice(i + 1);
   }
-  fs.writeFileSync(path, JSON.stringify(record));
+  fs.writeFileSync(path + ".next", JSON.stringify(record));
+  fs.renameSync(path + ".next", path);
 }
 console.log(JSON.stringify(record));
 `, { mode: 0o700 });
@@ -61,9 +63,14 @@ writeFileSync(CASE_FILE, JSON.stringify({ pid: process.pid, terminal: HC_TERMINA
 const staged = stageRpcPane(${JSON.stringify({ entry: fixture, args, sessionFile, sessionId: "session-1",
     leafId: null, model: "offline/fixture", thinking: "off" })}, process.cwd(), ${JSON.stringify(hc)}, ${JSON.stringify(view)}, "test-input-fence");
 const broker = ${JSON.stringify(join(dir, "scripts/serve-herdr-rpc-preview.ts"))};
-if (CASE_FAILURE === "import") rmSync(broker);
+if (CASE_FAILURE === "import" || CASE_FAILURE === "legacy-import") rmSync(broker);
+if (CASE_FAILURE === "import") rmSync(${JSON.stringify(join(dir, "src/rpc-pane-supervisor.mjs"))}, { force: true });
 if (CASE_FAILURE === "broker-exit") writeFileSync(broker, "export function serveRpcPane() { process.exit(23); }");
-process.once("exit", staged.start);
+process.once("exit", () => {
+  if (CASE_FAILURE !== "legacy-import") return staged.start();
+  const [, runtime, , file, view] = staged.recover;
+  process.execve(process.execPath, [process.execPath, runtime, "broker", file, view], process.env);
+});
 `;
   pane = spawn(process.execPath, ["--input-type=module", "--eval", stage], {
     cwd: dir, env: { ...process.env, CASE_FILE: file, CASE_FAILURE: failure, HC_TERMINAL_ID: "t9" },
@@ -97,6 +104,7 @@ process.once("exit", staged.start);
 describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI and GUI v2", () => {
   it.each([
     ["import", /broker.*load/i],
+    ["legacy-import", /broker.*load/i],
     ["broker-exit", /broker.*23/i],
     ["child", /RPC.*start/i],
     ["label", /timed out.*RPC controls/i],
