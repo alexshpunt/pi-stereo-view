@@ -39,11 +39,21 @@ const optionDone = async page => {
   await noteDone(page);
   await saveNote(page, "option-note", 1, option);
 };
-const custom = async (page, text = own, save = false) => {
+const openCustom = async page => {
   await optionDone(page);
   await page.getByRole("button", { name: "Write your own" }).first().evaluate(button => button.click());
+};
+const custom = async (page, text = own, save = false) => {
+  await openCustom(page);
   await fill(page, text);
   if (save) await action(page, "edit-next");
+};
+const windowAnswer = async (page, size) => {
+  await custom(page, own, true);
+  if (size === "wide") await saveNote(page, "question-note", null, "Keyboard note");
+  await action(page, "option-note", 1);
+  await fill(page, "Check the water");
+  await action(page, "answer-tall");
 };
 const sheetAnswer = async page => {
   await action(page, "mix-mode", "sheet");
@@ -60,7 +70,9 @@ const STATES = {
   "note-saved": noteDone,
   "optnote-open": async page => { await noteDone(page); await action(page, "option-note", 1); },
   "optnote-typed": async page => { await noteDone(page); await action(page, "option-note", 1); await fill(page, option); },
-  "custom-typed": custom,
+  "optnote-saved": optionDone,
+  "custom-open": openCustom,
+  "custom-typed": page => custom(page),
   "custom-next": page => custom(page, own, true),
   "sheet-answer": sheetAnswer,
   "sheet-esc-kept": async page => {
@@ -77,12 +89,27 @@ const STATES = {
     await action(page, "question-note");
     await fill(page, imageNote);
   },
-  "window-open": async (page, size) => {
-    await custom(page, own, true);
-    if (size === "wide") await saveNote(page, "question-note", null, "Keyboard note");
-    await action(page, "option-note", 1);
-    await fill(page, "Check the water");
+  "window-open": windowAnswer,
+  "window-restored": async (page, size) => {
+    await windowAnswer(page, size);
+    await fill(page, "Check the water pressure");
     await action(page, "answer-tall");
+  },
+  "window-esc": async (page, size) => {
+    await windowAnswer(page, size);
+    await fill(page, "Check the water pressure");
+    await page.locator("#edit-text").press("Escape");
+    await page.locator("#win-answer").waitFor({ state: "hidden" });
+  },
+  "file-menu": async page => {
+    await action(page, "question-note");
+    await fill(page, "First line\nSee @READ the suffix");
+    await action(page, "files");
+  },
+  "file-completed": async page => {
+    await action(page, "question-note");
+    // F's file menu has canned names; show the same completed field as the real workspace run.
+    await fill(page, "First line\nSee @README.md the suffix");
   },
 };
 const mockups = join(review, "mockup-crops");
@@ -122,8 +149,7 @@ try {
             .app-tabs, .pane-header { ${label === "window-open" || label.startsWith("sheet-") ? "" : "display:none !important;"} }
             ${size === "hidden" ? "" : `.workspace[data-width] { grid-template-columns: minmax(0, 1fr) var(--split-control) ${size === "wide" ? 520 : 280}px !important; }`}` });
           await page.fill("#draft", draft);
-          if (label === "custom-typed") await custom(page);
-          else await apply(page, size);
+          await apply(page, size);
           await page.evaluate(() => document.fonts.ready);
           // Use one complete workspace per frame: answer text is in the composer below both columns or in a floating window.
           const raw = join(mockups, name.replace(".png", "-raw.png"));
