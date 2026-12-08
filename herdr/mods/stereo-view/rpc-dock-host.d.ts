@@ -1,4 +1,4 @@
-export type DockMode = "expanded" | "strip" | "hidden";
+export type DockMode = "expanded" | "strip" | "hidden" | "overlay";
 export type DockPlacement = "activity" | "chat";
 
 /** What the view gives an occupant to render with. */
@@ -23,15 +23,24 @@ export interface DockContext {
   forced?: boolean;
   /** The room one occupant may fill: `maxHeight` minus the stack's padding and gaps (set by the host). */
   height?: number;
+  /** Ask form (LPT-2299): the pane the dock sits in, and the room of an occupant drawn over the whole pane. */
+  paneHeight?: number;
+  overlayHeight?: number;
+  /** The floating-window kit and the tracker an occupant reports its rectangle to. */
+  windows?: any;
+  formBox?: any;
 }
 
 export interface DockOccupant {
   id: string;
   order: number;
-  priority: "normal" | "exclusive";
+  /** "overlay": not in the stack; drawn by the view over the whole pane (the maximized ask form). */
+  priority: "normal" | "exclusive" | "overlay";
   visible(): boolean;
   preferredMode?(): "expanded" | "strip" | undefined;
-  render(mode: "expanded" | "strip", ctx: DockContext): unknown;
+  /** An exclusive occupant: the part of its pane it leaves above it, or undefined for the view's default. */
+  paneKeep?(): number | undefined;
+  render(mode: "expanded" | "strip" | "overlay", ctx: DockContext): unknown;
   probe?(): object;
 }
 
@@ -45,6 +54,11 @@ export class DockHost {
   readonly shown: boolean;
   /** A visible occupant is exclusive (a blocking form), so the view gives the stack more room. */
   readonly exclusiveShown: boolean;
+  /** An occupant is drawn over the pane (the maximized form); it is not in the stack, so `shown` does not count it. */
+  readonly overlayShown: boolean;
+  renderOverlay(ctx: Partial<DockContext> & { placement: DockPlacement }): unknown[];
+  /** The least of its pane that visible exclusive occupants leave above them, or `fallback`. */
+  exclusiveKeep(fallback: number): number;
   render(ctx: Partial<DockContext> & { placement: DockPlacement }): unknown;
   snapshotForProbe(): { occupants: Record<string, unknown>[] };
 }
