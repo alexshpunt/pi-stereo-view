@@ -30,12 +30,14 @@ Only with explicit permission for the designated machine and run, add `--allow-c
 
 `native/` contains full-resolution frames; `crops/` contains same-scale viewport crops. `asserts.log` and `asserts.json` contain the full assertion list after exit. `driver.log` records each assertion as it runs; each case additionally has UIA dumps, layout comparisons, and output logs.
 
-For visual review, copy `crops/` to `REVIEW_DIR/native-crops/` and run the accepted variant F mockup at the same DPI with Chromium and Pillow installed:
+For visual review, copy `crops/` to `REVIEW_DIR/native-crops/` and run the accepted variant F mockup at the same DPI with Chromium and ImageMagick installed:
 
 ```bash
 node scripts/native/lpt-2302/compare.mjs \
   --review REVIEW_DIR --mockup /path/to/pierdr/mockups/ask-user-styles/index.html \
   --pw /path/to/playwright-core --chrome /path/to/chrome
 ```
+
+On WSL the comparison uses Windows fonts from `/mnt/c/Windows/Fonts`. Set `LPT2302_FONT_DIRS` to a colon-separated list if the App uses fonts installed in a per-user folder.
 
 Each comparison shows the native frame on the left and the mockup on the right, with a 12 px gutter. Native and mockup use the same question flow, answer text and pane widths; their histories and context fixtures are intentionally different. `mockup-metrics.json` records CSS bounds for the pin and answer field.
