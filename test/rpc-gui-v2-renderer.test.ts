@@ -184,7 +184,7 @@ const appearance = [
 ] as const;
 
 describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, width }) => {
-  test.each(["cancelled", "answered"] as const)("discloses a %s ask using the original Activity row", async outcome => {
+  test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
     const rows: HistoryRow[] = [
       { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },
       { id: "ask", kind: "tool", name: "ask_user", status: "completed", args: { title: "Greenhouse opening" }, durationMs: 38_000, turn: 1,
@@ -198,15 +198,15 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       syncVisible();
       const entry = draw().byId("rpc-tool-ask");
       expect(entry.styles.get("accessibility_label")?.[0]).toContain(`38.0 s · ${outcome} · Greenhouse opening`);
-      expect(contents()).not.toContain("Note: Keep both entrances clear.");
+      expect(contents()).not.toContain("Note · Keep both entrances clear.");
       entry.fire("on_click");
       await drain();
-      expect(contents()).toContain("Note: Keep both entrances clear.");
+      expect(contents()).toContain("Note · Keep both entrances clear.");
       expect(contents().includes("Bench · West bench")).toBe(outcome === "answered");
       expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
       expect(draw().byId("rpc-jump-ask").styles.get("accessibility_label")?.[0]).toBe("Go to");
       open(draw(), "rpc-tool-ask");
-      expect(contents()).not.toContain("Note: Keep both entrances clear.");
+      expect(contents()).not.toContain("Note · Keep both entrances clear.");
     } finally { close(); }
   });
   test("renders the saved conversation with Activity collapsed", () => {

@@ -17,7 +17,7 @@ export function paintAskResult(gpui, row, data, ctx) {
       body.child(line(`${option.label || "Option"}: ${option.note}`, { muted: true }));
     }
   }
-  if (details.comment) body.child(line(`Note: ${details.comment}`, { muted: true }));
+  if (details.comment) body.child(line(`Note · ${details.comment}`));
   for (const [index, item] of (data.content ?? []).entries()) {
     if (item.type !== "image") continue;
     body.child(paintToolBlock(gpui, row, { kind: "image", bitmap: item.bitmap }, `ask-image-${index}`, ctx, ctx.plainHtml));
