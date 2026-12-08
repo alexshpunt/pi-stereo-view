@@ -282,6 +282,37 @@ describe("a lost reply", () => {
     expect(ids[0]).not.toBe(ids[1]);
   });
 
+  test("a fresh picture after relay restart removes a flow Pi already closed, even if state cannot reply", async () => {
+    const context = await lost(() => null);
+    expect(context.controller.form().phase).toBe("checking");
+    context.store.reset();
+    context.store.receive(frozen.state(true));
+    context.store.receive(frozen.snapshot("e2", 0, []));
+    expect(context.controller.visible()).toBe(false);
+    expect(context.controller.finished.get("f1")).toBe("closed");
+    context.timers.shift()!();
+    await context.settle();
+    expect(context.named("state")).toHaveLength(1);
+    expect(context.named("submit")).toHaveLength(1);
+  });
+
+  test("unable to confirm is actionable and checking again never repeats a write", async () => {
+    const context = await lost(() => null);
+    for (let i = 0; i < 4; i++) {
+      context.replies.state = [null];
+      context.timers.shift()!();
+      await context.settle();
+    }
+    expect(context.controller.form().phase).toBe("unconfirmed");
+    expect(context.controller.canAct()).toBe(false);
+    expect(context.timers).toHaveLength(0);
+    context.replies.state = [{ status: "closed", outcome: "answered", opId: context.named("submit")[0].fields.opId }];
+    context.controller.retryConfirmation();
+    await context.settle();
+    expect(context.controller.finished.get("f1")).toBe("answered");
+    expect(context.named("submit")).toHaveLength(1);
+  });
+
   test("while state itself gets no answer the form says so, retries only the read, and sends nothing", async () => {
     const context = await lost(() => null);
     expect(context.controller.form().phase).toBe("checking");

@@ -1,27 +1,73 @@
 // Staged before Pi shuts down and passed to Node as source, not a file to load after exec.
 // This process must be able to reopen the TUI even when the GUI package cannot be loaded.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 const START_MS = 30_000;
 const RETURN_MS = 10_000;
+const STOP_GRACE_MS = 5_000;
+const ESCAPE_REQUEST_BYTES = 1024;
 const launch = JSON.parse(process.argv[1]);
 let args = launch.args;
 let worker;
+let child;
+let childClosed;
 let directory;
+let escape;
 let timer;
+let ready = false;
 let returning = false;
 let closing = false;
+let brokerLost = false;
 
 function run(program, args, timeout) {
   execFileSync(program, args, { timeout, stdio: "ignore", killSignal: "SIGKILL" });
 }
 
 function cleanSocketDirectory() {
+  escape?.close();
   if (!directory) return;
   try { rmSync(directory, { recursive: true, force: true }); }
   catch { /* Stale socket files must not prevent the pane from reopening. */ }
+}
+
+function toBroker(message) {
+  if (!brokerLost && !closing) worker.postMessage(message);
+}
+
+function spawnPi(message) {
+  if (child) return;
+  child = spawn(message.program, message.args, { stdio: ["pipe", "pipe", "inherit"], env: message.env });
+  child.on("spawn", () => toBroker({ type: "pi-spawned", pid: child.pid }));
+  child.on("error", error => toBroker({ type: "pi-error", error: error.message }));
+  child.stdin.on("error", () => { /* The write callback reports errors to the broker. */ });
+  child.stdout.on("data", chunk => {
+    if (brokerLost || closing) return;
+    // At most one read is queued for the broker. When the broker goes away the
+    // kept root resumes and drains stdout itself, without closing Pi's pipe.
+    child.stdout.pause();
+    toBroker({ type: "pi-output", chunk });
+  });
+  childClosed = new Promise(resolve => child.once("close", (code, signal) => {
+    toBroker({ type: "pi-closed", code, signal });
+    resolve();
+    if (brokerLost && !closing) failed("Pi RPC exited after losing its broker.");
+  }));
+}
+
+async function stop() {
+  child?.stdout.resume();
+  // A wedged broker must not delay the explicit escape. It no longer owns
+  // the Pi process; exec also ends any worker that is still unwinding.
+  void worker?.terminate().catch(() => {});
+  if (!child) return;
+  const kill = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
+  child.stdin.end();
+  await childClosed;
+  clearTimeout(kill);
 }
 
 async function reopen(mode, reason = "") {
@@ -29,9 +75,7 @@ async function reopen(mode, reason = "") {
   closing = true;
   clearTimeout(timer);
   try {
-    // Worker termination kills the RPC child via PDEATHSIG. Flock also covers
-    // the interval between termination and the child actually losing its file descriptor.
-    await worker?.terminate();
+    await stop();
     cleanSocketDirectory();
     run("/usr/bin/flock", ["-x", "-w", "15", launch.lock, "/usr/bin/true"], 16_000);
     try {
@@ -56,10 +100,38 @@ function failed(reason) {
   void reopen("tui", `${reason} Reopening the saved Pi session in the terminal.${note ? ` ${note}` : ""}`);
 }
 
+function lostBroker(reason) {
+  if (closing || brokerLost) return;
+  brokerLost = true;
+  if (!ready || returning || child?.exitCode !== null || child?.signalCode !== null) {
+    failed(reason);
+    return;
+  }
+  child.stdout.resume();
+  execFile(launch.hc, ["label", launch.terminal, "--json", `herdr.rpc.error=${reason} Switch to TUI to recover.`],
+    { timeout: 5000, killSignal: "SIGKILL" }, () => { /* Core may be restarting. */ });
+}
+
 function handle(message) {
   if (closing) return;
   switch (message.type) {
+    case "pi-launch":
+      spawnPi(message);
+      break;
+    case "pi-input":
+      child?.stdin.write(message.chunk, error => toBroker({ type: "pi-written", error: error?.message }));
+      break;
+    case "pi-drained":
+      child?.stdout.resume();
+      break;
+    case "pi-end":
+      child?.stdin.end();
+      break;
+    case "pi-kill":
+      child?.kill(message.signal);
+      break;
     case "ready":
+      ready = true;
       clearTimeout(timer);
       break;
     case "returning":
@@ -74,26 +146,50 @@ function handle(message) {
       else void reopen(message.mode);
       break;
     case "failed":
-      failed(message.reason);
+      lostBroker(message.reason);
       break;
   }
 }
 
+function acceptEscape(socket) {
+  socket.setTimeout(3000, () => socket.destroy());
+  socket.setEncoding("utf8");
+  socket.on("error", () => socket.destroy());
+  let line = "";
+  socket.on("data", part => {
+    line += part;
+    if (Buffer.byteLength(line) > ESCAPE_REQUEST_BYTES) { socket.destroy(); return; }
+    if (!line.includes("\n")) return;
+    socket.pause();
+    let request;
+    try { request = JSON.parse(line); } catch { socket.destroy(); return; }
+    if (request?.op !== "return-tui" || request.owner !== process.pid || request.session !== launch.sessionId) {
+      socket.end('{"error":"The current Pi identity changed."}\n');
+      return;
+    }
+    if (closing) { socket.end('{"error":"Pi is already switching views."}\n'); return; }
+    socket.end('{"outcome":"switching"}\n');
+    void reopen("tui");
+  });
+}
+
 try {
   directory = mkdtempSync("/tmp/pi-rpc-preview-");
-  // The thread shares the pane PID, so the App still sees the RPC Pi as a
-  // direct child of the kept root. A broker import failure or exit cannot kill that root.
+  escape = createServer(acceptEscape);
+  escape.once("error", () => failed("The terminal recovery socket could not start."));
+  escape.listen(join(directory, "e"));
+  // The thread shares the pane PID. It can stop without stopping the kept root
+  // or closing either of the live Pi child's pipes.
   worker = new Worker(`
     const { parentPort, workerData } = require("node:worker_threads");
     import(workerData.runtime).then(runtime =>
-      runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory,
-        message => parentPort.postMessage(message), workerData.recovery)
+      runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
     ).catch(() => parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." }));
   `, { eval: true, execArgv: [], workerData: { runtime: launch.runtime, file: launch.file, view: launch.view, directory,
     recovery: launch.recovery } });
   worker.on("message", handle);
-  worker.once("error", () => failed("The GUI v2 broker stopped unexpectedly."));
-  worker.once("exit", code => failed(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`));
+  worker.once("error", () => lostBroker("The GUI v2 broker stopped unexpectedly."));
+  worker.once("exit", code => lostBroker(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`));
   timer = setTimeout(() => failed("Timed out starting GUI v2."), START_MS);
 } catch {
   failed("The GUI v2 broker could not start.");
@@ -105,7 +201,7 @@ for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]
     if (closing) return;
     closing = true;
     clearTimeout(timer);
-    void Promise.resolve(worker?.terminate()).finally(() => {
+    void stop().finally(() => {
       cleanSocketDirectory();
       process.exit(code);
     });

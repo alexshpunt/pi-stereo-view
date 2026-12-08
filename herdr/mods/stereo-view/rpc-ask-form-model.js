@@ -31,7 +31,7 @@ export { blankAnswer, cancelCommentOf, draftOf, hasNotes, hasOwn, hasText, isAns
 
 /** The ask_user settings of Herdr Settings (LPT-2240), at their defaults until a later slice reads them over the bridge. */
 export const DEFAULT_BEHAVIOUR = { confirmDismissWhenDirty: true, doublePressReviewShortcuts: true };
-/** `state` is a read: it may be asked again, with this pause growing to the cap. */
+/** Try a few reads while the relay reconnects, then let the reader try another check. */
 const STATE_RETRY_MS = [500, 1000, 2000, 4000];
 const MAX_FINISHED = 32;
 export const TYPE_CONFIRM_NOTICE = "Switching to one answer clears the chosen options.";
@@ -164,11 +164,12 @@ export class AskFormController {
     if (this.closed) return;
     const open = new Set(this.store.open().map(flow => flow.flowId));
     for (const [flowId, form] of this.forms) {
-      if (open.has(flowId) || !this.store.ready) continue;
-      // The flow is gone from a trustworthy picture. Our own uncertain send is resolved by `state`; otherwise it ended elsewhere.
-      if (form.phase === "checking" || form.phase === "sending") continue;
+      if (open.has(flowId) || !this.store.ready || this.store.stale) continue;
+      // A current snapshot with no such flow rules out another submission.
+      // If the close event arrived too, keep its actual outcome.
+      const close = this.store.closed.get(flowId);
       this.#forget(flowId);
-      this.#finish(flowId, "closed");
+      this.#finish(flowId, close?.outcome ?? "closed");
     }
     const visibleId = this.flow()?.flowId;
     for (const form of this.forms.values()) {
@@ -588,7 +589,7 @@ export class AskFormController {
   }
 
   #settled(form, status, reply) {
-    if (this.closed) return;
+    if (this.closed || !this.forms.has(form.flowId)) return;
     const call = form.op?.call;
     if (status === "done") {
       form.phase = "done";
@@ -617,37 +618,53 @@ export class AskFormController {
     this.wake();
   }
 
-  /** Learn what became of an uncertain operation from the extension's `state`. A read, so it may be asked again. */
+  retryConfirmation() {
+    const form = this.form();
+    if (form?.phase !== "unconfirmed") return;
+    form.phase = "checking";
+    form.attempts = 0;
+    this.wake();
+    void this.#resolve(form);
+  }
+
+  /** Learn what became of an uncertain operation from the extension's `state`. Only the read is repeated. */
   async #resolve(form) {
     if (form.checking || this.closed || !form.op) return;
     form.checking = true;
-    try {
-      const state = await this.call("state", { flowId: form.flowId });
-      if (state === null || state === undefined || state.error) {
-        // The relay or the extension is not answering yet: a read may be repeated.
-        const wait = STATE_RETRY_MS[Math.min(form.attempts++, STATE_RETRY_MS.length - 1)];
-        this.after(wait, () => { form.checking = false; if (form.phase === "checking") void this.#resolve(form); });
-        this.wake();
-        return;
-      }
-      const outcome = this.store.resolve(form.op.opId, state);
-      if (outcome === "done") {
-        form.phase = "done";
-        this.#finish(form.flowId, form.op.call === "submit" ? "answered" : "cancelled");
-        this.#forget(form.flowId);
-      } else if (outcome === "refused") {
-        form.phase = "done";
-        this.#finish(form.flowId, "closed");
-        this.#forget(form.flowId);
+    const state = await Promise.resolve().then(() => this.call("state", { flowId: form.flowId })).catch(() => null);
+    if (this.closed || !this.forms.has(form.flowId)) return;
+    if (state?.status !== "open" && state?.status !== "closed") {
+      const wait = STATE_RETRY_MS[form.attempts++];
+      if (wait !== undefined) {
+        this.after(wait, () => {
+          form.checking = false;
+          if (!this.closed && this.forms.has(form.flowId) && form.phase === "checking") void this.#resolve(form);
+        });
       } else {
-        // not-applied: the flow is still open and the operation did not happen. The reader decides again, with a new operation.
-        form.phase = "editing";
-        form.notice = form.op.call === "submit" ? "Your answer did not reach Pi. Review it and submit again." : "The cancellation did not reach Pi.";
+        form.checking = false;
+        form.phase = "unconfirmed";
       }
-    } finally {
-      form.checking = false;
       this.wake();
+      return;
     }
+
+    form.checking = false;
+    const outcome = this.store.resolve(form.op.opId, state);
+    if (outcome === "done") {
+      form.phase = "done";
+      this.#finish(form.flowId, form.op.call === "submit" ? "answered" : "cancelled");
+      this.#forget(form.flowId);
+    } else if (outcome === "refused") {
+      form.phase = "done";
+      this.#finish(form.flowId, "closed");
+      this.#forget(form.flowId);
+    } else if (outcome === "not-applied") {
+      form.phase = "editing";
+      form.notice = form.op.call === "submit" ? "Your answer did not reach Pi. Review it and submit again." : "The cancellation did not reach Pi.";
+    } else {
+      form.phase = "unconfirmed";
+    }
+    this.wake();
   }
 
   // For native probes and tests: counts and ids, never question or answer text. ---------------------------------
