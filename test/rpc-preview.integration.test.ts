@@ -252,7 +252,7 @@ it("streams and reopens actual reasoning in tool order without exposing redacted
     expect(finished.map(row => row.kind)).toEqual(["user", "reasoning", "tool", "assistant"]);
     const activity = finished.filter(row => row.kind === "tool" || row.kind === "reasoning");
     expect(activity).toMatchObject([
-      { id: partial.id, kind: "reasoning", text: REASONING_SOURCE, saved: true, streaming: false,
+      { id: expect.stringMatching(/^e:.*\.0$/), kind: "reasoning", text: REASONING_SOURCE, saved: true, streaming: false,
         timestamp: partial.timestamp, usage: "Model usage: ↑35 ↓24 R0 W0 $0.00061" },
       { kind: "tool", name: "preview_inventory", status: "completed", usage: "Tool usage: ↑13 ↓5 R0 W0 $0.00042" },
     ]);
@@ -284,7 +284,10 @@ it("publishes Pi's visible custom messages in order, and reopens them without du
     client = open(owner.socket, inspectLine);
     const finished = await client.until((rows, busy) => !busy && rows.at(-1)?.saved === true && rows.at(-1)?.text === "I received the wait result.");
     expect(finished.map(row => row.text)).toEqual([...first.map(row => row.text), "I received the wait result."]);
-    expect(finished.slice(2, 4).map(row => [row.id, row.saved])).toEqual([[replica?.id, true], [wait?.id, true]]);
+    expect([replica?.id, wait?.id]).toEqual([expect.stringMatching(/^p:/), expect.stringMatching(/^p:/)]);
+    expect(finished.slice(2, 4).map(row => [row.id, row.saved])).toEqual([
+      [expect.stringMatching(/^e:/), true], [expect.stringMatching(/^e:/), true],
+    ]);
     client.send({ op: "copy", id: wait?.id, rq: 2 });
     expect(await client.result(2)).toEqual({ text: WAIT_NOTICE });
 
@@ -533,7 +536,8 @@ it("shows a terminal reply before the session checkpoint and copies the same sou
     expect(await client.result(2)).toEqual({ text: RICH_REPLY });
 
     const final = await client.until(settled(2));
-    expect(final[1]).toMatchObject({ id: reply.id, text: RICH_REPLY, saved: true });
+    expect(reply.id).toMatch(/^p:/);
+    expect(final[1]).toMatchObject({ id: expect.stringMatching(/^e:.*\.0$/), text: RICH_REPLY, saved: true });
     client.send({ op: "copy", rq: 3, id: reply.id });
     expect(await client.result(3)).toEqual({ text: RICH_REPLY });
     client.send({ op: "reply", rq: 4, id: reply.id });

@@ -236,6 +236,19 @@ export async function savedToolCopyFields(snapshot: HistorySnapshot, span: Histo
     content: !Array.isArray(result?.content) ? result?.content : undefined, details: result?.details };
 }
 
+/** Exact data is read only for an explicit copy, under its separate response budget. */
+export async function readExactHistoryRecord(snapshot: HistorySnapshot, span: HistorySpan, maxBytes: number, signal?: AbortSignal): Promise<Entry | null> {
+  const bytes = await snapshot.read(span, maxBytes, signal);
+  if (!bytes) return null;
+  try {
+    const record = decode(bytes);
+    return record && typeof record === "object" ? record as Entry : null;
+  } catch (error) {
+    if (error instanceof MalformedRecord) return null;
+    throw error;
+  }
+}
+
 /** Large record previews preserve structural fields and capped excerpts, but never read image data or tool details. */
 export async function readHistoryRecord(snapshot: HistorySnapshot, span: HistorySpan, signal?: AbortSignal): Promise<Entry | null> {
   try {

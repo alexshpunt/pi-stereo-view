@@ -13,6 +13,7 @@ import { loadPreferences, watchPreferences } from "../src/preferences.ts";
 import { receiveLines } from "../src/rpc-jsonl.ts";
 import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory, type HistoryHead } from "../src/rpc-history-head.ts";
 import { HistorySnapshot, type SessionBoundary } from "../src/rpc-history-jsonl.ts";
+import { readExactHistoryRecord } from "../src/rpc-history-record.ts";
 import { RpcHistoryImages, type HistoryBitmap } from "../src/rpc-history-images.ts";
 import { spoolToolCopy, type HistoryCopySpool } from "../src/rpc-history-copy.ts";
 import { MAX_TOOL_BLOCKS } from "../src/rpc-tool-payload.ts";
@@ -576,8 +577,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
-  function lookupRow(id: string) { return byId.get(id) ?? olderRows.get(id); }
-  function lookupVersion(id: string) { return versions.get(id) ?? (olderRows.get(id)?.kind === "tool" ? 1 : undefined); }
+  function lookupRow(id: string) {
+    const saved = history.savedRowId(id);
+    return byId.get(saved) ?? olderRows.get(saved);
+  }
+
+  function lookupVersion(id: string) {
+    const saved = history.savedRowId(id);
+    return versions.get(saved) ?? (olderRows.get(saved)?.kind === "tool" ? 1 : undefined);
+  }
 
   async function savedEntryFor(id: string | undefined, signal: AbortSignal) {
     const source = dataSource;
@@ -586,6 +594,29 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     const page = await source.page(captured.head, { kind: "around", id, limit: 1 }, signal);
     if (captured !== activeHead || page?.entries[0]?.id !== id) return;
     return { entry: page.entries[0], pointer: page.pointers[0]!, captured };
+  }
+
+  async function exactCopyRow(row: HistoryRow, signal: AbortSignal) {
+    if (!row.textSpans?.length) return row;
+    const captured = activeHead;
+    const path = historyFile;
+    const boundary = captured?.head.boundary;
+    if (!captured || !path || !boundary || !row.entryId) throw new Error("The original message is no longer available.");
+    const pointer = loadedWindow?.pointers.find(pointer => pointer.id === row.entryId) ??
+      (await savedEntryFor(row.entryId, signal))?.pointer;
+    if (!pointer || captured !== activeHead) throw new Error("The original message is no longer available.");
+    if (pointer.end - pointer.start >= MAX_RECORD - 256) throw new Error("This saved message is too large to copy in one request.");
+    const snapshot = await HistorySnapshot.open(path, { boundary, allowAppend: true });
+    try {
+      const entry = await readExactHistoryRecord(snapshot, pointer, MAX_RECORD - 256, signal);
+      await snapshot.verify();
+      if (captured !== activeHead || entry?.id !== pointer.id || entry.type !== pointer.type || entry.parentId !== pointer.parentId) {
+        throw new Error("The original message is no longer available.");
+      }
+      const exact = projectHistoryWindow([entry]).find(value => value.id === row.id);
+      if (!exact) throw new Error("The original message is no longer available.");
+      return exact;
+    } finally { await snapshot.close(); }
   }
 
   async function hydrateTool(row: HistoryRow | undefined, signal: AbortSignal): Promise<HistoryRow | undefined> {
@@ -924,7 +955,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else if (op === "history-page") {
           result = await historyPage(message, closed.signal);
         } else if (op === "copy") {
-          const row = typeof id === "string" ? lookupRow(id) : undefined;
+          const projected = typeof id === "string" ? lookupRow(id) : undefined;
+          const row = projected && await exactCopyRow(projected, closed.signal);
           if (!row || row.kind === "tool" || row.kind === "notice") {
             throw new Error("This message is no longer available");
           }

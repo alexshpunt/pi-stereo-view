@@ -246,6 +246,12 @@ function activeBranch(leafId: string | null, lookup: (id: string) => Entry | und
   return branch.reverse();
 }
 
+function savedCustomMessage(entry: Entry): Message | undefined {
+  if (entry.type !== "custom_message" || entry.display !== true) return;
+  const { customType, display, content, details } = entry;
+  return { role: "custom", customType, display, content, details };
+}
+
 function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState, stableIds: boolean) {
   const messages: EventMessage[] = [];
   const savedStarts = new Map<string, SavedStart | null>();
@@ -254,9 +260,9 @@ function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState
     if (entry.type === "message" && entry.message) {
       messages.push({ message: entry.message, entryId: entry.id, savedAt: entry.timestamp });
       if (entry.message.role !== "custom") messageCount++;
-    } else if (entry.type === "custom_message" && entry.display === true) {
-      const { customType, display, content, details } = entry;
-      messages.push({ message: { role: "custom", customType, display, content, details }, entryId: entry.id, savedAt: entry.timestamp });
+    } else if (entry.type === "custom_message") {
+      const message = savedCustomMessage(entry);
+      if (message) messages.push({ message, entryId: entry.id, savedAt: entry.timestamp });
     } else if (entry.type === "branch_summary" || entry.type === "compaction") {
       messages.push({ message: { role: entry.type }, boundaryOnly: "work" });
     } else if (entry.type === "custom" && entry.customType === TOOL_START_ENTRY && entry.data && typeof entry.data === "object") {
@@ -296,7 +302,7 @@ export function projectHistoryWindow(branch: readonly Entry[], initialTurn = INI
     .map(row => row.kind === "tool" ? withAskCompletion(row, asks) : row);
 }
 function sameDelivery(live: Message, saved: Message) {
-  if (live.role !== saved.role || live.toolCallId !== saved.toolCallId) return false;
+  if (live.role !== saved.role || live.toolCallId !== saved.toolCallId || live.customType !== saved.customType) return false;
   if (typeof live.timestamp === "number" && typeof saved.timestamp === "number") return live.timestamp === saved.timestamp;
   if (typeof live.content === "string" || typeof saved.content === "string") return live.content === saved.content;
   const a = live.content?.[0];
@@ -332,14 +338,25 @@ export class RpcPreviewHistory {
   /** Capture the provisional cut at the position of Pi's head packet, not after async disk I/O. */
   checkpointCutoff() { return this.serial; }
 
+  savedRowId(id: string) {
+    if (!id.startsWith("p:")) return id;
+    const dot = id.indexOf(".");
+    const base = dot < 0 ? id : id.slice(0, dot);
+    const saved = this.aliases[base];
+    return saved ? saved + (dot < 0 ? "" : id.slice(dot)) : id;
+  }
+
   replaceWindow(branch: readonly Entry[], leafId: string | null, cutoff: number, initialTurn = INITIAL_TRANSCRIPT_TURN, links?: readonly ToolLink[]) {
     const saved = projectSaved(branch, initialTurn, this.stableIds);
     const prior = this.cursor;
     if (leafId !== prior && this.stableIds) {
-      this.aliases = {};
       const anchor = prior === undefined ? -1 : branch.findIndex(entry => entry.id === prior);
+      if (anchor < 0) this.aliases = {};
       if (anchor >= 0 || prior === undefined && branch[0]?.parentId === null) {
-        const written = branch.slice(anchor + 1).filter(entry => entry.type === "message" && entry.message);
+        const written = branch.slice(anchor + 1).flatMap(entry => {
+          const message = entry.type === "message" ? entry.message : savedCustomMessage(entry);
+          return message ? [{ id: entry.id, message }] : [];
+        });
         const ended = this.live.filter(message => (message.serial ?? 0) <= cutoff);
         // Match only the newly persisted suffix and only in Pi's delivery order.
         // Consume a disk row once, never pair an abandoned branch or the next steer.
@@ -353,6 +370,9 @@ export class RpcPreviewHistory {
           index++;
         }
       }
+      // A click can race more than one commit. Retain a bounded alias set
+      // only while the writer continues the same branch.
+      this.aliases = Object.fromEntries(Object.entries(this.aliases).slice(-128));
     }
     this.entries.clear();
     this.cursor = leafId ?? undefined;

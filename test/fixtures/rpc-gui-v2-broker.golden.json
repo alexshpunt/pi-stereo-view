@@ -1,15 +1,15 @@
 {
   "rows": [
     {
-      "id": "m0",
+      "id": "e:00000001",
       "kind": "user",
       "text": "Check the greenhouse inventory before opening the east bench.",
       "timestamp": 1796552061000,
       "turn": 1,
-      "saved": false
+      "saved": true
     },
     {
-      "id": "m1.0",
+      "id": "e:00000002.0",
       "kind": "reasoning",
       "turn": 1,
       "text": "**Check the inventory**\n\nCompare the recorded capacity with the labels on the trays.",
@@ -21,10 +21,11 @@
       "usage": "Model usage: ↑186 ↓36 R32 W0 $0.0031"
     },
     {
-      "id": "m1.2",
+      "id": "e:00000002.2",
       "kind": "tool",
       "name": "codemode",
       "turn": 1,
+      "callId": "inventory-script",
       "startedAt": 1796552063000,
       "startSource": "recorded",
       "clock": "10:14:23",
@@ -34,18 +35,19 @@
       "version": 1
     },
     {
-      "id": "m3",
+      "id": "e:00000006",
       "kind": "user",
       "text": "<hc from=\"workstation/t1 report\">The labels are ready for a second check.</hc>",
       "timestamp": 1796552066000,
       "turn": 2,
-      "saved": false
+      "saved": true
     },
     {
-      "id": "m4.0",
+      "id": "e:00000007.0",
       "kind": "tool",
       "name": "bash",
       "turn": 2,
+      "callId": "inventory-check",
       "startedAt": 1796552068000,
       "startSource": "recorded",
       "clock": "10:14:28",
@@ -56,7 +58,7 @@
       "version": 1
     },
     {
-      "id": "m6.0",
+      "id": "e:0000000a.0",
       "kind": "assistant",
       "text": "## Inventory check\n\nThe trays are ready. **One bench label is missing.**",
       "timestamp": 1796552070000,
@@ -66,18 +68,19 @@
       "rich": false
     },
     {
-      "id": "m7",
+      "id": "e:0000000b",
       "kind": "user",
       "text": "Save the capacity report and show the tray chart.",
       "timestamp": 1796552071000,
       "turn": 3,
-      "saved": false
+      "saved": true
     },
     {
-      "id": "m8.0",
+      "id": "e:0000000c.0",
       "kind": "tool",
       "name": "read",
       "turn": 3,
+      "callId": "inventory-read",
       "startedAt": 1796552073000,
       "startSource": "recorded",
       "clock": "10:14:33",
@@ -87,10 +90,11 @@
       "version": 1
     },
     {
-      "id": "m8.1",
+      "id": "e:0000000c.1",
       "kind": "tool",
       "name": "write",
       "turn": 3,
+      "callId": "inventory-write",
       "startedAt": 1796552075000,
       "startSource": "recorded",
       "clock": "10:14:35",
@@ -100,10 +104,11 @@
       "version": 1
     },
     {
-      "id": "m8.2",
+      "id": "e:0000000c.2",
       "kind": "tool",
       "name": "replace",
       "turn": 3,
+      "callId": "inventory-replace",
       "startedAt": 1796552077000,
       "startSource": "recorded",
       "clock": "10:14:37",
@@ -113,10 +118,11 @@
       "version": 1
     },
     {
-      "id": "m8.3",
+      "id": "e:0000000c.3",
       "kind": "tool",
       "name": "render_chart",
       "turn": 3,
+      "callId": "inventory-chart",
       "startedAt": 1796552079000,
       "startSource": "recorded",
       "clock": "10:14:39",
@@ -126,10 +132,11 @@
       "version": 1
     },
     {
-      "id": "m8.4",
+      "id": "e:0000000c.4",
       "kind": "tool",
       "name": "inventory_export",
       "turn": 3,
+      "callId": "inventory-export",
       "startedAt": 1796552081000,
       "startSource": "recorded",
       "clock": "10:14:41",
@@ -139,7 +146,7 @@
       "version": 1
     },
     {
-      "id": "m14.0",
+      "id": "e:00000017.0",
       "kind": "assistant",
       "text": "The report is saved. The **tray chart** and the full inventory are in Activity.",
       "timestamp": 1796552083000,
@@ -195,12 +202,12 @@
   },
   "messages": [
     {
-      "id": "m3",
+      "id": "e:00000006",
       "kind": "delivery",
       "text": "<hc from=\"workstation/t1 report\">The labels are ready for a second check.</hc>",
       "timestamp": 1796552066000,
       "turn": 1,
-      "saved": false,
+      "saved": true,
       "delivery": {
         "address": "workstation/t1",
         "name": "report",

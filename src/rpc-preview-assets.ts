@@ -40,7 +40,7 @@ export class RpcPreviewAssets {
           : { type, text };
       });
       return { ...compactToolPreview({ args: tool.args, content, details: tool.result?.details,
-        truncated: (blocks?.length ?? 0) > MAX_TOOL_BLOCKS }), ...presentation, originalCopy: true };
+        truncated: (blocks?.length ?? 0) > MAX_TOOL_BLOCKS || blocks?.some(block => !!block.textSpan) }), ...presentation, originalCopy: true };
     }
     if (row?.kind !== "assistant") return null;
     const { text, entryId, streaming } = row;
