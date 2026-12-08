@@ -146,6 +146,9 @@ printf 'Seed session: %s records\n' "$(wc -l < "$runtime/seed.jsonl")"
 # --- Stage the real Stereo mod with the staged-only probe; the repository is never patched. -------------------------------
 node "$repo/scripts/install-herdr-mod.mjs" "$out/stage" --paste "$paste"
 node "$here/stage-probe.mjs" "$out/stage/mods/stereo-view"
+# A custom driver can add its own probes to this isolated staged copy.
+driver_probe=$(dirname -- "$driver_file")/extend-probe.mjs
+if [[ -f $driver_probe ]]; then node "$driver_probe" "$out/stage/mods/stereo-view"; fi
 
 "$runtime/bin/hc" server start
 driver=("$(wslpath -w "$driver_file")" "$(wslpath -w "$app")" "$(wslpath -w "$out")" "$runtime" "$pi" "${WSL_DISTRO_NAME:-Ubuntu}" "$out"

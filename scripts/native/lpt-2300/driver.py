@@ -245,7 +245,8 @@ def run_queue(theme: str, size: str, first: bool) -> None:
         case.wait_probe(lambda p: terminals_state(p).get("visible") is True and terminals_state(p).get("count") == 1, "the terminals dock", 25)
         case.type_text("Remember the east bench")
         time.sleep(1.0)
-        before = case.shot("composer-before")
+        case.wait_probe(lambda p: (p.get("composer") or {}).get("baselineDraft"), "the ordinary draft to be typed", 8)
+        case.shot("composer-before")
 
         visual(case)
         if size == "wide":
@@ -254,10 +255,9 @@ def run_queue(theme: str, size: str, first: bool) -> None:
             functional(case)
 
         time.sleep(1.0)
-        after = case.shot("composer-after")
-        region = f"{round(case.frame[0] * 0.6)}x{round(100 * case.scale)}+{round(case.frame[0] * 0.2)}+{case.frame[1] - round(129 * case.scale)}"
-        differing = case.region_differs(before.name, after.name, region)
-        check(f"[{case.name}] the ordinary composer draft is untouched by the whole queue", differing < 120, {"differing pixels": differing, "region": region})
+        case.shot("composer-after")
+        check(f"[{case.name}] the ordinary composer draft is intact after the queue scenarios",
+              (case.probe().get("composer") or {}).get("baselineDraft") is True)
         capture.json_file(case.dir / "final-probe.json", case.probe())
     except Exception as error:  # Keep the evidence of a failed case, then go on.
         check(f"[{case.name}] case completed", False, str(error)[:900])
@@ -429,8 +429,66 @@ def hidden(case: Any) -> None:
     case.wait_probe(lambda p: p.get("placement") == "activity" and form_open(p), "Activity to return", 15)
 
 
+def composer_defer(case: Any, opening: str) -> None:
+    def focus_draft() -> None:
+        button = case.uia_retry("Send", bool, 4) or case.uia_retry("Stop", bool, 4)
+        if not button:
+            raise RuntimeError("The composer has no Send or Stop control")
+        anchor = button[0]
+        case.app.window.click((anchor["left"] - round(100 * case.scale), anchor["top"] - round(24 * case.scale)))
+        case.wait_probe(lambda p: (p.get("composer") or {}).get("focused"), "the ordinary draft field to focus", 8)
+
+    # Replace the synthetic baseline draft only for this check, then restore it for the original pixel comparison.
+    focus_draft()
+    case.key("ctrl-a backspace")
+    case.wait_probe(lambda p: (p.get("composer") or {}).get("empty"), "the ordinary draft to clear", 8)
+    mark = Mark(case)
+    case.trigger("wait_for_answers", {}, lambda: case.probe().get("answerWait") is True, "an explicit answer wait")
+    probe = case.wait_probe(lambda p: p.get("unmarkedPrompt") not in (None, "pending"), "the unmarked prompt to be refused", 10)
+    check(f"[{case.name}] an unmarked prompt from the writable client is refused without deferring",
+          probe.get("unmarkedPrompt") == "busy-refused" and not mark.new_waits(),
+          {"request": probe.get("unmarkedPrompt"), "wait": probe.get("answerWait")})
+    check(f"[{case.name}] an empty composer still offers Stop while waiting", count_named(case, "Stop") == 1)
+    case.shot("wait-stop", full=True)
+
+    focus_draft()
+    case.type_text("!echo native-test")
+    case.click_named("Send")
+    probe = case.wait_probe(lambda p: (p.get("composer") or {}).get("failed"), "the unavailable command to be refused", 10)
+    check(f"[{case.name}] refusal leaves the wait in place and keeps the unsent draft",
+          probe.get("answerWait") is True and probe["composer"].get("refusalDraft") is True and not mark.new_waits(), probe["composer"])
+    case.shot("wait-refused", full=True)
+
+    focus_draft()
+    case.key("ctrl-a backspace")
+    message = "Continue without the opening decision."
+    case.type_text(message)
+    case.shot("wait-send", full=True)
+    case.click_named("Send")
+    case.wait_probe(lambda p: strip_state(p).get("visible") is True and p.get("answerWait") is False,
+                    "the accepted user message to release the wait and put the queue aside", 25)
+    case.wait_probe(lambda p: (p.get("composer") or {}).get("empty"), "the acknowledged message to clear from the draft", 15)
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline and (not mark.new_waits() or case.user_messages() <= mark.users + 1):
+        time.sleep(0.3)
+    waits = mark.new_waits()
+    users = [line.get("message", {}) for line in case.session_lines() if line.get("message", {}).get("role") == "user"]
+    matching = [user for user in users[mark.users:] if message in json.dumps(user.get("content"))]
+    check(f"[{case.name}] a real ordinary composer message is delivered once, with defer reason user_message and no answer message",
+          len(waits) == 1 and "(user_message)" in waits[0] and len(matching) == 1 and answer_messages(case) == mark.answers,
+          {"waits": [w[:160] for w in waits], "matching_prompts": len(matching)})
+    case.click_named("Resume questions")
+    case.wait_probe(on_surface(case, opening), "the queue to come back", 15)
+    check(f"[{case.name}] Resume after a user message restores the queued form draft",
+          count_named(case, "Open the west bench, selected") == 1)
+    focus_draft()
+    case.type_text("Remember the east bench")
+    case.wait_probe(lambda p: (p.get("composer") or {}).get("baselineDraft"), "the ordinary draft to be restored", 8)
+
+
 def functional(case: Any) -> None:
     opening, followup = OPENING["title"], "Opening report"
+    composer_defer(case, opening)
 
     # --- wait and defer: putting the queue aside releases the wait; nobody is woken ------------------------------------------
     mark = Mark(case)

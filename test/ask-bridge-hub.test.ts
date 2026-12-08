@@ -111,6 +111,29 @@ describe("ask bridge hub", () => {
     expect(late.peer.of("ask.closed")[0]).toMatchObject({ seq: 3, outcome: "answered", opId: "o" });
   });
 
+  test("only the broker can defer a wait and an outdated wait id cannot defer the next one", async () => {
+    const v = await view();
+    hub.subscribe(v.server);
+    const p = await plugin();
+    p.send({ v: 1, type: "snapshot", epoch: "b.1", seq: 0, flows: [], waitId: "current" });
+    await v.peer.until(() => v.peer.of("ask.snapshot").length === 1);
+    expect(hub.answerWaitId).toBe("current");
+    expect(v.peer.of("ask.snapshot")[0]).not.toHaveProperty("waitId");
+    await expect(hub.request(v.server, "queue", { action: "user-message", waitId: "current" }))
+      .resolves.toMatchObject({ error: { code: "bad-request" } });
+    await expect(hub.deferAnswerWait("old")).resolves.toEqual({});
+    expect(p.records).toHaveLength(0);
+
+    const ack = hub.deferAnswerWait("current");
+    await p.until(() => p.records.length === 1);
+    expect(p.records[0]).toMatchObject({ op: "queue", action: "user-message", waitId: "current" });
+    p.send({ v: 1, requestId: p.records[0].requestId, ok: true, result: { aside: true } });
+    await expect(ack).resolves.toEqual({ aside: true });
+    hub.disconnectPlugin();
+    await v.peer.until(() => v.peer.of("ask.state").at(-1)?.connected === false);
+    expect(hub.answerWaitId).toBeUndefined();
+  });
+
   test("a seq jump is a protocol violation: the connection is dropped and the view is told", async () => {
     const v = await view();
     hub.subscribe(v.server);
