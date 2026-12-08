@@ -83,6 +83,45 @@ describe("window kit v1: opening and placing", () => {
     expect(kit.open("answer").x).toBeGreaterThanOrEqual(408);
   });
 
+  test("opening an answer beside an unmoved sheet places both without overlap", () => {
+    host(); define("sheet", { title: "Questions", min: [360, 300], pref: [880, 700] }); define();
+    const centered = kit.open("sheet");
+    const answer = kit.open("answer");
+    const sheet = kit.rectOf("sheet");
+    expect(sheet.x).toBeLessThan(centered.x);
+    expect(sheet.x + sheet.w).toBeLessThan(answer.x);
+    expect(answer.x + answer.w).toBeLessThanOrEqual(1280);
+    expect(lastSpec().props.kitWindow).toBe("answer");
+    kit.close("answer");
+    expect(kit.rectOf("sheet")).toEqual(centered);
+  });
+
+  test("opening an answer preserves a sheet moved by the user", () => {
+    host(); define("sheet", { title: "Questions", min: [360, 300], pref: [880, 700] }); define();
+    kit.open("sheet");
+    const sheet = kit.place("sheet", { x: 200, y: 8, w: 880, h: 784 });
+    kit.open("answer");
+    kit.close("answer");
+    expect(kit.rectOf("sheet")).toEqual(sheet);
+  });
+
+  test("an answer with remembered geometry does not move the sheet", () => {
+    host(); define("sheet", { title: "Questions", min: [360, 300], pref: [880, 700] }); define();
+    const answer = kit.place("answer", { x: 0, y: 60, w: 280, h: 480 });
+    const sheet = kit.open("sheet");
+    expect(kit.open("answer")).toEqual(answer);
+    kit.close("answer");
+    expect(kit.rectOf("sheet")).toEqual(sheet);
+  });
+
+  test("uses the fallback when the viewport cannot fit both minimum windows", () => {
+    host(); define("sheet", { title: "Questions", min: [360, 300], pref: [880, 700] }); define();
+    app.viewport = { width: 580, height: 500 };
+    const sheet = kit.open("sheet");
+    expect(kit.open("answer")).toMatchObject({ w: 280, h: expect.any(Number) });
+    expect(kit.rectOf("sheet")).toEqual(sheet);
+  });
+
   test("opening an open window raises it and opens nothing more", () => {
     host(); define(); define("context", { title: "Context", min: [220, 200], pref: [560, 460] });
     kit.open("answer"); kit.open("context");
@@ -247,6 +286,21 @@ describe("window kit v1: the window copy", () => {
     expect(tree.byId("kw-answer-title").handlers.has("on_mouse_down")).toBe(false);
     expect(tree.byId("kw-answer-body").handlers.has("on_mouse_down")).toBe(true);
     expect(tree.byId("kw-answer-close").styles.get("accessibility_label")?.[0]).toBe("Close Your own answer");
+  });
+
+  test("a window kind owns the setup and cleanup of each copy", () => {
+    const init = vi.fn();
+    const dispose = vi.fn();
+    const { copy: first, cx } = copy("context", { init, dispose });
+    expect(init).toHaveBeenNthCalledWith(1, first);
+    kit.place("context", { x: 8, y: 8, w: 340, h: 300 });
+    const replacement = new kit.KitCopy(cx, { kitWindow: "context", overlay: kit.shared.wins.context.overlay });
+    expect(init).toHaveBeenNthCalledWith(2, replacement);
+    first.dispose();
+    expect(dispose).toHaveBeenCalledExactlyOnceWith(first);
+    expect(replacement.current).toBe(true);
+    replacement.dispose();
+    expect(dispose).toHaveBeenNthCalledWith(2, replacement);
   });
 
   test("the title can add a muted, truncating detail without changing the registered title", () => {
