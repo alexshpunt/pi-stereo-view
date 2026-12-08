@@ -1,0 +1,102 @@
+import type { Message, TextRow } from "./rpc-preview-history.ts";
+
+export type SendMode = "steer" | "followUp";
+export type PendingSend = { mode: SendMode; state: "sending" | "queued" };
+export type SendReceipt = { mode: SendMode; at: number };
+type Item = { id: string; text: string; mode: SendMode };
+
+const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(text => typeof text === "string");
+
+/** Pi's queue snapshots are authoritative; the outstanding request is not a queue item. */
+export class RpcPreviewSendQueue {
+  private queues: Record<SendMode, Item[]> = { steer: [], followUp: [] };
+  private nextId = 0;
+  private sending?: Item;
+  private delivering?: Item;
+
+  begin(text: string, mode: SendMode): void {
+    this.sending = this.item(text, mode);
+  }
+
+  finish(): void {
+    this.sending = undefined;
+  }
+
+  settle(): void {
+    this.delivering = undefined;
+  }
+
+  clear(): void {
+    this.finish();
+    this.delivering = undefined;
+    this.queues = { steer: [], followUp: [] };
+  }
+
+  update(steering: unknown, followUp: unknown): boolean {
+    if (!strings(steering) || !strings(followUp)) return false;
+    const removed: Item[] = [];
+    for (const [mode, texts] of [["steer", steering], ["followUp", followUp]] as const) {
+      const previous = this.queues[mode];
+      // A delivery removes the first matching occurrence, including when two
+      // adjacent entries have identical text. A new send appends at the end.
+      if (texts.length === previous.length - 1) {
+        let i = texts.length;
+        while (i > 0 && texts[i - 1] === previous[i]!.text) i--;
+        if (texts.slice(0, i).every((text, index) => text === previous[index]!.text)) {
+          removed.push(previous[i]!);
+          this.queues[mode] = [...previous.slice(0, i), ...previous.slice(i + 1)];
+          continue;
+        }
+      }
+      const byText = new Map<string, { items: Item[]; used: number }>();
+      for (const item of previous) {
+        const group = byText.get(item.text);
+        if (group) group.items.push(item);
+        else byText.set(item.text, { items: [item], used: 0 });
+      }
+      this.queues[mode] = texts.map(text => {
+        const group = byText.get(text);
+        const existing = group?.items[group.used++];
+        if (existing) return existing;
+        if (this.sending?.mode !== mode) return this.item(text, mode);
+        const accepted = { ...this.sending, text };
+        this.finish();
+        return accepted;
+      });
+      for (const { items, used } of byText.values()) removed.push(...items.slice(used));
+    }
+    if (removed.length) this.delivering = removed.length === 1 ? removed[0] : undefined;
+    return true;
+  }
+
+  /** A dequeue alone is not delivery (for example after clearing the queue). */
+  messageStarted(message: Message, at: number): SendReceipt | undefined {
+    const candidate = this.delivering;
+    this.delivering = undefined;
+    if (!candidate || message.role !== "user") return;
+    const content = message.content;
+    const text = typeof content === "string" ? content : content?.find(block => block.type === "text")?.text;
+    // Pi can append resize hints when it normalizes a queued image at delivery.
+    if (text === candidate.text || (Array.isArray(content) && content.some(block => block.type === "image") && text?.startsWith(`${candidate.text}\n\n`))) {
+      return { mode: candidate.mode, at };
+    }
+  }
+
+  rows(): TextRow[] {
+    const { steer, followUp } = this.queues;
+    const make = ({ id, text, mode }: Item, state: PendingSend["state"]): TextRow => ({
+      id, kind: "user", text, pendingSend: { state, mode },
+    });
+    const pending = this.sending;
+    return [
+      ...steer.map(item => make(item, "queued")),
+      ...(pending?.mode === "steer" ? [make(pending, "sending")] : []),
+      ...followUp.map(item => make(item, "queued")),
+      ...(pending?.mode === "followUp" ? [make(pending, "sending")] : []),
+    ];
+  }
+
+  private item(text: string, mode: SendMode): Item {
+    return { id: `pending-send-${++this.nextId}`, text, mode };
+  }
+}
