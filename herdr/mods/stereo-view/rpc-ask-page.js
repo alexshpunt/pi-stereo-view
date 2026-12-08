@@ -13,6 +13,7 @@ import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { isAnswered, reviewStep } from "./rpc-ask-form-model.js";
 import { queueParts } from "./rpc-ask-queue.js";
+import { editorBox } from "./rpc-ask-form-question.js";
 
 export const SHEET_KIND = "sheet";
 export const SHEET_MIN = [360, 300];
@@ -56,6 +57,7 @@ export function renderPage(occupant, base, surface, size = {}) {
     width,
     keepTracked: surface === "sheet",
   });
+  occupant.pageEditor = undefined;
   const { ctx, flow, form, onReview } = pc;
   const { t } = ctx;
   const stale = occupant.controller.stale;
@@ -130,11 +132,12 @@ function outline(occupant, pc) {
   for (const item of items) {
     const current = form.step === item.index;
     const done = item.question && isAnswered(form, item.question);
+    const skipped = item.question && form.skipped.includes(item.question.id);
     const id = `rpc-ask-outline-${item.index}`;
     const tab = focusRing(ctx.track(Button.new(id).h(TAB_HEIGHT).flex_none().px(8).rounded(6).items_center().gap(4).cursor_pointer().tab_stop(true)
       .bg(current ? palette.selection : "#00000000").hover(style => style.bg(current ? palette.selection : t.hover)), id), ctx.ring)
       .on_key_down(ctx.keys())
-      .accessibility_label(item.question ? `${item.label}, ${done ? "answered" : "unanswered"}${current ? ", current" : ""}` : `Review${current ? ", current" : ""}`)
+      .accessibility_label(item.question ? `${item.label}, ${skipped ? "skipped" : done ? "answered" : "unanswered"}${current ? ", current" : ""}` : `Review${current ? ", current" : ""}`)
       .on_click(() => ctx.stepTo(() => occupant.controller.go(item.index)));
     if (item.question) tab.child(text().flex_none().text_color(current ? palette.accent : t.muted).child(String(item.index + 1)));
     tab.child(text().flex_none().whitespace_nowrap().text_color(current ? palette.accent : t.foreground).child(item.label));
@@ -157,34 +160,69 @@ function sections(occupant, pc) {
     const current = form.step === qi;
     const section = v_flex().id(`rpc-ask-section-${qi}`).w_full().min_w(0).pt(12).pb(8).when(qi > 0, el => el.border_t_1().border_color(soft(palette.line)))
       .accessibility_label(question.label);
-    section.child(occupant.pagePrompt(question, qi, current, ctx, text));
+    const skipped = form.skipped.includes(question.id);
+    // Guard on the live step after go(): skipped questions stay visible, but their buttons must never mutate another question.
+    const select = () => {
+      if (onReview || skipped) return false;
+      if (occupant.controller.form()?.step !== qi) occupant.controller.go(qi);
+      return occupant.controller.form()?.step === qi;
+    };
+    const act = action => () => { if (select()) action(); };
+    const editor = (kind, arg) => act(() => occupant.controller.openEditor(kind, arg));
+    const sectionContext = { ...ctx, selectQuestion: select, active: ctx.active && !onReview && !skipped };
+    sectionContext.keys = occupant.keyHandler(question, sectionContext);
+    occupant.setupButtons(sectionContext);
+    const prefix = `rpc-ask-q${qi}`;
+    section.child(occupant.pagePrompt(question, qi, current, sectionContext, text, {
+      noteId: `${prefix}-note`, onNote: editor("question"), keys: sectionContext.keys,
+    }));
     const peek = occupant.peek(question, ctx, text, { flush: true });
     // Keep the indent inside the column's width. A full-width child with a left margin clips at the right edge.
     if (peek) section.child(v_flex().w_full().min_w(0).pl(indent).mb(8).child(peek));
-    section.child(v_flex().w_full().min_w(0).pl(indent).child(occupant.modeRow(question, ctx, text)));
-    section.child(v_flex().w_full().min_w(0).pl(indent).child(occupant.choices(question, form, ctx, text, {
-      optionId: index => `rpc-ask-q${qi}-option-${index}`,
-      // A pick in a section makes it the current question (the outline follows), then picks; it never advances.
-      pick: index => { if (form.step !== qi) occupant.controller.go(qi); occupant.controller.pick(index); },
+    section.child(v_flex().w_full().min_w(0).pl(indent).child(occupant.modeRow(question, sectionContext, text, {
+      typeId: `${prefix}-type`, onType: act(() => occupant.controller.toggleType()), keys: sectionContext.keys,
     })));
+    section.child(v_flex().w_full().min_w(0).pl(indent).child(occupant.choices(question, form, sectionContext, text, {
+      optionId: oi => `${prefix}-option-${oi}`,
+      noteId: oi => `${prefix}-option-note-${oi}`,
+      ownEditId: `${prefix}-own-edit`,
+      pick: oi => act(() => occupant.controller.pick(oi))(),
+      onOwn: editor("custom"),
+      onOption: oi => editor("option", oi)(),
+    })));
+    if (skipped) section.child(text().pl(indent).text_color(ctx.t.muted).child("Skipped"));
     page.child(section);
+    if (!onReview && form.editor?.questionId === question.id) {
+      // The editor is a direct child of the scroller so revealing it does not depend on the section height.
+      const index = qi + 1;
+      occupant.pageEditor = { scroll: occupant.pageScroll, index };
+      section.on_size_change(() => { if (occupant.controller.form()?.editor === form.editor) { occupant.revealEditor(); ctx.wake(); } });
+      page.child(v_flex().w_full().min_w(0).pl(indent).pb(8).child(editorBox(ctx, question)));
+    }
   });
   if (occupant.reveal !== undefined && occupant.reveal < flow.questions.length) occupant.pageScroll.scroll_to_item(occupant.reveal);
   return page;
 }
 
 /** The sheet's Review, over the page: its head with the way back, the review of every question, Cancel form and Submit answers. */
+function appendReviewEditor(occupant, pc, body, index) {
+  if (pc.form.editor?.kind !== "comment") return;
+  body.track_scroll(occupant.reviewScroll).child(editorBox(pc.ctx));
+  occupant.pageEditor = { scroll: occupant.reviewScroll, index };
+}
+
 function finishSheet(occupant, pc, maxHeight) {
   const { ctx, flow, form, text, active } = pc;
   const { t, palette } = ctx;
   const answered = flow.questions.filter(question => isAnswered(form, question)).length;
   const head = h_flex().id("rpc-ask-finish-head").w_full().flex_none().items_center().gap(6).min_h(36).pt(4).pl(4).pr(12)
-    .child(headerButton(pc, "rpc-ask-back", "ask-back", "Back to questions", () => ctx.stepTo(() => occupant.controller.go(flow.questions.length - 1))))
+    .child(headerButton(pc, "rpc-ask-back", "ask-back", "Back to questions", () => ctx.stepTo(() => occupant.controller.back())))
     .child(text().flex_none().font_semibold().text_color(t.foreground).child("Review answers"))
     .child(div().flex_1())
     .child(text().flex_none().text_color(t.muted).child(`${answered} of ${flow.questions.length} answered`));
   const body = v_flex().id("rpc-ask-finish-body").w_full().min_w(0).min_h(0).flex_1().px(12).pt(6).pb(8).overflow_y_scroll()
     .child(occupant.review(flow, form, ctx, text));
+  appendReviewEditor(occupant, pc, body, 1);
   return v_flex().id("rpc-ask-finish").absolute().left_0().right_0().bottom_0().when(Number.isFinite(maxHeight), el => el.max_h(maxHeight))
     .bg(t.background).border_t_1().border_color(palette.line).rounded(12).shadow_lg().overflow_hidden()
     .accessibility_label("Review answers")
@@ -197,12 +235,13 @@ function compactReview(occupant, pc, height, stale) {
   const { t, palette } = ctx;
   const answered = flow.questions.filter(question => isAnswered(form, question)).length;
   const head = h_flex().id("rpc-ask-header").w_full().flex_none().min_w(0).items_center().gap(4).min_h(36).pt(4).pl(6).pr(6)
-    .child(headerButton(pc, "rpc-ask-back", "ask-back", "Back to questions", () => ctx.stepTo(() => occupant.controller.go(flow.questions.length - 1))))
+    .child(headerButton(pc, "rpc-ask-back", "ask-back", "Back to questions", () => ctx.stepTo(() => occupant.controller.back())))
     .child(text().flex_1().min_w(0).truncate().text_color(t.foreground).child("Review answers"));
   for (const control of pageControls(occupant, pc)) head.child(control);
   const body = v_flex().id("rpc-ask-page").w_full().min_w(0).min_h(0).px(narrow(ctx.width) ? NARROW_SIDE : SIDE).pt(8).pb(12).overflow_y_scroll()
     .child(text().text_color(t.muted).mb(6).child(`${answered} of ${flow.questions.length} answered`))
     .child(occupant.review(flow, form, ctx, text));
+  appendReviewEditor(occupant, pc, body, 2);
   const panel = v_flex().id("rpc-ask-form").w_full().flex_none().min_w(0).min_h(0).when(Number.isFinite(height), el => el.max_h(height))
     .rounded(12).overflow_hidden().bg(rpcRowSurface(t)).border_1().border_color(soft(palette.line)).shadow_lg().text_color(t.foreground)
     .accessibility_label(`${flow.title ?? "Questions"}, question form, maximized review`)

@@ -7,7 +7,7 @@ import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
 import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
-import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
@@ -16,7 +16,7 @@ import { TerminalDock } from "./rpc-terminal-dock.js";
 import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { AskStore } from "./rpc-ask-store.js";
 import { AskFormController } from "./rpc-ask-form-model.js";
-import { AskFormOccupant } from "./rpc-ask-form.js";
+import { AskFormOccupant, askFocusKeys } from "./rpc-ask-form.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
 import * as windowKit from "./rpc-window-kit.js";
@@ -241,6 +241,21 @@ export class RpcPreviewView {
       wake: () => this.wake(false),
       after: (ms, task) => this.cx.timer.after(ms, task),
       writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
+      // The form's own editor for notes and a custom answer (until slice E moves answer text into the composer). A native
+      // state may only be made in an event handler, and the controller opens an editor only from one.
+      editorHost: {
+        create: ({ text }) => {
+          // Keep the panel's Save row in view at a short dock height; longer text scrolls inside the input.
+          const state = TextareaState.new({ value: text, placeholder: "Type your answer here", rows: 3 });
+          this.cx.timer.after(50, () => {
+            if (this.askForm.textarea !== state) return;
+            state.focus();
+            this.askOccupant.revealEditor();
+            this.wake(false);
+          });
+          return state;
+        },
+      },
     });
     this.dockHost = new DockHost();
     /** One focus handle per dock item, and the opener that the keyboard returns to when the popup closes. */
@@ -793,13 +808,16 @@ export class RpcPreviewView {
     const flow = this.askForm?.flow();
     if ((!flow && !this.askForm?.queue.resumable()) || typeof this.cx?.focus_handle !== "function") return;
     const questions = flow?.questions ?? [];
-    const options = Math.max(0, ...questions.map(question => question.options.length));
     const keys = [...QUEUE_FOCUS_KEYS, "rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit",
       // Window sizes (slice W): the controls that change them, the handle, and the page layout's own controls.
       "rpc-ask-sheet", "rpc-ask-max", "rpc-ask-restore", "rpc-ask-handle", "rpc-ask-back",
-      ...Array.from({ length: options }, (_, index) => `rpc-ask-option-${index}`),
+      ...(flow ? askFocusKeys(flow) : []),
       ...questions.map((_, index) => `rpc-ask-edit-${index}`),
-      ...questions.flatMap((question, qi) => question.options.map((_, oi) => `rpc-ask-q${qi}-option-${oi}`)),
+      ...questions.flatMap((question, qi) => [
+        `rpc-ask-q${qi}-note`, `rpc-ask-q${qi}-type`, `rpc-ask-q${qi}-own-edit`,
+        ...Array.from({ length: question.options.length + 1 }, (_, oi) => `rpc-ask-q${qi}-option-${oi}`),
+        ...question.options.map((_, oi) => `rpc-ask-q${qi}-option-note-${oi}`),
+      ]),
       ...Array.from({ length: questions.length + 1 }, (_, index) => `rpc-ask-outline-${index}`)];
     for (const key of keys) if (!this.dockFocus.has(key)) this.dockFocus.set(key, this.cx.focus_handle());
   }
@@ -1251,6 +1269,7 @@ export class RpcPreviewView {
   }
 
   moveControlFocus(previous) {
+    if (this.askOccupant.tabFromJumpMenu()) return;
     if (previous) globalThis.window.focus_prev();
     else globalThis.window.focus_next();
     this.activityKeyboardFocus.record([...this.clockFocus.values(), ...this.activityControlFocus.values()]);

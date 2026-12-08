@@ -1,21 +1,26 @@
-// The ask_user form of GUI v2 as an exclusive dock occupant (LPT-2297, walking skeleton). Reference: pierdr
-// `mockups/ask-user-styles/` variant F "Mix" (round 5), compact size, blocking ask with one question.
+// The ask_user form of GUI v2 as an exclusive dock occupant (LPT-2297, walking skeleton; LPT-2298, the questions). Reference:
+// pierdr `mockups/ask-user-styles/` variant F "Mix" (round 5), compact size.
 //
 // It draws what the AskFormController holds and sends the reader's actions to it; it knows nothing of sockets, drafts or
 // operation ids. The dock host decides when it is shown and shrinks the terminals to a strip beside it.
 //
-// What this slice draws (form contract v1, pierdr docs/ask-user/ask-form-v1.md): the two-line header (form name and the dismiss
-// button; the trail with the question name first and the counter with its arrows last), the context's first three lines, the
-// choice list for a single or multiple question, Next, and the Review step with Cancel form and Submit answers. Left to the
-// slices that own them, and not drawn here so that no control is dead: Skip, notes, change of type and the question menu (Q);
-// the handle, the sheet and Maximize (W); the context's Open and images (C); the pending pill and the queue (B); the answer
-// editor in the composer (E).
+// What is drawn (form contract v1, pierdr docs/ask-user/ask-form-v1.md): the two-line header (form name and the dismiss
+// button; the trail with the question name and its menu first, the counter with its arrows last), the context's first three
+// lines, the choices of a single or multiple question with a note button on each option and on the question, the "Write your
+// own" row, the type toggle, Skip and Next, and the Review step with its notes, the skipped and unanswered marks, Cancel form
+// and Submit answers. The sheet and maximized form reuse question and Review parts. Context Open/images (C) and the
+// composer editor (E) attach to those same parts; until then the notes are written in the form's own editor.
+//
+// The question body is rpc-ask-form-question.js and the Review body rpc-ask-form-review.js; this file is the frame around them
+// (header, trail, question menu, footer, status) and the keyboard.
 import { div } from "gpui-kit";
 import { Button, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
-import { isAnswered, reviewStep } from "./rpc-ask-form-model.js";
+import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
+import { choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
+import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
 import { SHEET_KIND, renderPage, sheetWindow } from "./rpc-ask-page.js";
@@ -34,10 +39,6 @@ const narrow = ctx => Number.isFinite(ctx.width) && ctx.width <= NARROW_WIDTH;
 const TRAIL_HEIGHT = 30;
 const BODY_PAD = { x: 12, top: 8, bottom: 12 };
 const FOOT_PAD = { left: 12, right: 8, top: 4, bottom: 8 };
-const PROMPT_ROW = 28; // the row of the prompt keeps the height of the note button that slice Q adds to it
-const PROMPT_TOP = 4;
-const PEEK_LINES = 3;
-const PEEK_INSET = { x: 8, y: 4 };
 const LINE_RATIO = 1.43;
 /** The mockup's foreground form never grows past this (`max-height: min(calc(100dvh - 200px), 650px)`). */
 const MAX_HEIGHT = 650;
@@ -46,6 +47,10 @@ const STALE_OPACITY = 0.55;
 /** The resize handle's strip along the form's top edge (mockup `.mix-handle`). */
 const HANDLE_HEIGHT = 10;
 const CLEAR = "#00000000";
+/** Mockup `.jump-list`: inset 8 from the header's sides, at most 360 wide, rows of 28. */
+const JUMP = { inset: 8, maxWidth: 360, pad: 4, row: 28, gap: 2 };
+/** A label this long is likely cut by the trail, so it gets a tooltip with its full text (mockup `data-tip-cut`). */
+const LONG_LABEL = 28;
 
 /**
  * The form's soft palette: variant F's own tokens (mockup `styles.css`, Paper and Ink). The accent of the App theme is a
@@ -54,9 +59,9 @@ const CLEAR = "#00000000";
  */
 export const ASK_PALETTES = {
   light: { selection: "#eaf3f0", selectionBorder: "#bdc4c4", accent: "#284e46", solid: "#36594f", solidHover: "#284e46", solidText: "#ffffff",
-    gold: "#785516", danger: "#923e4a", icon: "#727278", line: "#dedee0", focus: "#546d9a" },
+    gold: "#785516", danger: "#923e4a", icon: "#727278", line: "#dedee0", mint: "#d6ebe6", focus: "#546d9a" },
   dark: { selection: "#203632", selectionBorder: "#4c595f", accent: "#afdbcb", solid: "#b3daca", solidHover: "#c6e6d7", solidText: "#172720",
-    gold: "#e5c884", danger: "#f0aab3", icon: "#a0a9b5", line: "#363d47", focus: "#9fb9e5" },
+    gold: "#e5c884", danger: "#f0aab3", icon: "#a0a9b5", line: "#363d47", mint: "#173737", focus: "#9fb9e5" },
 };
 
 /** Paper or Ink palette by the lightness of the theme's page. */
@@ -65,6 +70,22 @@ export function askPalette(t) {
   const channel = (at) => Number.parseInt(hex.slice(at, at + 2), 16);
   const lightness = hex ? (0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)) / 255 : 1;
   return lightness < 0.5 ? ASK_PALETTES.dark : ASK_PALETTES.light;
+}
+
+/**
+ * The ids of every control the form may draw for a flow. The view makes one focus handle per id when the flow arrives (a
+ * handle may only be made outside a render), so Tab, the arrow keys and a native probe can see which control has focus.
+ */
+export function askFocusKeys(flow) {
+  const options = Math.max(0, ...flow.questions.map(question => question.options.length));
+  return ["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-jump", "rpc-ask-type", "rpc-ask-note", "rpc-ask-skip",
+    "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit", "rpc-ask-save", "rpc-ask-save-next", "rpc-ask-own-edit",
+    "rpc-ask-comment-submit", "rpc-ask-comment-cancel", "rpc-ask-editor",
+    // The options and the "Write your own" row after them; a note button for every option.
+    ...Array.from({ length: options + 1 }, (_, index) => `rpc-ask-option-${index}`),
+    ...Array.from({ length: options }, (_, index) => `rpc-ask-option-note-${index}`),
+    ...flow.questions.map((_, index) => `rpc-ask-edit-${index}`),
+    ...Array.from({ length: flow.questions.length + 1 }, (_, index) => `rpc-ask-jump-${index}`)];
 }
 
 const line = size => Math.round(size * LINE_RATIO);
@@ -93,6 +114,13 @@ export class AskFormOccupant {
     this.reveal = undefined;
     this.pageScroll = ScrollHandle.new();
     this.outlineScroll = ScrollHandle.new();
+    this.reviewScroll = ScrollHandle.new();
+    /** The header's height as last measured (two lines and their padding until it is), where the question menu starts. */
+    this.headerHeight = 66;
+    /** The body's scroll state: an editor that opens at the end of a long body is scrolled into view. */
+    this.bodyScroll = ScrollHandle.new();
+    this.jumpScroll = ScrollHandle.new();
+    this.crumbWidths = new Map();
   }
 
   /** "exclusive" in the dock (the terminals become a strip), "overlay" when maximized over the pane. */
@@ -191,66 +219,84 @@ export class AskFormOccupant {
       // Track first, then the tab stop: the order the terminal dock uses, and the one that makes the handle a tab stop.
       return element.track_focus(handle).tab_stop(true);
     };
+    const focus = id => { base.focusHandle?.(id)?.focus(); };
     // A step change redraws the body, and the control that had focus (Next, a Review row) may be gone: keyboard focus then stays
     // on the header's Next question arrow, which every step has, so Tab keeps walking from inside the form.
-    const stepTo = change => { change(); base.focusHandle?.("rpc-ask-next")?.focus(); };
-    const ctx = { ...base, palette, ring: { accent: palette.focus }, track, stepTo };
+    const stepTo = change => { change(); focus("rpc-ask-next"); };
     const size = typography.uiSize;
-    const text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
+    const ctx = { ...base, palette, ring: { accent: palette.focus }, track, stepTo, focus, controller, flow, form, size,
+      active: controller.canAct(form), formHeight: this.formHeight };
+    ctx.text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
+    ctx.lineHeight = line(size);
+    const { text } = ctx;
     const stale = controller.stale;
-    const active = controller.canAct(form);
+    const active = ctx.active;
     const cap = Number.isFinite(ctx.height) ? Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.floor(ctx.height))) : MAX_HEIGHT;
     // A height the reader dragged replaces the natural cap (mockup: `max-height: none`), within the pane and the dock's room.
     const sized = this.ui.heightFor(ctx.paneHeight, ctx.height);
     const onReview = form.step === reviewStep(flow);
     const question = onReview ? undefined : flow.questions[form.step];
 
-    const keys = this.keyHandler(question, ctx, active);
+    const keys = this.keyHandler(question, ctx);
     ctx.keys = keys;
-    // `always`: a window-size control works while the form cannot act (disconnected, sending): it only changes the view.
-    const iconButton = (id, name, label, onClick, width = CONTROL, always = false) => focusRing(
-      track(Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
-        .hover(style => style.bg(t.hover)), id), ctx.ring)
-      .on_key_down(keys())
-      .accessibility_label(label)
-      .tooltip(label)
-      .on_click(() => { if (active || always) onClick(); })
-      .child(ctx.icon(name, palette.icon).size(ICON));
-
+    this.setupButtons(ctx);
     // Line 1: the form name and the dismiss button. Line 2: where you are (question first, counter and arrows last).
-    const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions");
-    // The pending pill, the queue list and, for queued forms, "Put questions aside" (LPT-2300).
-    const queue = queueParts({ controller, ctx, text, flow, narrow: narrow(ctx), iconButton });
+    const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions")
+      .when((flow.title ?? "").length > LONG_LABEL * 2, el => el.tooltip(flow.title));
+    // The pending pill, queue list and background form's put-aside action (LPT-2300).
+    const queue = queueParts({ controller, ctx, text, flow, narrow: narrow(ctx), iconButton: ctx.iconButton });
     const answered = flow.questions.filter(item => isAnswered(form, item)).length;
-    const counter = onReview ? `${answered} of ${flow.questions.length} answered` : `${form.step + 1} of ${flow.questions.length}`;
-    const trail = h_flex().w_full().min_w(0).min_h(TRAIL_HEIGHT).items_center().gap(6).pr(HEAD_PAD.right + 2)
-      .child(text().flex_1().min_w(0).truncate().text_color(t.foreground).child(question ? question.label : "Review"))
+    const steps = stepsOf(flow, form);
+    // The counter counts the questions that are still in the walk; on Review it says how many are answered.
+    const counter = onReview ? `${answered} of ${flow.questions.length} answered` : `${steps.indexOf(form.step) + 1} of ${steps.length - 1}`;
+    const compact = narrow(ctx);
+    const trail = h_flex().w_full().min_w(0).min_h(TRAIL_HEIGHT).items_center().gap(compact ? 2 : 6).pr(compact ? 0 : HEAD_PAD.right + 2)
+      .child(this.crumb(question ? question.label : "Review", form, ctx, onReview))
       .child(h_flex().flex_none().items_center()
-        .child(iconButton("rpc-ask-previous", "ask-up", "Previous question", () => controller.back(), SMALL_CONTROL))
-        .child(text().flex_none().whitespace_nowrap().px(2).text_color(t.muted).child(counter))
-        .child(iconButton("rpc-ask-next", "ask-down", "Next question", () => controller.next(), SMALL_CONTROL)));
+        .child(ctx.iconButton("rpc-ask-previous", "ask-up", "Previous question", () => controller.back(), { width: SMALL_CONTROL }))
+        .child(text().flex_none().whitespace_nowrap().px(compact ? 0 : 2).text_color(t.muted).child(counter))
+        .child(ctx.iconButton("rpc-ask-next", "ask-down", "Next question", () => controller.next(), { width: SMALL_CONTROL })));
     const titlePill = queue.pill("title");
     const trailPill = queue.pill("trail");
     const lineOne = h_flex().w_full().min_w(0).items_center().gap(6).child(title);
     if (titlePill) lineOne.child(titlePill);
-    lineOne.child(iconButton("rpc-ask-sheet", "ask-sheet", "Open as a sheet", () => this.setSize("sheet"), CONTROL, true))
-      .child(iconButton("rpc-ask-max", "ask-max", "Maximize", () => this.setSize("max"), CONTROL, true))
+    lineOne.child(ctx.iconButton("rpc-ask-sheet", "ask-sheet", "Open as a sheet", () => this.setSize("sheet"), { always: true }))
+      .child(ctx.iconButton("rpc-ask-max", "ask-max", "Maximize", () => this.setSize("max"), { always: true }))
       .child(queue.dismiss());
     if (trailPill) trail.child(trailPill);
     const header = v_flex().id("rpc-ask-header").w_full().flex_none().min_w(0)
+      .on_size_change(measured => { this.headerHeight = measured.height / (settings().zoom || 1); })
       .pl(narrow(ctx) ? NARROW_SIDE : HEAD_PAD.left).pr(HEAD_PAD.right).pt(HEAD_PAD.top).pb(HEAD_PAD.bottom)
       .child(lineOne).child(trail);
 
-    const body = onReview ? this.review(flow, form, ctx, text) : this.question(question, form, ctx, text);
-    const scroll = div().id("rpc-ask-body").w_full().min_w(0).min_h(0).flex_1().overflow_y_scroll()
-      .child(v_flex().w_full().min_w(0).pl(narrow(ctx) ? NARROW_SIDE : BODY_PAD.x).pr(narrow(ctx) ? NARROW_SIDE : BODY_PAD.x).pt(BODY_PAD.top).pb(BODY_PAD.bottom).child(body));
+    const body = (onReview ? reviewBody(ctx) : questionBody(ctx, question)).id("rpc-ask-step-content");
+    if (form.editor) {
+      // The note preview above the editor can grow as the reader types. Reveal the editor again after any such resize.
+      const editor = form.editor;
+      body.on_size_change(() => {
+        if (form.editor !== editor) return;
+        this.revealEditor();
+        base.wake();
+      });
+    }
+    const side = narrow(ctx) ? NARROW_SIDE : BODY_PAD.x;
+    const scroll = v_flex().id("rpc-ask-body").w_full().min_w(0).min_h(0).flex_1()
+      .px(side).pt(BODY_PAD.top).pb(BODY_PAD.bottom).overflow_y_scroll().track_scroll(this.bodyScroll)
+      .child(body.flex_none());
+    // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
+    if (form.editor) scroll.child(editorBox(ctx, question).flex_none());
+
+    // The question menu floats over the body, just under the header. Paint it last, above the body. The menu's click
+    // handlers stop propagation separately: a painted overlay does not occlude hitboxes behind it in GPUI.
+    const menu = form.jump ? this.jumpMenu(ctx) : undefined;
 
     const root = v_flex().id("rpc-ask-form").relative().w_full().min_w(0).rounded(RADIUS).overflow_hidden().bg(rpcRowSurface(t))
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(stale, el => el.opacity(STALE_OPACITY))
       .when(sized === undefined, el => el.max_h(cap)).when(sized !== undefined, el => el.h(sized).flex_none())
       .child(header).child(queue.list() ?? div()).child(scroll).child(this.footer(form, onReview, ctx, text, active))
-      .child(this.handle(ctx, sized));
+      .child(this.handle(ctx, sized))
+      .when(Boolean(menu), el => el.child(menu));
     return this.trackForm(root, ctx);
   }
 
@@ -309,36 +355,221 @@ export class AskFormOccupant {
     return ctx.track(strip.child(bar), "rpc-ask-handle");
   }
 
+  setupButtons(ctx) {
+    const { active, keys, palette, t, text, track } = ctx;
+    /** An icon button: a tab stop with a tooltip, and a small dot when `dot` says there is something behind it. */
+    ctx.iconButton = (id, name, label, onClick, { width = CONTROL, dot = false, color = palette.icon, always = false, key = keys() } = {}) => {
+      const button = focusRing(
+        track(Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
+          .relative().hover(style => style.bg(t.hover)), id), ctx.ring)
+        .on_key_down(key)
+        .accessibility_label(label)
+        .tooltip(label)
+        .on_click(() => { if (active || always) onClick(); })
+        .child(ctx.icon(name, color).size(ICON));
+      // Mockup `.note-dot`: a 5 px dot in the accent at the corner of the button.
+      return dot ? button.child(div().absolute().top(4).right(4).size(5).rounded_full().bg(palette.accent)) : button;
+    };
+    /** A text button of the footer and the editor. `primary` is F's green, `danger` the cancel color, `quiet` the muted one. */
+    ctx.button = (id, label, onClick, { primary = false, danger = false, quiet = false, enabled = active, height = CONTROL, hold = false, key = keys() } = {}) => {
+      let el = track(Button.new(id).h(height).flex_none().px(quiet ? 6 : 8).rounded(6).items_center().justify_center().tab_stop(true), id);
+      if (enabled) el = el.cursor_pointer().hover(style => style.bg(primary ? palette.solidHover : t.hover));
+      el = focusRing(el, ctx.ring).on_key_down(key).accessibility_label(enabled ? label : `${label}, unavailable`)
+        .on_click(() => { if (enabled) onClick(); });
+      // The primary action is F's green: dark green with white text in Paper, mint with dark text in Ink.
+      if (primary) el = el.bg(enabled ? palette.solid : t.hover);
+      const color = primary ? (enabled ? palette.solidText : t.dim ?? t.muted) : danger ? palette.danger : quiet ? t.muted : t.foreground;
+      return el.child(text().whitespace_nowrap().text_color(color).when(primary || hold, node => node.font_semibold()).child(label));
+    };
+  }
+
+  /** Reveal the in-form editor after the host has laid it out. */
+  revealEditor() {
+    const target = this.size() === "dock" ? { scroll: this.bodyScroll, index: 1 } : this.pageEditor;
+    target?.scroll.scroll_to_item(target.index);
+  }
+
+  /** The question name with a chevron: it opens the menu of every question and Review (mockup `.crumb-jump`). */
+  crumb(label, form, ctx, onReview) {
+    const { t, palette, controller, text, flow } = ctx;
+    const compact = narrow(ctx);
+    if (this.crumbFlow !== flow.flowId) {
+      this.crumbFlow = flow.flowId;
+      this.crumbWidths.clear();
+    }
+    const step = form.step;
+    let widths = this.crumbWidths.get(step);
+    if (!widths) this.crumbWidths.set(step, widths = {});
+    // Measure both the text slot and one unclipped copy of the label. Character counts miss narrow and wide glyphs.
+    const cut = () => widths.natural > widths.allocated;
+    const measure = field => ({ width }) => {
+      const wasCut = cut();
+      widths[field] = width;
+      if (cut() !== wasCut && flow.flowId === this.crumbFlow && step === form.step) ctx.wake();
+    };
+    const caption = text().min_w(0).text_color(t.foreground).child(label);
+    if (onReview) caption.flex_none().whitespace_nowrap();
+    else caption.truncate().id(`rpc-ask-crumb-text-${step}`).on_size_change(measure("allocated"));
+    const button = ctx.track(Button.new("rpc-ask-jump").h(SMALL_CONTROL).min_w(0).pl(6).pr(compact ? 2 : 4).ml(-6).rounded(6).items_center().gap(2)
+      .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)).when(form.jump, el => el.bg(t.hover)), "rpc-ask-jump");
+    const slot = h_flex().flex_1().min_w(0).items_center().relative()
+      .child(focusRing(button, ctx.ring).on_key_down(form.jump ? this.jumpKeys(ctx, step) : ctx.keys())
+        .accessibility_label(`${label}, go to another question`)
+        .when(!onReview && cut(), el => el.tooltip(label))
+        .on_click(() => {
+          if (form.jump) return this.closeJump(form);
+          if (!ctx.active) return;
+          controller.toggleJump();
+          ctx.focus(`rpc-ask-jump-${step}`);
+        })
+        .child(caption)
+        .child(ctx.icon("ask-down", palette.icon).size(compact ? 12 : ICON).flex_none()));
+    // Use the Activity view's off-layout text measuring pattern: GPUI lays out the full text without painting it.
+    if (!onReview) slot.child(h_flex().absolute().left_0().top_0().w(8192).opacity(0)
+      .child(text().id(`rpc-ask-crumb-measure-${step}`).flex_none().whitespace_nowrap().on_size_change(measure("natural")).child(label)));
+    return slot;
+  }
+
   /**
-   * Keyboard for every control of the form (the mockup's `formKey`): Escape cancels (asks again when something is chosen),
-   * Up and Down move focus through the options, Left and Right go to the previous or next question, 1-9 pick that option
-   * (on Review, 1 submits and 2 cancels, each with its second press). Enter and Space on a focused control press it.
+   * The menu of every question that is not skipped, then Review, with the current one marked and the answered ones checked.
+   * It stays inside the form and scrolls when the form is short (mockup `fit()`).
+   */
+  jumpMenu(ctx) {
+    const { flow, form, controller, palette, t, text } = ctx;
+    const steps = stepsOf(flow, form);
+    const top = this.headerHeight + JUMP.gap;
+    // What is left of the form under the header, with a little air at the bottom edge; the list scrolls inside it.
+    const room = (this.formHeight || MAX_HEIGHT) - top - JUMP.gap * 4;
+    const list = v_flex().id("rpc-ask-jump-list").absolute().top(top).left(JUMP.inset).right(JUMP.inset).max_w(JUMP.maxWidth)
+      .max_h(Math.max(84, room)).overflow_y_scroll().track_scroll(this.jumpScroll)
+      .p(JUMP.pad).rounded(8).border_1().border_color(palette.line).bg(t.background)
+      .on_size_change(() => {
+        if (!form.jump) return;
+        // The freshly opened menu has now laid out its rows. Reveal the focused one even when it starts below the fold.
+        const position = steps.findIndex(index => this.tracked.get(`rpc-ask-jump-${index}`)?.is_focused());
+        if (position < 0) return;
+        this.jumpScroll.scroll_to_item(position);
+        ctx.wake();
+      })
+      .shadow_md().accessibility_label("Questions and review")
+      .on_click((_event, click) => click.stop_propagation());
+    steps.forEach(index => {
+      const review = index === reviewStep(flow);
+      const question = flow.questions[index];
+      const current = form.step === index;
+      const done = !review && isAnswered(form, question);
+      const label = review ? "Review" : question.label;
+      const id = `rpc-ask-jump-${index}`;
+      list.child(focusRing(ctx.track(Button.new(id).w_full().min_h(JUMP.row).px(8).py(2).rounded(6).justify_start().cursor_pointer().tab_stop(true)
+        .bg(current ? palette.selection : CLEAR).hover(style => style.bg(current ? palette.selection : t.hover)), id), ctx.ring)
+        .on_key_down(this.jumpKeys(ctx, index))
+        .accessibility_label(`${label}${done ? ", answered" : ""}${current ? ", current" : ""}`)
+        .on_click((_event, click) => {
+          click.stop_propagation();
+          if (!ctx.active) return;
+          controller.jumpTo(index);
+          ctx.focus("rpc-ask-jump");
+        })
+        .child(h_flex().w_full().min_w(0).items_center().gap(8)
+          .child(text().flex_none().w(14).text_color(t.muted).child(review ? "" : String(index + 1)))
+          .child(text().flex_1().min_w(0).truncate().text_color(current ? palette.accent : t.foreground).child(label))
+          .child(done ? ctx.icon("check", palette.accent).size(ICON).flex_none() : div().size(ICON).flex_none())));
+    });
+    return list;
+  }
+
+  closeJump(form) {
+    if (!form?.jump) return false;
+    this.controller.escape();
+    this.tracked?.get("rpc-ask-jump")?.focus();
+    return true;
+  }
+
+  /** Stereo's root binds Tab as an action, before raw key handlers. Only intercept when the open menu owns focus. */
+  tabFromJumpMenu() {
+    const form = this.controller.form();
+    if (!form?.jump || !this.tracked) return false;
+    for (const [id, handle] of this.tracked) {
+      if ((id === "rpc-ask-jump" || id.startsWith("rpc-ask-jump-")) && handle.is_focused()) return this.closeJump(form);
+    }
+    return false;
+  }
+
+  /** F's question menu keys. Enter and Space activate the row's native button. */
+  jumpKeys(ctx, index) {
+    return (event, click) => {
+      const stroke = String(event.keystroke ?? event.key ?? "");
+      if (["escape", "ctrl-c", "tab", "shift-tab"].includes(stroke)) {
+        click.stop_propagation();
+        this.closeJump(ctx.form);
+        return;
+      }
+      if (!["up", "down", "home", "end"].includes(stroke)) return;
+      click.stop_propagation();
+      const steps = stepsOf(ctx.flow, ctx.form);
+      const at = steps.indexOf(index);
+      const to = stroke === "home" ? 0 : stroke === "end" ? steps.length - 1
+        : (at + (stroke === "down" ? 1 : steps.length - 1)) % steps.length;
+      ctx.focus(`rpc-ask-jump-${steps[to]}`);
+      this.jumpScroll.scroll_to_item(to);
+      ctx.wake();
+    };
+  }
+
+  /**
+   * Keyboard for every control of the form (the mockup's `formKey`): Escape closes what is open (the question menu, the
+   * editor) and otherwise cancels (asks again when something is chosen), Up and Down move focus through the options, Left and
+   * Right go to the previous or next question, 1-9 pick that option (on Review, 1 submits and 2 cancels, each with its second
+   * press), N adds a note to the focused option (Shift+N to the question, on Review to the focused action), D skips, T changes
+   * the type, Ctrl+C cancels like Escape. Enter and Space on a focused control press it.
    * Returns a factory: `keys(optionIndex)` is the handler of one control.
    */
-  keyHandler(question, ctx, active) {
-    const { controller } = this;
-    const count = question?.options.length ?? 0;
-    return optionIndex => (event, click) => {
+  keyHandler(question, ctx) {
+    const { controller } = ctx;
+    const count = (question?.options.length ?? 0) + 1;
+    return (optionIndex, reviewAction) => (event, click) => {
       const stroke = String(event.keystroke ?? event.key ?? "");
       const handled = () => { click?.stop_propagation?.(); };
-      // Restoring a page is a view operation, even when the form cannot act (disconnected or sending).
-      if (stroke === "escape" && ctx.escape) { handled(); ctx.escape(); return; }
-      if (!active) return;
-      if (stroke === "escape") { handled(); controller.dismiss(); return; }
+      if (stroke === "escape" || stroke === "ctrl-c") {
+        handled();
+        // Escape saves the innermost editor before it restores a page or dismisses the dock form.
+        if (controller.form()?.editor) { this.closeEditor(ctx); return; }
+        if (ctx.escape) { ctx.escape(); return; }
+        if (ctx.active) controller.escape();
+        return;
+      }
+      if (!ctx.active) return;
       if (stroke === "left") { handled(); ctx.stepTo(() => controller.back()); return; }
       if (stroke === "right") { handled(); ctx.stepTo(() => controller.next()); return; }
       if ((stroke === "up" || stroke === "down") && optionIndex !== undefined && !ctx.page) {
         handled();
         const to = (optionIndex + (stroke === "down" ? 1 : count - 1)) % count;
-        ctx.focusHandle?.(`rpc-ask-option-${to}`)?.focus();
+        ctx.focus(`rpc-ask-option-${to}`);
         return;
       }
       if (/^[1-9]$/.test(stroke)) {
         handled();
+        if (ctx.selectQuestion && !ctx.selectQuestion()) return;
         const n = Number(stroke);
         if (question) { if (n <= count) controller.pick(n - 1); }
         else if (n === 1) controller.review("submit");
         else if (n === 2) controller.review("cancel");
+        return;
+      }
+      if (stroke === "n" || stroke === "shift-n") {
+        if (question && stroke === "n" && !(optionIndex < question.options.length)) return;
+        handled();
+        if (ctx.selectQuestion && !ctx.selectQuestion()) return;
+        if (!question) controller.openEditor("comment", reviewAction ?? "submit");
+        else if (stroke === "shift-n") controller.openEditor("question");
+        else if (optionIndex !== undefined && optionIndex < question.options.length) controller.openEditor("option", optionIndex);
+        return;
+      }
+      if (question && (stroke === "d" || stroke === "t")) {
+        handled();
+        if (ctx.selectQuestion && !ctx.selectQuestion()) return;
+        if (stroke === "d") ctx.stepTo(() => controller.skip());
+        else controller.toggleType();
       }
     };
   }
@@ -393,140 +624,55 @@ export class AskFormOccupant {
     const active = controller.canAct(form);
     const onReview = form.step === reviewStep(flow);
     const question = onReview ? undefined : flow.questions[form.step];
-    ctx.keys = this.keyHandler(question, ctx, active);
+    Object.assign(ctx, {
+      controller, flow, form, active, size, text, lineHeight: line(size), focus: id => { if (id) base.focusHandle?.(id)?.focus(); },
+      advanceFocus: () => (controller.form()?.step === reviewStep(flow) && this.size() === "max" ? "rpc-ask-restore" : "rpc-ask-continue"),
+    });
+    ctx.keys = this.keyHandler(question, ctx);
+    this.setupButtons(ctx);
     return { ctx, text, flow, form, active, onReview, question };
   }
 
-  /** One question of the compact form: prompt, context peek, the choice mode and the options. The parts are shared with the page layout (rpc-ask-page.js). */
-  question(question, form, ctx, text) {
-    const column = v_flex().w_full().min_w(0).child(this.prompt(question, ctx, text));
-    const peek = this.peek(question, ctx, text);
-    if (peek) column.child(peek);
-    return column.child(this.modeRow(question, ctx, text)).child(this.choices(question, form, ctx, text));
+  closeEditor(ctx) {
+    const { controller, flow } = ctx;
+    const { editor } = controller.form();
+    const qi = flow.questions.findIndex(question => question.id === editor.questionId);
+    controller.saveEditor();
+    ctx.focus(openerId(editor, flow.questions[qi], ctx.page ? qi : undefined));
   }
 
-  /** The prompt, in the row that keeps the height of the note button slice Q adds to it. */
-  prompt(question, ctx, text) {
-    return h_flex().w_full().min_w(0).min_h(PROMPT_ROW).items_start().pt(PROMPT_TOP).mb(8)
-      .child(text().flex_1().min_w(0).whitespace_normal().font_semibold().text_color(ctx.t.foreground).child(question.prompt));
+  /** The page uses the same prompt and question note, with a numbered gutter. */
+  pagePrompt(question, index, current, ctx, text, opts) {
+    return h_flex().w_full().min_w(0).items_start().gap(8)
+      .child(text().flex_none().min_w(16).pt(4).text_color(current ? ctx.palette.accent : ctx.t.muted)
+        .when(current, el => el.font_semibold()).child(String(index + 1)))
+      .child(v_flex().flex_1().min_w(0).child(promptRow(ctx, question, opts)));
   }
 
-  /** The prompt in a section of the page layout: the question's number (marked while it is the current question) and the prompt. */
-  pagePrompt(question, index, current, ctx, text) {
-    const { t, palette } = ctx;
-    return h_flex().w_full().min_w(0).items_start().gap(8).mb(8)
-      .child(text().flex_none().min_w(16).pt(PROMPT_TOP).text_color(current ? palette.accent : t.muted).when(current, el => el.font_semibold()).child(String(index + 1)))
-      .child(text().flex_1().min_w(0).pt(PROMPT_TOP).whitespace_normal().font_semibold().text_color(t.foreground).child(question.prompt));
-  }
+  review(_flow, _form, ctx) { return reviewBody(ctx); }
 
-  /** "Choose one" or "Choose any". */
-  modeRow(question, ctx, text) {
-    return h_flex().w_full().min_h(SMALL_CONTROL).items_center().mb(2).px(4)
-      .child(text().text_color(ctx.t.muted).child(question.type === "multi" ? "Choose any" : "Choose one"));
-  }
+  // The parts of a question, in the shape the page layout of slice W reuses (rpc-ask-page.js); the drawing is rpc-ask-form-question.js.
+  question(question, _form, ctx) { return questionBody(ctx, question); }
+  prompt(question, ctx, _text, opts) { return promptRow(ctx, question, opts); }
+  modeRow(question, ctx, _text, opts) { return modeRow(ctx, question, opts); }
+  peek(question, ctx) { return contextPeek(ctx, question); }
+  choices(question, _form, ctx, _text, opts) { return choiceList(ctx, question, opts); }
 
-  /**
-   * The options of a question. `optionId(index)` names each control and `pick(index)` presses it: the compact form shows one
-   * question and uses the defaults; the page layout shows every question and scopes both to the question.
-   */
-  choices(question, form, ctx, text, { optionId = index => `rpc-ask-option-${index}`, pick = index => this.controller.pick(index), keys = ctx.keys } = {}) {
-    const { t } = ctx;
-    const multi = question.type === "multi";
-    const selected = new Set(form.answers[question.id]?.values ?? []);
-    const list = v_flex().w_full().min_w(0).gap(2);
-    question.options.forEach((option, index) => {
-      const on = selected.has(option.value);
-      // A ring and, when chosen, a filled inner dot (a check mark for "any") in the form's green; centered by a flex box.
-      const palette = ctx.palette;
-      const mark = h_flex().size(13).flex_none().mt(3).rounded(multi ? 4 : 999).border_1()
-        .border_color(on ? palette.accent : palette.icon).items_center().justify_center()
-        .child(on ? (multi ? ctx.icon("check", palette.accent).size(11) : div().size(7).rounded_full().bg(palette.accent)) : div().size(7));
-      const label = v_flex().flex_1().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(option.label));
-      // One line under the label, as the mockup's: "Recommended · one per tray" (the mark and the option's own description).
-      if (option.recommended) label.child(text().whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
-      else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
-      const id = optionId(index);
-      list.child(focusRing(ctx.track(Button.new(id).w_full().p(0).justify_start().rounded(8).border_1()
-        .border_color(on ? palette.selectionBorder : CLEAR).bg(on ? palette.selection : CLEAR).cursor_pointer().tab_stop(true)
-        .hover(style => style.bg(on ? palette.selection : t.hover)), id), ctx.ring)
-        .on_key_down(keys(index))
-        .accessibility_label(`${option.label}${on ? ", selected" : ""}`)
-        .on_click(() => pick(index))
-        .child(h_flex().w_full().min_w(0).items_start().gap(8).px(6).py(5).child(mark).child(label)));
-    });
-    return list;
-  }
-
-  /** The context's first lines, always visible (mockup `contextPeek`); opening it in full is slice C's. */
-  peek(question, ctx, text, { flush = false } = {}) {
-    const { t } = ctx;
-    const lines = (question.context ?? "").split("\n").filter(item => item.trim()).slice(0, PEEK_LINES);
-    if (!lines.length) return null;
-    const lineHeight = line(ctx.typography.uiSize);
-    const head = h_flex().w_full().min_h(28).items_center().px(8).py(3)
-      .child(text().font_semibold().text_color(t.foreground).child("Context"));
-    // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
-    const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
-    const content = div().w_full().min_w(0).max_h(lineHeight * PEEK_LINES).overflow_hidden()
-      .child(text().whitespace_normal().text_color(t.muted).child(lines.join("\n")));
-    // The mockup's `.peek` wrapper (padding 4px 8px) insets the bordered box, so the context text starts 17 px right of the prompt.
-    const box = v_flex().id("rpc-ask-context").w_full().min_w(0).rounded(8).border_1().border_color(ctx.palette.line).overflow_hidden()
-      .bg(t.background).accessibility_label("Question context")
-      .child(head).child(divider).child(v_flex().w_full().min_w(0).px(8).pt(6).pb(8).child(content));
-    return v_flex().w_full().min_w(0).mb(flush ? 0 : 8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
-  }
-
-  review(flow, form, ctx, text) {
-    const { controller } = this;
-    const { t } = ctx;
-    const list = v_flex().w_full().min_w(0).gap(8);
-    flow.questions.forEach((question, index) => {
-      const values = form.answers[question.id]?.values ?? [];
-      const chosen = values.map(value => question.options.find(option => option.value === value)?.label ?? value);
-      const state = values.length ? "Answered" : "Unanswered";
-      const editId = `rpc-ask-edit-${index}`;
-      const heading = focusRing(ctx.track(Button.new(editId).p(0).px(4).min_h(SMALL_CONTROL).rounded(6).justify_start()
-        .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)), editId), ctx.ring)
-        .on_key_down(ctx.keys())
-        .accessibility_label(`${question.label}, ${state}, edit`)
-        .on_click(() => ctx.stepTo(() => controller.go(index)))
-        .child(h_flex().items_center().gap(4)
-          .child(text().font_semibold().text_color(t.foreground).child(question.label))
-          .child(text().text_color(t.muted).child(`· ${state}`)));
-      const item = v_flex().w_full().min_w(0).border_l_2().border_color(ctx.palette.line).pl(8).child(heading)
-        .child(text().whitespace_normal().text_color(t.muted).child(question.prompt));
-      for (const label of chosen) item.child(text().whitespace_normal().text_color(t.foreground).child(`↳ ${label}`));
-      if (!chosen.length) item.child(text().text_color(t.muted).child("↳ Unanswered"));
-      list.child(item);
-    });
-    return list;
-  }
-
-  /** `lead` is a line at the start of the question footer (the page layouts: "2 of 3 answered"). */
-  footer(form, onReview, ctx, text, active, { lead } = {}) {
-    const { controller } = this;
-    const { t } = ctx;
-    const button = (id, label, onClick, { primary = false, danger = false, enabled = active } = {}) => {
-      const { palette } = ctx;
-      let el = ctx.track(Button.new(id).h(CONTROL).flex_none().px(8).rounded(6).items_center().justify_center().tab_stop(true), id);
-      if (enabled) el = el.cursor_pointer().hover(style => style.bg(primary ? palette.solidHover : t.hover));
-      el = focusRing(el, ctx.ring).on_key_down(ctx.keys()).accessibility_label(enabled ? label : `${label}, unavailable`)
-        .on_click(() => { if (enabled) onClick(); });
-      // The primary action is F's green: dark green with white text in Paper, mint with dark text in Ink.
-      if (primary) el = el.bg(enabled ? palette.solid : t.hover);
-      const color = primary ? (enabled ? palette.solidText : t.dim ?? t.muted) : danger ? palette.danger : t.muted;
-      return el.child(text().whitespace_nowrap().text_color(color).when(primary, node => node.font_semibold()).child(label));
-    };
+  footer(form, onReview, ctx, text, _active, { lead } = {}) {
+    const { controller, t } = ctx;
     const actions = h_flex().w_full().min_w(0).items_center().gap(4);
+    // While a note or custom answer is open, its in-panel Save is the primary action.
     if (onReview) {
       const cancel = form.guard === "review:cancel" ? "Confirm cancel" : "Cancel form";
       const submit = form.guard === "review:submit" ? "Confirm submit" : "Submit answers";
-      actions.child(button("rpc-ask-cancel", cancel, () => controller.review("cancel"), { danger: true }))
+      actions.child(ctx.button("rpc-ask-cancel", cancel, () => controller.review("cancel"), { danger: true }))
         .child(div().flex_1())
-        .child(button("rpc-ask-submit", submit, () => controller.review("submit"), { primary: true, enabled: controller.canSubmit(form) }));
+        .child(ctx.button("rpc-ask-submit", submit, () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
     } else {
       if (lead) actions.child(text().flex_none().px(4).text_color(t.muted).child(lead));
-      actions.child(div().flex_1()).child(button("rpc-ask-continue", "Next", () => ctx.stepTo(() => controller.next()), { primary: true }));
+      actions.child(div().flex_1())
+        .when(!ctx.page, el => el.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()))))
+        .child(ctx.button("rpc-ask-continue", "Next", () => ctx.stepTo(() => controller.next()), { primary: !form.editor }));
     }
     const status = this.status(form, ctx, text);
     const foot = v_flex().id("rpc-ask-footer").w_full().flex_none().min_w(0)
