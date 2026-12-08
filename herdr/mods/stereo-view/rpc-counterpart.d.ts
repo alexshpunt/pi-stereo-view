@@ -1,6 +1,6 @@
 export type RpcHistoryRow = {
   id: string;
-  kind: "user" | "assistant" | "notice" | "reasoning" | "tool" | "delivery";
+  kind: "user" | "assistant" | "notice" | "reasoning" | "tool" | "delivery" | "send-receipt";
   turn?: number;
 };
 

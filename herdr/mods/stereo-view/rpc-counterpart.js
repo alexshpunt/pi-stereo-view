@@ -3,7 +3,7 @@
 /** @typedef {{ chat?: string, activity?: string }} Source */
 
 /** @param {RpcHistoryRow} row */
-const columnOf = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" ? "activity" : "chat";
+const columnOf = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" ? "activity" : "chat";
 
 /** @param {RpcHistoryRow} row */
 const ownerOf = row => row.id.split(".", 1)[0];

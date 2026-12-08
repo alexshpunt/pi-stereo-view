@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", impo
 type Row = {
   id: string; kind: RpcPreviewRow["kind"]; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number;
   hidden?: boolean; assistantId?: string; timestamp?: number;
+  pendingSend?: RpcPreviewRow["pendingSend"]; sendReceipt?: RpcPreviewRow["sendReceipt"];
 };
 
 function view(path: string, writable = true, inspectLine?: (line: string) => void) {
@@ -64,7 +65,7 @@ function view(path: string, writable = true, inspectLine?: (line: string) => voi
   };
 }
 
-async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean; regression?: boolean } = {}) {
+async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean; regression?: boolean; queueMode?: "one-at-a-time" | "all" } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
@@ -84,7 +85,14 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
       })),
     ].map(line => JSON.stringify(line)).join("\n") + "\n");
   }
-  const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: join(cwd, "agent"),
+  const agentDir = join(cwd, "agent");
+  if (options.queueMode) {
+    await mkdir(agentDir);
+    await writeFile(join(agentDir, "settings.json"), JSON.stringify({
+      steeringMode: options.queueMode, followUpMode: options.queueMode,
+    }));
+  }
+  const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: agentDir,
     ...(options.regression ? { TZ: "UTC" } : {}),
     PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80",
     RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0), RPC_PREVIEW_FIXTURE_TIMING_FOOTER: options.startDelay ? "1" : "0",
@@ -177,29 +185,55 @@ it("completes project files for the writer without sending a Pi message while it
   }
 }, 15_000);
 
-it("accepts each composer send once while Pi works, including an explicit follow-up", async () => {
-  const preview = await previewFixture({ startDelay: 1000 });
+it.each(["one-at-a-time", "all"] as const)("delivers each busy send once in %s queue mode", async queueMode => {
+  const preview = await previewFixture({ startDelay: 1200, queueMode });
   try {
     const { socket } = await preview.start();
-    const writer = preview.open(socket);
+    const packets: { type: string; rows?: Row[] }[] = [];
+    const writer = preview.open(socket, line => packets.push(JSON.parse(line)));
     await writer.until(settled(0));
     const first = "History marker first";
     const steer = "History marker steer\nKeep this line.";
     const followUp = "History marker follow-up";
+    const later = "History marker second steer";
     writer.send({ op: "prompt", rq: 1, message: first });
     expect(await writer.result(1)).toMatchObject({ disposition: "started" });
     await writer.until((_rows, busy) => busy);
     writer.send({ op: "prompt", rq: 2, message: " \n " });
     expect(await writer.result(2)).toMatchObject({ error: expect.any(String) });
-    writer.send({ op: "prompt", rq: 3, message: steer });
+    // Enqueue follow-up first: actual delivery still gives priority to steering.
+    writer.send({ op: "prompt", rq: 3, message: followUp, streamingBehavior: "followUp" });
     expect(await writer.result(3)).toMatchObject({ disposition: "queued" });
-    writer.send({ op: "prompt", rq: 4, message: followUp, streamingBehavior: "followUp" });
+    writer.send({ op: "prompt", rq: 4, message: steer });
     expect(await writer.result(4)).toMatchObject({ disposition: "queued" });
-    await writer.until((rows, busy) => !busy && rows.some(row => row.text === followUp));
+    writer.send({ op: "prompt", rq: 5, message: later });
+    expect(await writer.result(5)).toMatchObject({ disposition: "queued" });
+    const queued = await writer.until(rows => rows.filter(row => row.pendingSend?.state === "queued").length === 3);
+    expect(queued.filter(row => row.pendingSend).map(row => [row.pendingSend?.mode, row.text]))
+      .toEqual([["steer", steer], ["steer", later], ["followUp", followUp]]);
+    const arrived = await writer.until((rows, busy) => !busy && rows.some(row => row.sendReceipt?.mode === "followUp"));
+    expect(arrived.filter(row => row.pendingSend)).toEqual([]);
+    expect(arrived.filter(row => row.kind === "user").map(row => [row.text, row.sendReceipt?.mode]))
+      .toEqual([[first, undefined], [steer, "steer"], [later, "steer"], [followUp, "followUp"]]);
+    expect(packets.some(packet => packet.rows?.some(row => row.pendingSend?.state === "sending"))).toBe(true);
+    const projected = new RpcGuiHistory().project(arrived);
+    expect(projected.filter(row => row.kind === "user" || row.kind === "send-receipt")
+      .map(row => [row.kind, row.turn, row.text])).toEqual([
+      ["user", 1, first],
+      ["user", 1, steer],
+      ["send-receipt", 1, steer],
+      ["user", 1, later],
+      ["send-receipt", 1, later],
+      ["user", 2, followUp],
+      ["send-receipt", 2, followUp],
+    ]);
     const history = (await readFile(preview.session, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
     const messages = history.filter(entry => entry.type === "message" && entry.message.role === "user")
       .map(({ message }) => typeof message.content === "string" ? message.content : message.content.map((block: { text?: string }) => block.text).join(""));
-    expect(messages).toEqual([first, steer, followUp]);
+    expect(messages).toEqual([first, steer, later, followUp]);
+    const betweenSteers = history.slice(history.findIndex(entry => entry.type === "message" && entry.message.role === "user" && JSON.stringify(entry.message.content).includes("History marker steer")) + 1,
+      history.findIndex(entry => entry.type === "message" && entry.message.role === "user" && JSON.stringify(entry.message.content).includes(later)));
+    expect(betweenSteers.some(entry => entry.type === "message" && entry.message.role === "assistant")).toBe(queueMode === "one-at-a-time");
   } finally {
     await preview.close();
   }

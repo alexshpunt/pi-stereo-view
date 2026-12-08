@@ -363,7 +363,7 @@ export class RpcPreviewView {
           viewportWidth: () => this.bodyWidth(),
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
-          ...(this.activity ? { typography: () => this.typography(), secondaryIconColor: rpcActionColor } : {}),
+          ...(this.activity ? { busySend: true, typography: () => this.typography(), secondaryIconColor: rpcActionColor } : {}),
           request: async (op, fields) => {
             this.clearNotice();
             const response = await this.client?.request(op, fields);
@@ -380,6 +380,7 @@ export class RpcPreviewView {
           },
         }, next);
         this.composer.syncRpcDraft();
+        this.composer.syncRpcFollowUpKeys?.(next);
       } catch {
         this.composerMissing = true;
       }
@@ -538,6 +539,7 @@ export class RpcPreviewView {
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
     this.composerState = composer;
     this.composer?.syncRpcDraft();
+    if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.busy = busy;
     this.failure = failure;
     this.ready = true;
@@ -546,14 +548,14 @@ export class RpcPreviewView {
       this.receivedTools = new Map(rows.filter(row => row.kind === "tool").map(row => [row.id, row]));
       if (this.activity) {
         const projected = this.projectedRows = this.guiHistory.project(rows);
-        const inActivity = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
+        const inActivity = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
         const chatChanged = this.syncChatRows();
         const activityChanged = this.updateColumn(this.activity, projected.filter(inActivity));
         changed = chatChanged || activityChanged;
         if (changed) this.pruneRowFocus();
         for (const id of this.openReasoning) if (!this.activity.index.has(id)) this.openReasoning.delete(id);
       } else {
-        changed = this.updateColumn(this.chat, rows.filter(row => row.kind !== "reasoning"));
+        changed = this.updateColumn(this.chat, rows.filter(row => row.kind !== "reasoning" && !row.pendingSend));
       }
       const tools = this.activity ?? this.chat;
       for (const id of this.expanded) {
@@ -569,7 +571,7 @@ export class RpcPreviewView {
   syncChatRows() {
     const hidden = !this.splitLayout().open;
     const chat = this.projectedRows.filter(row => {
-      if (row.kind === "reasoning") return false;
+      if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
       if (row.kind === "delivery") return hidden && !!row.delivery.title;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
@@ -602,7 +604,7 @@ export class RpcPreviewView {
   }
 
   estimate(row, column, { width, uiSize, toolHeight, headerHeight }) {
-    if (row.kind === "reasoning" || row.kind === "delivery" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
+    if (row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
@@ -614,7 +616,9 @@ export class RpcPreviewView {
     const cols = Math.max(12, Math.floor(bubble / averageGlyph));
     const wraps = lines.reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
     const header = this.messageHeaderHeight(row, headerHeight);
-    return line * wraps + header + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
+    const actions = row.kind === "notice" || row.pendingSend ? 0 : ACTION_HEIGHT + PART_GAP;
+    const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
+    return line * wraps + header + actions + receipt + (row.kind === "user" ? 2 * CARD_INSET : 0);
   }
 
   bodyWidth(column) {
@@ -1130,7 +1134,7 @@ export class RpcPreviewView {
     if (!this.activity || this.display?.turns === false || (trigger === "clock" && !this.visibleClock(row))) return false;
     const mode = this.display?.goTo ?? "both";
     if (mode !== trigger && mode !== "both") return false;
-    const opposite = row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" ? this.chat : this.activity;
+    const opposite = row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" ? this.chat : this.activity;
     return opposite.rows.length > 0 && (opposite === this.chat || this.splitLayout().canOpen);
   }
 
@@ -1545,7 +1549,73 @@ export class RpcPreviewView {
     return card;
   }
 
+  sendModeColor(t, mode) {
+    return rpcSignalColor(t, mode === "steer" ? t.ansi4 ?? t.accent : t.ansi5 ?? t.accent);
+  }
+
+  sendPendingOutline(row, bubble, t, zoom) {
+    const sending = row.pendingSend.state === "sending";
+    const measured = this.pendingOutline;
+    if (!sending) return bubble.border_1().border_dashed().border_color(t.border);
+    bubble.relative().on_size_change(({ width, height }) => {
+      width /= zoom;
+      height /= zoom;
+      const old = this.pendingOutline;
+      if (width <= 0 || height <= 0 || (old?.id === row.id && old.width === width && old.height === height)) return;
+      this.pendingOutline = { id: row.id, width, height };
+      this.wake();
+    });
+    if (measured?.id !== row.id) return bubble.border_1().border_color("transparent");
+    const x = measured.width - 0.5;
+    const y = measured.height - 0.5;
+    const r = Math.min(BUBBLE_RADIUS, x / 2, y / 2);
+    const path = PathBuilder.stroke(1).dash_array([1, 2]).move_to(r, 0.5).line_to(x - r, 0.5)
+      .arc_to(r, r, 0, false, true, x, r).line_to(x, y - r).arc_to(r, r, 0, false, true, x - r, y)
+      .line_to(r, y).arc_to(r, r, 0, false, true, 0.5, y - r).line_to(0.5, r)
+      .arc_to(r, r, 0, false, true, r, 0.5).close().build();
+    return bubble.border_1().border_color("transparent")
+      .child(window.paint_path(path, Background.solid(t.muted).opacity(0.45)).absolute().inset_0());
+  }
+
+  sendMetadata(row, t) {
+    let label, icon, ink;
+    const sending = row.pendingSend?.state === "sending";
+    if (row.pendingSend) {
+      const { state, mode } = row.pendingSend;
+      label = state === "sending" ? "Sending…" : mode === "steer" ? "Steer · at the next tool step" : "Follow-up · after this turn";
+      icon = state === "sending" ? null : mode === "steer" ? "rpc-steer" : "rpc-follow-up";
+      ink = this.sendModeColor(t, mode);
+    } else {
+      const clock = this.display?.showTimestamps === false ? "" : row.receiptClock;
+      label = row.sendReceipt.mode === "steer" ? "Delivered mid-turn" : "Delivered";
+      if (clock) label += ` · ${clock}`;
+      icon = "check";
+      ink = rpcSignalColor(t, t.ansi2 ?? t.success);
+    }
+    return h_flex().id(`rpc-send-meta-${row.id}`).role("status").accessibility_label(label)
+      .max_w_full().items_center().gap(4)
+      .text_size(this.metadataSize()).text_color(t.muted)
+      .when(sending, el => el.child(this.actionIcon("rpc-sending", t.muted).size(12).flex_none()))
+      .when(icon !== null, el => el.child(this.actionIcon(icon, ink).size(12).flex_none()))
+      .child(div().min_w(0).child(label));
+  }
+
+  sendActivityRow(row, t, fill) {
+    const { mode } = row.sendReceipt;
+    const ink = this.sendModeColor(t, mode);
+    const steer = mode === "steer";
+    const clock = this.visibleClock(row);
+    const label = `${steer ? "Steer delivered" : "Follow-up started the turn"} · ${deliveryPreviewText(row.text ?? "")}`;
+    return h_flex().id(`rpc-send-activity-${row.id}`).role("group").accessibility_label(label)
+      .h(this.toolHeight()).w_full().min_w(0).items_center().gap(6)
+      .text_size(this.metadataSize()).text_color(ink)
+      .child(this.actionIcon(steer ? "rpc-steer" : "rpc-follow-up", ink).size(12).flex_none())
+      .child(div().min_w(0).flex_1().truncate().child(label))
+      .when(!!clock, el => el.child(this.activityClock(clock, t, row, true, fill)));
+  }
+
   messageHeaderHeight(row, height) {
+    if (row.sendReceipt || row.pendingSend) return 0;
     return this.activity && ((this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
   }
 
@@ -2013,7 +2083,7 @@ export class RpcPreviewView {
     const { ui, uiSize, mono, monoSize } = this.typography();
     const unifiedTypography = !!this.activity;
     const colors = this.turnColors(row, t);
-    const onMessage = row.kind === "user" || row.kind === "assistant";
+    const onMessage = (row.kind === "user" && !row.pendingSend) || row.kind === "assistant";
     let fill = colors.fill;
     if (onMessage) {
       if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
@@ -2031,13 +2101,15 @@ export class RpcPreviewView {
     // Width is part of the measurement key, not of the retained text view's identity.
     const content = v_flex().id(`rpc-row-size-${row.id}/${width}`).w_full().flex_none().gap(PART_GAP)
       .on_size_change(size => this.measure(column, row, size.height / zoom));
-    const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool"
+    const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" || row.kind === "send-receipt"
       ? 0 : this.messageHeaderHeight(row);
     if (headerHeight) content.child(this.messageHeader(row, t, fill));
     // Expanded Activity cards belong to the resting turn. An unrelated hover
     // can tint the turn behind them without re-tinting the cards themselves.
     const restingTint = colors.tint;
-    if (row.kind === "delivery") {
+    if (row.kind === "send-receipt") {
+      content.child(this.sendActivityRow(row, t, fill));
+    } else if (row.kind === "delivery") {
       content.child(this.deliveryRow(column, row, t, fill, restingTint));
     } else if (row.kind === "tool") {
       const open = this.expanded.has(row.id);
@@ -2188,9 +2260,13 @@ export class RpcPreviewView {
         .font_family(ui).text_size(uiSize);
       if (row.kind === "user") {
         const raised = t.raised ?? t.surface;
+        const pending = row.pendingSend;
         content.items_end().child(div().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS)
-          .bg(unifiedTypography ? rpcCardSurface(t, raised, fill) : raised)
-          .px(CARD_INSET).py(CARD_INSET).child(text));
+          .when(!pending, el => el.bg(unifiedTypography ? rpcCardSurface(t, raised, fill) : raised))
+          .when(!!pending, el => this.sendPendingOutline(row, el, t, zoom))
+          .px(CARD_INSET).py(CARD_INSET)
+          .child(pending ? text.text_color(t.muted) : text));
+        if (unifiedTypography && (pending || row.sendReceipt)) content.child(this.sendMetadata(row, t));
         if (actions) content.child(actions);
       } else {
         content.child(div().text_size(this.metadataSize()).text_color(t.muted).child(row.text));
@@ -2460,6 +2536,7 @@ export class RpcPreviewView {
       // In particular, the separator can include a stripe from the previous turn.
       keys.push(JSON.stringify([
         contextKey, this.rowVersion(row), index === 0, sizes[index], this.rowGap(column, index),
+        row.pendingSend?.state === "sending" && this.pendingOutline?.id === id ? this.pendingOutline : null,
         previousTurn, rows[index + 1]?.turn, turnHot(turn),
         stripe && this.turnGap(column, index) > 0 && turnHot(previousTurn),
         this.rowIsLanding(row), this.turnHover.highlightsRow(row), clock, header, action,
