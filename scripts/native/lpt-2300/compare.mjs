@@ -67,7 +67,7 @@ const STATES = {
 };
 const labels = (args.labels ?? Object.keys(STATES).join(",")).split(",");
 const themes = (args.themes ?? "paper,ink").split(",");
-const sizes = (args.sizes ?? "wide,280").split(",");
+const sizes = (args.sizes ?? "wide,280,hidden").split(",");
 const compare = join(run, "compare");
 mkdirSync(join(compare, "mockup"), { recursive: true });
 
@@ -91,6 +91,8 @@ try {
     const state = STATES[label];
     if (!state) { console.warn(`Unknown label ${label}`); continue; }
     if (state.hidden && size !== "wide") continue;
+    const hidden = state.hidden || size === "hidden";
+    const full = state.full || hidden;
     const name = `${theme}-${size}`;
     const nativeCrop = join(run, "crops", `${name}-${label}.png`);
     if (!existsSync(nativeCrop)) continue;   // the native run did not take this frame
@@ -102,27 +104,27 @@ try {
     const page = await context.newPage();
     await page.goto(`${pathToFileURL(mockup).href}?variant=mix&theme=${theme}`);
     await page.click('[data-act=notes][aria-pressed="true"]').catch(() => {});
-    if (state.hidden) await page.selectOption("#width", "hidden");
+    if (hidden) await page.selectOption("#width", "hidden");
     else await page.selectOption("#width", size === "280" ? "narrow" : "wide");
     if (state.after) await state.after(page);
     // Force the Activity column to the native DIP width, whatever the mockup's own clamp says.
-    if (!state.hidden) await page.addStyleTag({ content: `.workspace, .workspace[data-width] { grid-template-columns: minmax(0, 1fr) var(--split-control) ${width}px !important; }` });
+    if (!hidden) await page.addStyleTag({ content: `.workspace, .workspace[data-width] { grid-template-columns: minmax(0, 1fr) var(--split-control) ${width}px !important; }` });
     await page.evaluate(() => document.fonts.ready);
-    const target = state.full ? "#workspace" : "#activity";
+    const target = full ? "#workspace" : "#activity";
     let viewport = { width: 1700, height: 1000 };
     for (let attempt = 0; attempt < 5; attempt++) {
       const box = await page.locator(target).boundingBox();
       const okHeight = Math.abs(box.height - paneHeight) < 0.2;
-      const okWidth = !state.full || Math.abs(box.width - paneWidth) < 0.6;
+      const okWidth = !full || Math.abs(box.width - paneWidth) < 0.6;
       if (okHeight && okWidth) break;
-      viewport = { width: state.full ? Math.max(1100, Math.round(viewport.width + paneWidth - box.width)) : viewport.width,
+      viewport = { width: full ? Math.max(1100, Math.round(viewport.width + paneWidth - box.width)) : viewport.width,
         height: Math.max(700, Math.round(viewport.height + paneHeight - box.height)) };
       await page.setViewportSize(viewport);
       await page.waitForTimeout(150);
     }
     await page.waitForTimeout(700);
     const box = await page.locator(target).boundingBox();
-    const clip = state.full ? { x: box.x, y: box.y, width: paneWidth, height: paneHeight }
+    const clip = full ? { x: box.x, y: box.y, width: paneWidth, height: paneHeight }
       : { x: box.x - DIVIDER, y: box.y, width: width + DIVIDER, height: paneHeight };
     const raw = join(compare, "mockup", `${name}-${label}-raw.png`);
     await page.screenshot({ path: raw, clip });

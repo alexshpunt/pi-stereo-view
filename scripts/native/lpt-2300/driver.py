@@ -38,6 +38,14 @@ args, wsl, capture = base.args, base.wsl, base.capture
 Case, check, ask_state, terminals_state, occupant = base.Case, base.check, base.ask_state, base.terminals_state, base.occupant
 form_open, assert_log = base.form_open, base.assert_log
 
+# Hidden Activity uses the wide column when reopened. Capture the full Chat pane in these cases.
+capture.SIZES["hidden"] = capture.SIZES["wide"]
+
+
+class QueueCase(Case):
+    def shot(self, label: str, full: bool = False) -> Path:
+        return super().shot(label, full or self.size == "hidden")
+
 OPENING = {"title": "Greenhouse opening plan", "questions": [
     {"id": "bench", "label": "Bench", "prompt": "Which bench should open first?", "type": "single",
      "context": "BENCH   FREE  LABEL\nEast      12  missing\nWest       8  ready\n\nEast: wide aisle\nWest: near the misting station",
@@ -231,7 +239,7 @@ def trigger_background(case: Any, form: dict[str, Any]) -> Mark:
 # --- the chain -------------------------------------------------------------------------------------------------------------
 
 def run_queue(theme: str, size: str, first: bool) -> None:
-    case = Case(theme, size)
+    case = QueueCase(theme, size)
     try:
         case.start_fresh()
         dpi = case.app.window.user.GetDpiForWindow(case.app.window.hwnd)
@@ -248,6 +256,9 @@ def run_queue(theme: str, size: str, first: bool) -> None:
         case.wait_probe(lambda p: (p.get("composer") or {}).get("baselineDraft"), "the ordinary draft to be typed", 8)
         case.shot("composer-before")
 
+        if size == "hidden":
+            case.click_named("Hide Activity")
+            case.wait_probe(lambda p: p.get("placement") == "chat", "the hidden Activity placement", 15)
         visual(case)
         if size == "wide":
             hidden(case)

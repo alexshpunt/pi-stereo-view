@@ -55,8 +55,11 @@ export class AskBridgeHub {
   readonly token = randomBytes(16).toString("hex");
   readonly path: string;
 
-  private constructor(path: string, private readonly onWaitChanged?: () => void) {
+  private readonly onWaitChanged?: () => void;
+
+  private constructor(path: string, onWaitChanged?: () => void) {
     this.path = path;
+    this.onWaitChanged = onWaitChanged;
     this.server = createServer(socket => this.accept(socket));
   }
 
