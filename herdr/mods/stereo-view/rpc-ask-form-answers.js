@@ -5,24 +5,27 @@
 // The form (one per open flow):
 //   step      index of the question on screen, or `questions.length` for Review
 //   answers   per question id, created when the reader first touches it:
-//               { values: [optionValue], customText, customSelected, note, optionNotes: { optionValue: text } }
+//               { values: [optionValue], customText, customSelected, note, optionNotes: { optionValue: text },
+//                 images: null | { custom: [id], note: [id], options: { optionValue: [id] } } }   (ids of staged images, rpc-ask-images.js)
 //   types     question id -> "single" | "multi", only where the reader changed the type the agent asked for
 //   skipped   ids of explicitly skipped questions, in the order they were skipped (never answers; not "unanswered")
 //   comments  { submit, cancel }: the two independent Review notes
 //
 // Draft v1 (frozen by slice S as { v, step, answers: { id: { values } } }) is extended additively here:
-//   answers.<id>: values, customText, customSelected (true only), note, optionNotes
+//   answers.<id>: values, customText, customSelected (true only), note, optionNotes, images (slice C: ids only, never bytes)
 //   next to answers: types, skipped, comments { submit, cancel }
 // A reader ignores what it does not know; empty fields are left out, so an untouched form is still `{ v, step, answers: {} }`.
 //
 // Everything typed here may be private: nothing in this file logs.
+
+import { allIds, draftImages, readImages, responseImages, stagedMap } from "./rpc-ask-images.js";
 
 export const DRAFT_VERSION = 1;
 /** UTF-16 code units of one text (custom answer, note, comment): the extension's own limit (REMOTE_ASK_LIMITS.textLength). */
 export const TEXT_LIMIT = 64 * 1024;
 
 // Question ids and option values are strings from the request, independent of JavaScript's object keys.
-export const blankAnswer = () => ({ values: [], customText: "", customSelected: false, note: "", optionNotes: Object.create(null) });
+export const blankAnswer = () => ({ values: [], customText: "", customSelected: false, note: "", optionNotes: Object.create(null), images: null });
 export const blankComments = () => ({ submit: "", cancel: "" });
 
 /** A text with something in it (the extension drops whitespace-only texts the same way). */
@@ -37,30 +40,33 @@ export const isSkipped = (form, question) => form.skipped.includes(question.id);
 /** The type the form presents: the reader's change when there is one, else the one the agent asked for. */
 export const typeOf = (form, question) => form.types[question.id] ?? question.type;
 
-/** Has a committed answer: a chosen option, or a custom answer with text that is selected. */
+/** The custom answer holds something: text, or at least one image (the extension accepts an image-only custom answer). */
+export const hasOwn = answer => Boolean(answer) && (hasText(answer.customText) || (answer.images?.custom.length ?? 0) > 0);
+
+/** Has a committed answer: a chosen option, or a custom answer that is selected and holds text or an image. */
 export function isAnswered(form, question) {
   const answer = form.answers[question.id];
   if (!answer || isSkipped(form, question)) return false;
-  return answer.values.length > 0 || (answer.customSelected && hasText(answer.customText));
+  return answer.values.length > 0 || (answer.customSelected && hasOwn(answer));
 }
 
 /** Count of committed answers, the number that decides whether switching to one answer loses something. */
 export const committedCount = (form, question) => {
   const answer = form.answers[question.id];
-  return answer ? answer.values.length + (answer.customSelected && hasText(answer.customText) ? 1 : 0) : 0;
+  return answer ? answer.values.length + (answer.customSelected && hasOwn(answer) ? 1 : 0) : 0;
 };
 
 export const optionNoteOf = (form, question, option) => form.answers[question.id]?.optionNotes[option.value] ?? "";
 
 /** Anything the reader wrote or chose for this question besides a plain pick (notes, a custom text). */
 export function hasNotes(answer) {
-  return Boolean(answer) && (hasText(answer.note) || Object.values(answer.optionNotes).some(hasText));
+  return Boolean(answer) && (hasText(answer.note) || Object.values(answer.optionNotes).some(hasText) || allIds(answer.images).length > 0);
 }
 
 /** The reader has put something into the form that a cancellation would lose. */
 export function isDirty(form) {
   return form.skipped.length > 0 || hasText(form.comments.submit) || hasText(form.comments.cancel)
-    || Object.values(form.answers).some(answer => answer.values.length > 0 || hasText(answer.customText) || hasNotes(answer));
+    || Object.values(form.answers).some(answer => answer.values.length > 0 || hasOwn(answer) || hasNotes(answer));
 }
 
 /** Where Previous, Next and the question menu go: every question that is not skipped, then Review. */
@@ -89,6 +95,8 @@ export function draftOf(form) {
     if (answer.note) entry.note = answer.note;
     const notes = Object.fromEntries(Object.entries(answer.optionNotes).filter(([, text]) => text));
     if (Object.keys(notes).length) entry.optionNotes = notes;
+    const images = draftImages(answer.images);
+    if (images) entry.images = images;
     if (Object.keys(entry).length) answers[id] = entry;
   }
   const draft = { v: DRAFT_VERSION, step: form.step, answers };
@@ -127,14 +135,15 @@ export function readDraft(flow, draft) {
     const answer = blankAnswer();
     answer.values = typeOf(form, question) === "multi" ? values : values.slice(0, 1);
     answer.customText = text(source.customText);
-    answer.customSelected = source.customSelected === true && hasText(answer.customText);
+    answer.images = readImages(question, source.images);
+    answer.customSelected = source.customSelected === true && hasOwn(answer);
     // One answer: a chosen option and a selected custom text cannot both stand; the option wins.
     if (typeOf(form, question) === "single" && answer.values.length) answer.customSelected = false;
     answer.note = text(source.note);
     if (source.optionNotes && typeof source.optionNotes === "object") {
       for (const [value, note] of Object.entries(source.optionNotes)) if (options.has(value) && typeof note === "string" && note) answer.optionNotes[value] = clampText(note);
     }
-    if (answer.values.length || answer.customText || answer.note || Object.keys(answer.optionNotes).length) form.answers[question.id] = answer;
+    if (answer.values.length || answer.customText || answer.note || Object.keys(answer.optionNotes).length || answer.images) form.answers[question.id] = answer;
   }
   if (draft.comments && typeof draft.comments === "object") {
     form.comments = { submit: text(draft.comments.submit), cancel: text(draft.comments.cancel) };
@@ -146,6 +155,13 @@ export function readDraft(flow, draft) {
 }
 
 // Response -------------------------------------------------------------------------------------------
+
+/** The image fields of an answer's response: `customImages` only while the custom answer is the chosen one. */
+function imageFields(flow, answer) {
+  const { fields } = responseImages(answer.images, stagedMap(flow));
+  if (!answer.customSelected) delete fields.customImages;
+  return fields;
+}
 
 /**
  * The `submit.response` of bridge v1 for what is chosen now (pi-agent-ask `RemoteAskResponse`). Only questions with
@@ -168,6 +184,7 @@ export function responseOf(flow, form) {
     if (hasText(answer.note)) entry.note = answer.note;
     const notes = Object.fromEntries(Object.entries(answer.optionNotes).filter(([, note]) => hasText(note)));
     if (Object.keys(notes).length) entry.optionNotes = notes;
+    Object.assign(entry, imageFields(flow, answer));
     if (Object.keys(entry).length) answers[question.id] = entry;
   }
   const response = { kind: "answer", answers };

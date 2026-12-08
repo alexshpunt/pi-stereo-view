@@ -24,6 +24,7 @@ import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
 import { SHEET_KIND, renderPage, sheetWindow } from "./rpc-ask-page.js";
+import { askImageKeys, reviewImageKey } from "./rpc-ask-form-image-strip.js";
 
 export const ASK_FORM_ID = "ask";
 // Mockup styles.css (`.ask`, `.mix-head`, `.ask-body`, `.ask-foot`, `.choice`, `.context.peek`); px there, DIP here.
@@ -81,6 +82,8 @@ export function askFocusKeys(flow) {
   return ["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-jump", "rpc-ask-type", "rpc-ask-note", "rpc-ask-skip",
     "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit", "rpc-ask-save", "rpc-ask-save-next", "rpc-ask-own-edit",
     "rpc-ask-comment-submit", "rpc-ask-comment-cancel", "rpc-ask-editor",
+    // Slice C: the context window's Open button, and the image controls of the editor in view.
+    "rpc-ask-context-open", ...askImageKeys(), ...(flow.images ?? []).map(image => reviewImageKey(image.id)),
     // The options and the "Write your own" row after them; a note button for every option.
     ...Array.from({ length: options + 1 }, (_, index) => `rpc-ask-option-${index}`),
     ...Array.from({ length: options }, (_, index) => `rpc-ask-option-note-${index}`),

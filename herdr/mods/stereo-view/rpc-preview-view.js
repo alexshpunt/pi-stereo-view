@@ -1,7 +1,7 @@
 import { callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
 import { DETAIL_DISCLOSURE_GAP, detailActionEnd } from "./tool-renderers/detail-group.js";
 import { toolCardSurface } from "./tool-renderers/presentation.js";
-import { openToolImage } from "./tool-renderers/image-dialog.js";
+import { openAskImage, openToolImage } from "./tool-renderers/image-dialog.js";
 import { PANEL_INSET } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
 import { ToolDetailState } from "./tool-renderers/detail-state.js";
@@ -16,6 +16,10 @@ import { TerminalDock } from "./rpc-terminal-dock.js";
 import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { AskStore } from "./rpc-ask-store.js";
 import { AskFormController } from "./rpc-ask-form-model.js";
+import { AskImages } from "./rpc-ask-image-transport.js";
+import { REVIEW_IMAGE_KEY } from "./rpc-ask-form-image-strip.js";
+import { ContextLoader } from "./rpc-ask-context.js";
+import { closeContextIfGone, defineContextWindow, isShown as contextShown } from "./rpc-ask-context-window.js";
 import { AskFormOccupant, askFocusKeys } from "./rpc-ask-form.js";
 import { ASK_EDITOR_TAB_BINDINGS } from "./rpc-ask-form-question.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
@@ -234,14 +238,23 @@ export class RpcPreviewView {
     });
     // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.wake(false); },
+      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.askContextChanged(); this.wake(false); },
       onResync: () => this.client?.subscribeAsk(),
+    });
+    // The full context of a question (read in pages) and the images of an answer (staged in the extension), slice C of the ask form.
+    const askCall = (call, fields) => this.client?.ask(call, fields) ?? Promise.resolve(null);
+    this.askContexts = new ContextLoader({ call: askCall, wake: () => windowKit.invalidate() });
+    this.askImages = new AskImages({
+      call: askCall, wake: () => this.wake(false), publish: publishImage, collect: collectImage,
+      after: (ms, task) => this.cx.timer.after(ms, task),
     });
     this.askForm = new AskFormController({
       store: this.asks,
-      call: (call, fields) => this.client?.ask(call, fields) ?? Promise.resolve(null),
+      call: askCall,
       wake: () => this.wake(false),
       after: (ms, task) => this.cx.timer.after(ms, task),
+      images: this.askImages,
+      contexts: this.askContexts,
       writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
       // The form's own editor for notes and a custom answer (until slice E moves answer text into the composer). A native
       // state may only be made in an event handler, and the controller opens an editor only from one.
@@ -281,6 +294,9 @@ export class RpcPreviewView {
       later: (ms, task) => this.cx.timer.after(ms, task),
     };
     windowKit.registerHost(this.windowHost);
+    defineContextWindow(windowKit, {
+      flow: () => this.askForm.flow(), loader: this.askContexts, typography: () => this.typography(), wake: () => this.wake(false),
+    });
     // `context` is what the occupant draws with outside the dock: the sheet lives in a window of the kit.
     this.askOccupant = new AskFormOccupant({ controller: this.askForm, context: () => this.dockContext(this.dockPlacement(), theme()) });
     this.dockHost.register(this.askOccupant);
@@ -410,6 +426,9 @@ export class RpcPreviewView {
   close() {
     this.dialog.close();
     this.composer?.closeRpc();
+    this.askForm.close();
+    this.askImages.close();
+    this.askContexts.close();
     this.closed = true;
     this.client?.close();
     this.livePages?.hide(true);
@@ -422,6 +441,8 @@ export class RpcPreviewView {
     windowKit.unregisterHost(this.windowHost);
     for (const handle of this.dockItemFocus.values()) handle.release();
     this.dockItemFocus.clear();
+    for (const handle of this.dockFocus.values()) handle.release();
+    this.dockFocus.clear();
     this.splitToggleFocus?.release();
     this.toolScrolls.clear();
     this.toolImageFocus.clear();
@@ -807,21 +828,36 @@ export class RpcPreviewView {
    * event handler), and the form needs them so Tab, the arrow keys and a native probe can see which control has focus.
    */
   ensureAskFocus() {
+    if (typeof this.cx?.focus_handle !== "function") return;
     const flow = this.askForm?.flow();
-    if ((!flow && !this.askForm?.queue.resumable()) || typeof this.cx?.focus_handle !== "function") return;
+    const queueKeys = flow || this.askForm?.queue.resumable() ? QUEUE_FOCUS_KEYS : [];
     const questions = flow?.questions ?? [];
-    const keys = [...QUEUE_FOCUS_KEYS, "rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit",
+    const formKeys = flow ? [
+      ...askFocusKeys(flow),
       // Window sizes (slice W): the controls that change them, the handle, and the page layout's own controls.
       "rpc-ask-sheet", "rpc-ask-max", "rpc-ask-restore", "rpc-ask-handle", "rpc-ask-back",
-      ...(flow ? askFocusKeys(flow) : []),
-      ...questions.map((_, index) => `rpc-ask-edit-${index}`),
       ...questions.flatMap((question, qi) => [
-        `rpc-ask-q${qi}-note`, `rpc-ask-q${qi}-type`, `rpc-ask-q${qi}-own-edit`,
+        `rpc-ask-q${qi}-note`, `rpc-ask-q${qi}-type`, `rpc-ask-q${qi}-own-edit`, `rpc-ask-q${qi}-context-open`,
         ...Array.from({ length: question.options.length + 1 }, (_, oi) => `rpc-ask-q${qi}-option-${oi}`),
         ...question.options.map((_, oi) => `rpc-ask-q${qi}-option-note-${oi}`),
       ]),
-      ...Array.from({ length: questions.length + 1 }, (_, index) => `rpc-ask-outline-${index}`)];
+      ...Array.from({ length: questions.length + 1 }, (_, index) => `rpc-ask-outline-${index}`),
+    ] : [];
+    const keys = new Set([...queueKeys, ...formKeys]);
+    for (const [key, handle] of this.dockFocus) {
+      if (key.startsWith(REVIEW_IMAGE_KEY) && !keys.has(key)) { handle.release(); this.dockFocus.delete(key); }
+    }
     for (const key of keys) if (!this.dockFocus.has(key)) this.dockFocus.set(key, this.cx.focus_handle());
+  }
+
+  /** The ask store changed: close a context window whose question is gone, and read a failed context again once Pi is back. */
+  askContextChanged() {
+    closeContextIfGone(windowKit);
+    const flow = this.askForm?.flow();
+    if (!flow || this.askForm.stale) return;
+    for (const question of flow.questions) {
+      if (contextShown(windowKit, flow.flowId, question.id) && this.askContexts.entry(flow, question).state === "error") this.askContexts.retry(flow, question);
+    }
   }
 
   dockContext(placement, t) {
@@ -836,6 +872,11 @@ export class RpcPreviewView {
       overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
       focusHandle: key => this.dockFocus.get(key),
+      // The full-size view of an answer image (slice C): the tool image dialog, over the dock. `tile` is a ready one from FormImages.
+      openImage: (tile, title) => {
+        if (!tile?.path || !(tile.width > 0 && tile.height > 0)) return undefined;
+        return openAskImage({ w: tile.width, h: tile.height }, tile.path, title);
+      },
       // A mod icon by file name, tinted like the action icons.
       icon: (name, color) => this.actionIcon(name, color),
       maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,

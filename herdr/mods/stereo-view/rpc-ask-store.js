@@ -6,10 +6,33 @@
 //
 // Questions, answers, notes and images may be private. Nothing here logs or traces them; `snapshotForProbe()` leaves them out.
 
-const LIMITS = { id: 200, text: 64 * 1024, questions: 100, options: 200, flows: 20, ops: 64 };
+const LIMITS = { id: 200, text: 64 * 1024, questions: 100, options: 200, flows: 20, ops: 64, images: 60 };
 const OUTCOMES = new Set(["answered", "cancelled"]);
+const MAX_CONTEXT_BASENAME = 255;
 
 const text = (value, max = LIMITS.text) => typeof value === "string" ? value.slice(0, max) : undefined;
+
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** The staged-image list of a flow record: id, type, size, hash and (when known) pixel size. Anything else is dropped. */
+export function sanitizeImages(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, LIMITS.images)) {
+    const id = text(item?.id, 64);
+    if (!id || !/^[A-Za-z0-9._-]+$/.test(id) || !IMAGE_TYPES.has(item.mimeType)) continue;
+    if (!Number.isSafeInteger(item.bytes) || item.bytes < 0 || item.bytes > MAX_IMAGE_BYTES) continue;
+    if (typeof item.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(item.sha256)) continue;
+    const image = { id, mimeType: item.mimeType, bytes: item.bytes, sha256: item.sha256 };
+    if (Number.isSafeInteger(item.width) && Number.isSafeInteger(item.height) && item.width > 0 && item.height > 0) {
+      image.width = item.width;
+      image.height = item.height;
+    }
+    out.push(image);
+  }
+  return out;
+}
 
 /** One flow of a record, checked and bounded; null when it cannot be shown. */
 export function sanitizeFlow(raw) {
@@ -29,7 +52,14 @@ export function sanitizeFlow(raw) {
         ...(o?.recommended === true ? { recommended: true } : {}),
       })),
     };
-    if (typeof q.context === "string") question.context = q.context.slice(0, LIMITS.text);
+    if (typeof q.context === "string") {
+      question.context = q.context.slice(0, LIMITS.text);
+      const source = q.contextSource;
+      const name = source?.kind === "file" && typeof source.name === "string" ? source.name : "";
+      if (name && !name.includes("/") && !/^(?:[A-Za-z]:\\|\\\\)/.test(name)) {
+        question.contextSource = { kind: "file", name: name.slice(0, MAX_CONTEXT_BASENAME) };
+      }
+    }
     if (q.contextClipped === true && Number.isSafeInteger(q.contextLength)) { question.contextClipped = true; question.contextLength = q.contextLength; }
     if (q.presentedType === "multi" || q.presentedType === "single") question.presentedType = q.presentedType;
     questions.push(question);
@@ -43,6 +73,9 @@ export function sanitizeFlow(raw) {
   // Queue fields (LPT-2300, additive): a background form carries the queue's request id; `order` is its place at the surface.
   if (raw.background === true) { flow.background = true; flow.requestId = text(raw.requestId, LIMITS.id) ?? flow.flowId; }
   if (Number.isFinite(raw.order)) flow.order = raw.order;
+  // The images the extension has staged for this flow (bridge v1 "Images"): facts only, never the bytes.
+  const images = sanitizeImages(raw.images);
+  if (images.length) flow.images = images;
   if (raw.draft !== undefined) flow.draft = raw.draft;
   if (raw.draftOmitted === true) flow.draftOmitted = true;
   return flow;

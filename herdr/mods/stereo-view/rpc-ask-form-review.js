@@ -2,9 +2,11 @@
 // (Answered, Unanswered or Skipped), what was chosen, the notes on the question and on options that were not chosen, and
 // the two independent notes of the Review actions ("Note with answers", "Note if cancelled"). Only the chosen action's note
 // is sent: the submit note with the answer, the cancel note with the cancellation (see rpc-ask-form-answers.js).
+import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-terminal-dock.js";
-import { hasText, isAnswered, isSkipped } from "./rpc-ask-form-model.js";
+import { hasOwn, hasText, isAnswered, isSkipped } from "./rpc-ask-form-model.js";
+import { imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
 const SMALL_CONTROL = 24;
 const CONTROL = 28;
@@ -40,17 +42,21 @@ export function reviewBody(ctx) {
       .child(text().whitespace_normal().text_color(t.muted).child(question.prompt));
     // `.review-item .answer` is the form's accent: what was chosen stands out from the question around it.
     for (const choice of chosen) item.child(text().whitespace_normal().text_color(palette.accent).child(`↳ ${choice}`));
-    if (answer?.customSelected && hasText(answer.customText)) {
-      item.child(text().whitespace_normal().text_color(palette.accent).child("↳ Your own answer"))
-        .child(text().whitespace_normal().text_color(t.foreground).ml(CUSTOM_INDENT).child(answer.customText));
+    if (answer?.customSelected && hasOwn(answer)) {
+      item.child(text().whitespace_normal().text_color(palette.accent).child("↳ Your own answer"));
+      if (hasText(answer.customText)) item.child(text().whitespace_normal().text_color(t.foreground).ml(CUSTOM_INDENT).child(answer.customText));
+      const chips = reviewImages(ctx, question, { kind: "custom", questionId: question.id });
+      if (chips) item.child(div().ml(CUSTOM_INDENT).child(chips));
     }
     if (!skipped && !isAnswered(form, question)) item.child(text().text_color(t.muted).child("↳ Unanswered"));
-    if (hasText(answer?.note)) item.child(reviewNote(ctx, "Question note", answer.note));
+    const noteChips = reviewImages(ctx, question, { kind: "question", questionId: question.id });
+    if (hasText(answer?.note) || noteChips) item.child(reviewNote(ctx, "Question note", answer?.note ?? "", noteChips));
     for (const option of question.options) {
       const optionNote = answer?.optionNotes[option.value];
-      if (!hasText(optionNote)) continue;
+      const chips = reviewImages(ctx, question, { kind: "option", questionId: question.id, value: option.value });
+      if (!hasText(optionNote) && !chips) continue;
       const picked = answer.values.includes(option.value);
-      item.child(reviewNote(ctx, `${option.label}${picked ? "" : " (not selected)"} · Note`, optionNote));
+      item.child(reviewNote(ctx, `${option.label}${picked ? "" : " (not selected)"} · Note`, optionNote ?? "", chips));
     }
     list.child(item);
   });
@@ -72,8 +78,16 @@ export function reviewBody(ctx) {
   return column;
 }
 
-function reviewNote(ctx, title, value) {
+function reviewNote(ctx, title, value, chips) {
   const { t, text } = ctx;
   return v_flex().w_full().min_w(0).mt(4).child(text().text_color(t.muted).child(title))
-    .child(text().whitespace_normal().text_color(t.foreground).child(value));
+    .when(hasText(value), el => el.child(text().whitespace_normal().text_color(t.foreground).child(value)))
+    .when(Boolean(chips), el => el.child(chips));
+}
+
+/** The small chips of an editor's images on Review, or null when it holds none. */
+function reviewImages(ctx, question, target) {
+  const { controller } = ctx;
+  if (!controller.images?.available) return null;
+  return imageStrip(ctx, controller.images.tiles(question, target), { onPreview: (tile, title) => previewTile(ctx, tile, title) }, "review");
 }

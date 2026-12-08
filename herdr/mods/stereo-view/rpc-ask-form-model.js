@@ -21,13 +21,14 @@
 // Questions, answers and drafts may be private: nothing here logs or traces them.
 import {
   blankAnswer, blankComments, cancelCommentOf, committedCount, draftOf, hasNotes, hasText, isAnswered, isDirty, isSkipped,
-  readDraft, responseOf, reviewStep, stepAfter, stepsOf, TEXT_LIMIT, typeOf, DRAFT_VERSION,
+  readDraft, responseOf, reviewStep, stepAfter, stepsOf, TEXT_LIMIT, typeOf, DRAFT_VERSION, hasOwn,
 } from "./rpc-ask-form-answers.js";
+import { FormImages } from "./rpc-ask-form-images.js";
+import { AskQueueView } from "./rpc-ask-queue-model.js";
 
-export { blankAnswer, cancelCommentOf, draftOf, hasNotes, hasText, isAnswered, isDirty, isSkipped, readDraft, responseOf, reviewStep,
+export { blankAnswer, cancelCommentOf, draftOf, hasNotes, hasOwn, hasText, isAnswered, isDirty, isSkipped, readDraft, responseOf, reviewStep,
   stepsOf, typeOf, DRAFT_VERSION, TEXT_LIMIT };
 
-import { AskQueueView } from "./rpc-ask-queue-model.js";
 /** The ask_user settings of Herdr Settings (LPT-2240), at their defaults until a later slice reads them over the bridge. */
 export const DEFAULT_BEHAVIOUR = { confirmDismissWhenDirty: true, doublePressReviewShortcuts: true };
 /** `state` is a read: it may be asked again, with this pause growing to the cap. */
@@ -39,11 +40,12 @@ export class AskFormController {
   /**
    * @param {{ store: import("./rpc-ask-store.js").AskStore, call: (name: string, fields: object) => Promise<object | null>,
    *   wake: () => void, after?: (ms: number, task: () => void) => void, behaviour?: object, writable?: () => boolean,
-   *   editorHost?: { create: (options: { text: string }) => object | undefined }}} options
+   *   editorHost?: { create: (options: { text: string }) => object | undefined },
+   *   images?: import("./rpc-ask-image-transport.js").AskImages, contexts?: import("./rpc-ask-context.js").ContextLoader }} options
    *   `editorHost.create` makes the text state of the in-form editor (a native Textarea in the view); without one a text
    *   target can still be written with `setEditorText`, so tests and a host that edits elsewhere (slice E) need no state.
    */
-  constructor({ store, call, wake, after = (ms, task) => setTimeout(task, ms), behaviour = {}, writable = () => true, editorHost }) {
+  constructor({ store, call, wake, after = (ms, task) => setTimeout(task, ms), behaviour = {}, writable = () => true, editorHost, images, contexts }) {
     this.store = store;
     /** Only the view that owns the composer may write (draft, submit, cancel); another view only shows the form. */
     this.writable = writable;
@@ -51,6 +53,14 @@ export class AskFormController {
     this.wake = wake;
     this.after = after;
     this.editorHost = editorHost;
+    /** The context loader (full context of a question, paged) and the images of the form (slice C); both optional. */
+    this.contexts = contexts;
+    this.images = images ? new FormImages({
+      flow: () => this.flow(), form: () => this.form(), canAct: form => this.canAct(form),
+      editAnswer: (question, change) => this.editAnswer(question, change), wake: () => this.wake(),
+    }, images) : undefined;
+    /** True while the message composer's answer mode owns the text editor (slice E sets it); the form then draws no image strip of its own. */
+    this.answerInComposer = false;
     this.behaviour = { ...DEFAULT_BEHAVIOUR, ...behaviour };
     /** @type {Map<string, object>} what the reader has chosen, per flow, for as long as the flow is open here */
     this.forms = new Map();
@@ -105,7 +115,7 @@ export class AskFormController {
   get stale() { return this.store.stale || (this.retained !== undefined && !this.store.ready); }
 
   /** The reader may act: connected, not sending and not waiting to learn the fate of an earlier send. */
-  canAct(form = this.form()) { return Boolean(form) && this.writable() && !this.stale && form.phase === "editing"; }
+  canAct(form = this.form()) { return !this.closed && Boolean(form) && this.writable() && !this.stale && form.phase === "editing"; }
 
   /** This view shows the form but another one owns the pane's composer, so only that one may answer. */
   get readOnly() { return !this.writable(); }
@@ -126,7 +136,25 @@ export class AskFormController {
   /** Drop a record that holds nothing, so an untouched question leaves no trace in the draft. */
   #tidy(form, question) {
     const answer = form.answers[question.id];
-    if (answer && !answer.values.length && !answer.customText && !answer.note && !Object.values(answer.optionNotes).some(Boolean)) delete form.answers[question.id];
+    if (answer && !answer.values.length && !answer.customText && !answer.note && !Object.values(answer.optionNotes).some(Boolean) && !answer.images) delete form.answers[question.id];
+  }
+
+  /**
+   * Change the answer of any question of the shown flow through `change(answer)` (the image controls use it: an image belongs to an
+   * editor of its question, which may not be the one on screen). The record is made if needed and dropped if it ends empty; a custom answer
+   * that no longer holds anything stops being the chosen one. False when the reader may not act now.
+   */
+  editAnswer(question, change) {
+    const flow = this.flow();
+    const form = this.form();
+    if (!flow || !form || !this.canAct(form) || !flow.questions.includes(question)) return false;
+    const answer = this.#answer(form, question);
+    change(answer);
+    if (answer.customSelected && !hasOwn(answer)) answer.customSelected = false;
+    this.#tidy(form, question);
+    this.#touch(form);
+    this.#changed(form);
+    return true;
   }
 
   // Store changes -----------------------------------------------------------------------------
@@ -156,6 +184,8 @@ export class AskFormController {
 
   #forget(flowId) {
     if (this.textareaFlow === flowId) this.#releaseText();
+    this.images?.transport.forget(flowId);
+    this.contexts?.forget(flowId);
     this.forms.delete(flowId);
   }
 
@@ -195,7 +225,7 @@ export class AskFormController {
   /** The "Write your own" row: a custom text that exists is toggled on a multiple question, otherwise it is written. */
   #pickOwn(form, question) {
     const answer = form.answers[question.id];
-    if (typeOf(form, question) === "multi" && answer && hasText(answer.customText)) {
+    if (typeOf(form, question) === "multi" && answer && hasOwn(answer)) {
       answer.customSelected = !answer.customSelected;
       this.#touch(form);
       this.#changed(form);
@@ -222,7 +252,7 @@ export class AskFormController {
     const next = type === "multi" ? "single" : "multi";
     if (next === question.type) delete form.types[question.id]; else form.types[question.id] = next;
     const answer = form.answers[question.id];
-    if (loses && answer) { answer.values = []; answer.customSelected = hasText(answer.customText); }
+    if (loses && answer) { answer.values = []; answer.customSelected = hasOwn(answer); }
     this.#tidy(form, question);
     this.#touch(form);
     this.#changed(form);
@@ -234,6 +264,7 @@ export class AskFormController {
     if (!context || context.form.step >= reviewStep(context.flow)) return;
     const { flow, form, question } = context;
     this.#closeEditor(form);
+    this.images?.discard(form.answers[question.id]?.images);
     delete form.answers[question.id];
     delete form.types[question.id];
     if (!form.skipped.includes(question.id)) form.skipped.push(question.id);
@@ -391,7 +422,7 @@ export class AskFormController {
       const answer = question && form.answers[question.id];
       if (answer && editor.kind === "custom") {
         answer.customText = answer.customText.trim();
-        answer.customSelected = hasText(answer.customText);
+        answer.customSelected = hasOwn(answer);
         if (answer.customSelected && typeOf(form, question) === "single") answer.values = [];
       } else if (answer && editor.kind === "question") answer.note = answer.note.trim();
       else if (answer && editor.kind === "option") {
@@ -419,6 +450,24 @@ export class AskFormController {
     state.on?.("change", () => {
       if (this.textarea === state && this.flow()?.flowId === form.flowId) this.setEditorText(state.value());
     });
+    // Ctrl+V of something that is not text (an image on the clipboard): the extension reads it and it joins this editor's images.
+    state.on?.("paste_other", () => {
+      if (this.textarea === state && this.flow()?.flowId === form.flowId) void this.pasteImage();
+    });
+  }
+
+  /** The images' target of the open editor, or undefined when it holds none (a Review note, or no editor). */
+  imageTarget(form = this.form()) {
+    const editor = form?.editor;
+    if (!editor || editor.kind === "comment") return undefined;
+    return { kind: editor.kind, questionId: editor.questionId, ...(editor.kind === "option" ? { value: editor.value } : {}) };
+  }
+
+  /** Attach the clipboard's image to the open editor. */
+  async pasteImage() {
+    const target = this.imageTarget();
+    if (!target || !this.images) return { ok: false, message: "Images are not available here." };
+    return this.images.paste(target);
   }
 
   #releaseText() {
@@ -498,6 +547,13 @@ export class AskFormController {
     const form = this.form();
     if (!flow || !this.canAct(form) || form.step !== reviewStep(flow)) return;
     this.#commitEditor(form);
+    const blocker = action === "submit" ? this.images?.submitBlocker() : "";
+    if (blocker) {
+      form.guard = "";
+      form.notice = blocker;
+      this.wake();
+      return;
+    }
     const trigger = `review:${action}`;
     if (this.behaviour.doublePressReviewShortcuts && form.guard !== trigger) {
       form.guard = trigger;
