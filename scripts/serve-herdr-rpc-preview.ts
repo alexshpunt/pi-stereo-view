@@ -188,6 +188,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let pageReaders = 0;
   let startupPhase: "writer" | "controls" | "history" | "socket" | "route" = "writer";
   let startupProgressPhase = 0;
+  let writerInitialized: (() => void) | undefined;
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
   let askCheckpointRunning = false;
   let askCheckpointPending = false;
@@ -399,15 +400,22 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return run;
   }
 
-  async function refreshComposer(loadCatalogue = false, initial?: SessionState): Promise<void> {
+  async function refreshComposer(loadCatalogue = false, initial?: SessionState, startupProgress?: (value: number) => void): Promise<void> {
+    let completed = 0;
+    async function metadata(type: string): Promise<unknown> {
+      // Only startup metadata uses the shared inactivity timer; ordinary commands keep their request deadlines.
+      const value = await rpc(type, {}, startupProgress ? 0 : undefined);
+      startupProgress?.(++completed);
+      return value;
+    }
     const previous = session;
     session = initial ?? await rpc("get_state") as SessionState;
     if (previous && (previous.sessionId !== session.sessionId || previous.model?.id !== session.model?.id ||
       previous.model?.provider !== session.model?.provider || previous.thinkingLevel !== session.thinkingLevel)) footer.resetTiming();
     const [available] = await Promise.all([
-      rpc("get_available_thinking_levels") as Promise<{ levels: string[] }>,
-      ...(loadCatalogue ? [rpc("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
-        rpc("get_commands").then(data => {
+      metadata("get_available_thinking_levels") as Promise<{ levels: string[] }>,
+      ...(loadCatalogue ? [metadata("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
+        metadata("get_commands").then(data => {
           const reported = (data as { commands: RpcCommand[] }).commands;
           historyBridge = reported.some(item => item.name === HISTORY_COMMAND && item.source === "extension");
           commands = reported.filter(command => command.name !== HISTORY_COMMAND);
@@ -453,6 +461,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (head) {
           const captured = { head, cutoff: history.checkpointCutoff(), revision: ++headRevision };
           if (head.phase === "requested" && head.request && requestedHeads.has(head.request)) requestedHeads.set(head.request, captured);
+          else if (head.phase === "startup" && live && head.sessionId === live.identity.sessionId &&
+              head.boundary?.dev === live.sessionBoundary.dev && head.boundary.ino === live.sessionBoundary.ino) writerInitialized?.();
           else if (head.phase === "settled") settledHead = captured;
           else if (attached && (head.phase === "turn" || head.phase === "compaction" || head.phase === "tree")) {
             void commit(captured).catch(() => notice("Saved history could not be refreshed yet."));
@@ -633,6 +643,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     const captured = activeHead;
     if (!source || !captured || pageReaders >= 2) return { pending: true };
     const query = historyQuery(message);
+    historyMetric({ diagnostic: "stereo-history-page-start", kind: query.kind });
     pageReaders++;
     try {
       const window = await progressing("reading a history page", (watch, report) =>
@@ -773,7 +784,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const key = (value: unknown) => typeof value === "string" && /^[ep]:[\w:.-]{1,512}$/.test(value) ? value : undefined;
           historyMetric({ diagnostic: "stereo-history-app", point: message.point, lane: message.lane,
             count: message.count, generation: message.generation, first: key(message.first), last: key(message.last),
-            anchor: key(message.anchor), offset: message.offset });
+            anchor: key(message.anchor), offset: message.offset,
+            ...Object.fromEntries(["y", "height", "extent", "earlier"].flatMap(name =>
+              typeof message[name] === "number" && Number.isFinite(message[name]) ? [[name, message[name]]] : [])),
+            following: message.following === true });
         }
         return;
       }
@@ -1021,15 +1035,19 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const observe = () => {
         if (pi.pid && live) watchPiHistoryRead(pi.pid, live.sessionBoundary, signal, report);
       };
+      if (live) writerInitialized = () => {
+        writerInitialized = undefined;
+        report(live.sessionBoundary.size + 1);
+      };
       if (pi.pid) observe();
       else pi.once("spawn", observe);
       try { return await rpc("get_state", {}, 0) as SessionState; }
       finally { pi.off("spawn", observe); }
-    }, advanceStartup("opening the saved session in Pi RPC"));
+    }, advanceStartup("opening the saved session in Pi RPC")).finally(() => { writerInitialized = undefined; });
     if (!opened?.sessionId) throw new RpcPaneStartupError("controls");
     startupPhase = "controls";
-    advanceStartup("loading Pi RPC controls");
-    await refreshComposer(true, opened);
+    await progressing("loading Pi RPC controls", (_signal, report) => refreshComposer(true, opened, report),
+      advanceStartup("loading Pi RPC controls"));
     if (!session) throw new RpcPaneStartupError("controls");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
       !session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking)) {
@@ -1068,8 +1086,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     const startupError = startupFault ?? (error instanceof RpcPaneStartupError ? error
       : new RpcPaneStartupError(error instanceof HistoryStalled && startupPhase === "writer" ? "writer-stalled"
         : error instanceof HistoryStalled && startupPhase === "history" ? "history-stalled"
-          : error instanceof RpcTimeoutError && startupPhase === "controls" ? "controls-timeout"
-            : startupPhase === "writer" ? "controls" : startupPhase));
+        : error instanceof HistoryStalled && startupPhase === "controls" ? "controls-stalled"
+          : startupPhase === "writer" ? "controls" : startupPhase));
     const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {

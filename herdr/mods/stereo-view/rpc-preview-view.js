@@ -581,7 +581,9 @@ export class RpcPreviewView {
     const anchor = column.rows[anchorAt];
     const observation = { point, lane: column === this.activity ? "activity" : "chat", generation: history.generation,
       count: rows.length, first: rows[0]?.id, last: rows.at(-1)?.id,
-      anchor: anchor?.kind !== "history-gap" ? anchor?.id : undefined, offset: y - (column.starts[anchorAt] ?? 0) };
+      anchor: anchor?.kind !== "history-gap" ? anchor?.id : undefined, offset: y - (column.starts[anchorAt] ?? 0),
+      y, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height,
+      earlier: column.rows[0]?.kind === "history-gap" ? column.rows[0].height : 0, following: column.follow };
     const key = JSON.stringify(observation);
     if (column.lastHistoryObservation?.[point] === key) return;
     (column.lastHistoryObservation ??= {})[point] = key;
