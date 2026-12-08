@@ -128,6 +128,31 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
 
+it("opens a saved session with 64 MiB of tool results before the RPC deadline", async () => {
+  const timestamp = Date.now();
+  const calls = Array.from({ length: 32 }, (_, i) => ({
+    type: "toolCall", id: `saved-call-${i}`, name: "read", arguments: { path: `output-${i}.txt` },
+  }));
+  const output = "x".repeat(2 * 1024 * 1024);
+  const tail = "End of saved history · 🐈";
+  const preview = await previewFixture({ savedMessages: [
+    { role: "user", content: "Check the saved output.", timestamp },
+    { role: "assistant", provider: "rpc-preview-fixture", model: "fixture", api: "openai-completions",
+      stopReason: "toolUse", content: calls, timestamp },
+    ...calls.map(call => ({ role: "toolResult", toolName: call.name, toolCallId: call.id, isError: false,
+      content: [{ type: "text", text: output }], timestamp })),
+    { role: "user", content: tail, timestamp },
+  ] });
+  try {
+    const { socket } = await preview.start();
+    const rows = await preview.open(socket).until(settled(calls.length + 2));
+    expect(rows.filter(row => row.kind === "tool")).toHaveLength(calls.length);
+    expect(rows.at(-1)).toMatchObject({ kind: "user", text: tail });
+  } finally {
+    await preview.close();
+  }
+}, 40_000);
+
 it("completes project files for the writer without sending a Pi message while it works", async () => {
   const preview = await previewFixture({ startDelay: 700 });
   try {

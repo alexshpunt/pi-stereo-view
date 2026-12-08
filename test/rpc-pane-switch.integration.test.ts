@@ -109,7 +109,8 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     ["import", /broker.*load/i],
     ["legacy-import", /broker.*load/i],
     ["broker-exit", /broker.*23/i],
-    ["child", /RPC.*start/i],
+    ["child", /Pi RPC exited during startup/i],
+    ["history", /^Pi RPC could not load the saved session history\. Reopening the saved Pi session in the terminal\.$/],
     ["label", /timed out.*RPC controls/i],
   ] as const)("reopens the original TUI after a %s failure", async (failure, reason) => {
     const current = launch(failure, "gui");
