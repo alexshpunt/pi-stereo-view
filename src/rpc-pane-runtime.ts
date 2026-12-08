@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { accessSync, constants, lstatSync, realpathSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { dirname, join, isAbsolute, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { serveRpcPane, type LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { preservesStartupLeaf, savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
 import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
@@ -138,6 +139,21 @@ export function rpcChildArgs(plan: { args: string[] }, recovered: boolean): stri
 async function runBroker(plan: Plan, file: string, mode: string, recovered = false): Promise<void> {
   const boundary = plan.sessionBoundary;
   if (!boundary) throw new Error("Missing saved Pi history boundary.");
+
+  // The standalone broker has no Pi extension loader. Resolve its peers as if the exact CLI
+  // used by the RPC child imported them, even if a checkout has its own copies.
+  const cli = pathToFileURL(realpathSync(plan.entry)).href;
+  const sourceRoots = ["./", "../scripts/"].map(path => new URL(path, import.meta.url).href);
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const isPeer = specifier === "@earendil-works/pi-tui" || specifier === "@earendil-works/pi-coding-agent";
+      if (isPeer && sourceRoots.some(root => context.parentURL?.startsWith(root))) {
+        return nextResolve(specifier, { ...context, parentURL: cli });
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  const { serveRpcPane } = await import("../scripts/serve-herdr-rpc-preview.ts");
   let desired = mode;
   let resumeArgs = plan.args;
   let status: string | undefined;
