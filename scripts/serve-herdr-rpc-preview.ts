@@ -681,9 +681,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         source.page(captured.head, query, AbortSignal.any([signal, watch]), report));
       if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
       const projected = projectHistoryWindow(window.entries, window.initialTurn, window.tools);
-      historyMetric({ diagnostic: "stereo-history-page", kind: query.kind, start: window.start, total: window.total, sourceCount: window.entries.length });
       const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
       const packet = packHistory(windowInfo(window, captured), projected.map(row => summarize(row, 1)), bias, 128);
+      if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-history-page", kind: query.kind, start: window.start, total: window.total,
+        sourceCount: window.entries.length, rows: packet.rows.length, bytes: Buffer.byteLength(JSON.stringify(packet)), hasBefore: !!window.before });
       const visible = new Set(packet.rows.map(row => row.id));
       for (const row of projected) if (visible.has(row.id)) {
         olderRows.delete(row.id);
@@ -809,14 +810,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         return;
       }
       if (op === "history-observe") {
-        if (HISTORY_METRICS && ["ready", "paint", "scroll-start", "scroll-finish", "scroll-failed"].includes(String(message.point)) && Number.isSafeInteger(message.generation) &&
+        if (HISTORY_METRICS && ["ready", "paint", "page-installed", "scroll-start", "scroll-finish", "scroll-failed"].includes(String(message.point)) && Number.isSafeInteger(message.generation) &&
             (message.lane === "chat" || message.lane === "activity") && Number.isSafeInteger(message.count) &&
             typeof message.offset === "number" && Number.isFinite(message.offset)) {
           const key = (value: unknown) => typeof value === "string" && /^[ep]:[\w:.-]{1,512}$/.test(value) ? value : undefined;
           historyMetric({ diagnostic: "stereo-history-app", point: message.point, lane: message.lane,
             count: message.count, generation: message.generation, first: key(message.first), last: key(message.last),
             anchor: key(message.anchor), offset: message.offset,
-            ...Object.fromEntries(["y", "height", "extent", "earlier"].flatMap(name =>
+            ...Object.fromEntries(["y", "height", "extent", "earlier", "start", "sourceCount"].flatMap(name =>
               typeof message[name] === "number" && Number.isFinite(message[name]) ? [[name, message[name]]] : [])),
             following: message.following === true });
         }

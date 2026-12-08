@@ -583,7 +583,8 @@ export class RpcPreviewView {
       count: rows.length, first: rows[0]?.id, last: rows.at(-1)?.id,
       anchor: anchor?.kind !== "history-gap" ? anchor?.id : undefined, offset: y - (column.starts[anchorAt] ?? 0),
       y, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height,
-      earlier: column.rows[0]?.kind === "history-gap" ? column.rows[0].height : 0, following: column.follow };
+      earlier: column.rows[0]?.kind === "history-gap" ? column.rows[0].height : 0, following: column.follow,
+      start: history.start, sourceCount: history.sourceCount };
     const key = JSON.stringify(observation);
     if (column.lastHistoryObservation?.[point] === key) return;
     (column.lastHistoryObservation ??= {})[point] = key;
@@ -700,6 +701,7 @@ export class RpcPreviewView {
       column.page = query.kind === "tail" ? undefined : page;
       column.pendingScroll = true;
       this.syncHistoryColumns();
+      this.observeHistory("page-installed", column);
       if (after) after();
       else if (query.kind === "tail") {
         column.follow = true;
