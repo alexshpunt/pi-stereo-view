@@ -8,6 +8,8 @@ const WAITING = new Set(["generating", "queued", "running"]);
 const STATUS = { generating: "Writing", queued: "Queued", running: "Running", completed: "Done", failed: "Failed", "no-result": "No result" };
 
 export function callMetrics(row, showDuration = true) {
+  // A queued ask's tool result is only a receipt; live ask state replaces the call's completion metrics.
+  if (row.askStatus) return { duration: "", exit: row.askStatus, metrics: row.askStatus };
   const ms = row.durationMs;
   const duration = showDuration && (Number.isFinite(ms) && ms >= 0
     ? ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms"
@@ -25,7 +27,7 @@ function callName(row) {
 export function callDisclosureLabel(row, open, showDuration = true) {
   const { metrics } = callMetrics(row, showDuration);
   const label = row.count ? row.name + " ×" + row.count : row.name;
-  return [`${open ? "Collapse" : "Expand"} ${label}`, row.terminal ? undefined : STATUS[row.status], metrics, row.hint]
+  return [`${open ? "Collapse" : "Expand"} ${label}`, row.terminal || row.askStatus ? undefined : STATUS[row.status], metrics, row.hint]
     .filter(Boolean).join(" · ");
 }
 
@@ -46,13 +48,14 @@ function callLabelFit(row, ctx) {
   const span = text => CALL_LABEL_GAP + stringWidth(text) * advance;
   const remaining = ctx.width - firstLineEndInset - actionOverlay - DOT_SLOT - DOT_GAP - stringWidth(label) * advance;
   const hintWidth = row.hint ? CALL_LABEL_GAP + Math.min(HINT_MIN_CELLS, stringWidth(row.hint)) * advance : 0;
-  const metricsWidth = metrics.metrics ? span(metrics.metrics) : 0;
+  const metricText = row.askStatus && row.hint ? metrics.metrics + " ·" : metrics.metrics;
+  const metricsWidth = metricText ? span(metricText) : 0;
   const wrapped = metricsWidth > 0 && remaining < metricsWidth + hintWidth;
   const tail = remaining - (wrapped ? 0 : metricsWidth);
-  const status = row.status !== "completed" && !(row.status === "failed" && metrics.exit) && !row.terminal
+  const status = row.status !== "completed" && !(row.status === "failed" && metrics.exit) && !row.terminal && !row.askStatus
     ? STATUS[row.status] : undefined;
   const showStatus = !!status && tail >= span(status) + hintWidth;
-  const showHint = !!row.hint && tail + actionOverlay - (showStatus ? span(status) : 0) >= hintWidth;
+  const showHint = !!row.hint && !(row.askStatus && wrapped) && tail + actionOverlay - (showStatus ? span(status) : 0) >= hintWidth;
   const lineHeight = ctx.callHeight ?? 26;
   const nameHeight = Math.min(lineHeight, Math.ceil(monoSize * 1.618));
   const metricHeight = Math.ceil(monoSize * 1.2);
@@ -93,7 +96,10 @@ export function paintCallLabel(gpui, row, ctx) {
   const metricLine = () => h_flex().h(metricHeight).flex_none().items_center()
     .when(!!metrics.duration, el => el.child(metric(metrics.duration)))
     .when(!!metrics.duration && !!metrics.exit, el => el.child(metric(METRIC_SEPARATOR)))
-    .when(!!metrics.exit, el => el.child(metric(metrics.exit, (row.terminal ? row.terminal.tone === "bad" : row.exitCode !== 0) ? danger : tint)));
+    .when(!!metrics.exit, el => el.child(metric(row.askStatus && row.hint ? metrics.exit + " ·" : metrics.exit,
+      !row.askStatus && (row.terminal ? row.terminal.tone === "bad" : row.exitCode !== 0) ? danger : tint)))
+    .when(!!row.askStatus && wrapped && !!row.hint, el => el.child(
+      mono(metricHeight).pl(CALL_LABEL_GAP).min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
   const line = h_flex().w_full().min_w(0).items_center().gap(CALL_LABEL_GAP).h(lineHeight).flex_none()
     .when(firstLineEndInset > 0, el => el.pr(firstLineEndInset))
     .child(h_flex().min_w(0).items_center().gap(DOT_GAP)
@@ -101,7 +107,7 @@ export function paintCallLabel(gpui, row, ctx) {
       .child(mono().min_w(0).truncate().font_semibold().text_color(t.foreground).child(label)))
     .when(!!metrics.metrics && !wrapped, el => el.child(metricLine()))
     .when(showStatus, el => el.child(mono().flex_none().whitespace_nowrap().text_color(tint).child(status)))
-    .when(showHint, el => el.child(ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset) ??
+    .when(showHint, el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)) ??
       mono().min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
   return v_flex().flex_1().min_w(0).child(line)
     .when(wrapped, el => el.child(metricLine().w_full().min_w(0).pl(DOT_SLOT + DOT_GAP)
