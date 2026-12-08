@@ -360,7 +360,7 @@ export class RpcPreviewView {
           writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
           draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
           width: MAX_TRANSCRIPT_WIDTH,
-          viewportWidth: () => this.bodyWidth(),
+          viewportWidth: () => this.bodyWidth(this.activity && !this.composer?.answering?.() ? this.chat : undefined),
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
           ...(this.activity ? { busySend: true, typography: () => this.typography(), secondaryIconColor: rpcActionColor } : {}),
@@ -1557,7 +1557,8 @@ export class RpcPreviewView {
     const sending = row.pendingSend.state === "sending";
     const measured = this.pendingOutline;
     if (!sending) return bubble.border_1().border_dashed().border_color(t.border);
-    bubble.relative().on_size_change(({ width, height }) => {
+    const transparent = `${t.background.slice(0, 7)}00`;
+    bubble.id(`rpc-sending-outline-${row.id}`).relative().on_size_change(({ width, height }) => {
       width /= zoom;
       height /= zoom;
       const old = this.pendingOutline;
@@ -1565,7 +1566,7 @@ export class RpcPreviewView {
       this.pendingOutline = { id: row.id, width, height };
       this.wake();
     });
-    if (measured?.id !== row.id) return bubble.border_1().border_color("transparent");
+    if (measured?.id !== row.id) return bubble.border_1().border_color(transparent);
     const x = measured.width - 0.5;
     const y = measured.height - 0.5;
     const r = Math.min(BUBBLE_RADIUS, x / 2, y / 2);
@@ -1573,7 +1574,7 @@ export class RpcPreviewView {
       .arc_to(r, r, 0, false, true, x, r).line_to(x, y - r).arc_to(r, r, 0, false, true, x - r, y)
       .line_to(r, y).arc_to(r, r, 0, false, true, 0.5, y - r).line_to(0.5, r)
       .arc_to(r, r, 0, false, true, r, 0.5).close().build();
-    return bubble.border_1().border_color("transparent")
+    return bubble.border_1().border_color(transparent)
       .child(window.paint_path(path, Background.solid(t.muted).opacity(0.45)).absolute().inset_0());
   }
 
@@ -2670,11 +2671,20 @@ export class RpcPreviewView {
     const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.activity ? this.typography() : undefined) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(this.metadataSize())
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     let chatDock = null;
+    let footerRow = footer;
     if (!this.activity) {
       area.child(this.renderColumn(this.chat, t));
     } else if (this.width > 0) {
       const split = this.splitLayout();
       const { chatWidth } = split;
+      // The ordinary draft and the send menu belong to Chat. Keep global Pi
+      // dialogs and the Ask answer editor in their existing full-width lane.
+      if (split.open && footer && !this.dialog.dialog && this.composer && !this.composer.answering?.()) {
+        footerRow = h_flex().flex_none().w_full().items_stretch()
+          .child(div().w(chatWidth).min_w(0).flex_none().child(footer))
+          .child(div().w(DIVIDER_WIDTH).flex_none().child(this.dividerPaint(t, false)))
+          .child(div().flex_1().bg(t.background));
+      }
       const chatJump = this.jumpState(this.chat);
       const activityJump = split.open ? this.jumpState(this.activity) : undefined;
       // The dock is pinned below Activity while Activity is open, and above the composer in Chat when it is hidden.
@@ -2715,6 +2725,6 @@ export class RpcPreviewView {
       if (split.canOpen) area.child(this.activityToggle(t, split));
     }
     return app.when(header !== null, el => el.child(header)).child(area).when(!!chatDock, el => el.child(chatDock))
-      .when(footer !== null, el => el.child(footer));
+      .when(footerRow !== null, el => el.child(footerRow));
   }
 }
