@@ -15,18 +15,26 @@ export function historyGaps(window) {
   return [older, newer];
 }
 
+/** A replacement window can move the native offset without the reader scrolling. */
+export function historyScrollDirection(previous, current, programmatic) {
+  if (programmatic || !previous || previous.height !== current.height || previous.extent !== current.extent) return null;
+  if (current.offset < previous.offset) return "earlier";
+  if (current.offset > previous.offset) return "newer";
+  return null;
+}
+
 /** A wheel at the loaded edge overlaps rows; a drag deep into the gutter lands at its estimated rank. */
-export function historyRequest(window, first, last, offset, viewport, extent) {
-  if (!window) return null;
+export function historyRequest(window, first, last, offset, viewport, extent, direction) {
+  if (!window || direction === null) return null;
   const { start, sourceCount = 0, total } = window;
-  if (first?.kind === "history-gap" && first.direction === "earlier" && offset < first.height + NEAR_BOUNDARY) {
+  if (direction === "earlier" && first?.kind === "history-gap" && first.direction === "earlier" && offset < first.height + NEAR_BOUNDARY) {
     if (offset <= 1 || !window.first) return { kind: "oldest" };
     if (!Number.isSafeInteger(start) || start === 0) return { kind: "before", entry: window.first };
     const near = first.height - offset <= NEAR_BOUNDARY;
     const rank = near ? start : Math.floor(start * Math.max(0, offset) / first.height);
     return { kind: "at", start: Math.max(0, rank - PAGE_OVERLAP) };
   }
-  if (last?.kind === "history-gap" && last.direction === "newer" && offset + viewport > extent - last.height - NEAR_BOUNDARY) {
+  if (direction === "newer" && last?.kind === "history-gap" && last.direction === "newer" && offset + viewport > extent - last.height - NEAR_BOUNDARY) {
     if (offset + viewport >= extent - 1) return { kind: "tail" };
     const after = start + sourceCount;
     const nearer = Math.max(0, offset - (extent - last.height));

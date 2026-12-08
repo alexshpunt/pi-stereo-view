@@ -50,7 +50,7 @@ import { rpcTurnStripeGeometry, rpcTurnStripeSpans, rpcTurnStripeWidth } from ".
 import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
-import { historyGaps, historyRequest } from "./rpc-history-window.js";
+import { historyGaps, historyRequest, historyScrollDirection } from "./rpc-history-window.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
@@ -665,17 +665,26 @@ export class RpcPreviewView {
     return this.updateColumn(column, [older, ...lane, newer].filter(Boolean));
   }
 
-  loadHistoryWindow(column, query, after, { supersede = false } = {}) {
+  loadHistoryWindow(column, query, after, { supersede = false, retried = false } = {}) {
     const client = this.client;
     if (!client || client.closed || (column.pageRequest && !supersede)) return;
     if (!supersede && (column.retryHistoryAt ?? 0) > Date.now()) return;
     const token = column.pageRequest = {};
+    const source = column.page ?? this.historyWindow;
+    column.historyRetry = undefined;
     column.historyError = undefined;
     this.wake();
     void client.historyPage(query).then(page => {
       if (this.closed || this.client !== client || column.pageRequest !== token) return;
-      if (page?.pending) {
-        column.retryHistoryAt = Date.now() + HISTORY_PAGE_RETRY_MS;
+      if (page?.pending && !retried) {
+        column.historyRetry = token;
+        this.cx.timer.after(HISTORY_PAGE_RETRY_MS, () => {
+          const current = column.page ?? this.historyWindow;
+          if (!this.closed && this.client === client && column.historyRetry === token &&
+              source?.sessionId === current?.sessionId && source?.branch === current?.branch) {
+            this.loadHistoryWindow(column, query, after, { supersede: true, retried: true });
+          }
+        });
         return;
       }
       if (!Array.isArray(page?.rows)) {
@@ -689,6 +698,7 @@ export class RpcPreviewView {
       const anchor = column.rows[at];
       column.follow = false;
       column.page = query.kind === "tail" ? undefined : page;
+      column.pendingScroll = true;
       this.syncHistoryColumns();
       if (after) after();
       else if (query.kind === "tail") {
@@ -709,10 +719,10 @@ export class RpcPreviewView {
     }).finally(() => { if (column.pageRequest === token) column.pageRequest = undefined; });
   }
 
-  trackHistoryWindow(column, offset) {
+  trackHistoryWindow(column, offset, direction) {
     const window = column.page ?? this.historyWindow;
-    if (!window || column.follow) return;
-    const query = historyRequest(window, column.rows[0], column.rows.at(-1), offset, this.viewportHeight(column), column.starts.at(-1));
+    if (!window || column.follow || direction === null) return;
+    const query = historyRequest(window, column.rows[0], column.rows.at(-1), offset, this.viewportHeight(column), column.starts.at(-1), direction);
     if (query && !(query.kind === "at" && query.start === window.start)) this.loadHistoryWindow(column, query);
   }
 
@@ -922,6 +932,9 @@ export class RpcPreviewView {
   syncColumnScroll(column) {
     if (this.closed || !column.rows.length || column.scroll.viewport_size().height <= 0) return;
     const offset = column.scroll.offset().y;
+    const sample = { offset, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height };
+    const direction = historyScrollDirection(column.scrollSample, sample, column.pendingScroll);
+    column.scrollSample = sample;
     // A wheel packet consumed by an inner viewport never reaches this
     // list. Retire the hover only when the list itself actually moves.
     if (this.activity && column.hoverOffset !== undefined && column.hoverOffset !== offset) this.clearTurnHover();
@@ -945,7 +958,7 @@ export class RpcPreviewView {
       column.follow = atEnd;
       this.wake();
     }
-    this.trackHistoryWindow(column, offset);
+    this.trackHistoryWindow(column, offset, direction);
   }
 
   afterHistoryLayout(column) {
@@ -2601,6 +2614,7 @@ export class RpcPreviewView {
         column.pageRequest = undefined;
         column.page = undefined;
         column.follow = true;
+        column.historyRetry = undefined;
         this.syncHistoryColumns();
         this.scrollEnd(column);
         this.wake();
