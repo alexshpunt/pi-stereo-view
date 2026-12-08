@@ -496,11 +496,18 @@ export class RpcPreviewView {
     })) (this.composer?.editInput?.() ?? this.composer?.input)?.focus();
   }
 
-  returnTo(mode) {
-    if (this.switching) return;
-    if (!this.composer || this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
+  returnTo(mode, report = () => {}) {
+    if (this.switching) { report("refused"); return; }
+    if (!this.ready || this.failure || !this.client || this.client.closed || !this.composer) {
+      this.notice = "Pi is not connected. Reconnect or use the pane’s recovery action.";
+      this.wake();
+      report("unavailable");
+      return;
+    }
+    if (this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
       this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
       this.wake();
+      report("refused");
       return;
     }
     const { rpcOwner: owner, rpcSession: session } = props() ?? {};
@@ -509,13 +516,16 @@ export class RpcPreviewView {
     this.wake();
     this.cx.spawn(async () => {
       try {
-        const result = await this.client?.request("handoff", { owner, session, mode, draft: false });
-        if (result?.outcome !== "switching") throw new Error(result?.error ?? "Pi did not confirm the switch. Check the pane before retrying.");
-      } catch (error) {
-        this.switching = false;
-        this.notice = error.message;
-        this.wake();
+        const result = await this.client.request("handoff", { owner, session, mode, draft: false });
+        if (result?.outcome === "switching") { report("switching"); return; }
+        report(result?.error && !result.unavailable ? "refused" : "unavailable");
+        this.notice = result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.";
+      } catch {
+        report("unavailable");
+        this.notice = "Could not reach Pi to switch views.";
       }
+      this.switching = false;
+      this.wake();
     });
   }
 
@@ -634,36 +644,46 @@ export class RpcPreviewView {
     const anchorOffset = anchor ? offset - previousStarts[at] : 0;
     rows = reconcilePreviewRows(previous, rows, this.expanded);
     if (rows === previous) return false;
-    column.rows = rows;
-    column.index = new Map(rows.map((row, i) => [row.id, i]));
-    column.measured = Float64Array.from(rows, row => {
+    // Estimate before publishing the new rows. The App can interrupt a layout
+    // callback; the previous list must still have one extent for every item.
+    const geometry = {
+      width: this.bodyWidth(column), uiSize: this.typography().uiSize,
+      toolHeight: this.toolHeight(), headerHeight: this.headerHeight(),
+    };
+    const measured = Float64Array.from(rows, row => {
       const i = oldIndex.get(row.id);
-      return row.kind !== "history-gap" && previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column);
+      return row.kind !== "history-gap" && previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column, geometry);
     });
-    column.sizes = new Float64Array(rows.length);
-    this.rebuildPositions(column);
-    const nextAnchor = anchor && column.index.get(anchor.id);
+    const index = new Map(rows.map((row, i) => [row.id, i]));
+    const sizes = new Float64Array(rows.length);
+    const starts = new Float64Array(rows.length + 1);
+    // Keep host calls and interrupted measurement away from the visible list.
+    this.fillPositions({ rows, measured, sizes, starts }, column === this.activity);
+    Object.assign(column, { rows, index, measured, sizes, starts });
+    this.restoreColumnScroll(column);
+    const nextAnchor = anchor && index.get(anchor.id);
     if (nextAnchor !== undefined) {
       column.pendingScroll = true;
-      column.scroll.scroll_to_offset(Math.max(0, column.starts[nextAnchor] + anchorOffset));
+      column.scroll.scroll_to_offset(Math.max(0, starts[nextAnchor] + anchorOffset));
     }
     return true;
   }
 
-  estimate(row, column) {
+  estimate(row, column, { width, uiSize, toolHeight, headerHeight }) {
     if (row.kind === "history-gap") return row.height;
-    if (row.kind === "tool" && column !== this.activity) return this.toolHeight();
-    const { uiSize } = this.typography();
+    if (row.kind === "reasoning" || row.kind === "delivery" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
-    const width = this.bodyWidth(column);
-    if (row.kind === "reasoning") return this.toolHeight();
-    if (row.kind === "tool") return this.toolHeight() + (this.visibleUsage(row) ? line : 0);
-    const cols = Math.max(12, Math.floor((row.kind === "user" ? this.bubbleWidth(row, width) : width) / averageGlyph));
-    if (row.kind === "delivery") return this.toolHeight();
-    const lines = this.messageText(row).split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / cols)), 0);
-    const header = this.messageHeaderHeight(row);
-    return line * lines + header + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
+    if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
+    const lines = this.messageText(row).split("\n");
+    // Code units suffice for an estimate; only visible rows need exact native
+    // measurements. Expanding every historical line into code points is costly.
+    const bubble = row.kind === "user" ? Math.min(width * BUBBLE_MAX_FRACTION,
+      Math.max(BUBBLE_MIN_WIDTH, lines.reduce((n, text) => Math.max(n, text.length), 0) * averageGlyph + 2 * CARD_INSET)) : width;
+    const cols = Math.max(12, Math.floor(bubble / averageGlyph));
+    const wraps = lines.reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
+    const header = this.messageHeaderHeight(row, headerHeight);
+    return line * wraps + header + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
   }
 
   bodyWidth(column) {
@@ -723,13 +743,13 @@ export class RpcPreviewView {
       this.turnHover.highlightsTurn(row.turn) || this.goToFlash?.turn === row.turn);
   }
 
-  rowGap(column, index) {
+  rowGap(column, index, activity = column === this.activity) {
     const row = column.rows[index];
     const next = column.rows[index + 1];
     if (!next) return this.activity ? SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP + PART_GAP : TAIL_SPACE;
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
-      if (column !== this.activity) return CHAT_INSIDE_TURN;
+      if (!activity) return CHAT_INSIDE_TURN;
       // A tool grows below its header, so opening the first row does not move it.
       const paddedBoundary = this.display?.turns && row.turn !== next.turn;
       return !paddedBoundary && (this.activityExpanded(row) || (next.kind !== "tool" && this.activityExpanded(next)))
@@ -739,15 +759,23 @@ export class RpcPreviewView {
     return row.kind === "tool" || next.kind === "tool" ? PART_GAP : GAP;
   }
 
-  rebuildPositions(column) {
-    const { measured, sizes } = column;
-    if (column.starts.length !== sizes.length + 1) column.starts = new Float64Array(sizes.length + 1);
-    const { starts } = column;
+  fillPositions(column, activity) {
+    const { measured, sizes, starts } = column;
     for (let i = 0; i < sizes.length; i++) {
       const { top, bottom } = this.turnBlockPadding(column, i);
-      sizes[i] = measured[i] + top + bottom + this.rowGap(column, i) + this.turnGap(column, i) + (i === 0 ? GAP : 0);
+      sizes[i] = measured[i] + top + bottom + this.rowGap(column, i, activity) + this.turnGap(column, i) + (i === 0 ? GAP : 0);
       starts[i + 1] = starts[i] + sizes[i];
     }
+  }
+
+  rebuildPositions(column) {
+    if (column.starts.length !== column.sizes.length + 1) column.starts = new Float64Array(column.sizes.length + 1);
+    this.fillPositions(column, column === this.activity);
+    this.restoreColumnScroll(column);
+  }
+
+  restoreColumnScroll(column) {
+    const { starts } = column;
     const anchor = column.anchor;
     if (anchor) {
       const index = column.index.get(anchor.id);
@@ -1587,8 +1615,8 @@ export class RpcPreviewView {
     return card;
   }
 
-  messageHeaderHeight(row) {
-    return this.activity && ((this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? this.headerHeight() + PART_GAP : 0;
+  messageHeaderHeight(row, height) {
+    return this.activity && ((this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
   }
 
   /** Bleed halfway into the 12-DIP block padding, leaving room around the controls. */

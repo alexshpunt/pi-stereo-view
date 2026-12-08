@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, realpathSync, readlinkSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { MessagePort } from "node:worker_threads";
+import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
@@ -41,7 +43,7 @@ type BrokerNotice =
   | { type: "failed"; reason: string };
 
 type RecoveredLaunch = { position: Awaited<ReturnType<typeof savedSessionPosition>>; note: string };
-type Supervision = { directory: string; notify(message: BrokerNotice): void };
+type Supervision = { directory: string; port: MessagePort; notify(message: BrokerNotice): void };
 
 /** An error whose message is safe to show: it never carries a path or an argument. */
 class PaneError extends Error {}
@@ -112,9 +114,9 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
 }
 
 function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch): () => never {
-  const { lock, cwd, entry, args, hc, terminal, fence } = plan;
+  const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
   const source = readFileSync(SUPERVISOR, "utf8");
-  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, recovery });
+  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId, recovery });
   return () => exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
 }
 
@@ -194,13 +196,12 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
     startupPhase: (phase, label) => supervision.notify({ type: "startup-phase", phase, label }),
     startupProgress: (phase, value) => supervision.notify({ type: "startup-progress", phase, value }),
     directory: supervision.directory,
-    // The shell exec retains flock's inherited descriptor. Node's execve
-    // closes extra descriptors, so it must not sit between flock and Pi.
+    spawn: (program, args, env) => new RpcPaneProcess(supervision.port, program, args, env),
+    // The shell keeps flock's descriptor when it execs Pi. PDEATHSIG
+    // follows the kept root, which spawns Pi and owns its pipes.
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
-      "/bin/sh", "-c", 'test "$PPID" = "$1" && test -d "$2" || exit 1; shift 2; exec "$@"', "pi-rpc-child",
-      // PDEATHSIG tracks the spawning thread. Check it after arming the signal
-      // as well, in case the worker died before setpriv could arm it.
-      String(process.pid), join("/proc", readlinkSync("/proc/thread-self")),
+      "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
+      String(process.pid),
       process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined)], env: { ...process.env, [OWNER]: String(process.pid) } },
     async start(socket, pid) {
       await waitForRpcLabel(plan, pid);
@@ -249,12 +250,13 @@ async function waitForRpcLabel(plan: Plan, pid: number): Promise<void> {
 }
 
 /** Serve under the kept pane's built-in supervisor. Never exec from this thread. */
-export async function serveStagedPane(file: string, view: string, directory: string, notify: Supervision["notify"],
+export async function serveStagedPane(file: string, view: string, directory: string, port: MessagePort,
   recovery?: RecoveredLaunch): Promise<void> {
+  const notify: Supervision["notify"] = message => port.postMessage(message);
   try {
     const plan = { ...loadPlan(file), ...recovery?.position };
     labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
-    await runBroker(plan, view, { directory, notify }, recovery);
+    await runBroker(plan, view, { directory, port, notify }, recovery);
   } catch (error) {
     notify({ type: "failed", reason: error instanceof PaneError || error instanceof RpcPaneStartupError ? error.message : "Pi RPC could not start." });
   }

@@ -121,6 +121,7 @@ export type LivePane = {
   startupPhase(phase: number, label: string): void;
   startupProgress(phase: number, value: number): void;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
+  spawn?(program: string, args: string[], env: NodeJS.ProcessEnv): import("../src/rpc-pane-process.ts").RpcPaneProcess;
   start(socket: string, pid: number): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
@@ -133,14 +134,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
   const hub = await TerminalBridgeHub.listen(directory);
   const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint);
-  const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
-    live?.launch.args ?? ["--mode", "rpc", "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args], {
-      stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env() },
-    });
+  const program = live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi");
+  const childArgs = live?.launch.args ?? ["--mode", "rpc", "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args];
+  const env = { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env() };
+  const pi = live?.spawn ? live.spawn(program, childArgs, env)
+    : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
   const history = new RpcPreviewHistory(Date.now, true);
   const assets = new RpcPreviewAssets(process.cwd());
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
   const clients = new Set<Socket>();
+  const writableSubscribers = new Set<Socket>();
   const pending = new Map<string, (response: RpcResponse) => void>();
   let requestId = 0;
   let rows: HistoryRow[] = [];
@@ -593,7 +596,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       clearTransfer();
       listeners.delete(socket);
       clients.delete(socket);
-      if (writer === socket) { writer = undefined; wake(); }
+      writableSubscribers.delete(socket);
+      if (writer === socket) {
+        // A replacement App can subscribe before the old relay exits.
+        writer = writableSubscribers.values().next().value;
+        wake();
+      }
     });
     socket.on("error", () => socket.destroy());
     let reading = 0;
@@ -604,7 +612,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (!message || typeof message !== "object") { socket.destroy(); return; }
       const { op, rq, id } = message;
       if (op === "subscribe") {
-        if (message.writable === true && !writer) { writer = socket; wake(); }
+        if (message.writable === true) {
+          writableSubscribers.add(socket);
+          if (!writer) { writer = socket; wake(); }
+        }
         if (listeners.has(socket)) return;
         publish();
         listeners.set(socket, { sent: [], writing: false, dirty: false });
@@ -635,7 +646,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       void (async () => {
         let result: unknown;
         if (op === "handoff" || op === "herdr-stop") {
-          if (!live || attached === false || shuttingDown || failure) throw new Error("The Pi GUI v2 process is unavailable.");
+          if (!live || attached === false || shuttingDown || failure) {
+            send(socket, { type: "response", rq, result: { error: "The Pi GUI v2 process is unavailable.", unavailable: true } });
+            return;
+          }
           if (message.owner !== process.pid || message.session !== session?.sessionId) throw new Error("The current Pi identity changed.");
           if (op === "herdr-stop") {
             if (dialogs.current) throw new Error("Pi is waiting for an answer. Cancel or answer its dialog first.");
@@ -817,7 +831,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     server.close();
     if (publishTimer) clearTimeout(publishTimer);
     if (pi.stdin.writable) pi.stdin.end();
-    await rm(directory, { recursive: true, force: true });
+    if (!live?.directory) await rm(directory, { recursive: true, force: true });
   }
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.once(signal, () => {
@@ -849,8 +863,13 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   });
   try {
     const opened = await progressing("opening the saved session in Pi RPC", async (signal, report) => {
-      if (pi.pid && live) watchPiHistoryRead(pi.pid, live.sessionBoundary, signal, report);
-      return await rpc("get_state", {}, 0) as SessionState;
+      const observe = () => {
+        if (pi.pid && live) watchPiHistoryRead(pi.pid, live.sessionBoundary, signal, report);
+      };
+      if (pi.pid) observe();
+      else pi.once("spawn", observe);
+      try { return await rpc("get_state", {}, 0) as SessionState; }
+      finally { pi.off("spawn", observe); }
     }, advanceStartup("opening the saved session in Pi RPC"));
     if (!opened?.sessionId) throw new RpcPaneStartupError("controls");
     startupPhase = "controls";
