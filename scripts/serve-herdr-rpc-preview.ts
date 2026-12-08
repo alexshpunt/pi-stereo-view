@@ -143,6 +143,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let byId = new Map<string, HistoryRow>();
   let versions = new Map<string, number | undefined>();
   let busy = false;
+  let activityRevision = 0;
   let writer: Socket | undefined;
   let writableCommand = false;
   let historyBridge = false;
@@ -408,11 +409,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       pending.get(event.id)?.(event);
       pending.delete(event.id);
     } else if (event.type === "agent_start") {
+      activityRevision++;
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
+      const revision = ++activityRevision;
       void commit().then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
-        .finally(() => { busy = false; wake(); });
+        .finally(() => {
+          if (activityRevision === revision) busy = false;
+          wake();
+        });
     } else if (history.receive(event)) {
       const message = event.message;
       if (event.type === "message_end" && message?.role === "assistant" &&
@@ -449,16 +455,18 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return result;
   }
 
-  async function submit(text: string, acknowledge: () => void): Promise<unknown> {
+  async function submit(text: string, behavior: "steer" | "followUp", acknowledge: () => void): Promise<unknown> {
     const input = routeRpcInput(text, commands);
     const command = input.type === "prompt" && input.command;
     const direct = input.type !== "prompt" || command;
-    busy = true;
+    if (busy && direct) throw new Error("Wait for Pi to finish before running a command.");
+    if (direct) busy = true;
     directBash = input.type === "bash";
     if (command) acknowledgeDialog = acknowledge;
     wake();
     try {
-      const result = await rpc(input.type, input.fields, direct ? 0 : undefined);
+      // Pi decides whether to start a turn or queue this prompt. The broker view may lag a turn boundary.
+      const result = await rpc(input.type, direct ? input.fields : { ...input.fields, streamingBehavior: behavior }, direct ? 0 : undefined);
       if (directBash) {
         const { output, exitCode, cancelled } = result as { output?: string; exitCode?: number; cancelled?: boolean };
         notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
@@ -466,11 +474,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (direct || (result as { disposition?: string })?.disposition === "handled") {
         await commit();
         await refreshComposer(Boolean(command));
-        busy = Boolean(session?.isStreaming || session?.isCompacting);
+        if (direct) busy = Boolean(session?.isStreaming || session?.isCompacting);
       }
       return result;
     } catch (error) {
-      busy = Boolean(session?.isStreaming || session?.isCompacting);
+      if (direct) busy = Boolean(session?.isStreaming || session?.isCompacting);
       throw error;
     } finally {
       acknowledgeDialog = undefined;
@@ -603,8 +611,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             mutation = true;
             try {
               if (op === "prompt") {
-                const waitId = busy && message.deferAnswerWait === true ? askHub.answerWaitId : undefined;
-                if (busy && !waitId) throw new Error("Pi is already working");
+                const behavior = message.streamingBehavior ?? "steer";
+                if (behavior !== "steer" && behavior !== "followUp") throw new Error("Unknown message delivery mode.");
+                const answerWait = busy ? askHub.answerWaitId : undefined;
+                const waitId = message.deferAnswerWait === true && behavior === "steer" ? answerWait : undefined;
+                if (answerWait && !waitId) throw new Error("Put the questions aside before queueing this message.");
                 if (typeof message.message !== "string") throw new Error("A prompt is required");
                 const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
                 if (!text) throw new Error("A prompt is required");
@@ -613,7 +624,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                   acknowledged = true;
                   send(socket, { type: "response", rq, result: { ok: true } });
                 };
-                result = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge) : await submit(text, acknowledge);
+                result = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge) : await submit(text, behavior, acknowledge);
               } else {
                 const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
