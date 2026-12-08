@@ -21,14 +21,18 @@ export function imageTargetOf(target) {
 
 /** @param {() => import("./rpc-ask-form-images.js").FormImages | undefined} formImages the controller's images (may not exist yet) */
 export function answerImagesOf(formImages) {
+  const tiles = (flow, target) => {
+    const images = formImages();
+    const mapped = imageTargetOf(target);
+    const question = mapped && flow?.questions.find(item => item.id === mapped.questionId);
+    return images && question ? images.tiles(question, mapped) : [];
+  };
   return {
     allowed: target => Boolean(formImages()?.available) && imageTargetOf(target) !== null,
+    // Only the native renderer sees the staged preview paths; the editor's draft snapshots carry references.
+    tiles,
     list(flow, _form, target) {
-      const images = formImages();
-      const mapped = imageTargetOf(target);
-      const question = mapped && flow?.questions.find(item => item.id === mapped.questionId);
-      if (!images || !question) return [];
-      return images.tiles(question, mapped)
+      return tiles(flow, target)
         .filter(tile => typeof tile.mimeType === "string" && Number.isInteger(tile.bytes))
         .map((tile, index) => ({ id: tile.id, mime: tile.mimeType, bytes: tile.bytes, name: tile.name ?? `image ${index + 1}` }));
     },

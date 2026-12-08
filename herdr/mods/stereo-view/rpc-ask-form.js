@@ -24,7 +24,7 @@ import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
 import { SHEET_KIND, renderPage, sheetWindow } from "./rpc-ask-page.js";
-import { askImageKeys, reviewImageKey } from "./rpc-ask-form-image-strip.js";
+import { askImageKeys, imageStrip, previewTile, reviewImageKey } from "./rpc-ask-form-image-strip.js";
 
 export const ASK_FORM_ID = "ask";
 // Mockup styles.css (`.ask`, `.mix-head`, `.ask-body`, `.ask-foot`, `.choice`, `.context.peek`); px there, DIP here.
@@ -359,6 +359,24 @@ export class AskFormOccupant {
         this.controller.wake();
       });
     return ctx.track(strip.child(bar), "rpc-ask-handle");
+  }
+
+  /** The answer editor lives outside the form but uses the same native image chips. */
+  renderAnswerImages(base, tiles, remove) {
+    const form = this.controller.form();
+    if (!form) return null;
+    const { t, typography } = base;
+    const palette = askPalette(t);
+    const size = typography.uiSize;
+    // These controls belong to the composer or its overlay, not the dock's keyboard walk.
+    const ctx = { ...base, form, palette, ring: { accent: palette.focus }, active: this.controller.canAct(form),
+      track: el => el, keys: () => () => {}, text: () => div().text_size(size).line_height(`${line(size)}px`) };
+    this.setupButtons(ctx);
+    return imageStrip(ctx, tiles, {
+      onPreview: (tile, title) => previewTile(ctx, tile, title),
+      onRemove: tile => remove(tile.id),
+      onRetry: tile => this.controller.images?.retry(tile.id),
+    });
   }
 
   setupButtons(ctx) {

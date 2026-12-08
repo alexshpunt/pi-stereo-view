@@ -62,19 +62,21 @@ export class AskAnswerBridge {
    *   preferWindow?: () => boolean,
    *   windowOpener?: () => { focus(): void } | undefined,
    *   images?: { allowed(target: object): boolean, list(flow: object, form: object, target: object): Array<{ id: string, mime: string, bytes: number, name?: string }>,
-   *     attach(target: object): Promise<{ ok: boolean, message?: string }>, remove(target: object, id: string): Promise<unknown> },
+   *     tiles?(flow: object, target: object): object[], attach(target: object): Promise<{ ok: boolean, message?: string }>, remove(target: object, id: string): Promise<unknown> },
+   *   renderImages?: (theme: object, tiles: object[], remove: (id: string) => void) => object | null,
    *   complete?: (prefix: string) => Promise<string[]>,
    *   wake?: () => void,
    * }} options
    *   `preferWindow` is true while the sheet covers the message box: a note then opens straight in the answer window (F).
    *   `images` is the draft interface of slice C (LPT-2301): without it images are not offered in answers.
    */
-  constructor({ controller, windows, preferWindow = () => false, windowOpener, images, complete, wake = () => {} }) {
+  constructor({ controller, windows, preferWindow = () => false, windowOpener, images, renderImages, complete, wake = () => {} }) {
     this.controller = controller;
     this.windows = windows;
     this.preferWindow = preferWindow;
     this.windowOpener = windowOpener;
     this.images = images;
+    this.renderImages = renderImages;
     this.completeFn = complete;
     this.wake = wake;
     this.route = undefined;
@@ -118,6 +120,7 @@ export class AskAnswerBridge {
       closeWindow: () => { this.windows.close("answer", { restore: this.preferWindow() }); },
       // The window kit returns focus to the sheet's note button. The covered composer must not take it back.
       canFocusComposer: () => !this.preferWindow(),
+      renderImages: this.renderImages ? t => this.#renderImages(t) : undefined,
       onSaved: result => this.#saved(result),
     };
   }
@@ -187,6 +190,15 @@ export class AskAnswerBridge {
     const form = flow && this.controller.form();
     const found = flow && form ? editorTarget(flow, form) : null;
     return found ? { flow, form, ...found } : null;
+  }
+
+  #renderImages(t) {
+    const current = this.#current();
+    if (!current || targetKey(current.flow.flowId, current.target) !== this.key) return null;
+    const { flow, target } = current;
+    const tiles = this.images?.tiles?.(flow, target) ?? [];
+    if (!tiles.length) return null;
+    return this.renderImages(t, tiles, id => { void this.#image({ flowId: flow.flowId, target, op: "remove", id }); });
   }
 
   #spec(current) {

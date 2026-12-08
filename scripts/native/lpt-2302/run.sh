@@ -175,6 +175,8 @@ mkdir -- "$work/src"
 printf 'export function App() {\n  return <main>Preview</main>;\n}\n' > "$work/src/App.tsx"
 printf 'import { defineConfig } from "vite";\nexport default defineConfig({ server: { port: 5173 } });\n' > "$work/vite.config.ts"
 printf '# preview\n\nA small Vite app used for the ask form checks.\n' > "$work/README.md"
+printf '# Readout\n' > "$work/READOUT.md"
+printf '# Ready\n' > "$work/READY.md"
 seed 'tool read {"path":"package.json"}'
 seed 'tool read {"path":"src/App.tsx"}'
 seed 'tool bash {"command":"ls -la src && wc -l src/App.tsx vite.config.ts README.md"}'

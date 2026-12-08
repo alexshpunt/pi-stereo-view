@@ -321,7 +321,7 @@ describe("images adapter over the form's images", () => {
     const calls: unknown[] = [];
     const images = {
       available: true,
-      tiles: (_q: unknown, target: unknown) => [{ id: "i1", target, mimeType: "image/png", bytes: 5 }, { id: "i2", state: "uploading" }],
+      tiles: (_q: unknown, target: unknown) => [{ id: "i1", target, mimeType: "image/png", bytes: 5, path: "data/stereo-view/thumbnail.png" }, { id: "i2", state: "uploading" }],
       paste: async (target: unknown) => { calls.push(["paste", target]); return { ok: true, id: "i1" }; },
       remove: (target: unknown, id: string) => { calls.push(["remove", target, id]); return true; },
     };
@@ -330,6 +330,7 @@ describe("images adapter over the form's images", () => {
     expect(adapter.allowed(target)).toBe(true);
     expect(adapter.allowed({ kind: "review-note", optionValue: "submit" })).toBe(false);
     expect(adapter.list(flow, {}, target)).toEqual([{ id: "i1", mime: "image/png", bytes: 5, name: "image 1" }]);
+    expect(adapter.tiles(flow, target)).toMatchObject([{ id: "i1", path: "data/stereo-view/thumbnail.png" }, { id: "i2", state: "uploading" }]);
     expect(await adapter.attach(target)).toEqual({ ok: true });
     expect(await adapter.remove(target, "i1")).toEqual({ ok: true });
     expect(calls).toEqual([["paste", { kind: "option", questionId: "q1", value: "b" }], ["remove", { kind: "option", questionId: "q1", value: "b" }, "i1"]]);

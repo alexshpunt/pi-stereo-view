@@ -306,6 +306,7 @@ export class RpcPreviewView {
       preferWindow: () => windowKit.isOpen("sheet"),
       windowOpener: () => this.sheetAnswerOpener(),
       images: answerImagesOf(() => this.askForm.images),
+      renderImages: (t, tiles, remove) => this.askOccupant.renderAnswerImages(this.dockContext(this.dockPlacement(), t), tiles, remove),
       complete: prefix => this.composer?.answerComplete?.(prefix) ?? Promise.resolve([]),
     });
     Object.defineProperty(this.askForm, "answerInComposer", { configurable: true, get: () => this.askAnswer.available() });

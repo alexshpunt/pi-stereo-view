@@ -46,6 +46,7 @@ function answerModeForm() {
     controller,
     draw: () => host.render(ctx) as Element,
     drawSheet: () => renderPage(occupant, ctx, "sheet", { width: 720, height: 560 }) as Element,
+    drawImages: (tiles: object[], remove: (id: string) => void) => occupant.renderAnswerImages(ctx, tiles, remove) as Element | null,
     setWhere: (value: string | null) => { where = value; },
   };
 }
@@ -73,6 +74,17 @@ describe("the form while the composer's answer mode owns the text editors", () =
     controller.go(1);
     controller.openEditor("comment", "submit");
     expect(texts(drawSheet())).not.toContain("Save note");
+  });
+
+  test("the shared editor renders the native image thumbnail and removes its own image", () => {
+    const { drawImages } = answerModeForm();
+    const remove = vi.fn();
+    const path = "data/stereo-view/images/fixture/thumbnail.png";
+    const strip = drawImages([{ id: "image-1", state: "ready", path, mimeType: "image/png", bytes: 91 * 1024 }], remove);
+    expect(strip && [...strip.walk()].some(node => node.kind === "image" && node.args[0] === path)).toBe(true);
+    strip?.byId("rpc-ask-image-remove-0").fire("on_click");
+    expect(remove).toHaveBeenCalledWith("image-1");
+    expect(drawImages([], remove)).toBeNull();
   });
 
   test("the Review notes draw too", () => {

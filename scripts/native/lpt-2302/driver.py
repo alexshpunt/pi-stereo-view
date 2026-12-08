@@ -1253,9 +1253,14 @@ def run_completion(theme: str, size: str) -> None:
         case.click_named("Reference a file")
         case.type_text("READ")
         case.wait_probe(lambda p: same_text(form_text(p, "bench", "note"), "First line\nSee @READ the suffix"), "the @ token before the suffix")
-        case.wait_probe(lambda p: comp(p).get("completionCount") == 1, "the single README.md completion")
+        case.wait_probe(lambda p: comp(p).get("completionCount") == 3, "the three seeded file matches")
+        files = ("README.md", "READOUT.md", "READY.md")
+        rows = [case.uia_retry(name, bool, 8) for name in files]
+        check(f"[{n}] file completion: three workspace files are drawn as controls", all(rows), files)
         case.shot("file-menu")
-        case.key("enter")  # READ has exactly one local seed match (README.md).
+        case.key("down")
+        case.key("up")
+        case.key("enter")  # Back to the first result, README.md.
         expected = "First line\nSee @README.md the suffix"
         probe = case.wait_probe(lambda p: same_text(form_text(p, "bench", "note"), expected) and comp(p).get("completionCount") == 0,
                                "README.md to replace only the token and close the completion menu")
@@ -1337,6 +1342,8 @@ def run_image_attach(theme: str, size: str, *, real_paste: bool) -> None:
         else:
             case.click_named("Paste an image")
             check_image_chip(case, source)
+            preview = case.uia_retry("Preview Image 1*", bool, 15)
+            check(f"[{case.name}] {source}: the shared image chip has a ready thumbnail", bool(preview), None)
             case.shot("answer-image")
             check(f"[{case.name}] {source}: the extension's note draft holds the image", wait_for_note_images(case, 1), None)
             remove_image(case, source)
