@@ -670,6 +670,18 @@ def editor_action_box(case: Case, pattern: str, kind: str, when: str) -> dict[st
     return box if visible else None
 
 
+def check_editor_tab_order(case: Case) -> None:
+    """The option note sits between Write your own and Save in the dock's Tab order."""
+    case.key("tab")
+    focused = case.focused_id()
+    check(f"[{case.name}] Tab moves from the note field to Save", focused == "rpc-ask-save", {"focused": focused})
+    if focused == "rpc-ask-save":
+        case.key("shift-tab")  # Return to the field before testing its reverse binding.
+    case.key("shift-tab")
+    focused = case.focused_id()
+    check(f"[{case.name}] Shift+Tab moves from the note field to Write your own", focused == "rpc-ask-option-3", {"focused": focused})
+
+
 def write_note(case: Case, opener: str, kind: str, text: str, close: str, frame: str | None = None, enter_check: bool = False) -> list[str]:
     """Open an editor with its button, type with real keys, close it (`close` is a button name, or "escape"), and report problems."""
     problems: list[str] = []
@@ -694,6 +706,8 @@ def write_note(case: Case, opener: str, kind: str, text: str, close: str, frame:
     check_editor_target(case, kind, step)
     if frame:
         case.shot(frame)
+    if enter_check:
+        check_editor_tab_order(case)
     box = editor_action_box(case, save_pattern, kind, "after typing")
     if close == "escape":
         case.key("escape")
