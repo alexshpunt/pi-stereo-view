@@ -706,9 +706,8 @@ export class RpcPreviewView {
         this.scrollEnd(column);
       } else if (!anchor || anchor.kind === "history-gap" || !column.index.has(anchor.id)) {
         const [earlier] = historyGaps(column.page);
-        column.pendingScroll = true;
         const endOfLoaded = column.rows.at(-1)?.kind === "history-gap" ? column.starts.at(-2) : column.starts.at(-1);
-        column.scroll.scroll_to_offset(query.kind === "before"
+        this.scrollColumnTo(column, query.kind === "before"
           ? Math.max(0, endOfLoaded - this.viewportHeight(column)) : earlier?.height ?? 0);
       }
       this.wake(true);
@@ -762,8 +761,7 @@ export class RpcPreviewView {
     this.restoreColumnScroll(column);
     const nextAnchor = anchor && index.get(this.savedRowId(anchor.id));
     if (nextAnchor !== undefined) {
-      column.pendingScroll = true;
-      column.scroll.scroll_to_offset(Math.max(0, starts[nextAnchor] + anchorOffset));
+      this.scrollColumnTo(column, Math.max(0, starts[nextAnchor] + anchorOffset));
     }
     return true;
   }
@@ -889,18 +887,22 @@ export class RpcPreviewView {
         });
         if (anchor.offset !== offset) {
           anchor.offset = offset;
-          column.pendingScroll = true;
-          column.scroll.scroll_to_offset(offset);
+          this.scrollColumnTo(column, offset);
         }
       }
     }
     if (column.follow) this.scrollEnd(column);
   }
 
+  scrollColumnTo(column, offset) {
+    column.scrollTarget = offset;
+    column.pendingScroll = true;
+    column.scroll.scroll_to_offset(offset);
+  }
+
   scrollEnd(column) {
     column.anchor = undefined;
-    column.scroll.scroll_to_offset(column.starts.at(-1));
-    column.pendingScroll = true;
+    this.scrollColumnTo(column, column.starts.at(-1));
   }
 
   measure(column, row, height) {
@@ -921,11 +923,10 @@ export class RpcPreviewView {
       column.toolReveal = undefined;
       this.cx.timer.after(0, () => {
         column.follow = false;
-        column.pendingScroll = true;
-        scroll.scroll_to_offset(Math.max(0, column.starts[column.index.get(row.id)] + reveal.at));
+        this.scrollColumnTo(column, Math.max(0, column.starts[column.index.get(row.id)] + reveal.at));
         this.wake();
       });
-    } else if (shift && !column.follow && !column.anchor) scroll.scroll_to_offset(offset + shift);
+    } else if (shift && !column.follow && !column.anchor) this.scrollColumnTo(column, offset + shift);
     this.wake();
   }
 
@@ -933,8 +934,16 @@ export class RpcPreviewView {
     if (this.closed || !column.rows.length || column.scroll.viewport_size().height <= 0) return;
     const offset = column.scroll.offset().y;
     const sample = { offset, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height };
-    const direction = historyScrollDirection(column.scrollSample, sample, column.pendingScroll);
+    const target = Math.max(0, Math.min(column.scrollTarget ?? offset, sample.extent - sample.height));
+    const settling = column.pendingScroll && Math.abs(offset - target) <= END_SLOP;
+    const direction = historyScrollDirection(column.scrollSample, sample, settling);
     column.scrollSample = sample;
+    // A real wheel or thumb movement can arrive before the previous scroll
+    // request settles; don't consume that movement as part of the old request.
+    if (direction) {
+      column.pendingScroll = false;
+      column.scrollTarget = undefined;
+    }
     // A wheel packet consumed by an inner viewport never reaches this
     // list. Retire the hover only when the list itself actually moves.
     if (this.activity && column.hoverOffset !== undefined && column.hoverOffset !== offset) this.clearTurnHover();
@@ -948,8 +957,10 @@ export class RpcPreviewView {
       column.pastTop = pastTop;
       this.wake();
     }
-    if (column.pendingScroll) column.pendingScroll = false;
-    else if (atEnd && column.anchor) {
+    if (column.pendingScroll) {
+      column.pendingScroll = false;
+      column.scrollTarget = undefined;
+    } else if (atEnd && column.anchor) {
       // A clamped Go to is a real bottom landing. Return to tail
       // following now, so a later reflow cannot drop that landing.
       column.anchor = undefined;
@@ -2155,7 +2166,7 @@ export class RpcPreviewView {
     this.rebuildPositions(column);
     // Keep the toggled header in place when the preceding gap grows or shrinks.
     const shift = column.starts[index] - before;
-    if (shift) column.scroll.scroll_to_offset(Math.max(0, offset + shift));
+    if (shift) this.scrollColumnTo(column, Math.max(0, offset + shift));
   }
 
 
@@ -2492,8 +2503,7 @@ export class RpcPreviewView {
       column.follow = true;
       this.scrollEnd(column);
     } else {
-      column.scroll.scroll_to_offset(column.scroll.offset().y);
-      column.pendingScroll = true;
+      this.scrollColumnTo(column, column.scroll.offset().y);
     }
   }
 
