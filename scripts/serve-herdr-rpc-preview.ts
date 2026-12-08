@@ -124,7 +124,7 @@ export type LivePane = {
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   preservesStartupLeaf(entries: Entries): boolean;
   start(socket: string, pid: number): Promise<void>;
-  ready(): Promise<void>;
+  ready(signal: AbortSignal): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
   stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number): void;
@@ -169,6 +169,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let askCheckpointRunning = false;
   let askCheckpointPending = false;
   let closing = false;
+  const readiness = new AbortController();
   let attached = false;
   let shuttingDown = false;
   let returnCommitted = false;
@@ -658,6 +659,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   async function close(): Promise<void> {
     if (closing) return;
     closing = true;
+    readiness.abort();
     stopPreferences();
     dialogs.close();
     assets.close();
@@ -713,7 +715,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     attached = true;
     wake();
     // Only confirm readiness once the published route can answer live requests.
-    await live?.ready();
+    await live?.ready(readiness.signal);
   } catch (error) {
     if (closing || returnCommitted) return;
     attached = false;

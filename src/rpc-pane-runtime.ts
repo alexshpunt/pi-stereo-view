@@ -211,13 +211,14 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket }),
         "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2" });
     },
-    async ready() {
+    async ready(signal) {
+      // The GUI is already usable. Stop the startup watchdog even if Core is restarting.
       supervision.notify({ type: "ready" });
       const { HC_TERMINAL_SOCKET: socket, HC_SCOPE: scope } = process.env;
       if (!socket || !scope) return;
       try {
         // The worker shares the supervisor's PID. Only use this launch's ambient scope.
-        await confirmRecoveryReady(socketCore(socket), plan.terminal, process.pid, scope);
+        await confirmRecoveryReady(socket, plan.terminal, process.pid, scope, signal);
       } catch {
         throw new PaneError("Core could not confirm that GUI v2 was ready.");
       }

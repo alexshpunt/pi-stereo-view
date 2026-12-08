@@ -31,7 +31,10 @@ afterEach(async () => {
 
 type CoreRecord = { pid: number; parent?: number; terminal: string; state: string; labels: Record<string, string> };
 
-async function launch(failure: string, view = "tui", login?: "live" | "cold", readiness?: "armed" | "unarmed" | "old-holder" | "old-core") {
+type Readiness = "armed" | "unarmed" | "old-holder" | "old-core" | "disconnect" | "core-busy" | "cancel" | "refused";
+type ReadyRequest = { params: Record<string, unknown>; route?: string; closed?: boolean };
+
+async function launch(failure: string, view = "tui", login?: "live" | "cold", readiness?: Readiness) {
   // Keep the copied package inside the repository so it resolves the real dependencies.
   mkdirSync(join(root, ".tmp"), { recursive: true });
   dir = mkdtempSync(join(root, ".tmp", "rpc-switch-"));
@@ -45,7 +48,7 @@ async function launch(failure: string, view = "tui", login?: "live" | "cold", re
   const loginShell = "/bin/bash";
   const prefix = ["/bin/sh", loginExec, loginShell];
   const keepRequests: Record<string, unknown>[] = [];
-  const readyRequests: { params: Record<string, unknown>; route?: string }[] = [];
+  const readyRequests: ReadyRequest[] = [];
   const launchScope = "original-launch-scope";
   const recoveredScope = "recovered-launch-scope";
   const env: NodeJS.ProcessEnv = { ...(login ? { PATH: "/usr/bin:/bin" } : process.env), CASE_FILE: file, CASE_FAILURE: failure,
@@ -91,15 +94,27 @@ exec "$@"`);
         const { method, params, id } = JSON.parse(input);
         if (method === "terminal.keep") keepRequests.push(params);
         if (method === "terminal.recovery_ready") {
-          readyRequests.push({ params, route: readCore()?.labels["herdr.rpc"] });
-          if (readiness === "old-holder") {
-            socket.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, data: { kind: "unsupported" } } }) + "\n");
+          const request: ReadyRequest = { params, route: readCore()?.labels["herdr.rpc"] };
+          readyRequests.push(request);
+          if (readiness === "disconnect" || readiness === "cancel") {
+            if (readyRequests.length === 1) {
+              socket.destroy();
+              return;
+            }
+            if (readiness === "cancel") {
+              socket.once("close", () => { request.closed = true; });
+              return;
+            }
+          }
+          if (readiness === "old-holder" || readiness === "refused" || (readiness === "core-busy" && readyRequests.length === 1)) {
+            const kind = readiness === "old-holder" ? "unsupported" : readiness === "refused" ? "invalid_params" : "unavailable";
+            socket.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, data: { kind } } }) + "\n");
             return;
           }
         }
         const result = method === "hello" ? { features: ["recovery_record", "exit_fallback", ...(readiness && readiness !== "old-core" ? ["exit_fallback_ready"] : [])] }
           : method === "terminal.get" ? { ...readCore(), keep: true, recovery: { revision: 1 },
-            exit_fallback: readiness === "armed" || readiness === "old-holder" ? { argv: ["/bin/bash", "-li"], env_policy: "login" } : null }
+            exit_fallback: readiness && readiness !== "unarmed" && readiness !== "old-core" ? { argv: ["/bin/bash", "-li"], env_policy: "login" } : null }
             : {};
         socket.end(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
       });
@@ -153,8 +168,8 @@ process.once("exit", () => {
     writeFileSync(file, JSON.stringify({ ...readCore(), pid: pane.pid }));
   }
   const originalPid = pane.pid;
-  async function until<T>(check: () => T | undefined): Promise<T> {
-    const deadline = performance.now() + 38_000;
+  async function until<T>(check: () => T | undefined, timeout = 38_000): Promise<T> {
+    const deadline = performance.now() + timeout;
     do {
       if (pane?.exitCode !== null || pane?.signalCode !== null) throw new Error(`The pane exited: ${pane?.exitCode ?? pane?.signalCode}\n${stderr}`);
       const result = check();
@@ -181,7 +196,13 @@ process.once("exit", () => {
       return label ? JSON.parse(label) as { owner: number; socket: string; session: string } : undefined;
     });
   }
-  return { args, until, readCore, assertTui, assertLoginCount, readStaged, keepRequests, readyRequests, recoveredScope, prefix, waitForRoute, dir };
+  function waitForReadinessRetry() {
+    return until(() => {
+      if (readyRequests.length > 0 && !readCore()?.labels["herdr.rpc"]) throw new Error("The Core outage unpublished the GUI route.");
+      return readyRequests[1];
+    });
+  }
+  return { args, until, readCore, assertTui, assertLoginCount, readStaged, keepRequests, readyRequests, recoveredScope, prefix, waitForRoute, waitForReadinessRetry, dir };
 }
 
 async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
@@ -271,6 +292,46 @@ describe.skipIf(process.platform !== "linux")("switching an App login-launched p
     await handoff(route, "tui");
     await current.assertTui([...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"]);
     expect(current.readyRequests).toHaveLength(readiness === "armed" || readiness === "old-holder" ? 1 : 0);
+  });
+
+  it.each(["disconnect", "core-busy"] as const)("keeps the published route after a transient Core failure (%s)", async readiness => {
+    const current = await launch("normal", "tui", "cold", readiness);
+    const retry = await current.waitForReadinessRetry();
+    const route = await current.waitForRoute();
+    expect(retry.params).toEqual({ terminal: "t9", pid: pane?.pid, scope: current.recoveredScope });
+    expect(JSON.parse(retry.route ?? "null")).toEqual(route);
+
+    await handoff(route, "tui");
+    const returnedArgs = [...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"];
+    expect(await current.assertTui(returnedArgs)).toBe("");
+    expect(current.readyRequests).toHaveLength(2);
+  });
+
+  it("cancels a pending readiness request as soon as the GUI route closes", async () => {
+    const current = await launch("recovered-return-timeout", "tui", "cold", "cancel");
+    try {
+      const retry = await current.waitForReadinessRetry();
+      await handoff(await current.waitForRoute(), "tui");
+
+      // The RPC child ignores stdin EOF, keeping the worker up until the return watchdog.
+      // The readiness socket must close before that watchdog or the socket's own deadline.
+      await current.until(() => retry.closed || undefined, 3000);
+      expect(current.readCore()?.labels["herdr.rpc"]).toBeTruthy();
+      expect(current.readyRequests).toHaveLength(2);
+    } finally {
+      // Let the supervisor remove the GUI socket directory even if the assertion fails.
+      if (pane && pane.exitCode === null && pane.signalCode === null) {
+        const closed = once(pane, "exit");
+        pane.kill("SIGTERM");
+        await closed;
+      }
+    }
+  });
+
+  it("falls back to the saved TUI without retrying a definitive readiness refusal", async () => {
+    const current = await launch("normal", "tui", "cold", "refused");
+    await current.assertTui();
+    expect(current.readyRequests).toHaveLength(1);
   });
 
   it.each(["cold-import", "cold-plan"])("opens the cold TUI on the same saved session after %s", async failure => {

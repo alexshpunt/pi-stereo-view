@@ -1,4 +1,5 @@
 import { createConnection } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** The Core's recovery record (herdr-core crash report, section 2.1) as far as a pane sets it. */
 export type RecoveryRecord = { command: string[]; folder: string; env: Record<string, string> };
@@ -6,25 +7,47 @@ export type RecoveryRecord = { command: string[]; folder: string; env: Record<st
 /** One JSON-RPC call to the terminal's own Core. Tests replace it. */
 export type CoreCall = (method: string, params: Record<string, unknown>) => Promise<any>;
 
-const TIMEOUT = 2500;
+const TIMEOUT_MS = 2500;
+// Recovery readiness waits up to 5s for the holder, then flushes Core's saved state.
+const READY_TIMEOUT_MS = 10_000;
+const READY_RETRY_MIN_MS = 100;
+const READY_RETRY_MAX_MS = 1000;
 const RECORD_FEATURE = "recovery_record";
 const READY_FEATURE = "exit_fallback_ready";
+const TRANSIENT_SOCKET_CODES = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EAGAIN"]);
+
+class CoreTransportError extends Error {}
+
+class CoreReplyError extends Error {
+  readonly kind: string | undefined;
+
+  constructor(message: string, kind: string | undefined) {
+    super(message);
+    this.kind = kind;
+  }
+}
 
 /** Talks to the Core that started this terminal (`HC_TERMINAL_SOCKET`). No routing, no terminal text. */
-export function socketCore(socket: string): CoreCall {
+export function socketCore(socket: string, signal?: AbortSignal): CoreCall {
   return (method, params) => new Promise((resolve, reject) => {
-    const connection = createConnection(socket);
+    signal?.throwIfAborted();
+    const connection = signal ? createConnection({ path: socket, signal }) : createConnection(socket);
     let response = "";
+    let finished = false;
     const finish = (error: Error | undefined, result?: unknown) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
       connection.destroy();
       if (error) reject(error); else resolve(result);
     };
+    const timer = setTimeout(() => finish(new CoreTransportError("Core did not answer.")),
+      method === "terminal.recovery_ready" ? READY_TIMEOUT_MS : TIMEOUT_MS);
     connection.setEncoding("utf8");
-    // Recovery readiness waits up to 5s for the holder, then flushes Core's saved state.
-    const timeout = method === "terminal.recovery_ready" ? 10_000 : TIMEOUT;
-    connection.setTimeout(timeout, () => finish(new Error("Core did not answer.")));
-    connection.once("error", () => finish(new Error("The pane lost its Core connection.")));
-    connection.once("close", () => finish(new Error("The pane lost its Core connection.")));
+    connection.once("error", (error: NodeJS.ErrnoException) => {
+      finish(TRANSIENT_SOCKET_CODES.has(error.code ?? "") ? new CoreTransportError("The pane lost its Core connection.") : error);
+    });
+    connection.once("close", () => finish(new CoreTransportError("The pane lost its Core connection.")));
     connection.once("connect", () => connection.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) + "\n"));
     connection.on("data", chunk => {
       response += chunk;
@@ -33,16 +56,15 @@ export function socketCore(socket: string): CoreCall {
       if (end < 0) return;
       try {
         const packet = JSON.parse(response.slice(0, end));
-        if (packet.id !== 1) throw new Error("Invalid Core reply.");
-        if (packet.error) finish(Object.assign(new Error(packet.error.message ?? "Core refused the request."), { kind: packet.error.data?.kind }));
+        if (packet.id !== 1 || (!packet.error && !Object.hasOwn(packet, "result"))) throw new Error("Invalid Core reply.");
+        if (packet.error) finish(new CoreReplyError(packet.error.message ?? "Core refused the request.", packet.error.data?.kind));
         else finish(undefined, packet.result);
       } catch (error) { finish(error as Error); }
     });
   });
 }
 
-/** Waits for the holder to confirm that this launch can now exit to its armed shell. */
-export async function confirmRecoveryReady(core: CoreCall, terminal: string, pid: number, scope: string): Promise<void> {
+async function sendRecoveryReady(core: CoreCall, terminal: string, pid: number, scope: string): Promise<void> {
   const hello = await core("hello", {});
   if (!Array.isArray(hello?.features) || !hello.features.includes(READY_FEATURE)) return;
   const current = await core("terminal.get", { terminal, fields: ["state", "keep", "pid", "exit_fallback"] });
@@ -51,7 +73,24 @@ export async function confirmRecoveryReady(core: CoreCall, terminal: string, pid
     await core("terminal.recovery_ready", { terminal, pid, scope });
   } catch (error) {
     // Core can be new while the retained holder is still from an older release.
-    if ((error as { kind?: string }).kind !== "unsupported") throw error;
+    if (!(error instanceof CoreReplyError) || error.kind !== "unsupported") throw error;
+  }
+}
+
+/** Retries while this route is live, checking Core's capabilities and current root again after each outage. */
+export async function confirmRecoveryReady(socket: string, terminal: string, pid: number, scope: string, signal: AbortSignal): Promise<void> {
+  const core = socketCore(socket, signal);
+  let delay = READY_RETRY_MIN_MS;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      await sendRecoveryReady(core, terminal, pid, scope);
+      return;
+    } catch (error) {
+      if (!(error instanceof CoreTransportError) && !(error instanceof CoreReplyError && error.kind === "unavailable")) throw error;
+    }
+    await sleep(delay, undefined, { signal });
+    delay = Math.min(delay * 2, READY_RETRY_MAX_MS);
   }
 }
 

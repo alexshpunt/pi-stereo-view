@@ -46,7 +46,8 @@ async function stopThroughGui(route: Route) {
   } finally { lines.close(); socket.destroy(); }
 }
 
-it.skipIf(process.platform !== "linux" || !binary)("recovered GUI v2 can exit early to a login shell in the same PTY", async () => {
+const holderTest = it.skipIf(process.platform !== "linux" || !binary);
+holderTest.each(["SIGTERM", "SIGKILL"] as const)("returns a fenced, recovered GUI to a login shell in the same PTY on %s", async signal => {
   if (!binary || !isAbsolute(binary)) throw new Error("PI_STEREO_TEST_CORE must be an absolute path.");
   const dir = mkdtempSync("/tmp/stereo-holder-");
   const runDir = join(dir, "run");
@@ -61,22 +62,55 @@ it.skipIf(process.platform !== "linux" || !binary)("recovered GUI v2 can exit ea
     writeFileSync(sessionFile, JSON.stringify({ type: "session", id: sessionId }) + "\n");
     hc("server", "start");
     const { features } = await core("hello", {});
-    expect(features).toEqual(expect.arrayContaining(["exit_fallback", "exit_fallback_ready"]));
+    expect(features).toEqual(expect.arrayContaining(["terminal_input_fence", "exit_fallback", "exit_fallback_ready"]));
+    const paneEnv = { PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", PI_HERDR_TEST_HC: binary };
+    const entry = join(root, "test/fixtures/rpc-pane-switch-pi.js");
+    const args = ["--session", sessionFile, "--model", "offline/fixture", "--thinking", "off"];
     const stage = `
 import { stageRpcPane } from ${JSON.stringify(join(root, "src/rpc-pane-runtime.ts"))};
-import { keepRecovery, socketCore } from ${JSON.stringify(join(root, "src/rpc-pane-keep.ts"))};
-const input = ${JSON.stringify({ entry: join(root, "test/fixtures/rpc-pane-switch-pi.js"),
-    args: ["--session", sessionFile, "--model", "offline/fixture", "--thinking", "off"], sessionFile, sessionId,
-    leafId: null, model: "offline/fixture", thinking: "off" })};
-const staged = stageRpcPane(input, process.cwd(), process.env.PI_HERDR_TEST_HC, "tui", "test-fence");
-await keepRecovery(socketCore(process.env.HC_TERMINAL_SOCKET), process.env.HC_TERMINAL_ID, staged.record);
+import { randomBytes } from "node:crypto";
+import { socketCore } from ${JSON.stringify(join(root, "src/rpc-pane-keep.ts"))};
+const input = ${JSON.stringify({ entry, args, sessionFile, sessionId, leafId: null, model: "offline/fixture", thinking: "off" })};
+// Like App's TUI, wait for the ordered marker on stdin before staging and committing.
+const core = socketCore(process.env.HC_TERMINAL_SOCKET);
+const nonce = randomBytes(16).toString("hex");
+const fence = { terminal: process.env.HC_TERMINAL_ID, pid: process.pid, scope: process.env.HC_SCOPE, nonce };
+const marker = "\\x1b]7578;" + nonce + "\\x07";
+let timer;
+let onInput;
+process.stdin.setRawMode(true);
+try {
+  const markerRead = new Promise((resolve, reject) => {
+    let tail = "";
+    onInput = chunk => {
+      const input = tail + chunk;
+      if (input.includes(marker)) resolve();
+      tail = input.slice(1 - marker.length);
+    };
+    process.stdin.on("data", onInput);
+    timer = setTimeout(() => reject(new Error("The holder did not deliver the ordered input fence marker.")), 2500);
+  });
+  await Promise.all([core("terminal.input_fence", { ...fence, operation: "prepare" }), markerRead]);
+} finally {
+  clearTimeout(timer);
+  process.stdin.off("data", onInput);
+  process.stdin.pause();
+  process.stdin.setRawMode(false);
+}
+const staged = stageRpcPane(input, process.cwd(), process.env.PI_HERDR_TEST_HC, "tui", nonce);
+await core("terminal.input_fence", { ...fence, operation: "commit", recover: staged.recover });
 staged.start();
 `;
     const original: Terminal = await core("terminal.run", { argv: [process.execPath, "--input-type=module", "--eval", stage],
-      cwd: dir, env: { PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", PI_HERDR_TEST_HC: binary }, keep: true, bg: true,
+      cwd: dir, env: paneEnv, keep: true, bg: true,
+      // App's TUI already has a recovery record. Commit replaces only its command.
+      recovery: { command: [process.execPath, entry, ...args], folder: dir, env: paneEnv },
       exit_fallback: { argv: ["/bin/bash", "--noprofile", "--norc", "-li"], env_policy: "login" } });
     const terminal = original.address;
     const get = (): Promise<Terminal> => core("terminal.get", { terminal });
+    const assertRawInputFenced = () => expect(core("terminal.send", {
+      terminal, text: "raw PTY input must stay fenced", force: true,
+    })).rejects.toMatchObject({ kind: "unavailable" });
     const waitForRoute = (current: (pid: number) => boolean) => until("the GUI v2 route", async () => {
       const record = await get();
       const label = record.labels["herdr.rpc"];
@@ -87,6 +121,8 @@ staged.start();
     const first = await waitForRoute(pid => pid === original.pid);
     routes.push(first);
     expect(await until("the original GUI to answer", () => stopThroughGui(first))).toEqual({ outcome: "stopped", key: "rpc" });
+
+    await assertRawInputFenced();
 
     const holder: number = hc("server", "status").holder.pid;
     expect(readFileSync(`/proc/${holder}/environ`, "utf8").split("\0")).toContain(`XDG_STATE_HOME=${env.XDG_STATE_HOME}`);
@@ -101,10 +137,11 @@ staged.start();
       const record = await get();
       if (record.pid === recovered.owner && record.recovery?.stable_since_ms) return record;
     });
+    await assertRawInputFenced();
     const tty = readlinkSync(`/proc/${recovered.owner}/fd/0`);
     expect(tty).toMatch(/^\/dev\/pts\/\d+$/);
     expect(performance.now() - lostAt).toBeLessThan(oldStabilizationMs);
-    process.kill(recovered.owner, "SIGTERM");
+    process.kill(recovered.owner, signal);
 
     const shell = await until("Core's exit fallback shell", async () => {
       const record = await get();
