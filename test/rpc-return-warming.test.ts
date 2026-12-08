@@ -56,6 +56,22 @@ test("one early TUI click waits for the GUI snapshot and starts exactly one grac
   } finally { f.view.close(); }
 });
 
+test("the first TUI click during a replacement relay's initial snapshot is kept", async () => {
+  const f = fixture();
+  try {
+    f.ready();
+    f.lose();
+    f.view.connect();
+    f.view.returnTo("tui", f.report);
+    expect(f.report).not.toHaveBeenCalled();
+    expect(f.outgoing).toEqual([]);
+    f.ready();
+    await f.drain();
+    expect(f.outgoing).toEqual(["handoff"]);
+    expect(f.report.mock.calls).toEqual([["switching"]]);
+  } finally { f.view.close(); }
+});
+
 test("a warm pane times out as a recoverable refusal, not a broken relay", async () => {
   const f = fixture();
   try {

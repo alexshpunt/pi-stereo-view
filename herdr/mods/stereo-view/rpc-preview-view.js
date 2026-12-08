@@ -433,6 +433,9 @@ export class RpcPreviewView {
 
   connect() {
     this.retryAt = undefined;
+    // Keep the previous rows visible, but only the new relay's snapshot makes it ready.
+    this.ready = false;
+    this.failure = undefined;
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
       this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
