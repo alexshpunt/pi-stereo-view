@@ -42,7 +42,7 @@ source = source.replace(from, `${from}
             return { answering: c.answering?.(), answerable: c.answerable?.(), fieldFocused: c.fieldFocused, ordinary: t(ordinary),
               ordinaryCaret: c.input.selected_range?.(), staged, sending: c.sending, pending: c.pendingCount?.(),
               completionCount: c.answering?.() ? c.menuItems?.()?.length ?? 0 : 0,
-              answerImageRefused: Boolean(c.answerRoute?.()?.editor.message) };
+              answerImagesAllowed: c.answerRoute?.()?.editor.client.spec?.allow.images === true };
           }),
           windows: safe(() => { const s = windowKit.snapshot(); delete s.log; return s; }),
           formBox: safe(() => this.formBox.box()),
@@ -54,6 +54,7 @@ source = source.replace(from, `${from}
             const answers = {};
             for (const [id, a] of Object.entries(f.answers ?? {})) {
               answers[id] = { values: a.values?.length ?? 0, customSelected: a.customSelected === true, custom: t(a.customText), note: t(a.note),
+                noteImages: a.images?.note?.length ?? 0,
                 optionNotes: Object.fromEntries(Object.entries(a.optionNotes ?? {}).filter(([, v]) => v).map(([k, v]) => [k, t(v)])) };
             }
             return { step: f.step, answers, comments: { submit: t(f.comments?.submit), cancel: t(f.comments?.cancel) }, editor: f.editor?.kind ?? null };

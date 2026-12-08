@@ -656,8 +656,8 @@ def overlaps(a: tuple[float, float, float, float], b: tuple[float, float, float,
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def window_rect(probe: dict[str, Any]) -> tuple[float, float, float, float] | None:
-    win = ((probe.get("windows") or {}).get("wins") or {}).get("answer") or {}
+def window_rect(probe: dict[str, Any], kind: str = "answer") -> tuple[float, float, float, float] | None:
+    win = ((probe.get("windows") or {}).get("wins") or {}).get(kind) or {}
     return rect_of((win.get("seen") or {}).get("rect")) or rect_of(win.get("rect"))
 
 
@@ -1136,7 +1136,7 @@ def main() -> None:
         feed.mkdir(parents=True, exist_ok=True)
         (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
     os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
-    if args.scenarios not in ("answers", "explore", "chords", "window", "window-keyboard", "completion"):
+    if args.scenarios not in ("answers", "explore", "chords", "window", "window-keyboard", "completion", "sheet"):
         raise RuntimeError(f"Unknown scenarios: {args.scenarios}")
     first = True
     for theme in args.themes.split(","):
@@ -1149,6 +1149,8 @@ def main() -> None:
                 run_window(theme, size, args.scenarios == "window-keyboard")
             elif args.scenarios == "completion":
                 run_completion(theme, size)
+            elif args.scenarios == "sheet":
+                run_sheet(theme, size)
             else:
                 run_answers(theme, size, first)
             first = False
@@ -1173,6 +1175,44 @@ def run_window(theme: str, size: str, keyboard_restore: bool) -> None:
         check(f"[{case.name}] 4 window completed", False, str(error)[:900])
         case.shot("window-failure")
         dump(case, "window-failure")
+    finally:
+        case.close()
+
+
+def run_sheet(theme: str, size: str) -> None:
+    case = Case(theme, size)
+    n = case.name
+    try:
+        start_case(case)
+        case.type_text(ORDINARY)
+        case.wait_probe(lambda p: same_text(comp(p).get("ordinary"), ORDINARY), "ordinary draft")
+        base = open_ask(case, TITLE)
+        case.click_named("Open as a sheet")
+        case.app.do("ui.wait", id="rpc-ask-q0-note", until="stable")
+        case.app.do("ui.click", id="rpc-ask-q0-note", settle_ms=350)
+        probe = case.wait_probe(lambda p: ans(p).get("windowOpen") is True and ed(p).get("focused") is True, "note to open directly in the answer window")
+        check(f"[{n}] sheet: note opens in the answer window, not in the message box",
+              fm(probe).get("editor") == "question" and comp(probe).get("answering") is False, ed(probe))
+        sheet, answer = window_rect(probe, "sheet"), window_rect(probe)
+        check(f"[{n}] sheet: answer window opens beside the sheet",
+              sheet is not None and answer is not None and not overlaps(sheet, answer), {"sheet": sheet, "answer": answer})
+        case.app.do("ui.wait", id="answer-window-save", until="present")
+        restore = case.app.do("ui.find", id="answer-window-restore")
+        check(f"[{n}] sheet: Restore to the message box is unavailable while the sheet covers it", restore.get("count") == 0, restore)
+        text = "Keep this note beside the sheet."
+        typed(case, text, text, "sheet note")
+        case.shot("sheet-answer", full=True)
+        case.key("escape")
+        probe = wait_closed_editor(case, "Esc to keep the sheet note")
+        sheet_open = (((probe.get("windows") or {}).get("wins") or {}).get("sheet") or {}).get("open") is True
+        check(f"[{n}] sheet: Esc closes only the answer window and keeps the note",
+              sheet_open and hub_matches(case, "bench", "note", text), {"sheetOpen": sheet_open})
+        ordinary_ok(case, "sheet")
+        nothing_sent(case, base, "sheet")
+    except Exception as error:  # noqa: BLE001
+        check(f"[{n}] sheet completed", False, str(error)[:900])
+        dump(case, "sheet-failure")
+        case.shot("sheet-failure", full=True)
     finally:
         case.close()
 
@@ -1217,9 +1257,42 @@ def run_completion(theme: str, size: str) -> None:
         case.close()
 
 
+def run_image_paste(case: Case, probe: dict[str, Any]) -> None:
+    """The C transport puts a real clipboard image in the answer, not the ordinary message."""
+    from windows_input import chord, clipboard_image  # pyright: ignore[reportImplicitRelativeImport]
+
+    n = case.name
+    if not comp(probe).get("answerImagesAllowed"):
+        check(f"[{n}] 7 chords: image transport is available", False, "Run this check on the combined C/E build.")
+        return
+    with clipboard_image(case.app.window) as installed:
+        if not installed:
+            check(f"[{n}] 7 chords: Ctrl+V with a real image", None, "clipboard already held data; left it untouched")
+            return
+        chord(case.app.window, 0x11, ord("V"))
+        probe = case.wait_probe(lambda p: ed(p).get("images") == 1, "one image chip in the answer", 20)
+        check(f"[{n}] 7 chords: Ctrl+V adds one note image and no message attachment",
+              comp(probe).get("answering") is True and comp(probe).get("staged") == 0 and form_text(probe, "bench", "noteImages") == 1,
+              {"answerChips": ed(probe).get("images"), "noteImages": form_text(probe, "bench", "noteImages")})
+        case.shot("answer-image")
+    deadline = time.monotonic() + 15
+    saved = False
+    while time.monotonic() < deadline:
+        draft = (case.hub_flow(case.title) or {}).get("draft") or {}
+        if ((draft.get("answers") or {}).get("bench") or {}).get("noteImages") == 1:
+            saved = True
+            break
+        time.sleep(0.25)
+    check(f"[{n}] 7 chords: the extension's note draft holds the image", saved, None)
+    case.click_named("Remove *")
+    probe = case.wait_probe(lambda p: ed(p).get("images") == 0, "the image chip to be removed", 10)
+    check(f"[{n}] 7 chords: removing the chip updates the answer rather than the message",
+          form_text(probe, "bench", "noteImages") == 0 and comp(probe).get("staged") == 0, None)
+
+
 def run_chords(theme: str, size: str) -> None:
     """Scenario 7: real keys and a synthetic image, only in the isolated foreground App under the desktop lock."""
-    from windows_input import chord, clipboard_image  # pyright: ignore[reportImplicitRelativeImport]
+    from windows_input import chord  # pyright: ignore[reportImplicitRelativeImport]
 
     if os.environ.get("LPT2302_DESKTOP_LOCKED") != "1":
         raise RuntimeError("Use desktop-lock.sh run for the chords scenario.")
@@ -1244,18 +1317,6 @@ def run_chords(theme: str, size: str) -> None:
         probe = wait_editor(case, "question", "Alt+Q to resume the same editor", 10)
         check(f"[{n}] 7 chords: Alt+Q resumes with the same text and the answer field focused",
               ed(probe).get("length") == len(text) and ed(probe).get("focused") is True, ed(probe))
-        with clipboard_image(case.app.window) as installed:
-            if installed:
-                chord(case.app.window, 0x11, ord("V"))  # VK_CONTROL, V
-                probe = case.probe()
-                images = ed(probe).get("images")
-                message = comp(probe).get("answerImageRefused") is True
-                check(f"[{n}] 7 chords: Ctrl+V with a real image stays in answer mode and refuses the image with a message",
-                      message and images == 0 and comp(probe).get("staged") == 0 and comp(probe).get("answering") is True,
-                      {"refusal": message, "chips": images, "stagedMessageChips": comp(probe).get("staged")})
-                case.shot("image-refusal")
-            else:
-                check(f"[{n}] 7 chords: Ctrl+V with a real image", None, "clipboard already held data; left it untouched")
         before_enter = case.probe()
         chord(case.app.window, 0x11, 0x0D)  # VK_CONTROL, VK_RETURN
         probe = case.probe()
@@ -1269,6 +1330,9 @@ def run_chords(theme: str, size: str) -> None:
         case.shot("ctrl-enter")
         ordinary_ok(case, "7 chords (Ctrl+Enter)")
         nothing_sent(case, base, "7 chords (Ctrl+Enter)")
+        run_image_paste(case, probe)
+        ordinary_ok(case, "7 chords (image)")
+        nothing_sent(case, base, "7 chords (image)")
     except Exception as error:  # noqa: BLE001
         check(f"[{n}] 7 chords completed", False, str(error)[:900])
         try:

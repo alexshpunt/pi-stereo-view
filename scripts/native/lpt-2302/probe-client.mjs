@@ -21,6 +21,7 @@ const draftSummary = draft => {
     answers[id] = {
       values: Array.isArray(a.values) ? a.values.length : 0, customSelected: a.customSelected === true,
       custom: textSummary(a.customText), note: textSummary(a.note),
+      noteImages: a.images?.note?.length ?? 0,
       optionNotes: Object.fromEntries(Object.entries(a.optionNotes ?? {}).map(([key, text]) => [key, textSummary(text)])),
     };
   }

@@ -10,10 +10,9 @@
 # Windows session. It owns a scratch runtime under /tmp (own Core, own agent directory), a fresh App profile per case and starts
 # nothing outside them.
 #
-#   bash run.sh --out /mnt/c/Users/user/lpt2302-run-N --app /mnt/c/Users/user/lpt-2302/app/herdr-app.exe \
-#     --stand /home/user/dev/pierdr-gui-review/lpt2139-stand --ide /home/user/dev/pi-agent-ide/checkouts/lpt2298-a \
-#     --ask /home/user/dev/pi-agent-ask/checkouts/lpt2298-a --paste /home/user/dev/pi-agent-paste/snapshots/lpt2302-a \
-#     [--desktop lpt2302-a --pd-tool PATH/private-desktop.sh --owner TERMINAL] [--scenarios answers|explore|chords] \
+#   bash run.sh --out /mnt/c/Users/user/lpt2302-run-N --app /path/to/isolated/herdr-app.exe \
+#     --stand /path/to/stand --ide /path/to/ide --ask /path/to/ask --paste /path/to/paste \
+#     [--desktop lpt2302-a --pd-tool PATH/private-desktop.sh --owner TERMINAL] [--scenarios SCENARIO] \
 #     [--themes paper,ink] [--sizes wide,280]
 #
 # Prerequisites: node and ImageMagick in WSL, Windows Python for the driver, the locked dependencies of this checkout and of the
@@ -27,7 +26,7 @@ readonly python=${HERDR_NATIVE_PYTHON:-/mnt/c/Users/user/AppData/Local/Programs/
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner=laptop-wsl/t384 scenarios=answers
+out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner= scenarios=answers
 while (($#)); do
   case $1 in
     --out) out=$2; shift 2 ;;
@@ -49,8 +48,8 @@ done
 paste=${paste:-$stand/paste}
 if [[ $scenarios == chords ]]; then
   [[ -z $desktop && ${LPT2302_DESKTOP_LOCKED:-} == 1 ]] || fail 'The chords run requires desktop-lock.sh and the visible desktop.'
-elif [[ -z $desktop ]]; then
-  fail 'Use --desktop NAME --pd-tool PATH to run the harness on a private desktop.'
+elif [[ -z $desktop || -z $owner ]]; then
+  fail 'Use --desktop NAME --pd-tool PATH --owner LABEL to run on a private desktop.'
 fi
 [[ $out == /mnt/[a-z]/* ]] || fail 'The output must be on a Windows-mounted volume.'
 [[ -x $stand/bin/herdr-core && -x $stand/pi-dist/node_modules/.bin/pi ]] || fail "The stand lacks bin/herdr-core or pi-dist: $stand"
