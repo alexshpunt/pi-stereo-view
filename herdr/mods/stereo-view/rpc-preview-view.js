@@ -556,7 +556,13 @@ export class RpcPreviewView {
       }
       this.historyKey = historyKey;
       for (const column of this.columns) {
-        if (column.page?.sessionId && history?.sessionId !== column.page.sessionId) column.page = undefined;
+        if (!column.page) continue;
+        if (history?.sessionId !== column.page.sessionId || history?.branch !== column.page.branch) {
+          column.page = undefined;
+          column.pageRequest = undefined;
+        } else if (history?.total !== undefined && history.total !== column.page.total) {
+          column.page = { ...column.page, total: history.total };
+        }
       }
       changed = this.syncHistoryColumns();
       for (const column of this.visibleColumns()) this.observeHistory("ready", column);
@@ -689,8 +695,9 @@ export class RpcPreviewView {
       } else if (!anchor || anchor.kind === "history-gap" || !column.index.has(anchor.id)) {
         const [earlier] = historyGaps(column.page);
         column.pendingScroll = true;
+        const endOfLoaded = column.rows.at(-1)?.kind === "history-gap" ? column.starts.at(-2) : column.starts.at(-1);
         column.scroll.scroll_to_offset(query.kind === "before"
-          ? Math.max(0, column.starts.at(-1) - this.viewportHeight(column)) : earlier?.height ?? 0);
+          ? Math.max(0, endOfLoaded - this.viewportHeight(column)) : earlier?.height ?? 0);
       }
       this.wake(true);
     }).catch(() => {
@@ -704,7 +711,7 @@ export class RpcPreviewView {
     const window = column.page ?? this.historyWindow;
     if (!window || column.follow) return;
     const query = historyRequest(window, column.rows[0], column.rows.at(-1), offset, this.viewportHeight(column), column.starts.at(-1));
-    if (query) this.loadHistoryWindow(column, query);
+    if (query && !(query.kind === "at" && query.start === window.start)) this.loadHistoryWindow(column, query);
   }
 
   savedRowId(id) {
@@ -2700,6 +2707,14 @@ export class RpcPreviewView {
       const bar = Scrollbar.vertical(id);
       viewport.child((this.activity ? bar.mode("hover") : bar).absolute().inset_0());
       area.child(viewport);
+      const offset = scroll.offset().y;
+      const at = column.starts.findIndex(y => y > offset) - 1;
+      const gap = rows[at]?.kind === "history-gap" ? rows[at] : undefined;
+      if (gap || column.historyError) {
+        const label = column.historyError ?? (gap.direction === "earlier" ? "Loading earlier history…" : "Loading newer history…");
+        area.child(h_flex().absolute().top_0().left_0().w_full().h(BAR_HEIGHT).items_center().justify_center()
+          .text_size(this.metadataSize()).text_color(t.muted).child(label));
+      }
       const gutterProbe = activity ? this.activityMetricGutterProbe(t) : null;
       if (gutterProbe) area.child(gutterProbe);
       if (this.activity && scroll.offset().y > 0) area.child(this.topHistoryFade(t));

@@ -3,6 +3,7 @@ import { spawn, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { appendFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +44,14 @@ const MAX_PI_LINE = 128 * 1024 * 1024;
 const MAX_CONCURRENT_REQUESTS = 24;
 const MAX_RECORD = 1024 * 1024;
 const HISTORY_METRICS = process.env.PI_STEREO_HISTORY_METRICS === "1";
+const HISTORY_METRICS_PATH = process.env.PI_STEREO_HISTORY_METRICS_PATH;
+
+function historyMetric(packet: object) {
+  if (!HISTORY_METRICS) return;
+  const line = JSON.stringify({ at: Date.now(), ...packet }) + "\n";
+  if (!HISTORY_METRICS_PATH) { process.stderr.write(line); return; }
+  try { appendFileSync(HISTORY_METRICS_PATH, line, { mode: 0o600 }); } catch { /* Private benchmark instrumentation must not affect a session. */ }
+}
 const MAX_QUEUED = 8 * MAX_RECORD;
 const TOOL_EXCERPT = 64 * 1024;
 const BATCH_MS = 60;
@@ -91,7 +100,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn) return false;
   if (a.kind === "tool" && b.kind === "tool") {
-    return a.name === b.name && a.status === b.status && a.args === b.args &&
+    return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId &&
       a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
       a.usage === b.usage && a.originalArgs === b.originalArgs && a.callId === b.callId &&
       JSON.stringify(a.terminals) === JSON.stringify(b.terminals) &&
@@ -176,11 +185,13 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   type CapturedHead = { head: HistoryHead; cutoff: number; revision: number };
   const requestedHeads = new Map<string, CapturedHead | undefined>();
   let headRevision = 0;
+  let branchRevision = 0;
   let settledHead: CapturedHead | undefined;
   let dataSource: RpcHistoryWindowSource | undefined;
   let historyFile: string | undefined;
   let activeHead: CapturedHead | undefined;
   let loadedWindow: HistoryWindow | undefined;
+  let indexAfterAttach: (() => void) | undefined;
   let savingTail = Promise.resolve();
   const olderRows = new Map<string, HistoryRow>();
   let pageReaders = 0;
@@ -204,6 +215,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   function advanceStartup(label: string) {
     const phase = ++startupProgressPhase;
     live?.startupPhase(phase, label);
+    historyMetric({ diagnostic: "stereo-history-phase", phase, label });
     return (value: number) => live?.startupProgress(phase, value);
   }
 
@@ -251,12 +263,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     const chat = rows.filter(row => !workLane(row));
     const lane = (list: HistoryRow[]) => ({ count: list.length, first: list[0]?.id, last: list.at(-1)?.id,
       saved: list.filter(row => row.id.startsWith("e:")).length });
-    console.error(JSON.stringify({ diagnostic: "stereo-history", point, generation: activeHead?.revision,
-      start: loadedWindow?.start, total: loadedWindow?.total, chat: lane(chat), activity: lane(activity) }));
+    historyMetric({ diagnostic: "stereo-history", point, generation: activeHead?.revision,
+      start: loadedWindow?.start, total: loadedWindow?.total, chat: lane(chat), activity: lane(activity) });
   }
 
   function windowInfo(window: HistoryWindow, captured: CapturedHead) {
-    return { generation: captured.revision, sessionId: captured.head.sessionId, debug: HISTORY_METRICS || undefined,
+    return { generation: captured.revision, branch: branchRevision, sessionId: captured.head.sessionId, debug: HISTORY_METRICS || undefined,
       before: window.before, start: window.start, total: window.total,
       first: window.pointers[0]?.id, last: window.pointers.at(-1)?.id, complete: window.complete, sourceCount: window.pointers.length };
   }
@@ -365,21 +377,32 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const window = await source.tail(captured.head, signal, progress);
       if (closing || source !== dataSource) return;
       const trustedLeaf = captured.head.leafId === null || window.entries.at(-1)?.id === captured.head.leafId;
+      if (captured.head.phase === "tree" || activeHead?.head.sessionId !== captured.head.sessionId) {
+        branchRevision++;
+        olderRows.clear();
+        historyImages.clear();
+      }
       activeHead = captured;
       loadedWindow = window;
       if (trustedLeaf) history.replaceWindow(window.entries, captured.head.leafId, captured.cutoff, window.initialTurn, window.tools);
       reportHistory("checkpoint");
       wake();
-      void source.indexHead(captured.head).then(async () => {
+      const index = () => {
         if (closing || activeHead !== captured || source !== dataSource) return;
-        const indexed = await source.page(captured.head, { kind: "tail", limit: MAX_HISTORY_ENTRIES });
-        if (!indexed || closing || activeHead !== captured || source !== dataSource) return;
-        loadedWindow = indexed;
-        if (captured.head.leafId === null || indexed.entries.at(-1)?.id === captured.head.leafId) {
-          history.replaceWindow(indexed.entries, captured.head.leafId, captured.cutoff, indexed.initialTurn, indexed.tools);
-        }
-        wake();
-      }).catch(() => { /* Keep the verified tail available when the older range is unavailable. */ });
+        void source.indexHead(captured.head).then(async () => {
+          if (closing || activeHead !== captured || source !== dataSource) return;
+          const indexed = await source.page(captured.head, { kind: "tail", limit: MAX_HISTORY_ENTRIES });
+          if (!indexed || closing || activeHead !== captured || source !== dataSource) return;
+          loadedWindow = indexed;
+          if (captured.head.leafId === null || indexed.entries.at(-1)?.id === captured.head.leafId) {
+            history.replaceWindow(indexed.entries, captured.head.leafId, captured.cutoff, indexed.initialTurn, indexed.tools);
+          }
+          wake();
+        }).catch(() => { /* Keep the verified tail available when the older range is unavailable. */ });
+      };
+      // The writer route and first bounded tail must not compete with a cold disk index.
+      if (attached && listeners.size) index();
+      else indexAfterAttach = index;
     });
     savingTail = run.catch(() => undefined);
     return run;
@@ -440,6 +463,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const captured = { head, cutoff: history.checkpointCutoff(), revision: ++headRevision };
           if (head.phase === "requested" && head.request && requestedHeads.has(head.request)) requestedHeads.set(head.request, captured);
           else if (head.phase === "settled") settledHead = captured;
+          else if (attached && (head.phase === "turn" || head.phase === "compaction" || head.phase === "tree")) {
+            void commit(captured).catch(() => notice("Saved history could not be refreshed yet."));
+          }
         }
       } else if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence") {
         transitionFence = event.statusText;
@@ -622,6 +648,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         source.page(captured.head, query, AbortSignal.any([signal, watch]), report));
       if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
       const projected = projectHistoryWindow(window.entries, window.initialTurn, window.tools);
+      historyMetric({ diagnostic: "stereo-history-page", kind: query.kind, start: window.start, total: window.total, sourceCount: window.entries.length });
       const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
       const packet = packHistory(windowInfo(window, captured), projected.map(row => summarize(row, 1)), bias, 128);
       const visible = new Set(packet.rows.map(row => row.id));
@@ -733,6 +760,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         listeners.set(socket, { sent: [], writing: false, dirty: false });
         send(socket, { type: "reset" });
         void sendRows(socket);
+        const index = indexAfterAttach;
+        indexAfterAttach = undefined;
+        if (index) setImmediate(index);
         return;
       }
       if (op === "terminal-subscribe") { hub.subscribe(socket); return; }
@@ -750,9 +780,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             (message.lane === "chat" || message.lane === "activity") && Number.isSafeInteger(message.count) &&
             typeof message.offset === "number" && Number.isFinite(message.offset)) {
           const key = (value: unknown) => typeof value === "string" && /^[ep]:[\w:.-]{1,512}$/.test(value) ? value : undefined;
-          console.error(JSON.stringify({ diagnostic: "stereo-history-app", point: message.point, lane: message.lane,
+          historyMetric({ diagnostic: "stereo-history-app", point: message.point, lane: message.lane,
             count: message.count, generation: message.generation, first: key(message.first), last: key(message.last),
-            anchor: key(message.anchor), offset: message.offset }));
+            anchor: key(message.anchor), offset: message.offset });
         }
         return;
       }

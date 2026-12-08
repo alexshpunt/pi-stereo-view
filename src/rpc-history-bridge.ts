@@ -21,6 +21,8 @@ export function registerHistoryBridge(pi: ExtensionAPI) {
   // Pi emits message_end before persisting its entry. Its agent_settled extension hook follows persistence
   // and precedes the public agent_settled event; the broker can capture exactly that provisional suffix.
   pi.on("agent_settled", (_event, ctx) => send(ctx, "settled"));
+  // Tool results have been persisted before the turn_end hook. Long agent runs do not keep every completed turn provisional.
+  pi.on("turn_end", (_event, ctx) => send(ctx, "turn"));
   pi.on("session_compact", (_event, ctx) => send(ctx, "compaction"));
   pi.on("session_tree", (_event, ctx) => send(ctx, "tree"));
   pi.registerCommand(HISTORY_COMMAND, {

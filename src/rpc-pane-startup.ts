@@ -7,7 +7,6 @@ const messages = {
   composer: "Pi RPC is missing the Paste Composer command. Check that the Paste extension loaded in Pi.",
   history: "Pi RPC could not load the saved session history.",
   "history-bridge": "Pi RPC did not report the active session’s history boundary. Check that Stereo View loaded in Pi.",
-  "history-timeout": "Timed out loading the saved Pi session history over RPC.",
   "writer-stalled": "No progress for 10 seconds while opening the saved session in Pi RPC.",
   "history-stalled": "No progress for 10 seconds while reading the saved history window.",
   position: "Pi RPC reopened a different history position.",

@@ -5,7 +5,7 @@ export const HISTORY_STATUS = "stereo-history-head";
 export const HISTORY_COMMAND = "herdr-stereo-history-checkpoint";
 const HEAD_BYTES = 16 * 1024;
 const STARTUP_RECORD_BYTES = 64 * 1024;
-const PHASES = ["startup", "requested", "settled", "compaction", "tree"] as const;
+const PHASES = ["startup", "requested", "turn", "settled", "compaction", "tree"] as const;
 
 type StartupProof = { baseLeaf: string | null; count: number; digest: string };
 export type HistoryHead = {
