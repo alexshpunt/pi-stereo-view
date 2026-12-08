@@ -167,7 +167,7 @@ def tab_to_pill(case: Any) -> list[str]:
     case.click_named("Next question")
     trail = []
     for _ in range(5):
-        case.key("tab" if case.size == "280" else "shift+tab")
+        case.key("tab" if case.size == "280" else "shift-tab")
         trail.append(case.focused_id())
         if trail[-1] == "rpc-ask-queue":
             break
