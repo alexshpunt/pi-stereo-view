@@ -9,7 +9,7 @@ import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
-import { RpcPreviewClient, requestTuiEscape } from "./rpc-preview-client.js";
+import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
@@ -496,23 +496,18 @@ export class RpcPreviewView {
 
   returnTo(mode) {
     if (this.switching) return;
-    const disconnected = !this.ready || this.failure || !this.client || this.client.closed;
-    if (!(mode === "tui" && disconnected) &&
-      (!this.composer || this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount())) {
+    if (!this.composer || this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
       this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
       this.wake();
       return;
     }
-    const { rpcOwner: owner, rpcSession: session, rpcSocket: socket, rpcMachine: machine } = props() ?? {};
+    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
     this.switching = true;
     this.notice = "Returning to Pi…";
     this.wake();
     this.cx.spawn(async () => {
       try {
-        let result = disconnected && mode === "tui" ? null : await this.client?.request("handoff", { owner, session, mode, draft: false });
-        // An explicit refusal still protects an active turn or an unsaved
-        // position. Only a missing relay or reply takes the recovery path.
-        if (!result && mode === "tui") result = await requestTuiEscape(this.spawnStream, this.cx, { socket, machine, owner, session });
+        const result = await this.client?.request("handoff", { owner, session, mode, draft: false });
         if (result?.outcome !== "switching") throw new Error(result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.");
       } catch (error) {
         this.switching = false;

@@ -13,34 +13,6 @@ socket.pipe(process.stdout);
 socket.on('close',()=>process.stdin.pause());
 socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
 
-// The recovery socket belongs to the kept pane, so the App need not have an
-// attached history relay. Send exactly one request and check its acknowledgement.
-const ESCAPE = `const net=require('node:net');
-const [path, request]=process.argv.slice(1);
-const socket=net.createConnection(path);
-socket.setTimeout(3000,()=>socket.destroy());
-socket.on('connect',()=>socket.write(request+'\\n'));
-socket.on('error',()=>socket.destroy());
-socket.pipe(process.stdout);`;
-
-export function requestTuiEscape(spawnStream, cx, { socket, machine, owner, session }) {
-  if (!SOCKET.test(socket)) return Promise.resolve(null);
-  return new Promise(resolve => {
-    let stream;
-    const finish = result => { resolve(result); stream?.kill(); stream = undefined; };
-    try {
-      stream = spawnStream("node", ["-e", ESCAPE, socket.slice(0, -1) + "e",
-        JSON.stringify({ op: "return-tui", owner, session })], { on: machine });
-      stream.onLine(line => {
-        try { finish(JSON.parse(line)); }
-        catch { finish(null); }
-      });
-      stream.onExit(() => { stream = undefined; resolve(null); });
-      cx.timer.after(4000, () => finish(null));
-    } catch { finish(null); }
-  });
-}
-
 /** A view owns only its relay, never the Pi process or the session file. */
 export class RpcPreviewClient {
   constructor(spawnStream, cx, { socket, machine }, changed, lost, notice, terminal, askRecords) {
