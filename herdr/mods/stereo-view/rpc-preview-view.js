@@ -17,6 +17,7 @@ import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-pop
 import { AskStore } from "./rpc-ask-store.js";
 import { AskFormController } from "./rpc-ask-form-model.js";
 import { AskFormOccupant, askFocusKeys } from "./rpc-ask-form.js";
+import { ASK_EDITOR_TAB_BINDINGS } from "./rpc-ask-form-question.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
 import * as windowKit from "./rpc-window-kit.js";
@@ -175,6 +176,7 @@ export class RpcPreviewView {
     if (this.activity) cx.bind_keys([
       { keystroke: "tab", action: NEXT_CONTROL, context: PREVIEW_TAB_CONTEXT },
       { keystroke: "shift-tab", action: PREVIOUS_CONTROL, context: PREVIEW_TAB_CONTEXT },
+      ...ASK_EDITOR_TAB_BINDINGS,
     ]);
     /** @type {Map<string, import("./rpc-typography.js").FontMetrics | undefined>} */
     this.fontMetrics = new Map();
