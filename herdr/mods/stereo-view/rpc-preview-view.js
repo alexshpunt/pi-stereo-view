@@ -9,7 +9,7 @@ import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
-import { RpcPreviewClient } from "./rpc-preview-client.js";
+import { RpcPreviewClient, requestTuiEscape } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
@@ -496,19 +496,24 @@ export class RpcPreviewView {
 
   returnTo(mode) {
     if (this.switching) return;
-    if (!this.composer || this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
+    const disconnected = !this.ready || this.failure || !this.client || this.client.closed;
+    if (!(mode === "tui" && disconnected) &&
+      (!this.composer || this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount())) {
       this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
       this.wake();
       return;
     }
-    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
+    const { rpcOwner: owner, rpcSession: session, rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     this.switching = true;
     this.notice = "Returning to Pi…";
     this.wake();
     this.cx.spawn(async () => {
       try {
-        const result = await this.client?.request("handoff", { owner, session, mode, draft: false });
-        if (result?.outcome !== "switching") throw new Error(result?.error ?? "Pi did not confirm the switch. Check the pane before retrying.");
+        let result = disconnected && mode === "tui" ? null : await this.client?.request("handoff", { owner, session, mode, draft: false });
+        // An explicit refusal still protects an active turn or an unsaved
+        // position. Only a missing relay or reply takes the recovery path.
+        if (!result && mode === "tui") result = await requestTuiEscape(this.spawnStream, this.cx, { socket, machine, owner, session });
+        if (result?.outcome !== "switching") throw new Error(result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.");
       } catch (error) {
         this.switching = false;
         this.notice = error.message;
@@ -571,30 +576,35 @@ export class RpcPreviewView {
     const { rows: previous, index: oldIndex, measured: oldSizes } = column;
     rows = reconcilePreviewRows(previous, rows, this.expanded);
     if (rows === previous) return false;
-    column.rows = rows;
-    column.index = new Map(rows.map((row, i) => [row.id, i]));
-    column.measured = Float64Array.from(rows, row => {
+    // Estimate before publishing the new rows. The App can interrupt a layout
+    // callback; the previous list must still have one extent for every item.
+    const width = this.bodyWidth(column);
+    const measured = Float64Array.from(rows, row => {
       const i = oldIndex.get(row.id);
-      return previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column);
+      return previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column, width);
     });
-    column.sizes = new Float64Array(rows.length);
+    const index = new Map(rows.map((row, i) => [row.id, i]));
+    const sizes = new Float64Array(rows.length);
+    Object.assign(column, { rows, index, measured, sizes });
     this.rebuildPositions(column);
     return true;
   }
 
-  estimate(row, column) {
-    if (row.kind === "tool" && column !== this.activity) return this.toolHeight();
+  estimate(row, column, width) {
+    if (row.kind === "reasoning" || row.kind === "delivery" || (row.kind === "tool" && column !== this.activity)) return this.toolHeight();
     const { uiSize } = this.typography();
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
-    const width = this.bodyWidth(column);
-    if (row.kind === "reasoning") return this.toolHeight();
     if (row.kind === "tool") return this.toolHeight() + (this.visibleUsage(row) ? line : 0);
-    const cols = Math.max(12, Math.floor((row.kind === "user" ? this.bubbleWidth(row, width) : width) / averageGlyph));
-    if (row.kind === "delivery") return this.toolHeight();
-    const lines = this.messageText(row).split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / cols)), 0);
+    const lines = this.messageText(row).split("\n");
+    // Code units suffice for an estimate; only visible rows need exact native
+    // measurements. Expanding every historical line into code points is costly.
+    const bubble = row.kind === "user" ? Math.min(width * BUBBLE_MAX_FRACTION,
+      Math.max(BUBBLE_MIN_WIDTH, lines.reduce((n, text) => Math.max(n, text.length), 0) * averageGlyph + 2 * CARD_INSET)) : width;
+    const cols = Math.max(12, Math.floor(bubble / averageGlyph));
+    const wraps = lines.reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
     const header = this.messageHeaderHeight(row);
-    return line * lines + header + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
+    return line * wraps + header + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
   }
 
   bodyWidth(column) {

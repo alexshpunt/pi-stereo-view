@@ -734,7 +734,8 @@ export class AskFormOccupant {
     const status = this.status(form, ctx, text);
     const foot = v_flex().id("rpc-ask-footer").w_full().flex_none().min_w(0)
       .pl(narrow(ctx) ? NARROW_SIDE : FOOT_PAD.left).pr(FOOT_PAD.right).pt(FOOT_PAD.top).pb(FOOT_PAD.bottom);
-    if (status) foot.child(h_flex().w_full().min_w(0).pb(4).child(status));
+    if (status) foot.child(h_flex().w_full().min_w(0).gap(4).pb(4).child(status)
+      .when(form.phase === "unconfirmed", row => row.child(ctx.button("rpc-ask-check", "Check again", () => controller.retryConfirmation()))));
     return foot.child(actions);
   }
 
@@ -744,7 +745,8 @@ export class AskFormOccupant {
     const { controller } = this;
     let message = "";
     let warn = false;
-    if (controller.stale) { message = "Disconnected from Pi. Your answers are kept; reconnecting…"; warn = true; }
+    if (form.phase === "unconfirmed") { message = "Could not confirm whether Pi received your answer. Your answers are kept."; warn = true; }
+    else if (controller.stale) { message = "Disconnected from Pi. Your answers are kept; reconnecting…"; warn = true; }
     else if (form.phase === "sending") message = "Sending your answer…";
     else if (form.phase === "checking") { message = "Checking whether Pi received your answer…"; warn = true; }
     else if (form.notice) { message = form.notice; warn = Boolean(form.guard); }
