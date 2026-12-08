@@ -520,7 +520,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       void (async () => {
         let result: unknown;
         if (op === "handoff" || op === "herdr-stop") {
-          if (!live || attached === false || shuttingDown || failure) throw new Error("The Pi GUI v2 process is unavailable.");
+          if (!live || attached === false || shuttingDown || failure) {
+            send(socket, { type: "response", rq, result: { error: "The Pi GUI v2 process is unavailable.", unavailable: true } });
+            return;
+          }
           if (message.owner !== process.pid || message.session !== session?.sessionId) throw new Error("The current Pi identity changed.");
           if (op === "herdr-stop") {
             if (dialogs.current) throw new Error("Pi is waiting for an answer. Cancel or answer its dialog first.");

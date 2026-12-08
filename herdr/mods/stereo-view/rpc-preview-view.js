@@ -494,11 +494,18 @@ export class RpcPreviewView {
     })) (this.composer?.editInput?.() ?? this.composer?.input)?.focus();
   }
 
-  returnTo(mode) {
-    if (this.switching) return;
-    if (!this.composer || this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
+  returnTo(mode, report = () => {}) {
+    if (this.switching) { report("refused"); return; }
+    if (!this.ready || this.failure || !this.client || this.client.closed || !this.composer) {
+      this.notice = "Pi is not connected. Reconnect or use the pane’s recovery action.";
+      this.wake();
+      report("unavailable");
+      return;
+    }
+    if (this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
       this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
       this.wake();
+      report("refused");
       return;
     }
     const { rpcOwner: owner, rpcSession: session } = props() ?? {};
@@ -507,13 +514,16 @@ export class RpcPreviewView {
     this.wake();
     this.cx.spawn(async () => {
       try {
-        const result = await this.client?.request("handoff", { owner, session, mode, draft: false });
-        if (result?.outcome !== "switching") throw new Error(result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.");
-      } catch (error) {
-        this.switching = false;
-        this.notice = error.message;
-        this.wake();
+        const result = await this.client.request("handoff", { owner, session, mode, draft: false });
+        if (result?.outcome === "switching") { report("switching"); return; }
+        report(result?.error && !result.unavailable ? "refused" : "unavailable");
+        this.notice = result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.";
+      } catch {
+        report("unavailable");
+        this.notice = "Could not reach Pi to switch views.";
       }
+      this.switching = false;
+      this.wake();
     });
   }
 
