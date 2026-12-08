@@ -84,7 +84,7 @@ export function askPalette(t) {
 export function askFocusKeys(flow) {
   const options = Math.max(0, ...flow.questions.map(question => question.options.length));
   return ["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-jump", "rpc-ask-type", "rpc-ask-note", "rpc-ask-skip",
-    "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit", "rpc-ask-save", "rpc-ask-save-next", "rpc-ask-own-edit",
+    "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit", "rpc-ask-check", "rpc-ask-save", "rpc-ask-save-next", "rpc-ask-own-edit",
     "rpc-ask-comment-submit", "rpc-ask-comment-cancel", "rpc-ask-editor",
     // Slice C: the context window's Open button, and the image controls of the editor in view.
     "rpc-ask-context-open", ...askImageKeys(), ...(flow.images ?? []).map(image => reviewImageKey(image.id)),
@@ -735,7 +735,7 @@ export class AskFormOccupant {
     const foot = v_flex().id("rpc-ask-footer").w_full().flex_none().min_w(0)
       .pl(narrow(ctx) ? NARROW_SIDE : FOOT_PAD.left).pr(FOOT_PAD.right).pt(FOOT_PAD.top).pb(FOOT_PAD.bottom);
     if (status) foot.child(h_flex().w_full().min_w(0).gap(4).pb(4).child(status)
-      .when(form.phase === "unconfirmed", row => row.child(ctx.button("rpc-ask-check", "Check again", () => controller.retryConfirmation()))));
+      .when(form.phase === "unconfirmed", row => row.child(ctx.button("rpc-ask-check", "Check again", () => controller.retryConfirmation(), { enabled: true }))));
     return foot.child(actions);
   }
 

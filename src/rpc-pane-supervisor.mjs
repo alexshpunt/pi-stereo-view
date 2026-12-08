@@ -60,7 +60,9 @@ function spawnPi(message) {
 
 async function stop() {
   child?.stdout.resume();
-  await worker?.terminate();
+  // A wedged broker must not delay the explicit escape. It no longer owns
+  // the Pi process; exec also ends any worker that is still unwinding.
+  void worker?.terminate().catch(() => {});
   if (!child) return;
   const kill = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
   child.stdin.end();
@@ -165,6 +167,7 @@ function acceptEscape(socket) {
       socket.end('{"error":"The current Pi identity changed."}\n');
       return;
     }
+    if (closing) { socket.end('{"error":"Pi is already switching views."}\n'); return; }
     socket.end('{"outcome":"switching"}\n');
     void reopen("tui");
   });
