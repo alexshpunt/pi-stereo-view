@@ -376,13 +376,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
-  async function submitDuringAnswerWait(text: string, waitId: string): Promise<unknown> {
+  async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void): Promise<unknown> {
     const input = routeRpcInput(text, commands);
     if (input.type !== "prompt" || input.command) throw new Error("Send a message, or put the questions aside before running a command.");
     // Pi runs input hooks and validates the real prompt before reporting that it was queued. Never release the wait for
     // a refused, handled, or unconfirmed prompt, or for any prompt that did not come from the writable composer.
     const result = await rpc("prompt", { ...input.fields, streamingBehavior: "steer" });
     if ((result as { disposition?: string })?.disposition === "queued") {
+      // A slow or lost defer acknowledgment must not make an already-queued prompt look unsent.
+      acknowledge();
       const deferred = await askHub.deferAnswerWait(waitId) as { error?: unknown };
       if (deferred.error) notice("Message queued. Put the questions aside to release the wait.");
     }
@@ -543,11 +545,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                 if (typeof message.message !== "string") throw new Error("A prompt is required");
                 const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
                 if (!text) throw new Error("A prompt is required");
-                result = waitId ? await submitDuringAnswerWait(text, waitId) : await submit(text, () => {
+                const acknowledge = () => {
                   if (acknowledged) return;
                   acknowledged = true;
                   send(socket, { type: "response", rq, result: { ok: true } });
-                });
+                };
+                result = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge) : await submit(text, acknowledge);
               } else {
                 const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
