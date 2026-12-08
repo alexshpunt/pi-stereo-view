@@ -176,8 +176,11 @@ c.on('end',()=>{if(!done)fail()});`;
 // A mod pane can remain alive after its tab is hidden or a sibling is zoomed.
 function isShown() {
   if (!window()?.visible) return false;
-  const ownPane = panes().find(p => p.pane === props()?.pane);
-  if (!ownPane || (["gui", "gui-v2"].includes(props()?.view) && ownPane.view !== props()?.view)) return false;
+  const p = props();
+  // A native peek owns this copy only while its overlay is open.
+  if (p?.view === "gui-v2" && p.overlay) return true;
+  const ownPane = panes().find(pane => pane.pane === p?.pane);
+  if (!ownPane || (["gui", "gui-v2"].includes(p?.view) && ownPane.view !== p?.view)) return false;
   const space = spaces().find(s => s.active);
   const tab = space?.tabs.find(t => t.id === ownPane.tab && t.active);
   return !!tab && (!tab.zoomed || ownPane.zoomed);
