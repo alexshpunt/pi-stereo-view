@@ -27,6 +27,7 @@ readonly python=${HERDR_NATIVE_PYTHON:-/mnt/c/Users/user/AppData/Local/Programs/
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 original=("$@")
+clipboard_overwrite=()
 out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner= scenarios=answers private_xclip= desktop_lock=
 while (($#)); do
   case $1 in
@@ -41,6 +42,7 @@ while (($#)); do
     --scenarios) scenarios=$2; shift 2 ;;
     --private-xclip) private_xclip=$2; shift 2 ;;
     --desktop-lock) desktop_lock=$2; shift 2 ;;
+    --allow-clipboard-overwrite) clipboard_overwrite=("$1"); shift ;;
     --desktop) desktop=$2; shift 2 ;;
     --pd-tool) pd_tool=$2; shift 2 ;;
     --owner) owner=$2; shift 2 ;;
@@ -58,6 +60,9 @@ if [[ $scenarios == windows-image || $scenarios == chords ]]; then
   fi
 elif [[ -z $desktop || -z $owner ]]; then
   fail 'Use --desktop NAME --pd-tool PATH --owner LABEL to run on a private desktop.'
+fi
+if ((${#clipboard_overwrite[@]})) && [[ $scenarios != windows-image || $sizes == *,* || $themes == *,* || -z $desktop_lock ]]; then
+  fail '--allow-clipboard-overwrite requires one windows-image case and the desktop lock.'
 fi
 if [[ $scenarios == x11-attach ]]; then
   [[ $private_xclip == /* && -x $private_xclip ]] || fail 'x11-attach requires --private-xclip /absolute/path/to/xclip'
@@ -192,7 +197,7 @@ node "$here/stage-probe.mjs" "$out/stage/mods/stereo-view"
 
 "$runtime/bin/hc" server start
 driver=("$(wslpath -w "$here/driver.py")" "$(wslpath -w "$app")" "$(wslpath -w "$out")" "$runtime" "$pi" "${WSL_DISTRO_NAME:-Ubuntu}" "$out"
-  --repo "$(wslpath -w "$repo")" --scripts "$here" --base-scripts "$base" --scenarios "$scenarios" --themes "$themes" --sizes "$sizes")
+  --repo "$(wslpath -w "$repo")" --scripts "$here" --base-scripts "$base" --scenarios "$scenarios" --themes "$themes" --sizes "$sizes" "${clipboard_overwrite[@]}")
 set +e
 if [[ -n $desktop ]]; then
   # A private Win32 desktop of this run's own: no real cursor, foreground window or clipboard is used, so no desktop lock.

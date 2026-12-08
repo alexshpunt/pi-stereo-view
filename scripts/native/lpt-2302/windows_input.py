@@ -112,6 +112,7 @@ class Clipboard:
         self.user.OpenClipboard.argtypes = [wintypes.HWND]
         self.user.EnumClipboardFormats.argtypes = [wintypes.UINT]
         self.user.EnumClipboardFormats.restype = wintypes.UINT
+        self.user.GetClipboardFormatNameW.argtypes = [wintypes.UINT, wintypes.LPWSTR, ctypes.c_int]
         self.user.GetClipboardData.argtypes = [wintypes.UINT]
         self.user.GetClipboardData.restype = wintypes.HANDLE
         self.user.GetClipboardOwner.restype = wintypes.HWND
@@ -157,7 +158,7 @@ class Clipboard:
         self.kernel.GlobalUnlock(handle)
         return handle
 
-    def snapshot(self, allowed: Set[int], result: dict[int, int]) -> None:
+    def formats(self) -> list[int]:
         formats: list[int] = []
         fmt = 0
         while True:
@@ -166,10 +167,21 @@ class Clipboard:
             if not fmt:
                 if ctypes.get_last_error():
                     raise ClipboardUnavailable("Could not enumerate clipboard formats; left it untouched.")
-                break
-            if fmt not in allowed:
-                raise ClipboardUnavailable("Clipboard contains an unsupported format; left it untouched.")
+                return formats
             formats.append(fmt)
+
+    def format_name(self, fmt: int) -> str:
+        known = {2: "CF_BITMAP", CF_DIB: "CF_DIB", 17: "CF_DIBV5", 13: "CF_UNICODETEXT", 16: "CF_LOCALE"}
+        if fmt < 0xC000:
+            return known.get(fmt, f"Standard format {fmt}")
+        name = ctypes.create_unicode_buffer(256)
+        self.user.GetClipboardFormatNameW(fmt, name, len(name))
+        return name.value or f"Registered format {fmt}"
+
+    def snapshot(self, allowed: Set[int], result: dict[int, int]) -> None:
+        formats = self.formats()
+        if not set(formats) <= allowed:
+            raise ClipboardUnavailable("Clipboard contains an unsupported format; left it untouched.")
         for fmt in formats:
             handle = self.user.GetClipboardData(fmt)
             duplicate = handle and self.ole.OleDuplicateData(handle, fmt, GMEM_MOVEABLE)
@@ -206,8 +218,8 @@ class Clipboard:
 
 
 @contextmanager
-def clipboard_image(window: Any) -> Iterator[None]:
-    """Install a synthetic bitmap and restore all original formats unless someone else has copied since."""
+def clipboard_image(window: Any, *, overwrite: bool = False) -> Iterator[list[str]]:
+    """Use a synthetic bitmap, then restore the backup or empty the clipboard after an authorized overwrite."""
     clipboard = Clipboard(window)
     user = clipboard.user
     registered: dict[str, int] = {name: user.RegisterClipboardFormatW(name) for name in SAFE_REGISTERED}
@@ -223,7 +235,9 @@ def clipboard_image(window: Any) -> Iterator[None]:
         temporary[marker_format] = clipboard.allocate(marker)
         temporary[CF_DIB] = clipboard.allocate(image)
         with clipboard.opened():
-            clipboard.snapshot(SAFE_FORMATS | set(registered.values()), old)
+            formats = [clipboard.format_name(fmt) for fmt in clipboard.formats()] if overwrite else []
+            if not overwrite:
+                clipboard.snapshot(SAFE_FORMATS | set(registered.values()), old)
             try:
                 clipboard.replace(temporary)
                 if not clipboard.owns_marker(marker_format, marker):
@@ -232,12 +246,14 @@ def clipboard_image(window: Any) -> Iterator[None]:
                 clipboard.replace(old)
                 raise
         try:
-            yield
+            yield formats
         finally:
             with clipboard.opened(restoring=True):
                 if not clipboard.owns_marker(marker_format, marker):
                     raise ClipboardUnavailable("Clipboard changed during the test; newer contents left untouched.")
                 clipboard.replace(old)
+                if overwrite and clipboard.formats():
+                    raise RuntimeError("The clipboard was not empty after removing the test bitmap.")
     finally:
         for handle in (*old.values(), *temporary.values()):
             clipboard.kernel.GlobalFree(handle)

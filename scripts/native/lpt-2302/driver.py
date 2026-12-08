@@ -41,6 +41,7 @@ parser.add_argument("--repo", required=True, help="Windows view of the Stereo Vi
 parser.add_argument("--scripts", required=True, help="WSL path of scripts/native/lpt-2302")
 parser.add_argument("--base-scripts", default="")
 parser.add_argument("--scenarios", default="answers")
+parser.add_argument("--allow-clipboard-overwrite", action="store_true", help="Discard existing clipboard data with the desktop owner's permission")
 parser.add_argument("--themes", default="paper,ink")
 parser.add_argument("--sizes", default="wide,280")
 args = parser.parse_args()
@@ -1268,12 +1269,16 @@ def run_image_paste(case: Case, probe: dict[str, Any]) -> None:
     if not comp(probe).get("answerImagesAllowed"):
         raise RuntimeError("Run the Windows clipboard check on the combined C/E build.")
     focus_isolated(case.app.window)
-    with clipboard_image(case.app.window):
+    overwrite = args.allow_clipboard_overwrite
+    with clipboard_image(case.app.window, overwrite=overwrite) as formats:
+        if overwrite:
+            check(f"[{case.name}] Ctrl+V: previous clipboard overwritten with permission", True, {"formats": formats})
         chord(case.app.window, 0x11, ord("V"))
         check_image_chip(case, "Ctrl+V")
-    check(f"[{case.name}] Ctrl+V: original clipboard restored", True, None)
+        check(f"[{case.name}] Ctrl+V: the extension's note draft holds the image", wait_for_note_images(case, 1), None)
+    check(f"[{case.name}] Ctrl+V: clipboard {'emptied' if overwrite else 'restored'}", True, None)
     case.shot("answer-image")
-    check_image_draft_and_remove(case, "Ctrl+V")
+    remove_image(case, "Ctrl+V")
 
 
 def check_image_chip(case: Case, source: str) -> None:
@@ -1294,8 +1299,7 @@ def wait_for_note_images(case: Case, expected: int) -> bool:
     return False
 
 
-def check_image_draft_and_remove(case: Case, source: str) -> None:
-    check(f"[{case.name}] {source}: the extension's note draft holds the image", wait_for_note_images(case, 1), None)
+def remove_image(case: Case, source: str) -> None:
     case.click_named("Remove *")
     probe = case.wait_probe(lambda p: ed(p).get("images") == 0, "the image chip to be removed", 10)
     check(f"[{case.name}] {source}: removing the chip updates the answer rather than the message",
@@ -1321,7 +1325,8 @@ def run_image_attach(theme: str, size: str, *, real_paste: bool) -> None:
             case.click_named("Paste an image")
             check_image_chip(case, source)
             case.shot("answer-image")
-            check_image_draft_and_remove(case, source)
+            check(f"[{case.name}] {source}: the extension's note draft holds the image", wait_for_note_images(case, 1), None)
+            remove_image(case, source)
         ordinary_ok(case, source)
         nothing_sent(case, base, source)
     except Exception as error:  # noqa: BLE001
