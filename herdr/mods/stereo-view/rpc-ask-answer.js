@@ -6,8 +6,8 @@
 // draw ONE editor (`route.editor`, the field state of pi-agent-paste), so a character typed in either is the same character. The
 // editor's `edit` call lands in the form as a field-level update (`controller.setEditorText`); the form merges it into its draft
 // and writes it with the bridge's own `draft` call (one revision per flow, serialized, conflicts re-merged by the controller).
-// This file adds no second revision scheme: the revision of an editor here is only a per-bridge counter that lets the editor
-// tell a change made behind its back (a conflict re-merge, a note edited elsewhere) from its own.
+// `revision` is the form's bridge revision. `baseText` detects changes to this field that the form hasn't flushed yet,
+// without treating a change to another field (or an image) as a text conflict.
 //
 // Nothing here talks to the agent: saving an answer never sends a message. Texts and images may be private: nothing logs them,
 // and `probe()` counts only.
@@ -47,6 +47,7 @@ export function editorTarget(flow, form) {
   return null;
 }
 
+const draftRevision = ({ flow, form }) => Math.max(flow.revision, form.draftRevision ?? 0);
 const imagesKey = images => images.map(image => `${image.id}:${image.bytes}`).join(",");
 
 /**
@@ -61,7 +62,7 @@ export class AskAnswerBridge {
    *   preferWindow?: () => boolean,
    *   images?: { allowed(target: object): boolean, list(flow: object, form: object, target: object): Array<{ id: string, mime: string, bytes: number, name?: string }>,
    *     attach(target: object): Promise<{ ok: boolean, message?: string }>, remove(target: object, id: string): Promise<unknown> },
-   *   complete?: (prefix: string, text: string) => Promise<Array<string | object>>,
+   *   complete?: (prefix: string) => Promise<string[]>,
    *   wake?: () => void,
    * }} options
    *   `preferWindow` is true while the sheet covers the message box: a note then opens straight in the answer window (F).
@@ -76,30 +77,41 @@ export class AskAnswerBridge {
     this.wake = wake;
     this.route = undefined;
     this.key = null;
-    this.revision = 0;
     this.known = "";
     this.imagesKnown = "";
-    this.lastTarget = null;
     this.stats = { opened: 0, edits: 0, refused: 0, saved: 0, left: 0 };
     /** The transport the editor calls (pi-agent-paste AnswerDraftClient / AnswerEditor). */
     this.transport = {
       edit: request => this.#edit(request),
       commit: request => this.#commit(request),
       image: request => this.#image(request),
-      complete: (prefix, text) => this.#complete(prefix, text),
+      complete: prefix => this.#complete(prefix),
     };
   }
 
   /** The composer's answer route (`createAnswerRoute` of pi-agent-paste), made with this bridge's `routeOptions()`. */
   attach(route) {
     this.route = route;
+    this.unwatch = route.editor.watch(() => { if (route.windowOpen()) this.windows.invalidate(); });
+  }
+
+  close() {
+    this.unwatch?.();
+    this.route?.restoreQuiet();
+    this.route = undefined;
   }
 
   /** The callbacks `createAnswerRoute` needs. */
   routeOptions() {
     return {
       transport: this.transport,
-      openWindow: () => { this.windows.open("answer", { focus: true }); return "answer"; },
+      openWindow: () => {
+        // The kit has one answer slot. Close its previous pane's editor before installing this pane's definition.
+        this.windows.close("answer", { restore: false });
+        this.windows.define("answer", this.windowDefinition);
+        this.windows.open("answer", { focus: true });
+        return "answer";
+      },
       closeWindow: () => { this.windows.close("answer", { restore: false }); },
       onSaved: result => this.#saved(result),
     };
@@ -107,47 +119,57 @@ export class AskAnswerBridge {
 
   /**
    * Make the composer's answer route and the window kind (once the composer module can be loaded). Returns the route to pass as
-   * `answer` to `createRpcComposer`. `modules` is for tests; the Stereo mod embeds pi-agent-paste's composer beside this file.
+   * `answer` to `createRpcComposer`. The mod embeds pi-agent-paste's composer beside this file.
    */
-  async install({ assetRoot, typography, modules } = {}) {
-    const [{ createAnswerRoute }, { AnswerWindowBody }] = modules
-      ? [modules.route, modules.window]
-      : await Promise.all([import("./paste-composer/answer-route.js"), import("./paste-composer/answer-window.js")]);
-    const route = createAnswerRoute(this.routeOptions());
+  async install({ assetRoot, typography, palette } = {}) {
+    const [{ createAnswerRoute }, { AnswerWindowBody }] = await Promise.all([
+      import("./paste-composer/answer-route.js"), import("./paste-composer/answer-window.js"),
+    ]);
+    // Older Paste releases have no body for the window kit. Let the form draw its own editor.
+    if (typeof AnswerWindowBody !== "function") return undefined;
+    const route = createAnswerRoute({ ...this.routeOptions(), palette });
     this.attach(route);
     /** One body per window copy: a resize opens a new copy, which gets its own field binding and focus. */
     const bodies = new WeakMap();
+    const bodyOf = copy => {
+      let body = bodies.get(copy);
+      if (!body) bodies.set(copy, body = new AnswerWindowBody({ route, cx: copy.cx, assetRoot, typography }));
+      return body;
+    };
     this.defineWindow({
-      closeIcon: assetRoot ? `${assetRoot}/answer-restore.svg` : undefined,
-      build: copy => {
-        let body = bodies.get(copy);
-        if (!body) bodies.set(copy, body = new AnswerWindowBody({ route, cx: copy.cx, assetRoot, typography }));
-        return body.render();
-      },
+      build: copy => bodyOf(copy).render(),
+      restoreControl: (copy, press) => bodyOf(copy).restoreControl(press),
     });
     return route;
   }
 
   /** Define the `answer` kind of the window kit; `build(copy)` draws the window's body (pi-agent-paste `AnswerWindowBody`). */
-  defineWindow({ build, closeIcon }) {
+  defineWindow({ build, restoreControl }) {
     const { route } = this;
-    this.windows.define("answer", {
+    this.windowDefinition = {
       title: () => route?.editor.pin()?.subject ?? "Answer",
       min: [280, 240],
       pref: [720, 560],
       build,
       // The window went away by itself (Esc in it, or the kit): the editor closes and keeps the text, as Esc in the composer does.
-      onClose: () => { if (route?.windowOpen()) void route.leave("window"); },
-      // F: the window's own button is Restore, which returns the editor to the message box.
-      closeButton: { icon: closeIcon, label: "Back to the message box", press: () => { route?.restore(); this.wake(); } },
-    });
+      onClose: () => {
+        if (!route?.windowOpen()) return;
+        route.windowClosed(route.windowId());
+        void route.leave("window");
+      },
+      // The window's only size control returns the editor to the message box, unless the sheet covers it.
+      controls: copy => this.preferWindow() ? [] : [restoreControl(copy, () => { route?.restore(); this.wake(); })],
+    };
   }
 
   windowOpen() { return Boolean(this.route?.windowOpen()); }
 
+  /** The composer has answer mode: texts are written there. Without it the form draws an editor of its own. */
+  available() { return this.route !== undefined; }
+
   /** Where the text is being written now: "answer window", "message box" or null. For the line the form shows under the option. */
   where() {
-    if (!this.key || !this.route?.editor.active()) return null;
+    if (!this.key || !this.route?.editor.active() || this.route.editor.suspended) return null;
     return this.route.windowOpen() ? "answer window" : "message box";
   }
 
@@ -164,7 +186,7 @@ export class AskAnswerBridge {
     const { flow, form, target } = current;
     const images = this.images?.list(flow, form, target) ?? [];
     return {
-      v: 1, flowId: flow.flowId, target, revision: this.revision, text: current.text, images,
+      v: 1, flowId: flow.flowId, target, revision: draftRevision(current), text: current.text, images,
       subject: current.subject, number: current.number, total: current.total, label: current.label, prompt: current.prompt, option: current.option, title: current.title,
       allow: { images: Boolean(this.images?.allowed(target)), completion: Boolean(this.completeFn) },
     };
@@ -188,7 +210,6 @@ export class AskAnswerBridge {
     if (!current) {
       if (this.key !== null) {
         this.key = null;
-        this.lastTarget = null;
         if (route.editor.active()) { void route.leave("form"); this.stats.left++; }
       }
       return;
@@ -196,10 +217,8 @@ export class AskAnswerBridge {
     const key = targetKey(current.flow.flowId, current.target);
     if (key !== this.key) {
       this.key = key;
-      this.lastTarget = current.target;
       this.known = current.text;
       this.imagesKnown = imagesKey(this.images?.list(current.flow, current.form, current.target) ?? []);
-      this.revision += 1;
       const result = route.open(this.#spec(current));
       if (result?.ok) {
         this.stats.opened++;
@@ -212,7 +231,6 @@ export class AskAnswerBridge {
       // The editor was closed on the composer's side while the form still holds it open: the text is already in the form, so
       // closing the form's editor is a save (Q: Esc in an editor saves it).
       this.key = null;
-      this.lastTarget = null;
       this.controller.saveEditor();
       this.stats.saved++;
       return;
@@ -222,8 +240,7 @@ export class AskAnswerBridge {
       // Changed behind the editor's back: a conflict re-merge of the draft, an image added or removed.
       this.known = current.text;
       this.imagesKnown = images;
-      this.revision += 1;
-      route.open(this.#spec(current));
+      route.update(this.#spec(current));
       this.wake();
     }
   }
@@ -239,27 +256,26 @@ export class AskAnswerBridge {
   async #edit(request) {
     const current = this.#match(request);
     if (!current) { this.stats.refused++; return { ok: false, code: "closed", message: "This answer is not open any more." }; }
-    if (request.baseRevision !== this.revision) return { ok: false, code: "stale", current: { revision: this.revision, text: current.text } };
+    if (request.baseText !== current.text) return { ok: false, code: "stale", current: { revision: draftRevision(current), text: current.text } };
     if (!this.controller.canAct(current.form)) { this.stats.refused++; return { ok: false, code: "not-connected", message: "Not connected to Pi. The text stays here." }; }
-    this.controller.setEditorText(request.text);
+    // A successful set wakes the view synchronously. Record the text first so that wake won't echo this edit back.
     this.known = request.text;
-    this.revision += 1;
+    this.controller.setEditorText(request.text);
     this.stats.edits++;
-    return { ok: true, revision: this.revision };
+    return { ok: true, revision: draftRevision(current) };
   }
 
   async #commit(request) {
     const current = this.#match(request);
     if (!current) return { ok: false, code: "closed" };
     if (!this.controller.canAct(current.form)) return { ok: false, code: "not-connected" };
-    if (current.text !== request.text) return { ok: false, code: "stale", current: { revision: this.revision, text: current.text } };
+    if (current.text !== request.text) return { ok: false, code: "stale", current: { revision: draftRevision(current), text: current.text } };
     return { ok: true };
   }
 
   /** Save & continue / Save: the editor has confirmed its text; the form closes its editor (and moves on for `advance`). */
   #saved(result) {
     this.key = null;
-    this.lastTarget = null;
     this.controller.saveEditor({ advance: result?.advance === true });
     this.stats.saved++;
     this.wake();
@@ -273,14 +289,14 @@ export class AskAnswerBridge {
     return await this.images.attach(current.target);
   }
 
-  async #complete(prefix, text) {
+  async #complete(prefix) {
     if (!this.completeFn) return [];
-    try { return await this.completeFn(prefix, text); } catch { return []; }
+    try { return await this.completeFn(prefix); } catch { return []; }
   }
 
   /** Counts and ids only, never an answer or a note. */
   probe() {
     const editor = this.route?.editor.probe();
-    return { attached: Boolean(this.route), open: this.key !== null, windowOpen: this.windowOpen(), revision: this.revision, editor, stats: { ...this.stats } };
+    return { attached: Boolean(this.route), open: this.key !== null, windowOpen: this.windowOpen(), editor, stats: { ...this.stats } };
   }
 }

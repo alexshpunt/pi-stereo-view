@@ -39,8 +39,11 @@ function fakeController() {
 function fakeRoute() {
   const route: any = {
     opened: [] as any[], windowIsOpen: false, left: [] as string[], active: false,
-    editor: { active: () => route.active, pin: () => ({ subject: route.opened.at(-1)?.subject }), probe: () => ({ active: route.active }) },
+    editor: { active: () => route.active, pin: () => ({ subject: route.opened.at(-1)?.subject }), probe: () => ({ active: route.active }), watch: () => () => {} },
     open(spec: any) { route.opened.push(spec); route.active = true; return { ok: true }; },
+    update(spec: unknown) { route.opened.push(spec); },
+    windowId: () => "answer",
+    windowClosed() { route.windowIsOpen = false; },
     windowOpen: () => route.windowIsOpen,
     openWindow() { route.windowIsOpen = true; return true; },
     restore() { route.windowIsOpen = false; },
@@ -108,7 +111,7 @@ describe("the editor follows the form", () => {
     controller.openEditor("option", "1");
     bridge.sync();
     expect(route.opened.map((spec: any) => spec.target.kind)).toEqual(["custom", "option-note"]);
-    expect(route.opened[1].revision).toBeGreaterThan(route.opened[0].revision);
+    expect(route.opened[1].revision).toBe(flow.revision);
   });
   it("closes the editor when the form closes its own", () => {
     const { bridge, controller, form, route } = setup();
@@ -126,7 +129,7 @@ describe("the editor follows the form", () => {
     bridge.sync();
     expect(controller.calls).toEqual([["save", undefined]]);
   });
-  it("pushes a change that did not come from the editor, with a higher revision", () => {
+  it("pushes a changed field before the next flow revision is acknowledged", () => {
     const { bridge, controller, form, route } = setup();
     controller.openEditor("custom");
     bridge.sync();
@@ -134,31 +137,44 @@ describe("the editor follows the form", () => {
     bridge.sync();
     expect(route.opened).toHaveLength(2);
     expect(route.opened[1]).toMatchObject({ text: "merged elsewhere" });
-    expect(route.opened[1].revision).toBeGreaterThan(route.opened[0].revision);
+    expect(route.opened[1].revision).toBe(flow.revision);
   });
 });
 
 describe("the editor writes the form", () => {
-  const request = (bridge: any, text: string, extra: object = {}) => ({ v: 1, opId: "o", flowId: "flow-1", target: { kind: "custom", questionId: "q1" }, baseRevision: bridge.revision, text, ...extra });
-  it("applies an edit to the form's one text and acknowledges a new revision", async () => {
+  const request = (text: string, extra: object = {}) => ({ v: 1, opId: "o", flowId: "flow-1", target: { kind: "custom", questionId: "q1" }, baseRevision: 1, baseText: "", text, ...extra });
+  it("applies an edit to the form's one text and acknowledges the flow revision", async () => {
     const { bridge, controller, form, route } = setup();
     controller.openEditor("custom");
     bridge.sync();
-    const first = await bridge.transport.edit(request(bridge, "Run the unit tests"));
+    const first = await bridge.transport.edit(request("Run the unit tests"));
     expect(first).toMatchObject({ ok: true });
     expect(form.answers.q1.customText).toBe("Run the unit tests");
-    expect(first.revision).toBeGreaterThan(route.opened[0].revision);
-    const second = await bridge.transport.edit(request(bridge, "Run the unit tests first", { baseRevision: first.revision }));
+    expect(first.revision).toBe(flow.revision);
+    const second = await bridge.transport.edit(request("Run the unit tests first", { baseText: "Run the unit tests" }));
     expect(second.ok).toBe(true);
     // The change the editor made itself is not pushed back to it.
     bridge.sync();
     expect(route.opened).toHaveLength(1);
   });
-  it("refuses an edit made against an older revision and says what the form holds", async () => {
+  it("does not echo an edit back when the controller redraws synchronously", async () => {
+    const { bridge, controller, route } = setup();
+    const setEditorText = controller.setEditorText;
+    controller.setEditorText = (text: string) => {
+      setEditorText(text);
+      bridge.sync();
+    };
+    controller.openEditor("custom");
+    bridge.sync();
+    await bridge.transport.edit(request("first"));
+    await bridge.transport.edit(request("first and second", { baseText: "first" }));
+    expect(route.opened).toHaveLength(1);
+  });
+  it("refuses an edit made against different target text and says what the form holds", async () => {
     const { bridge, controller, form } = setup();
     controller.openEditor("custom");
     bridge.sync();
-    const stale = request(bridge, "mine");
+    const stale = request("mine");
     form.answers.q1 = { values: [], customText: "theirs", note: "", optionNotes: {} };
     bridge.sync();
     expect(await bridge.transport.edit(stale)).toMatchObject({ ok: false, code: "stale", current: { text: "theirs" } });
@@ -168,10 +184,10 @@ describe("the editor writes the form", () => {
     const { bridge, controller } = setup();
     controller.openEditor("custom");
     bridge.sync();
-    expect(await bridge.transport.edit(request(bridge, "x", { flowId: "other" }))).toMatchObject({ ok: false, code: "closed" });
-    expect(await bridge.transport.edit(request(bridge, "x", { target: { kind: "question-note", questionId: "q1" } }))).toMatchObject({ ok: false, code: "closed" });
+    expect(await bridge.transport.edit(request("x", { flowId: "other" }))).toMatchObject({ ok: false, code: "closed" });
+    expect(await bridge.transport.edit(request("x", { target: { kind: "question-note", questionId: "q1" } }))).toMatchObject({ ok: false, code: "closed" });
     controller.acting = false;
-    expect(await bridge.transport.edit(request(bridge, "x"))).toMatchObject({ ok: false, code: "not-connected" });
+    expect(await bridge.transport.edit(request("x"))).toMatchObject({ ok: false, code: "not-connected" });
     expect(controller.calls).toEqual([]);
   });
   it("saves through the form and moves on only for Save & continue", async () => {
@@ -179,8 +195,8 @@ describe("the editor writes the form", () => {
     controller.openEditor("custom");
     bridge.sync();
     const text = "done";
-    await bridge.transport.edit(request(bridge, text));
-    expect(await bridge.transport.commit(request(bridge, text))).toEqual({ ok: true });
+    await bridge.transport.edit(request(text));
+    expect(await bridge.transport.commit(request(text))).toEqual({ ok: true });
     bridge.routeOptions().onSaved({ ok: true, advance: true });
     expect(controller.calls.at(-1)).toEqual(["save", { advance: true }]);
     bridge.sync();
@@ -194,7 +210,7 @@ describe("the editor writes the form", () => {
     const { bridge, controller } = setup();
     controller.openEditor("custom");
     bridge.sync();
-    expect(await bridge.transport.commit(request(bridge, "not typed yet"))).toMatchObject({ ok: false, code: "stale" });
+    expect(await bridge.transport.commit(request("not typed yet"))).toMatchObject({ ok: false, code: "stale" });
   });
 });
 
@@ -233,25 +249,32 @@ describe("images and completion", () => {
   });
 });
 
+it("omits Restore when the sheet covers the destination", () => {
+  const { bridge, defs } = setup({ preferWindow: () => true });
+  bridge.defineWindow({ build: () => null, restoreControl: () => ({}) });
+  bridge.routeOptions().openWindow();
+  expect(defs.answer.controls({})).toEqual([]);
+});
+
 describe("the answer window", () => {
   it("is a window-kit kind whose button is Restore and whose close keeps the text", () => {
     const { bridge, route, defs, opened, closed } = setup();
-    bridge.defineWindow({ build: () => null, closeIcon: "mods/x/answer-restore.svg" });
-    const def = defs.answer;
-    expect(def.min).toEqual([280, 240]);
-    expect(def.closeButton).toMatchObject({ icon: "mods/x/answer-restore.svg", label: "Back to the message box" });
-    route.opened.push({ subject: "Note on the question" });
-    expect(def.title()).toBe("Note on the question");
+    bridge.defineWindow({ build: () => null, restoreControl: (_copy: unknown, press: () => void) => ({ press }) });
     const options = bridge.routeOptions();
     expect(options.openWindow()).toBe("answer");
+    const def = defs.answer;
+    expect(def.min).toEqual([280, 240]);
+    expect(def.controls({})).toHaveLength(1);
+    route.opened.push({ subject: "Note on the question" });
+    expect(def.title()).toBe("Note on the question");
     options.closeWindow();
     expect(opened).toEqual([["answer", { focus: true }]]);
-    expect(closed).toEqual([["answer", { restore: false }]]);
+    expect(closed).toEqual([["answer", { restore: false }], ["answer", { restore: false }]]);
     route.windowIsOpen = true;
     def.onClose("answer");
     expect(route.left).toEqual(["window"]);
     route.windowIsOpen = true;
-    def.closeButton.press();
+    def.controls({})[0].press();
     expect(route.windowIsOpen).toBe(false);
   });
   it("says where the text is written, without the text", () => {
@@ -263,5 +286,38 @@ describe("the answer window", () => {
     route.windowIsOpen = true;
     expect(bridge.where()).toBe("answer window");
     expect(JSON.stringify(bridge.probe())).not.toContain("flow-1");
+  });
+});
+
+// @ts-expect-error The mod is JavaScript loaded directly by Herdr.
+import { answerImagesOf, imageTargetOf } from "../herdr/mods/stereo-view/rpc-ask-answer-images.js";
+
+describe("images adapter over the form's images", () => {
+  it("maps the editor's targets to the form's", () => {
+    expect(imageTargetOf({ kind: "custom", questionId: "q1" })).toEqual({ kind: "custom", questionId: "q1" });
+    expect(imageTargetOf({ kind: "question-note", questionId: "q1" })).toEqual({ kind: "question", questionId: "q1" });
+    expect(imageTargetOf({ kind: "option-note", questionId: "q1", optionValue: "a" })).toEqual({ kind: "option", questionId: "q1", value: "a" });
+    expect(imageTargetOf({ kind: "review-note", optionValue: "submit" })).toBeNull();
+  });
+  it("lists ready images, pastes and removes through them, and offers nothing without them", async () => {
+    const calls: unknown[] = [];
+    const images = {
+      available: true,
+      tiles: (_q: unknown, target: unknown) => [{ id: "i1", target, mimeType: "image/png", bytes: 5 }, { id: "i2", state: "uploading" }],
+      paste: async (target: unknown) => { calls.push(["paste", target]); return { ok: true, id: "i1" }; },
+      remove: (target: unknown, id: string) => { calls.push(["remove", target, id]); return true; },
+    };
+    const adapter = answerImagesOf(() => images);
+    const target = { kind: "option-note", questionId: "q1", optionValue: "b" };
+    expect(adapter.allowed(target)).toBe(true);
+    expect(adapter.allowed({ kind: "review-note", optionValue: "submit" })).toBe(false);
+    expect(adapter.list(flow, {}, target)).toEqual([{ id: "i1", mime: "image/png", bytes: 5, name: "image 1" }]);
+    expect(await adapter.attach(target)).toEqual({ ok: true });
+    expect(await adapter.remove(target, "i1")).toEqual({ ok: true });
+    expect(calls).toEqual([["paste", { kind: "option", questionId: "q1", value: "b" }], ["remove", { kind: "option", questionId: "q1", value: "b" }, "i1"]]);
+    const none = answerImagesOf(() => undefined);
+    expect(none.allowed(target)).toBe(false);
+    expect(none.list(flow, {}, target)).toEqual([]);
+    expect(await none.attach(target)).toMatchObject({ ok: false });
   });
 });
