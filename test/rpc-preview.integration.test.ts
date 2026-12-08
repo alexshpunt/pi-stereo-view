@@ -8,7 +8,8 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { RpcPreviewClient } from "../herdr/mods/stereo-view/rpc-preview-client.js";
-import { LIVE_PAGE_HTML, LIVE_PROMPT, REASONING_PROMPT, REASONING_SOURCE, RICH_REPLY, SAVED_PROMPT } from "./fixtures/rpc-preview-provider.ts";
+import { LIVE_PAGE_HTML, LIVE_PROMPT, NOTICES_PROMPT, REASONING_PROMPT, REASONING_SOURCE,
+  REPLICA_NOTICE, RICH_REPLY, SAVED_PROMPT, WAIT_NOTICE } from "./fixtures/rpc-preview-provider.ts";
 import { fixtureCalls, fixtureImage, toolDetailsSession } from "./fixtures/rpc-tool-details-session.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 import { collectToolCopy } from "../herdr/mods/stereo-view/tool-renderers/copy.js";
@@ -211,6 +212,36 @@ it("streams and reopens actual reasoning in tool order without exposing redacted
     expect(reloaded.filter(row => row.kind === "reasoning")).toEqual(activity.filter(row => row.kind === "reasoning"));
   } finally { await close(); }
 });
+
+it("publishes Pi's visible custom messages in order, and reopens them without duplicates", async () => {
+  const { start, open, stop, close } = await previewFixture({ startDelay: 500 });
+  const inspectLine = (line: string) => expect(line).not.toContain("HIDDEN_NOTICE_PAYLOAD");
+  try {
+    let owner = await start();
+    let client = open(owner.socket, inspectLine);
+    await client.until(settled(0));
+    client.send({ op: "prompt", rq: 1, message: NOTICES_PROMPT });
+    const first = await client.until(rows => rows.some(row => row.text === WAIT_NOTICE));
+    expect(first.map(row => row.text)).toEqual([NOTICES_PROMPT, "Waiting for the helper.", REPLICA_NOTICE, WAIT_NOTICE]);
+    const [replica, wait] = first.filter(row => row.kind === "session-card");
+    expect(replica).toMatchObject({ title: "Sub-agent stopped", caption: "check-helper · herdr:t5" });
+    expect(wait).toMatchObject({ title: "Herdr agents stopped", caption: "herdr:t5", timestamp: expect.any(Number) });
+
+    client.close();
+    client = open(owner.socket, inspectLine);
+    const finished = await client.until((rows, busy) => !busy && rows.at(-1)?.saved === true && rows.at(-1)?.text === "I received the wait result.");
+    expect(finished.map(row => row.text)).toEqual([...first.map(row => row.text), "I received the wait result."]);
+    expect(finished.slice(2, 4).map(row => [row.id, row.saved])).toEqual([[replica?.id, true], [wait?.id, true]]);
+    client.send({ op: "copy", id: wait?.id, rq: 2 });
+    expect(await client.result(2)).toEqual({ text: WAIT_NOTICE });
+
+    client.close();
+    await stop(owner.child);
+    owner = await start();
+    client = open(owner.socket, inspectLine);
+    expect(await client.until(settled(5))).toEqual(finished);
+  } finally { await close(); }
+}, 20_000);
 
 it("copies saved Activity from its source before any tool details are requested", async () => {
   const thinking = `  **Plan**\n\u001b[33mReview\u001b[0m\n${"記".repeat(180_000)}\n  `;

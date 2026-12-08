@@ -9,6 +9,9 @@ export const FOCUS_PROMPT = "Open the keyboard focus fixture.";
 export const LIVE_PAGE_HTML = '<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.<br><button onclick="this.textContent=&quot;Click received&quot;">Click to verify</button>';
 export const REASONING_PROMPT = "Review the reasoning activity.";
 export const DURATION_PROMPT = "Measure the inventory call.";
+export const NOTICES_PROMPT = "Observe the helper stop and background wait.";
+export const REPLICA_NOTICE = '<hc from="t5 check-helper">Sub-agent in herdr:t5 stopped (idle).\n\nreply: HELPER_CHECKED</hc>';
+export const WAIT_NOTICE = '<hc from="t5 check-helper">herdr:t5 stopped.\n\nreply: WAIT_CHECKED</hc>';
 
 const REASONING_PARTS = [
   "I’ll compare the inventory with the **review checklist** before I report the result. ",
@@ -40,6 +43,19 @@ const calls: ToolCall[] = [
 
 /** A local in-process Pi provider. It never uses the model's declared URL. */
 export default function rpcPreviewProvider(pi: ExtensionAPI): void {
+  let sendFixtureNotices = false;
+  pi.on("before_agent_start", event => {
+    if (event.messageType === "user" && event.prompt === NOTICES_PROMPT) sendFixtureNotices = true;
+  });
+  pi.on("agent_settled", () => {
+    if (!sendFixtureNotices) return;
+    sendFixtureNotices = false;
+    pi.sendMessage({ customType: "herdr-replica", content: REPLICA_NOTICE, display: true,
+      details: { kind: "subagent", status: "idle", terminal: "t5", name: "check-helper" } }, { triggerTurn: false });
+    pi.sendMessage({ customType: "model-context", content: "HIDDEN_NOTICE_PAYLOAD", display: false });
+    pi.sendMessage({ customType: "herdr-agents-wait", content: [{ type: "text", text: WAIT_NOTICE }], display: true,
+      details: { status: "stopped", agents: ["herdr:t5"] } }, { triggerTurn: true });
+  });
   if (process.env.RPC_PREVIEW_FIXTURE_TIMING_FOOTER === "1") {
     pi.on("session_start", (_event, ctx) => {
       ctx.ui.setStatus("paste-composer.footer", JSON.stringify({ footer: [], footerRight: ["status:tps"] }));
@@ -76,8 +92,10 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
       const stopProbe = prompt?.startsWith("Abort the scripted reply");
       const plain = prompt?.startsWith("History marker ");
       const instantFixture = prompt === SAVED_PROMPT || prompt === FOCUS_PROMPT;
-      const plan = last?.role === "user" && !instantFixture && !stopProbe && !plain;
-      const text = reasoningPrompt
+      const noticesFixture = prompt === NOTICES_PROMPT || prompt === WAIT_NOTICE;
+      const plan = last?.role === "user" && !instantFixture && !stopProbe && !plain && !noticesFixture;
+      const text = noticesFixture ? (prompt === WAIT_NOTICE ? "I received the wait result." : "Waiting for the helper.")
+        : reasoningPrompt
         ? reasoningFixture ? "" : "The inventory contains an artifact and its validation report."
         : durationPrompt ? durationFixture ? "" : "The timed inventory call finished."
         : prompt === SAVED_PROMPT ? RICH_REPLY : prompt === FOCUS_PROMPT ? FOCUS_REPLY : stopProbe

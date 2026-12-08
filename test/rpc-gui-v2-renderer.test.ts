@@ -217,6 +217,45 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(contents()).not.toContain("Note · Keep both entrances clear.");
     } finally { close(); }
   });
+  test("opens saved Herdr notices in Activity and in chronological Chat-only history", () => {
+    const timestamp = Date.parse("2026-12-08T12:02:43.261Z");
+    const body = "`herdr:t6` stopped (idle).\n\nreply: WAIT_CHILD_DONE";
+    const rows: HistoryRow[] = [
+      { id: "human", kind: "user", text: "Run the check.", turn: 1 },
+      { id: "s0", kind: "session-card", title: "Herdr agents stopped", caption: "herdr:t6",
+        text: `<hc from="t6 build-helper">${body}</hc>`, herdr: true, turn: 1, timestamp, entryId: "saved-wait" },
+      { id: "reply", kind: "assistant", text: "I have the result.", turn: 1 },
+    ];
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const lane = (name: string) => [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === name)!;
+    const bodyView = (root: Element) => [...root.walk()].filter(node => node.kind === "TextView.markdown" &&
+      typeof node.args[0] === "string" && node.args[0].startsWith("rpc-delivery-s0/"));
+    const toggleActivity = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+    try {
+      syncVisible();
+      const activity = () => lane("rpc-preview-activity");
+      const chat = () => lane("rpc-preview-history");
+      expect(bodyView(activity())).toHaveLength(0);
+      expect(chat().snapshot()).not.toContain("Herdr agents stopped");
+      const header = activity().byId("rpc-delivery-s0");
+      expect(header.styles.get("accessibility_label")).toEqual(["Expand Herdr agents stopped · herdr:t6"]);
+      expect(activity().byId("rpc-clock-s0").styles.get("accessibility_label")?.[0]).toContain("12:02:43");
+      open(activity(), "rpc-delivery-s0");
+      const [notice] = bodyView(activity());
+      expect(notice?.args[1]).toBe(body);
+      expect(notice?.handlers.has("on_link_click")).toBe(true);
+      expect(activity().byId("rpc-jump-s0").styles.get("accessibility_label")).toEqual(["Go to"]);
+      expect(activity().byId("rpc-copy-s0").styles.get("accessibility_label")).toEqual(["Copy Herdr message"]);
+
+      toggleActivity();
+      expect(bodyView(chat())).toHaveLength(1);
+      const combined = JSON.stringify(chat().snapshot());
+      expect(combined.indexOf("Run the check.")).toBeLessThan(combined.indexOf("Herdr agents stopped"));
+      expect(combined.indexOf("Herdr agents stopped")).toBeLessThan(combined.indexOf("I have the result."));
+      open(chat(), "rpc-delivery-s0");
+      expect(bodyView(chat())).toHaveLength(0);
+    } finally { close(); }
+  });
   test("renders the saved conversation with Activity collapsed", () => {
     const { draw, close } = renderSession(theme, width);
     try {
