@@ -1208,6 +1208,7 @@ def run_sheet(theme: str, size: str) -> None:
               sheet is not None and answer is not None and not overlaps(sheet, answer), {"sheet": sheet, "answer": answer})
         text = "Keep this note beside the sheet."
         typed(case, text, text, "sheet note")
+        case.wait_probe(lambda p: same_text(form_text(p, "bench", "note"), text), "the sheet preview to show the full note")
         case.shot("sheet-answer", full=True)
         case.key("escape")
         probe = wait_closed_editor(case, "Esc to keep the sheet note")
@@ -1256,7 +1257,8 @@ def run_completion(theme: str, size: str) -> None:
         case.shot("file-menu")
         case.key("enter")  # READ has exactly one local seed match (README.md).
         expected = "First line\nSee @README.md the suffix"
-        probe = case.wait_probe(lambda p: same_text(form_text(p, "bench", "note"), expected), "README.md to replace only the token")
+        probe = case.wait_probe(lambda p: same_text(form_text(p, "bench", "note"), expected) and comp(p).get("completionCount") == 0,
+                               "README.md to replace only the token and close the completion menu")
         check(f"[{n}] file completion: @ File and Enter replace the token without removing the multiline suffix",
               same_text(form_text(probe, "bench", "note"), expected) and hub_matches(case, "bench", "note", expected),
               {"note": form_text(probe, "bench", "note"), "editor": ed(probe)})
