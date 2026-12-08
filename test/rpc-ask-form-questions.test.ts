@@ -65,17 +65,23 @@ describe("editor ownership between flows", () => {
     const { controller, states, store } = setup(QUESTIONS, true);
     const queued = frozen.flow("queued", { questions: QUESTIONS, background: true, order: 1 });
     const foreground = frozen.flow("foreground", { questions: QUESTIONS, order: 2 });
-    store.receive(frozen.snapshot("e1", 1, [queued, foreground], "s1"));
+    store.receive(frozen.snapshot("e1", 1, [queued], "s1"));
     controller.openEditor("question");
     const old = states[0]!;
     old.text = "  My queue note  ";
     old.listeners[0]!();
-    store.receive(frozen.snapshot("e1", 2, [queued, foreground], "s1", true));
-    expect(controller.form()).toMatchObject({ flowId: "foreground", editor: null });
+    store.receive(frozen.snapshot("e1", 2, [queued], "s1", true));
+    expect(controller.form()).toBeUndefined();
     expect(old.released).toBe(true);
+
+    store.receive(frozen.changed("e1", 3, foreground));
+    expect(controller.form()).toMatchObject({ flowId: "foreground", editor: null });
     controller.openEditor("question");
     expect(states[1]!.text).toBe("");
-    store.receive(frozen.snapshot("e1", 3, [queued, foreground], "s1"));
+    store.receive(frozen.snapshot("e1", 4, [queued, foreground], "s1"));
+    expect(controller.form()).toMatchObject({ flowId: "foreground", editor: { kind: "question" } });
+
+    store.receive(frozen.closed("e1", 5, "foreground", "answered"));
     expect(controller.form()).toMatchObject({ flowId: "queued", editor: null, answers: { size: { note: "My queue note" } } });
     expect(states[1]!.released).toBe(true);
   });
