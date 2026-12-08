@@ -2681,7 +2681,8 @@ export class RpcPreviewView {
   renderColumn(column, t, jump = this.jumpState(column)) {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
-    const area = div().id(`${id}-viewport`).relative().size_full().min_w(0).min_h(0)
+    const area = div().id(`${id}-viewport`).role("list")
+      .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_size_change(size => {
         const width = size.width / (settings().zoom || 1);
         if (column.width === width) return;
