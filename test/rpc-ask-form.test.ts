@@ -316,7 +316,7 @@ describe("the ask_user form as a dock occupant", () => {
       expect(texts(tree.byId("rpc-ask-editor-box"))).toContain("Save & continue");
       controller.setEditorText("mine");
       const writing = draw();
-      expect(label(writing, "rpc-ask-option-2")).toBe("Write your own");
+      expect(label(writing, "rpc-ask-option-2")).toBe("Your own answer, selected");
       expect(texts(writing.byId("rpc-ask-option-2"))).toContain("Writing below…");
       writing.byId("rpc-ask-save-next").fire("on_click");
       expect(controller.form().step).toBe(1);
