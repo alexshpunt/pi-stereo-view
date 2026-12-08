@@ -19,6 +19,7 @@ export function paintActivityToolBody({ div }, width, endInset, bottomInset, pai
 }
 
 export function renderToolBody(gpui, item, result, ctx) {
+  if (result?.ask === true) return renderToolDetails(gpui, item, result, ctx);
   return paintToolDetailGroup(gpui, ctx, scoped => renderToolDetails(gpui, item, result, scoped));
 }
 

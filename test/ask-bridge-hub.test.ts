@@ -2,7 +2,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ASK_BRIDGE_SOCKET_ENV, ASK_BRIDGE_TOKEN_ENV, AskBridgeHub } from "../src/ask-bridge-hub.ts";
 import * as frozen from "./fixtures/ask-bridge-v1/records.ts";
 
@@ -43,6 +43,7 @@ let directory: string;
 let hub: AskBridgeHub;
 let viewServer: Server;
 const sockets: Socket[] = [];
+const onClosed = vi.fn();
 
 /** A view as the broker has it: a server-side socket handed to `hub.subscribe`. */
 async function view(): Promise<{ peer: Peer; server: Socket }> {
@@ -64,7 +65,8 @@ async function plugin(token = hub.token): Promise<Peer> {
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "ask-hub-"));
-  hub = await AskBridgeHub.listen(directory);
+  onClosed.mockClear();
+  hub = await AskBridgeHub.listen(directory, undefined, onClosed);
 });
 afterEach(async () => {
   hub.close();
@@ -106,9 +108,12 @@ describe("ask bridge hub", () => {
     hub.subscribe(late.server);
     await late.peer.until(() => late.peer.of("ask.snapshot").length === 1);
     expect(late.peer.of("ask.snapshot")[0]).toMatchObject({ epoch: "b.1", seq: 2, flows: [{ flowId: "tool:a", revision: 2 }] });
-    p.send({ v: 1, type: "closed", epoch: "b.1", seq: 3, flowId: "tool:a", outcome: "answered", opId: "o" });
+    p.send({ v: 1, type: "closed", epoch: "b.1", seq: 3, flowId: "tool:a", outcome: "answered", opId: "o",
+      comment: "Never publish a private note in an ask record." });
     await late.peer.until(() => late.peer.of("ask.closed").length === 1);
     expect(late.peer.of("ask.closed")[0]).toMatchObject({ seq: 3, outcome: "answered", opId: "o" });
+    expect(late.peer.of("ask.closed")[0]).not.toHaveProperty("comment");
+    expect(onClosed.mock.calls).toEqual([[]]);
   });
 
   test("only the broker can defer a wait and an outdated wait id cannot defer the next one", async () => {

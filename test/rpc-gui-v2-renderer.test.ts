@@ -94,9 +94,8 @@ function brokerFor(rows: HistoryRow[]) {
   };
 }
 
-function renderSession(theme: keyof typeof themes, activityWidth: number) {
+function renderSession(theme: keyof typeof themes, activityWidth: number, rows = savedRows()) {
   setHostTheme(themes[theme], activityWidth);
-  const rows = savedRows();
   const broker = brokerFor(rows);
   const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
   const view = new RpcPreviewView(viewContext(), () => broker.stream, cachedImages, () => true);
@@ -185,6 +184,39 @@ const appearance = [
 ] as const;
 
 describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, width }) => {
+  test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
+    const rows: HistoryRow[] = [
+      { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },
+      { id: "ask", kind: "tool", name: "ask_user", status: "completed", args: { title: "Greenhouse opening" }, durationMs: 38_000, turn: 1,
+        result: { details: { title: "Greenhouse opening", cancelled: outcome === "cancelled", comment: "Keep both entrances clear.",
+          questions: [{ id: "bench", label: "Bench" }],
+          answers: { bench: { values: ["west"], labels: ["West bench"] } } } } },
+    ];
+    const { draw, syncVisible, drain, close } = renderSession(theme, width, rows);
+    const contents = () => [...draw().walk()].flatMap(node => node.nodes.filter((item): item is string => typeof item === "string"));
+    try {
+      syncVisible();
+      const entry = draw().byId("rpc-tool-ask");
+      expect(entry.styles.get("accessibility_label")?.[0]).toContain(`38.0 s · ${outcome} · Greenhouse opening`);
+      expect(contents()).not.toContain("Note · Keep both entrances clear.");
+      const toggleActivity = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      toggleActivity();
+      expect(contents()).not.toContain("Note · Keep both entrances clear.");
+      open(draw(), "rpc-tool-ask");
+      await drain();
+      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
+      expect(contents().includes("Bench · West bench")).toBe(outcome === "answered");
+      expect(draw().byId("rpc-tool-ask").styles.get("accessibility_label")?.[0]).toContain("Collapse ask_user");
+      expect(draw().byId("rpc-tool-ask").styles.has("focus_visible")).toBe(true);
+      expect(draw().byId("rpc-tool-ask").styles.has("focus")).toBe(false);
+      expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
+      toggleActivity();
+      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
+      expect(draw().byId("rpc-jump-ask").styles.get("accessibility_label")?.[0]).toBe("Go to");
+      open(draw(), "rpc-tool-ask");
+      expect(contents()).not.toContain("Note · Keep both entrances clear.");
+    } finally { close(); }
+  });
   test("renders the saved conversation with Activity collapsed", () => {
     const { draw, close } = renderSession(theme, width);
     try {

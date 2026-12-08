@@ -1,5 +1,6 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { includesNestedUsage, usageLabel, type RecordedUsage } from "./recorded-metrics.ts";
+import { savedAskCompletions, withAskCompletion } from "./rpc-ask-history.ts";
 import { LiveNested, savedNested, type ToolTree } from "./rpc-preview-nested.ts";
 import { savedTerminalEnds, type TerminalEnd } from "./rpc-terminal-notices.ts";
 import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
@@ -204,6 +205,19 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
   return { rows, turn, messageCount: messageIndex };
 }
 
+function activeBranch(leafId: string | null, lookup: (id: string) => Entry | undefined): Entry[] {
+  const branch: Entry[] = [];
+  const seen = new Set<string>();
+  for (let id = leafId; id && !seen.has(id); ) {
+    seen.add(id);
+    const entry = lookup(id);
+    if (!entry) break;
+    branch.push(entry);
+    id = entry.parentId;
+  }
+  return branch.reverse();
+}
+
 /** Keeps the active saved branch and a provisional RPC suffix. Only Pi assigns persisted entry IDs. */
 export class RpcPreviewHistory {
   private entries = new Map<string, Entry>();
@@ -212,6 +226,7 @@ export class RpcPreviewHistory {
   private executions = new Map<string, Execution>();
   private nested = new LiveNested();
   private savedRows: HistoryRow[] = [];
+  private askCompletions = savedAskCompletions([]);
   private savedMessageCount = 0;
   private savedTurn = INITIAL_TRANSCRIPT_TURN;
   cursor?: string;
@@ -226,19 +241,10 @@ export class RpcPreviewHistory {
   commit({ entries, leafId }: Entries): void {
     for (const entry of entries) this.entries.set(entry.id, entry);
     this.cursor = entries.at(-1)?.id ?? this.cursor;
-    const branch: Entry[] = [];
-    const seen = new Set<string>();
-    let id = leafId;
-    while (id && !seen.has(id)) {
-      seen.add(id);
-      const entry = this.entries.get(id);
-      if (!entry) break;
-      branch.push(entry);
-      id = entry.parentId;
-    }
+    const branch = activeBranch(leafId, id => this.entries.get(id));
+    this.askCompletions = savedAskCompletions(branch);
     const messages: EventMessage[] = [];
     const savedStarts = new Map<string, SavedStart | null>();
-    branch.reverse();
     const toolIds = new Set(branch.flatMap(({ message }) => message?.role === "assistant" && Array.isArray(message.content)
       ? message.content.flatMap(block => block?.type === "toolCall" && block.id ? [block.id] : []) : []));
     let messageCount = 0;
@@ -270,6 +276,15 @@ export class RpcPreviewHistory {
     this.partial = undefined;
     this.executions.clear();
     this.nested = new LiveNested();
+  }
+
+  /** An ask can close while Pi is idle or still streaming. Only refresh its
+   * journal projection; the normal checkpoint still owns the live message suffix. */
+  refreshAskCompletions({ entries, leafId }: Entries, since: string | undefined): boolean {
+    if (since !== this.cursor) return false;
+    const incoming = new Map(entries.map(entry => [entry.id, entry]));
+    this.askCompletions = savedAskCompletions(activeBranch(leafId, id => incoming.get(id) ?? this.entries.get(id)));
+    return true;
   }
 
   receive(event: RpcEvent): boolean {
@@ -347,8 +362,10 @@ export class RpcPreviewHistory {
       if (row.kind !== "tool" || !row.callId) continue;
       if (seen.has(row.callId)) shared.add(row.callId); else seen.set(row.callId, row);
     }
-    if (!shared.size) return rows;
-    return rows.map(row => row.kind === "tool" && row.callId && shared.has(row.callId)
-      ? { ...row, callId: undefined, terminals: undefined } : row);
+    return rows.map(row => {
+      if (row.kind !== "tool" || !row.callId) return row;
+      if (shared.has(row.callId)) return { ...row, callId: undefined, terminals: undefined };
+      return withAskCompletion(row, this.askCompletions);
+    });
   }
 }

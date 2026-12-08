@@ -1,3 +1,4 @@
+import { askResultImages, askResultPreview, completedAsk } from "./rpc-ask-history.ts";
 import type { ContentBlock, HistoryRow, ToolRow } from "./rpc-preview-history.ts";
 import { compactToolPreview, MAX_TOOL_BLOCKS } from "./rpc-tool-payload.ts";
 import { codemodeOutput, nestedHeaders, resultContentForGui, scriptSource, terminalPayload } from "./rpc-tool-specialties.ts";
@@ -30,6 +31,13 @@ function codemodeArgs(value: unknown) {
 }
 
 export function previewSpecialty(row: ToolRow, register: RegisterImage) {
+  const ask = completedAsk(row);
+  if (ask) {
+    const content = askResultImages(ask, row.result?.content, MAX_TOOL_BLOCKS)
+      .map(block => ({ type: "image", bitmap: bitmap(block, register) }));
+    const preview = compactToolPreview({ args: undefined, details: askResultPreview(ask), content });
+    return { ...preview, ask: true, originalCopy: true };
+  }
   const terminal = terminalPayload(row);
   if (!terminal && row.name !== "codemode") return;
   // Metadata has its own preview budget and cannot mark an unabridged result body as shortened.

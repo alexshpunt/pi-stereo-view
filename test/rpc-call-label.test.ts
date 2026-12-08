@@ -136,3 +136,12 @@ test("hover reserves real argument space without moving the wrapped metrics", ()
   expect(hot.styles.pr).toBe(58);
   expect(hoverMetrics.text()).toBe(restMetrics.text());
 });
+
+test("a narrow finished ask wraps a single ellipsizing status line away from its actions", () => {
+  const row = { name: "ask_user", status: "completed", askStatus: "cancelled", durationMs: 11_000, hint: "Greenhouse opening plan" };
+  const ctx = { ...narrow, firstLineEndInset: 52 };
+  const [name, metrics] = render(row, ctx).children as Element[];
+  expect(name.styles.pr).toBe(52);
+  expect(metrics.find("11.0 s cancelled · Greenhouse opening plan")?.styles).toMatchObject({ min_w: 0, pr: 4, truncate: true });
+  expect(callDisclosureLabel(row, true)).toContain("11.0 s · cancelled · Greenhouse opening plan");
+});

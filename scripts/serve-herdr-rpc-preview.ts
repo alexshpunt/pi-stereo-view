@@ -133,7 +133,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const path = join(directory, "s");
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
   const hub = await TerminalBridgeHub.listen(directory);
-  const askHub = await AskBridgeHub.listen(directory, wake);
+  const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint);
   const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
     live?.launch.args ?? ["--mode", "rpc", ...args], {
       stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", ...hub.env(), ...askHub.env() },
@@ -164,6 +164,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
+  let askCheckpointRunning = false;
+  let askCheckpointPending = false;
   let closing = false;
   let attached = false;
   let shuttingDown = false;
@@ -274,6 +276,26 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }
 
   function wake(): void { publishTimer ??= setTimeout(publish, BATCH_MS); }
+
+  function scheduleAskCheckpoint(): void {
+    askCheckpointPending = true;
+    if (askCheckpointRunning) return;
+    askCheckpointRunning = true;
+    void (async () => {
+      while (askCheckpointPending && !closing && !shuttingDown) {
+        askCheckpointPending = false;
+        const since = history.cursor;
+        try {
+          const data = await rpc("get_entries", since ? { since } : {});
+          if (data && Array.isArray((data as Entries).entries)) {
+            if (history.refreshAskCompletions(data as Entries, since)) wake();
+            else askCheckpointPending = true;
+          }
+        } catch { /* The next ordinary checkpoint can recover; never log private entries. */ }
+      }
+      askCheckpointRunning = false;
+    })();
+  }
 
   async function commit(): Promise<void> {
     try {

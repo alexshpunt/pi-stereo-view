@@ -537,7 +537,7 @@ export class RpcPreviewView {
       if (this.activity) {
         const projected = this.projectedRows = this.guiHistory.project(rows);
         const inActivity = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
-        const chatChanged = this.updateColumn(this.chat, projected.filter(row => !inActivity(row)));
+        const chatChanged = this.syncChatRows();
         const activityChanged = this.updateColumn(this.activity, projected.filter(inActivity));
         changed = chatChanged || activityChanged;
         if (changed) this.pruneRowFocus();
@@ -553,6 +553,15 @@ export class RpcPreviewView {
     }
     if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
+  }
+
+  /** Completed questions remain readable in Chat when Activity is hidden.
+   * Keep their original chronological position and disclosure ID. */
+  syncChatRows() {
+    const hidden = !this.splitLayout().open;
+    const chat = this.projectedRows.filter(row => row.kind !== "reasoning" && row.kind !== "delivery" &&
+      (row.kind !== "tool" || hidden && (row.askStatus === "answered" || row.askStatus === "cancelled")));
+    return this.updateColumn(this.chat, chat);
   }
 
   updateColumn(column, rows) {
@@ -979,6 +988,7 @@ export class RpcPreviewView {
     const chat = this.visibleRows(this.chat);
     const activity = this.activity ? (this.splitLayout().open ? this.visibleRows(this.activity)
       : { first: 0, limit: 0, includes: () => false }) : chat;
+    const toolVisible = id => activity.includes(id) || chat.includes(id);
     const jobs = [];
     const clockIds = new Set();
     const controlIds = new Set();
@@ -992,6 +1002,9 @@ export class RpcPreviewView {
           if (this.canGoTo(row, "button")) controlIds.add(`rpc-jump-${row.id}`);
           if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
           if (this.terminalLink(row)) controlIds.add(`rpc-terminal-${row.id}`);
+        } else if (this.activity && row.kind === "tool" && row.askStatus) {
+          controlIds.add(`rpc-disclosure-${row.id}`);
+          if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
         }
         if (row.kind === "assistant" && row.rich) {
           this.fetch(this.replies, row, "reply");
@@ -1002,14 +1015,14 @@ export class RpcPreviewView {
     }
     this.syncFocusHandles(this.clockFocus, clockIds);
     this.syncFocusHandles(this.activityControlFocus, controlIds);
-    this.toolScrolls.sync(id => activity.includes(id) && this.expanded.has(id), id => {
+    this.toolScrolls.sync(id => toolVisible(id) && this.expanded.has(id), id => {
       const column = this.activity ?? this.chat;
       const row = column.rows[column.index.get(id)];
       if (row) this.wakeRow(row);
     });
     for (const id of this.replies.keys()) if (!chat.includes(id)) this.replies.delete(id);
     for (const [id, slot] of this.tools) {
-      if (slot.data?.originalCopy !== true && (!activity.includes(id) || !this.expanded.has(id))) this.tools.delete(id);
+      if (slot.data?.originalCopy !== true && (!toolVisible(id) || !this.expanded.has(id))) this.tools.delete(id);
     }
     const t = theme();
     if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wakeRich();
@@ -1996,6 +2009,8 @@ export class RpcPreviewView {
     } else if (row.kind === "tool") {
       const open = this.expanded.has(row.id);
       const activityRow = column === this.activity;
+      const chatAsk = this.activity && !activityRow && !!row.askStatus;
+      const chatAskCopy = chatAsk && this.display?.showCopyButtons !== false;
       const toolSlot = open ? this.tools.get(row.id) : undefined;
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
@@ -2016,7 +2031,8 @@ export class RpcPreviewView {
       const headerHot = headerSurface !== headerBase;
       const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
       const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
-      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface, width - ICON - TOOL_LABEL_GAP);
+      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface,
+        width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0));
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().relative().when(open, el => activityRow
         ? el.child(this.expandedCardPaint(expandedSurface, typed)) : el.bg(expandedSurface).rounded(TOOL_RADIUS));
@@ -2032,7 +2048,9 @@ export class RpcPreviewView {
         .cursor_pointer().hover(style => style.text_color(t.foreground))
         .when(!activity, button => button.hover(style => style.bg(t.hover).text_color(t.foreground)))
         .when(!!activity, button => this.toolFocus(button.text_color(t.dim ?? t.muted), row, t))
-        .when(!activity, button => button.focus(style => style.border_2().border_color(t.accent)))
+        .when(!!chatAsk, button => this.keyboardFocus(this.trackActivityControl(button, `rpc-disclosure-${row.id}`),
+          row.id, style => style.border_2().border_color(t.accent)))
+        .when(!activity && !chatAsk, button => button.focus(style => style.border_2().border_color(t.accent)))
         .accessibility_label(label)
         .when(!activity, button => button.tooltip(label))
         .on_click(() => {
@@ -2091,7 +2109,8 @@ export class RpcPreviewView {
           return this.pressAction(this.keyboardFocus(button, id, style => style.border_2().border_color(actionTheme.accent)), id, row);
         },
       };
-      const controls = activity ? this.activityActions(row, t, headerSurface, open) : null;
+      const controls = activity ? this.activityActions(row, t, headerSurface, open)
+        : chatAskCopy ? this.copyButton(row, t, headerSurface, true) : null;
       if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
       if (typedHeader) {
         const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
@@ -2223,6 +2242,7 @@ export class RpcPreviewView {
       open,
       lastActivityWidth: this.splitState.lastActivityWidth ?? restoreWidth ?? (activityWidth || undefined),
     });
+    this.syncChatRows();
     this.wake();
   }
 
@@ -2393,7 +2413,7 @@ export class RpcPreviewView {
       const row = rows[index];
       const { id, turn } = row;
       const previousTurn = rows[index - 1]?.turn;
-      const open = activity && this.activityExpanded(row);
+      const open = (activity || row.kind === "tool") && this.activityExpanded(row);
       const expandedTool = open && row.kind === "tool";
       const tool = expandedTool ? this.tools.get(id) : undefined;
       const rich = row.kind === "assistant" && row.rich;
@@ -2526,9 +2546,11 @@ export class RpcPreviewView {
         const width = size.width / zoom, height = size.height / zoom;
         if (this.width === width && this.height === height) return;
         this.clearTurnHover();
+        const activityWasOpen = this.activity && this.splitLayout().open;
         if (this.width !== width) this.drag = undefined;
         this.width = width;
         this.height = height;
+        if (this.activity && activityWasOpen !== this.splitLayout().open) this.syncChatRows();
         for (const column of this.visibleColumns()) {
           if (column.follow) this.scrollEnd(column);
           else if (column.anchor) this.rebuildPositions(column);
