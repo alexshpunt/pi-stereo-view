@@ -27,7 +27,7 @@ readonly python=${HERDR_NATIVE_PYTHON:-/mnt/c/Users/user/AppData/Local/Programs/
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 original=("$@")
-out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner= scenarios=answers private_xclip=
+out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner= scenarios=answers private_xclip= desktop_lock=
 while (($#)); do
   case $1 in
     --out) out=$2; shift 2 ;;
@@ -40,6 +40,7 @@ while (($#)); do
     --sizes) sizes=$2; shift 2 ;;
     --scenarios) scenarios=$2; shift 2 ;;
     --private-xclip) private_xclip=$2; shift 2 ;;
+    --desktop-lock) desktop_lock=$2; shift 2 ;;
     --desktop) desktop=$2; shift 2 ;;
     --pd-tool) pd_tool=$2; shift 2 ;;
     --owner) owner=$2; shift 2 ;;
@@ -48,8 +49,13 @@ while (($#)); do
 done
 [[ -n $out && -n $app && -n $stand && -n $ide && -n $ask ]] || fail 'Usage: run.sh --out DIR --app EXE --stand DIR --ide DIR --ask DIR [--paste DIR] [--desktop NAME --pd-tool private-desktop.sh --owner LABEL] [--themes paper,ink] [--sizes wide,280]'
 paste=${paste:-$stand/paste}
-if [[ $scenarios == chords ]]; then
-  [[ -z $desktop && ${LPT2302_DESKTOP_LOCKED:-} == 1 ]] || fail 'The chords run requires desktop-lock.sh and the visible desktop.'
+if [[ $scenarios == windows-image || $scenarios == chords ]]; then
+  [[ -z $desktop ]] || fail 'Real Windows keys need the visible desktop.'
+  if [[ -n $desktop_lock ]]; then
+    [[ -f $desktop_lock && -n $owner ]] || fail '--desktop-lock requires the lock script and --owner.'
+  else
+    [[ ${LPT2302_DESKTOP_LOCKED:-} == 1 ]] || fail 'Use --desktop-lock PATH --owner LABEL for real Windows keys.'
+  fi
 elif [[ -z $desktop || -z $owner ]]; then
   fail 'Use --desktop NAME --pd-tool PATH --owner LABEL to run on a private desktop.'
 fi
@@ -113,6 +119,17 @@ if [[ $scenarios == x11-attach ]]; then
   env -i HOME="$runtime/home" PATH=/usr/bin:/bin DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
     "$runtime/bin/xclip" -selection clipboard -t image/png -i < "$out/x11-fixture.png"
   env_block+=" DISPLAY='$DISPLAY' XAUTHORITY='$XAUTHORITY'"
+elif [[ $scenarios == windows-image || $scenarios == chords ]]; then
+  # Only the Windows image check may invoke the Windows clipboard reader from the isolated Pi.
+  powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  [[ -f $powershell ]] || fail 'Could not locate Windows PowerShell for the image reader.'
+  ln -s -- "$powershell" "$runtime/bin/powershell.exe"
+  distro=${WSL_DISTRO_NAME:-Ubuntu}
+  [[ $distro != *"'"* ]] || fail 'Unsupported WSL distro name.'
+  env_block+=" WSL_DISTRO_NAME='$distro'"
+  if [[ ${WSL_INTEROP:-} =~ ^/run/WSL/[0-9]+_interop$ ]]; then
+    env_block+=" WSL_INTEROP='$WSL_INTEROP'"
+  fi
 fi
 readonly env_block
 cat > "$runtime/bin/hc" <<EOF
@@ -185,7 +202,13 @@ if [[ -n $desktop ]]; then
   status=$?
 else
   # Windows Python sees the lock marker only when WSL explicitly bridges it.
-  WSLENV="${WSLENV:+$WSLENV:}LPT2302_DESKTOP_LOCKED" "$python" "${driver[@]}" </dev/null
+  visible=(env "WSLENV=${WSLENV:+$WSLENV:}LPT2302_DESKTOP_LOCKED" LPT2302_DESKTOP_LOCKED=1 "$python" "${driver[@]}")
+  if [[ -n $desktop_lock ]]; then
+    # Core setup and dependency staging have finished; take the lock only for the visible App check.
+    bash "$desktop_lock" run --agent "$owner" --issue LPT-2302 --expect 90s -- "${visible[@]}" </dev/null
+  else
+    "${visible[@]}" </dev/null
+  fi
   status=$?
 fi
 set -e

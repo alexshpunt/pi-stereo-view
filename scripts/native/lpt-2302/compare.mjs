@@ -25,6 +25,8 @@ const note = "The east bench label is missing, so check it first.";
 const own = "Open the north bench behind the misting station.";
 const option = "Only after the label check.";
 const draft = "Remember the east bench";
+const imageNote = "Keep this note.";
+const sheetNote = "Keep this note beside the sheet.";
 const fill = (page, value) => page.locator("#edit-text").fill(value);
 const action = (page, name, value) => page.locator(`[data-act='${name}']${value == null ? "" : `[data-value='${value}']`}`).filter({ visible: true }).first().evaluate(button => button.click());
 const saveNote = async (page, name, value, text) => {
@@ -51,6 +53,20 @@ const STATES = {
   "optnote-typed": async page => { await noteDone(page); await action(page, "option-note", 1); await fill(page, option); },
   "custom-typed": custom,
   "custom-next": page => custom(page, own, true),
+  "sheet-answer": async page => {
+    await action(page, "mix-mode", "sheet");
+    await action(page, "question-note");
+    await fill(page, sheetNote);
+  },
+  "answer-image": async page => {
+    await action(page, "question-note");
+    await fill(page, imageNote);
+    await action(page, "add-image");
+  },
+  "answer-image-removed": async page => {
+    await action(page, "question-note");
+    await fill(page, imageNote);
+  },
   "window-open": async (page, size) => {
     await custom(page, own, true);
     if (size === "wide") await saveNote(page, "question-note", null, "Keyboard note");
@@ -82,7 +98,7 @@ try {
           await page.goto(`${pathToFileURL(mockup).href}?variant=mix&theme=${theme}`);
           await page.selectOption("#width", size === "280" ? "narrow" : size);
           await page.addStyleTag({ content: `.guide, .scenario { display: none; } .stage { flex: 1; } .stage > :not(.product) { display:none !important; }
-            .app-tabs, .pane-header { ${label === "window-open" ? "" : "display:none !important;"} }
+            .app-tabs, .pane-header { ${label === "window-open" || label === "sheet-answer" ? "" : "display:none !important;"} }
             ${size === "hidden" ? "" : `.workspace[data-width] { grid-template-columns: minmax(0, 1fr) var(--split-control) ${size === "wide" ? 520 : 280}px !important; }`}` });
           await page.fill("#draft", draft);
           if (label === "custom-typed") await custom(page);

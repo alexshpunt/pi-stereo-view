@@ -1,12 +1,13 @@
 """Visible desktop only, under desktop-lock.sh: real keystrokes and a temporary synthetic image.
 
-Never bring another window to the foreground or modify a nonempty clipboard. Nothing on the clipboard is read or logged.
+Only the owned App is focused. Clipboard data is kept as opaque native handles in memory and is never logged.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
+import os
 import struct
 import time
 from typing import Any
@@ -87,53 +88,156 @@ def chord(window: Any, *virtual_keys: int) -> None:
     time.sleep(0.6)
 
 
-@contextmanager
-def clipboard_image(window: Any) -> Iterator[bool]:
-    """Set CF_DIB if the clipboard is empty; undo only our own clipboard change."""
-    user = window.user
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    user.OpenClipboard.argtypes = [wintypes.HWND]
-    user.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-    user.SetClipboardData.restype = wintypes.HANDLE
-    user.GetClipboardSequenceNumber.restype = wintypes.DWORD
-    kernel.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-    kernel.GlobalAlloc.restype = wintypes.HGLOBAL
-    kernel.GlobalFree.argtypes = [wintypes.HGLOBAL]
-    kernel.GlobalLock.argtypes = [wintypes.HGLOBAL]
-    kernel.GlobalLock.restype = ctypes.c_void_p
-    kernel.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+CF_DIB = 8
+GMEM_MOVEABLE = 0x0002
+# Formats backed by independent HGLOBALs. Refuse OLE objects and private formats whose data may refer to an owning process.
+SAFE_FORMATS = frozenset({1, CF_DIB, 7, 13, 16, 17})  # ANSI/OEM/Unicode text, locale, DIB and DIBV5.
+MONITOR_EXCLUSION = "ExcludeClipboardContentFromMonitorProcessing"
+SAFE_REGISTERED = ("HTML Format", "Rich Text Format", "PNG", MONITOR_EXCLUSION,
+                   "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard")
 
-    # BITMAPINFOHEADER, 2x2 BGR24 bottom-up with each row padded to a DWORD boundary.
+
+class ClipboardUnavailable(RuntimeError):
+    """The clipboard was not changed; retry when its existing data can be backed up."""
+
+
+class Clipboard:
+    def __init__(self, window: Any) -> None:
+        self.hwnd: int = window.hwnd
+        if window.owner(self.hwnd) != window.pid:
+            raise RuntimeError("Refusing clipboard access: test window ownership changed.")
+        self.user: Any = window.user
+        self.kernel: Any = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.ole: Any = ctypes.WinDLL("ole32", use_last_error=True)
+        self.user.OpenClipboard.argtypes = [wintypes.HWND]
+        self.user.EnumClipboardFormats.argtypes = [wintypes.UINT]
+        self.user.EnumClipboardFormats.restype = wintypes.UINT
+        self.user.GetClipboardData.argtypes = [wintypes.UINT]
+        self.user.GetClipboardData.restype = wintypes.HANDLE
+        self.user.GetClipboardOwner.restype = wintypes.HWND
+        self.user.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        self.user.SetClipboardData.restype = wintypes.HANDLE
+        self.user.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+        self.user.RegisterClipboardFormatW.restype = wintypes.UINT
+        self.kernel.GlobalSize.argtypes = [wintypes.HGLOBAL]
+        self.kernel.GlobalSize.restype = ctypes.c_size_t
+        self.kernel.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        self.kernel.GlobalAlloc.restype = wintypes.HGLOBAL
+        self.kernel.GlobalFree.argtypes = [wintypes.HGLOBAL]
+        self.kernel.GlobalFree.restype = wintypes.HGLOBAL
+        self.kernel.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        self.kernel.GlobalLock.restype = ctypes.c_void_p
+        self.kernel.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        self.ole.OleDuplicateData.argtypes = [wintypes.HANDLE, wintypes.WORD, wintypes.UINT]
+        self.ole.OleDuplicateData.restype = wintypes.HANDLE
+
+    @contextmanager
+    def opened(self, *, restoring: bool = False) -> Iterator[None]:
+        deadline = time.monotonic() + (5 if restoring else 0)
+        while not self.user.OpenClipboard(self.hwnd):
+            if time.monotonic() >= deadline:
+                if restoring:
+                    raise RuntimeError("Clipboard remained busy during restoration.")
+                raise ClipboardUnavailable("Clipboard is busy; left it untouched.")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            self.user.CloseClipboard()
+
+    def allocate(self, data: bytes) -> int:
+        handle = self.kernel.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        pointer = self.kernel.GlobalLock(handle)
+        if not pointer:
+            self.kernel.GlobalFree(handle)
+            raise ctypes.WinError(ctypes.get_last_error())
+        ctypes.memmove(pointer, data, len(data))
+        self.kernel.GlobalUnlock(handle)
+        return handle
+
+    def snapshot(self, allowed: Set[int], result: dict[int, int]) -> None:
+        formats: list[int] = []
+        fmt = 0
+        while True:
+            ctypes.set_last_error(0)
+            fmt = self.user.EnumClipboardFormats(fmt)
+            if not fmt:
+                if ctypes.get_last_error():
+                    raise ClipboardUnavailable("Could not enumerate clipboard formats; left it untouched.")
+                break
+            if fmt not in allowed:
+                raise ClipboardUnavailable("Clipboard contains an unsupported format; left it untouched.")
+            formats.append(fmt)
+        for fmt in formats:
+            handle = self.user.GetClipboardData(fmt)
+            duplicate = handle and self.ole.OleDuplicateData(handle, fmt, GMEM_MOVEABLE)
+            if not duplicate:
+                raise ClipboardUnavailable("Could not copy every clipboard format; left it untouched.")
+            result[fmt] = duplicate
+
+    def owns_marker(self, fmt: int, marker: bytes) -> bool:
+        # Windows can synthesize more image formats, so the sequence number alone is not an ownership check.
+        if self.user.GetClipboardOwner() != self.hwnd:
+            return False
+        handle = self.user.GetClipboardData(fmt)
+        if not handle or self.kernel.GlobalSize(handle) < len(marker):
+            return False
+        pointer = self.kernel.GlobalLock(handle)
+        if not pointer:
+            return False
+        try:
+            return ctypes.string_at(pointer, len(marker)) == marker
+        finally:
+            self.kernel.GlobalUnlock(handle)
+
+    def replace(self, handles: dict[int, int]) -> None:
+        if not self.user.EmptyClipboard():
+            raise ctypes.WinError(ctypes.get_last_error())
+        failed = 0
+        for fmt, handle in list(handles.items()):
+            if self.user.SetClipboardData(fmt, handle):
+                del handles[fmt]  # Windows owns this handle now.
+            else:
+                failed = ctypes.get_last_error() or 1
+        if failed:
+            raise ctypes.WinError(failed)
+
+
+@contextmanager
+def clipboard_image(window: Any) -> Iterator[None]:
+    """Install a synthetic bitmap and restore all original formats unless someone else has copied since."""
+    clipboard = Clipboard(window)
+    user = clipboard.user
+    registered: dict[str, int] = {name: user.RegisterClipboardFormatW(name) for name in SAFE_REGISTERED}
+    if not all(registered.values()):
+        raise ClipboardUnavailable("Could not register safe clipboard formats; left it untouched.")
+    # BITMAPINFOHEADER: 2×2 BGR24 bottom-up, each row padded to a DWORD boundary.
     image = struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 24, 0, 16, 0, 0, 0, 0) + b"\x54\x90\x12\x16\x4e\xc0\0\0" * 2
-    if not user.OpenClipboard(window.hwnd):
-        raise ctypes.WinError(ctypes.get_last_error())
-    installed = False
+    old: dict[int, int] = {}
+    temporary: dict[int, int] = {}
+    marker_format = registered[MONITOR_EXCLUSION]
+    marker = os.urandom(16)
     try:
-        if user.CountClipboardFormats() == 0:
-            mem = kernel.GlobalAlloc(0x0002, len(image))  # GMEM_MOVEABLE
-            if not mem:
-                raise ctypes.WinError(ctypes.get_last_error())
+        temporary[marker_format] = clipboard.allocate(marker)
+        temporary[CF_DIB] = clipboard.allocate(image)
+        with clipboard.opened():
+            clipboard.snapshot(SAFE_FORMATS | set(registered.values()), old)
             try:
-                ptr = kernel.GlobalLock(mem)
-                if not ptr:
-                    raise ctypes.WinError(ctypes.get_last_error())
-                ctypes.memmove(ptr, image, len(image))
-                kernel.GlobalUnlock(mem)
-                if not user.EmptyClipboard() or not user.SetClipboardData(8, mem):  # CF_DIB
-                    raise ctypes.WinError(ctypes.get_last_error())
-                installed = True  # ownership passed to the OS
-            finally:
-                if not installed:
-                    kernel.GlobalFree(mem)
+                clipboard.replace(temporary)
+                if not clipboard.owns_marker(marker_format, marker):
+                    raise OSError("Temporary clipboard ownership could not be confirmed.")
+            except OSError:
+                clipboard.replace(old)
+                raise
+        try:
+            yield
+        finally:
+            with clipboard.opened(restoring=True):
+                if not clipboard.owns_marker(marker_format, marker):
+                    raise ClipboardUnavailable("Clipboard changed during the test; newer contents left untouched.")
+                clipboard.replace(old)
     finally:
-        user.CloseClipboard()
-    sequence = user.GetClipboardSequenceNumber()
-    try:
-        yield installed
-    finally:
-        if installed and user.OpenClipboard(window.hwnd):
-            try:
-                if user.GetClipboardSequenceNumber() == sequence:
-                    user.EmptyClipboard()
-            finally:
-                user.CloseClipboard()
+        for handle in (*old.values(), *temporary.values()):
+            clipboard.kernel.GlobalFree(handle)

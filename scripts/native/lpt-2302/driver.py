@@ -1136,7 +1136,7 @@ def main() -> None:
         feed.mkdir(parents=True, exist_ok=True)
         (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
     os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
-    if args.scenarios not in ("answers", "explore", "chords", "window", "window-keyboard", "completion", "sheet", "x11-attach"):
+    if args.scenarios not in ("answers", "explore", "chords", "window", "window-keyboard", "completion", "sheet", "x11-attach", "windows-image"):
         raise RuntimeError(f"Unknown scenarios: {args.scenarios}")
     first = True
     for theme in args.themes.split(","):
@@ -1145,8 +1145,8 @@ def main() -> None:
                 run_explore(theme, size)
             elif args.scenarios == "chords":
                 run_chords(theme, size)
-            elif args.scenarios == "x11-attach":
-                run_x11_attach(theme, size)
+            elif args.scenarios in ("x11-attach", "windows-image"):
+                run_image_attach(theme, size, real_paste=args.scenarios == "windows-image")
             elif args.scenarios in ("window", "window-keyboard"):
                 run_window(theme, size, args.scenarios == "window-keyboard")
             elif args.scenarios == "completion":
@@ -1261,18 +1261,18 @@ def run_completion(theme: str, size: str) -> None:
 
 def run_image_paste(case: Case, probe: dict[str, Any]) -> None:
     """The C transport puts a real clipboard image in the answer, not the ordinary message."""
-    from windows_input import chord, clipboard_image  # pyright: ignore[reportImplicitRelativeImport]
+    from windows_input import chord, clipboard_image, focus_isolated  # pyright: ignore[reportImplicitRelativeImport]
 
-    n = case.name
+    if os.environ.get("LPT2302_DESKTOP_LOCKED") != "1":
+        raise RuntimeError("The Windows clipboard check needs the desktop lock.")
     if not comp(probe).get("answerImagesAllowed"):
-        check(f"[{n}] 7 chords: image transport is available", False, "Run this check on the combined C/E build.")
-        return
-    with clipboard_image(case.app.window) as installed:
-        if not installed:
-            check(f"[{n}] 7 chords: Ctrl+V with a real image", None, "clipboard already held data; left it untouched")
-            return
+        raise RuntimeError("Run the Windows clipboard check on the combined C/E build.")
+    focus_isolated(case.app.window)
+    with clipboard_image(case.app.window):
         chord(case.app.window, 0x11, ord("V"))
         check_image_chip(case, "Ctrl+V")
+    check(f"[{case.name}] Ctrl+V: original clipboard restored", True, None)
+    case.shot("answer-image")
     check_image_draft_and_remove(case, "Ctrl+V")
 
 
@@ -1281,7 +1281,6 @@ def check_image_chip(case: Case, source: str) -> None:
     check(f"[{case.name}] {source}: one note image and no message attachment",
           comp(probe).get("answering") is True and comp(probe).get("staged") == 0 and form_text(probe, "bench", "noteImages") == 1,
           {"answerChips": ed(probe).get("images"), "noteImages": form_text(probe, "bench", "noteImages")})
-    case.shot("answer-image")
 
 
 def wait_for_note_images(case: Case, expected: int) -> bool:
@@ -1304,9 +1303,10 @@ def check_image_draft_and_remove(case: Case, source: str) -> None:
     case.shot("answer-image-removed")
 
 
-def run_x11_attach(theme: str, size: str) -> None:
-    """Drive the answer editor's attach button using an image in a private X11 selection."""
+def run_image_attach(theme: str, size: str, *, real_paste: bool) -> None:
+    """Test the attach button on a private X11 selection, or the real Ctrl+V chord on Windows."""
     case = Case(theme, size)
+    source = "Ctrl+V" if real_paste else "Paste an image"
     try:
         start_case(case)
         case.type_text(ORDINARY)
@@ -1314,16 +1314,20 @@ def run_x11_attach(theme: str, size: str) -> None:
         base = open_ask(case, TITLE)
         case.click_named("Add question note")
         wait_editor(case, "question", "answer mode before pasting an image")
-        typed(case, "Keep this note.", "Keep this note.", "private X11 image")
-        case.click_named("Paste an image")
-        check_image_chip(case, "Paste an image")
-        check_image_draft_and_remove(case, "Paste an image")
-        ordinary_ok(case, "Paste an image")
-        nothing_sent(case, base, "Paste an image")
+        probe = typed(case, "Keep this note.", "Keep this note.", source)
+        if real_paste:
+            run_image_paste(case, probe)
+        else:
+            case.click_named("Paste an image")
+            check_image_chip(case, source)
+            case.shot("answer-image")
+            check_image_draft_and_remove(case, source)
+        ordinary_ok(case, source)
+        nothing_sent(case, base, source)
     except Exception as error:  # noqa: BLE001
-        check(f"[{case.name}] private X11 image completed", False, str(error)[:900])
-        case.shot("x11-attach-failure")
-        dump(case, "x11-attach-failure")
+        check(f"[{case.name}] {source} completed", False, str(error)[:900])
+        case.shot("image-attach-failure")
+        dump(case, "image-attach-failure")
     finally:
         case.close()
 
