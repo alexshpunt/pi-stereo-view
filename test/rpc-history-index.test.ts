@@ -59,6 +59,29 @@ it("never guesses the current position when Pi's leaf or its parent is not on di
   expect(await index.page({ kind: "tail", limit: 2 })).toMatchObject({ entries: [{ id: "orphan" }], complete: false });
 });
 
+it("retains turn and tool links across separate older windows without using an abandoned result", async () => {
+  const line = (id: string, parentId: string | null, message: object) => JSON.stringify({ type: "message", id, parentId, message }) + "\n";
+  const user = line("input", null, { role: "user", content: "Check the saved output" });
+  const call = line("assistant", "input", { role: "assistant", content: [{ type: "toolCall", id: "joined", name: "read" }] });
+  const abandoned = line("wrong", "assistant", { role: "toolResult", toolCallId: "joined", isError: true, content: [] });
+  let parent = "assistant";
+  const between = Array.from({ length: 140 }, (_, i) => {
+    const id = `custom-${i}`;
+    const entry = JSON.stringify({ type: "custom", id, parentId: parent });
+    parent = id;
+    return entry + "\n";
+  }).join("");
+  const result = line("result", parent, { role: "toolResult", toolCallId: "joined", isError: false, content: [] });
+  await writeFile(file, user + call + abandoned + between + result);
+  expect(await index.ensure(sessionBoundary(file), "result")).toEqual({ count: 143, complete: true });
+  const smallCallWindow = await index.page({ kind: "around", id: "assistant", limit: 1 });
+  expect(smallCallWindow).toMatchObject({ initialTurn: { turn: 1, worked: false }, tools: [{
+    callId: "joined", entryId: "assistant", resultEntryId: "result", ambiguous: false, isError: 0,
+  }] });
+  expect(await index.page({ kind: "around", id: "wrong", limit: 1 })).toBeNull();
+  expect(await index.page({ kind: "tail", limit: 1 })).toMatchObject({ initialTurn: { turn: 1, worked: true } });
+});
+
 it("reindexes a rewritten source instead of using stale byte ranges", async () => {
   await writeFile(file, record("root", null) + record("first", "root"));
   await index.ensure(sessionBoundary(file), "first");

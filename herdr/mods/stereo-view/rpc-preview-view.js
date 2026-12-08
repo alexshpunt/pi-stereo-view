@@ -577,7 +577,7 @@ export class RpcPreviewView {
     const rows = column.rows.filter(row => row.kind !== "history-gap");
     const y = column.scroll.offset().y;
     const at = column.starts.findIndex(top => top > y) - 1;
-    const anchorAt = Math.max(0, at, range?.start ?? 0);
+    const anchorAt = Math.max(0, at);
     const anchor = column.rows[anchorAt];
     const observation = { point, lane: column === this.activity ? "activity" : "chat", generation: history.generation,
       count: rows.length, first: rows[0]?.id, last: rows.at(-1)?.id,

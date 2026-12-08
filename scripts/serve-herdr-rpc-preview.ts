@@ -3,7 +3,6 @@ import { spawn, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { appendFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +19,7 @@ import { MAX_TOOL_BLOCKS } from "../src/rpc-tool-payload.ts";
 import { MAX_HISTORY_ENTRIES, type IndexPage } from "../src/rpc-history-index.ts";
 import { historyExcerpt, MAX_HISTORY_ROWS, packHistory } from "../src/rpc-history-packets.ts";
 import { HistoryStalled, progressing, watchPiHistoryRead } from "../src/rpc-history-progress.ts";
+import { HISTORY_METRICS, historyMetric } from "../src/rpc-history-telemetry.ts";
 import { historyMatch, searchHistoryWindow, type SearchLane } from "../src/rpc-history-search.ts";
 import { RpcHistoryWindowSource, type HistoryWindow } from "../src/rpc-history-window.ts";
 import { RpcPaneStartupError } from "../src/rpc-pane-startup.ts";
@@ -43,15 +43,6 @@ const MAX_PI_LINE = 128 * 1024 * 1024;
 // Four reply fetches and four image fetches can coincide with a user action.
 const MAX_CONCURRENT_REQUESTS = 24;
 const MAX_RECORD = 1024 * 1024;
-const HISTORY_METRICS = process.env.PI_STEREO_HISTORY_METRICS === "1";
-const HISTORY_METRICS_PATH = process.env.PI_STEREO_HISTORY_METRICS_PATH;
-
-function historyMetric(packet: object) {
-  if (!HISTORY_METRICS) return;
-  const line = JSON.stringify({ at: Date.now(), ...packet }) + "\n";
-  if (!HISTORY_METRICS_PATH) { process.stderr.write(line); return; }
-  try { appendFileSync(HISTORY_METRICS_PATH, line, { mode: 0o600 }); } catch { /* Private benchmark instrumentation must not affect a session. */ }
-}
 const MAX_QUEUED = 8 * MAX_RECORD;
 const TOOL_EXCERPT = 64 * 1024;
 const BATCH_MS = 60;

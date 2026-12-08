@@ -11,6 +11,7 @@ import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
+import { historyMetric } from "./rpc-history-telemetry.ts";
 import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
@@ -81,6 +82,7 @@ function labels(plan: Plan, fields: Record<string, string>): void {
 }
 
 export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence" | "sessionBoundary">, agentDir: string, hc: string, currentView: string, fence: string) {
+  historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-requested" });
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal || !process.execve || !isAbsolute(input.entry) || !isAbsolute(hc)) throw new Error("GUI v2 needs a managed Linux Pi terminal.");
   for (const program of [SETPRIV, FLOCK, RUNTIME, input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
@@ -104,6 +106,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   const command = recoverCommand(file, currentView, JSON.stringify(fallback));
   // Capture the fallback before committing the fence; a broken package can't take it away after exec.
   const start = stageSupervisor(plan, file, currentView);
+  historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-prepared" });
   // Core installs this command atomically with the input fence, not before.
   return {
     recover: command,
@@ -117,7 +120,10 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
   const source = readFileSync(SUPERVISOR, "utf8");
   const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId, recovery });
-  return () => exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
+  return () => {
+    historyMetric({ diagnostic: "stereo-history-handoff", point: "supervisor-exec" });
+    return exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
+  };
 }
 
 const recoverCommand = (file: string, view: string, fallback: string) => [process.execPath, RUNTIME, "recover", file, view, fallback];
@@ -253,6 +259,7 @@ async function waitForRpcLabel(plan: Plan, pid: number): Promise<void> {
 export async function serveStagedPane(file: string, view: string, directory: string, port: MessagePort,
   recovery?: RecoveredLaunch): Promise<void> {
   const notify: Supervision["notify"] = message => port.postMessage(message);
+  historyMetric({ diagnostic: "stereo-history-handoff", point: "broker-thread" });
   try {
     const plan = { ...loadPlan(file), ...recovery?.position };
     labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
