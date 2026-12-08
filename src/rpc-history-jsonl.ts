@@ -28,13 +28,20 @@ export class HistorySourceChanged extends Error {
 
 /** An opened inode and a fixed byte range. Only the owning Pi writer may extend an append-only source. */
 export class HistorySnapshot {
-  private constructor(
-    private readonly path: string,
-    private readonly fd: FileHandle,
-    readonly boundary: SessionBoundary,
-    private readonly observed: { size: number; mtimeMs: number; ctimeMs: number },
-    private readonly allowAppend: boolean,
-  ) {}
+  private readonly path: string;
+  private readonly fd: FileHandle;
+  readonly boundary: SessionBoundary;
+  private readonly observed: { size: number; mtimeMs: number; ctimeMs: number };
+  private readonly allowAppend: boolean;
+
+  private constructor(path: string, fd: FileHandle, boundary: SessionBoundary,
+    observed: { size: number; mtimeMs: number; ctimeMs: number }, allowAppend: boolean) {
+    this.path = path;
+    this.fd = fd;
+    this.boundary = boundary;
+    this.observed = observed;
+    this.allowAppend = allowAppend;
+  }
 
   static async open(path: string, { boundary, allowAppend = false }: SnapshotOptions = {}) {
     const fd = await open(path, "r");

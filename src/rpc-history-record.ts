@@ -15,7 +15,14 @@ class IdentityReader {
   private index = 0;
   private readonly special = /["\\\x00-\x1f]/g;
 
-  constructor(private readonly snapshot: HistorySnapshot, private readonly span: HistorySpan, private readonly signal?: AbortSignal) {
+  private readonly snapshot: HistorySnapshot;
+  private readonly span: HistorySpan;
+  private readonly signal?: AbortSignal;
+
+  constructor(snapshot: HistorySnapshot, span: HistorySpan, signal?: AbortSignal) {
+    this.snapshot = snapshot;
+    this.span = span;
+    this.signal = signal;
     this.end = span.start;
   }
 
