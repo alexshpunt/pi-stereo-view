@@ -861,12 +861,19 @@ def main() -> None:
     sys.exit(1 if failed else 0)
 
 
-try:
-    main()
-except SystemExit:
-    raise
-except BaseException:
-    import traceback
-    with (args.output / "driver.log").open("a", encoding="utf-8") as _log:
-        _log.write("CRASH " + traceback.format_exc())
-    raise
+def run_main() -> None:
+    """Run `main` and keep a crash in driver.log (a private-desktop run has no console). Later harnesses import this module for
+    its Case and helpers and call their own main the same way."""
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:
+        import traceback
+        with (args.output / "driver.log").open("a", encoding="utf-8") as _log:
+            _log.write("CRASH " + traceback.format_exc())
+        raise
+
+
+if __name__ == "__main__":
+    run_main()
