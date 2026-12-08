@@ -205,6 +205,12 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(contents().includes("Bench · West bench")).toBe(outcome === "answered");
       expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
       expect(draw().byId("rpc-jump-ask").styles.get("accessibility_label")?.[0]).toBe("Go to");
+      draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
+      expect(draw().byId("rpc-tool-ask").styles.get("accessibility_label")?.[0]).toContain("Collapse ask_user");
+      expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
+      draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
       open(draw(), "rpc-tool-ask");
       expect(contents()).not.toContain("Note · Keep both entrances clear.");
     } finally { close(); }

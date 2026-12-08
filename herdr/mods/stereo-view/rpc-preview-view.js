@@ -537,7 +537,7 @@ export class RpcPreviewView {
       if (this.activity) {
         const projected = this.projectedRows = this.guiHistory.project(rows);
         const inActivity = row => row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
-        const chatChanged = this.updateColumn(this.chat, projected.filter(row => !inActivity(row)));
+        const chatChanged = this.syncChatRows();
         const activityChanged = this.updateColumn(this.activity, projected.filter(inActivity));
         changed = chatChanged || activityChanged;
         if (changed) this.pruneRowFocus();
@@ -553,6 +553,15 @@ export class RpcPreviewView {
     }
     if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
+  }
+
+  /** Completed questions remain readable in Chat when Activity is hidden.
+   * Keep their original chronological position and disclosure ID. */
+  syncChatRows() {
+    const hidden = !this.splitLayout().open;
+    const chat = this.projectedRows.filter(row => row.kind !== "reasoning" && row.kind !== "delivery" &&
+      (row.kind !== "tool" || hidden && (row.askStatus === "answered" || row.askStatus === "cancelled")));
+    return this.updateColumn(this.chat, chat);
   }
 
   updateColumn(column, rows) {
@@ -1996,6 +2005,7 @@ export class RpcPreviewView {
     } else if (row.kind === "tool") {
       const open = this.expanded.has(row.id);
       const activityRow = column === this.activity;
+      const chatAskCopy = this.activity && !activityRow && !!row.askStatus && this.display?.showCopyButtons !== false;
       const toolSlot = open ? this.tools.get(row.id) : undefined;
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
@@ -2016,7 +2026,8 @@ export class RpcPreviewView {
       const headerHot = headerSurface !== headerBase;
       const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
       const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
-      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface, width - ICON - TOOL_LABEL_GAP);
+      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface,
+        width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0));
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().relative().when(open, el => activityRow
         ? el.child(this.expandedCardPaint(expandedSurface, typed)) : el.bg(expandedSurface).rounded(TOOL_RADIUS));
@@ -2091,7 +2102,8 @@ export class RpcPreviewView {
           return this.pressAction(this.keyboardFocus(button, id, style => style.border_2().border_color(actionTheme.accent)), id, row);
         },
       };
-      const controls = activity ? this.activityActions(row, t, headerSurface, open) : null;
+      const controls = activity ? this.activityActions(row, t, headerSurface, open)
+        : chatAskCopy ? this.copyButton(row, t, headerSurface, true) : null;
       if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
       if (typedHeader) {
         const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
@@ -2223,6 +2235,7 @@ export class RpcPreviewView {
       open,
       lastActivityWidth: this.splitState.lastActivityWidth ?? restoreWidth ?? (activityWidth || undefined),
     });
+    this.syncChatRows();
     this.wake();
   }
 
@@ -2526,9 +2539,11 @@ export class RpcPreviewView {
         const width = size.width / zoom, height = size.height / zoom;
         if (this.width === width && this.height === height) return;
         this.clearTurnHover();
+        const activityWasOpen = this.activity && this.splitLayout().open;
         if (this.width !== width) this.drag = undefined;
         this.width = width;
         this.height = height;
+        if (this.activity && activityWasOpen !== this.splitLayout().open) this.syncChatRows();
         for (const column of this.visibleColumns()) {
           if (column.follow) this.scrollEnd(column);
           else if (column.anchor) this.rebuildPositions(column);
