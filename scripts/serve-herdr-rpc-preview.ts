@@ -26,7 +26,7 @@ import { RpcDialogs } from "../src/rpc-dialogs.ts";
 import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
 import { AskBridgeHub } from "../src/ask-bridge-hub.ts";
 import { TerminalBridgeHub } from "../src/terminal-bridge-hub.ts";
-import { runningBackground, switchRefusal } from "../src/switch-refusal.ts";
+import { runningBackground, switchRefusal, switchRefusalCode } from "../src/switch-refusal.ts";
 import type { TerminalEnd } from "../src/rpc-terminal-notices.ts";
 
 const MAX_PI_LINE = 128 * 1024 * 1024;
@@ -51,6 +51,10 @@ type SessionState = {
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
 class RpcTimeoutError extends Error {}
+class HandoffRefusal extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; }
+}
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
@@ -122,7 +126,7 @@ export type LivePane = {
   start(socket: string, pid: number): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
-  stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number): void;
+  stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number, attempt?: string): void;
 };
 
 export async function serveRpcPane(args: string[], live?: LivePane): Promise<void> {
@@ -174,6 +178,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let shuttingDown = false;
   let returnCommitted = false;
   let transitionFence: string | undefined;
+  let transitionFenceReason: string | undefined;
   let receivedSignal = false;
   const preferencesFile = join(live?.launch.env?.PI_CODING_AGENT_DIR ?? process.env.PI_CODING_AGENT_DIR ??
     join(homedir(), ".pi", "agent"), "transcript.json");
@@ -373,6 +378,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (event.type === "extension_ui_request") {
       if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence") {
         transitionFence = event.statusText;
+      } else if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence-reason") {
+        transitionFenceReason = event.statusText;
       } else if (event.method === "setStatus" && event.statusKey === COMPOSER_STATUS && event.statusText) {
         try {
           const state = JSON.parse(event.statusText);
@@ -542,43 +549,55 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (!["terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
+      const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
+        ? message.attempt : undefined;
       void (async () => {
         let result: unknown;
         if (op === "handoff" || op === "herdr-stop") {
+          if (attempt && shuttingDown) throw new HandoffRefusal("switching", "Pi is already switching views.");
           if (!live || attached === false || shuttingDown || failure) {
             send(socket, { type: "response", rq, result: { error: "The Pi GUI v2 process is unavailable.", unavailable: true } });
             return;
           }
-          if (message.owner !== process.pid || message.session !== session?.sessionId) throw new Error("The current Pi identity changed.");
+          if (message.owner !== process.pid || message.session !== session?.sessionId) throw new HandoffRefusal("session-changed", "The current Pi identity changed.");
           if (op === "herdr-stop") {
             if (dialogs.current) throw new Error("Pi is waiting for an answer. Cancel or answer its dialog first.");
             await rpc(directBash ? "abort_bash" : "abort");
             result = { outcome: "stopped", key: "rpc" };
           } else {
             if (message.mode !== "gui" && message.mode !== "tui") throw new Error("Choose GUI v1 or TUI.");
-            if (busy || mutation || aborting || dialogs.current || pasteState.staged.length) throw new Error("Finish the current turn, dialog, or attachments before switching.");
-            if (writer !== socket || message.draft !== false) throw new Error("Reconnect the GUI v2 composer and send or clear its draft before switching.");
+            const blocked = dialogs.current ? "dialog" : pasteState.staged.length ? "draft" : busy || mutation || aborting ? "busy" : undefined;
+            if (blocked) throw new HandoffRefusal(blocked, "Finish the current turn, dialog, or attachments before switching.");
+            if (writer !== socket || message.draft !== false) throw new HandoffRefusal("draft", "Reconnect the GUI v2 composer and send or clear its draft before switching.");
             shuttingDown = true;
             let reservation: string | undefined;
             try {
               await refreshComposer();
-              if (busy || dialogs.current || pasteState.staged.length || session?.isStreaming || session?.isCompacting ||
-                session?.pendingMessageCount !== 0) throw new Error("Pi has pending work. Wait for it before switching.");
+              const busyCode = dialogs.current ? "dialog" : pasteState.staged.length ? "draft"
+                : busy || session?.isStreaming || session?.isCompacting ? "busy"
+                  : session?.pendingMessageCount !== 0 ? "queued" : undefined;
+              if (busyCode) throw new HandoffRefusal(busyCode, "Pi has pending work. Wait for it before switching.");
               const beforeExpiry = performance.now() + RETURN_BUDGET_MS;
               reservation = randomUUID();
               transitionFence = undefined;
+              transitionFenceReason = undefined;
               await rpc("prompt", { message: `/herdr-rpc-fence reserve ${reservation}` }, RETURN_RESERVE_TIMEOUT_MS);
               if (transitionFence === `branch:${reservation}`) {
-                throw new Error("Pi has not saved this branch position. Continue the branch or switch to its latest saved entry first.");
+                throw new HandoffRefusal("branch", "Pi has not saved this branch position. Continue the branch or switch to its latest saved entry first.");
               }
-              if (transitionFence !== `reserved:${reservation}`) throw new Error(switchRefusal(transitionFence, reservation, runningBackground(hub.current()), message.mode));
+              if (transitionFence !== `reserved:${reservation}`) {
+                const running = runningBackground(hub.current());
+                const messageText = switchRefusal(transitionFence, reservation, running, message.mode);
+                if (transitionFence !== `refused:${reservation}`) throw new Error(messageText);
+                throw new HandoffRefusal(switchRefusalCode(transitionFenceReason, reservation, running), messageText);
+              }
               const current = await rpc("get_state", {}, RETURN_RESERVE_TIMEOUT_MS) as SessionState;
               if (current.sessionId !== live.identity.sessionId || current.sessionFile !== live.identity.sessionFile) {
-                throw new Error("Pi changed sessions. Return to this pane's original session before switching modes.");
+                throw new HandoffRefusal("session-changed", "Pi changed sessions. Return to this pane's original session before switching modes.");
               }
               if (!current.model || !current.thinkingLevel) throw new Error("Pi did not report its model and reasoning level.");
               if (performance.now() >= beforeExpiry) throw new Error("The switch took too long. Try again.");
-              live.stop(message.mode, { model: modelKey(current.model), thinking: current.thinkingLevel }, beforeExpiry);
+              live.stop(message.mode, { model: modelKey(current.model), thinking: current.thinkingLevel }, beforeExpiry, attempt);
               returnCommitted = true;
               // Commit cannot depend on the viewer staying connected or reading its reply.
               clients.delete(socket);
@@ -709,7 +728,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (!acknowledged) send(socket, { type: "response", rq, result: result ?? null });
       })().catch(error => {
         if (acknowledged) notice(errorMessage(error));
-        else send(socket, { type: "response", rq, result: { error: errorMessage(error) } });
+        else {
+          const result = attempt
+            ? error instanceof HandoffRefusal
+              ? { outcome: "refused", code: error.code, error: "Pi refused to switch views." }
+              : { outcome: "failed", error: "Pi could not switch views." }
+            : { error: errorMessage(error) };
+          send(socket, { type: "response", rq, result });
+        }
       })
         .finally(() => { reading--; });
     }, () => socket.destroy());

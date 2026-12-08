@@ -500,10 +500,13 @@ export class RpcPreviewView {
     })) (this.composer?.editInput?.() ?? this.composer?.input)?.focus();
   }
 
-  returnTo(mode, report = () => {}) {
-    if (this.switching || this.pendingReturn) { report("refused"); return; }
+  returnTo(mode, report = () => {}, attempt = undefined) {
+    if (this.switching || this.pendingReturn) {
+      if (attempt) report("refused", "switching"); else report("refused");
+      return;
+    }
     const { rpcOwner: owner, rpcSession: session } = props() ?? {};
-    const intent = { mode, report, owner, session, client: this.client };
+    const intent = { mode, report, owner, session, client: this.client, attempt };
     if (!this.returnIsWarming()) { this.sendReturn(intent); return; }
     this.pendingReturn = intent;
     this.notice = "Waiting for Pi to connect before switching…";
@@ -529,12 +532,12 @@ export class RpcPreviewView {
     this.sendReturn(intent);
   }
 
-  sendReturn({ mode, report, owner, session, client }) {
+  sendReturn({ mode, report, owner, session, client, attempt }) {
     const current = props() ?? {};
     if (current.rpcOwner !== owner || current.rpcSession !== session || this.client !== client) {
       this.notice = "Pi changed while switching. Try again from the current pane.";
       this.wake();
-      report("refused");
+      if (attempt) report("refused", "session-changed"); else report("refused");
       return;
     }
     if (this.closed || this.failure || !client || client.closed || !this.composer || this.composerMissing) {
@@ -543,10 +546,12 @@ export class RpcPreviewView {
       report("unavailable");
       return;
     }
-    if (this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
+    const blocker = this.composer.answerable?.() ? "dialog" : this.composer.input.value() ? "draft"
+      : this.composer.sending || this.composer.pendingCount() ? "queued" : undefined;
+    if (blocker) {
       this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
       this.wake();
-      report("refused");
+      if (attempt) report("refused", blocker); else report("refused");
       return;
     }
     this.switching = true;
@@ -554,13 +559,16 @@ export class RpcPreviewView {
     this.wake();
     this.cx.spawn(async () => {
       try {
-        const result = await client.request("handoff", { owner, session, mode, draft: false });
+        const result = await client.request("handoff", { owner, session, mode, draft: false, ...(attempt && { attempt }) });
         if (result?.outcome === "switching") { report("switching"); return; }
-        report(result?.error && !result.unavailable ? "refused" : "unavailable");
+        if (attempt && result?.outcome === "refused") report("refused", result.code);
+        else if (attempt && result?.outcome === "failed") report("failed");
+        else if (attempt && !result?.error) report("unknown");
+        else report(result?.error && !result.unavailable ? "refused" : "unavailable");
         this.notice = result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.";
       } catch {
-        report("unavailable");
-        this.notice = "Could not reach Pi to switch views.";
+        report(attempt ? "unknown" : "unavailable");
+        this.notice = attempt ? "The switch was not confirmed. Check the pane before retrying." : "Could not reach Pi to switch views.";
       }
       this.switching = false;
       this.wake();
