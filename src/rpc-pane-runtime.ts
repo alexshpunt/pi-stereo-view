@@ -38,7 +38,7 @@ type BrokerNotice =
   | { type: "exit"; mode: string; args: string[]; reason?: string }
   | { type: "failed"; reason: string };
 
-type RecoveredLaunch = { position: ReturnType<typeof savedSessionPosition>; note: string };
+type RecoveredLaunch = { position: Awaited<ReturnType<typeof savedSessionPosition>>; note: string };
 type Supervision = { directory: string; notify(message: BrokerNotice): void };
 
 /** An error whose message is safe to show: it never carries a path or an argument. */
@@ -310,14 +310,14 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   const fallback = parseFallback(rawFallback);
   let plan: Plan;
   let restored: string[];
-  let position: ReturnType<typeof savedSessionPosition>;
+  let position: RecoveredLaunch["position"];
   try {
     plan = loadPlan(file);
     host.checkEntry(plan.entry);
     const result = restoreLaunchEnvironment(host.env, storedLaunchEnvironment(plan.env));
     restored = result.restored;
     Object.assign(host.env, result.env);
-    position = savedSessionPosition(plan.sessionFile);
+    position = await savedSessionPosition(plan.sessionFile);
   } catch (error) {
     return reopenTui(fallback, error instanceof PaneError ? error.message : "The saved GUI v2 launch could not be used.", host);
   }
