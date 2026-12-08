@@ -466,6 +466,14 @@ export class RpcPreviewView {
       this.failure = error.message;
       this.wake();
     }
+    // A click during the retry delay has not used a relay yet. Bind it once;
+    // a later failure on that relay still settles the click without replaying it.
+    const intent = this.pendingReturn;
+    if (intent?.awaitingRelay) {
+      intent.client = this.client;
+      intent.awaitingRelay = false;
+      this.advancePendingReturn();
+    }
   }
 
   close() {
@@ -506,8 +514,9 @@ export class RpcPreviewView {
   returnTo(mode, report = () => {}) {
     if (this.switching || this.pendingReturn) { report("refused"); return; }
     const { rpcOwner: owner, rpcSession: session } = props() ?? {};
-    const intent = { mode, report, owner, session, client: this.client };
-    if (!this.returnIsWarming()) { this.sendReturn(intent); return; }
+    const awaitingRelay = !this.closed && !this.composerMissing && this.retryAt !== undefined;
+    const intent = { mode, report, owner, session, client: this.client, awaitingRelay };
+    if (!awaitingRelay && !this.returnIsWarming()) { this.sendReturn(intent); return; }
     this.pendingReturn = intent;
     this.notice = "Waiting for Pi to connect before switching…";
     this.wake();
@@ -527,7 +536,7 @@ export class RpcPreviewView {
 
   advancePendingReturn() {
     const intent = this.pendingReturn;
-    if (!intent || (intent.client === this.client && this.returnIsWarming())) return;
+    if (!intent || intent.awaitingRelay || (intent.client === this.client && this.returnIsWarming())) return;
     this.pendingReturn = undefined;
     this.sendReturn(intent);
   }
