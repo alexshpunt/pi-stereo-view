@@ -41,6 +41,10 @@ const savedValue = (id: string, shown: string): string =>
 
 /** Split native fullscreen history without changing message content or the input dock. */
 export default async function transcript(pi: ExtensionAPI): Promise<void> {
+  if (process.env.PI_STEREO_HISTORY === "1") {
+    const { registerHistoryBridge } = await import("./rpc-history-bridge.ts");
+    registerHistoryBridge(pi);
+  }
   let layout: TranscriptLayout | undefined;
   let host: TUI | undefined;
   let stagePane: typeof import("./rpc-pane-runtime.ts")["stageRpcPane"] | undefined;

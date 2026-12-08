@@ -188,6 +188,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
   let status: string | undefined;
   await serveRpcPane([], {
     identity: plan,
+    sessionBoundary: boundary,
     preservesStartupLeaf: entries => preservesStartupLeaf(plan.sessionFile, boundary, plan.leafId, entries),
     directory: supervision.directory,
     // The shell exec retains flock's inherited descriptor. Node's execve

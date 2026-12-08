@@ -11,6 +11,8 @@ import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
 import { loadPreferences, watchPreferences } from "../src/preferences.ts";
 import { receiveLines } from "../src/rpc-jsonl.ts";
+import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory, type HistoryHead } from "../src/rpc-history-head.ts";
+import type { SessionBoundary } from "../src/rpc-history-jsonl.ts";
 import { RpcPaneStartupError } from "../src/rpc-pane-startup.ts";
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
@@ -111,6 +113,7 @@ function describeWork(rows: WireRow[]): string {
 export type LivePane = {
   directory?: string;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
+  sessionBoundary: SessionBoundary;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   preservesStartupLeaf(entries: Entries): boolean;
   start(socket: string, pid: number): Promise<void>;
@@ -127,7 +130,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint);
   const pi = spawn(live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi"),
     live?.launch.args ?? ["--mode", "rpc", ...args], {
-      stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", ...hub.env(), ...askHub.env() },
+      stdio: ["pipe", "pipe", "inherit"], env: { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env() },
     });
   const history = new RpcPreviewHistory();
   const assets = new RpcPreviewAssets(process.cwd());
@@ -142,6 +145,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let busy = false;
   let writer: Socket | undefined;
   let writableCommand = false;
+  let historyBridge = false;
   let commands: RpcCommand[] = [];
   let directBash = false;
   let acknowledgeDialog: (() => void) | undefined;
@@ -155,6 +159,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let startupFault: RpcPaneStartupError | undefined;
+  let requestedHead: { id: string; head?: HistoryHead } | undefined;
   let startupPhase: "controls" | "history" | "socket" | "route" = "controls";
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
   let askCheckpointRunning = false;
@@ -297,6 +302,18 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     })();
   }
 
+  async function requestHistoryHead(baseLeaf?: string | null): Promise<HistoryHead> {
+    if (!historyBridge) throw new RpcPaneStartupError("history-bridge");
+    const request = { id: randomUUID(), head: undefined as HistoryHead | undefined };
+    requestedHead = request;
+    try {
+      const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: request.id, baseLeaf })}` });
+      if ((result as { disposition?: string })?.disposition !== "handled" || !request.head ||
+          request.head.sessionId !== session?.sessionId) throw new RpcPaneStartupError("history-bridge");
+      return request.head;
+    } finally { if (requestedHead === request) requestedHead = undefined; }
+  }
+
   async function commit(): Promise<void> {
     try {
       await rpc("get_entries", history.cursor ? { since: history.cursor } : {}, undefined, data => {
@@ -323,7 +340,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       rpc("get_available_thinking_levels") as Promise<{ levels: string[] }>,
       ...(loadCatalogue ? [rpc("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
         rpc("get_commands").then(data => {
-          commands = (data as { commands: RpcCommand[] }).commands;
+          const reported = (data as { commands: RpcCommand[] }).commands;
+          historyBridge = reported.some(item => item.name === HISTORY_COMMAND && item.source === "extension");
+          commands = reported.filter(command => command.name !== HISTORY_COMMAND);
           writableCommand = commands.some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
         })] : []),
     ]);
@@ -361,7 +380,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
     recordTiming(event);
     if (event.type === "extension_ui_request") {
-      if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence") {
+      if (event.method === "setStatus" && event.statusKey === HISTORY_STATUS) {
+        const head = event.statusText && parseHistoryHead(event.statusText);
+        if (head && requestedHead && head.phase === "requested" && head.request === requestedHead.id) requestedHead.head = head;
+      } else if (event.method === "setStatus" && event.statusKey === "herdr-rpc-fence") {
         transitionFence = event.statusText;
       } else if (event.method === "setStatus" && event.statusKey === COMPOSER_STATUS && event.statusText) {
         try {
@@ -717,6 +739,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (live && !writableCommand) throw new RpcPaneStartupError("composer");
     assets.setSession(session.sessionId);
     startupPhase = "history";
+    if (live) {
+      const head = await requestHistoryHead(live.identity.leafId);
+      if (!await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, head)) {
+        throw new RpcPaneStartupError("position");
+      }
+    }
     await commit();
     if (live && startupFault) throw startupFault;
     startupPhase = "socket";

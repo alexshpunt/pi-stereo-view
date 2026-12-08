@@ -6,6 +6,7 @@ const messages = {
   selection: "Pi RPC did not reopen the saved session with the selected model and reasoning level.",
   composer: "Pi RPC is missing the Paste Composer command. Check that the Paste extension loaded in Pi.",
   history: "Pi RPC could not load the saved session history.",
+  "history-bridge": "Pi RPC did not report the active session’s history boundary. Check that Stereo View loaded in Pi.",
   "history-timeout": "Timed out loading the saved Pi session history over RPC.",
   position: "Pi RPC reopened a different history position.",
   oversized: "A Pi RPC startup response exceeded its size limit.",
