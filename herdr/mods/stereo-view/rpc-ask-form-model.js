@@ -1,8 +1,13 @@
-// The ask_user form's behavior, without any drawing (LPT-2297, form contract v1: pierdr docs/ask-user/ask-form-v1.md).
+// The ask_user form's behavior, without any drawing (LPT-2297, form contract v1: pierdr docs/ask-user/ask-form-v1.md; LPT-2298 adds
+// the question behavior of slice Q).
 //
 // One controller per view. It reads the AskStore (the picture of the extension's flows), keeps what the reader has chosen in each
 // open flow, writes that as the flow's draft and sends the answer or the cancellation through the bridge. It never draws and never
 // talks to a socket: `call(name, fields)` is the view's `client.ask`. The occupant (rpc-ask-form.js) only reads and acts.
+//
+// What the reader chooses and how it becomes a draft or a response is plain data in rpc-ask-form-answers.js; this file is the
+// behavior around it: picking, the type of a question, notes, a custom answer, skipping, the Review notes, navigation, the
+// confirmation guards, the draft writes and the operations.
 //
 // Rules this file keeps (bridge v1, "Rules the form must follow"):
 //   - an answer or cancellation travels only as `submit`/`cancel` with an operation id made once (`store.begin`);
@@ -14,65 +19,38 @@
 //   - the picture is kept while the view's own socket is down, so the form stays and says it is disconnected.
 //
 // Questions, answers and drafts may be private: nothing here logs or traces them.
+import {
+  blankAnswer, blankComments, cancelCommentOf, committedCount, draftOf, hasNotes, hasText, isAnswered, isDirty, isSkipped,
+  readDraft, responseOf, reviewStep, stepAfter, stepsOf, TEXT_LIMIT, typeOf, DRAFT_VERSION,
+} from "./rpc-ask-form-answers.js";
+
+export { blankAnswer, cancelCommentOf, draftOf, hasNotes, hasText, isAnswered, isDirty, isSkipped, readDraft, responseOf, reviewStep,
+  stepsOf, typeOf, DRAFT_VERSION, TEXT_LIMIT };
 
 import { AskQueueView } from "./rpc-ask-queue-model.js";
-
-export const DRAFT_VERSION = 1;
 /** The ask_user settings of Herdr Settings (LPT-2240), at their defaults until a later slice reads them over the bridge. */
 export const DEFAULT_BEHAVIOUR = { confirmDismissWhenDirty: true, doublePressReviewShortcuts: true };
 /** `state` is a read: it may be asked again, with this pause growing to the cap. */
 const STATE_RETRY_MS = [500, 1000, 2000, 4000];
 const MAX_FINISHED = 32;
-
-/** The step index of the review, after the last question. */
-export const reviewStep = flow => flow.questions.length;
-
-/** The draft the form owns inside the flow's opaque draft value; additive fields only (a later slice may add notes, skips, ...). */
-export function draftOf(form) {
-  const answers = {};
-  for (const [id, answer] of Object.entries(form.answers)) if (answer.values.length) answers[id] = { values: [...answer.values] };
-  return { v: DRAFT_VERSION, step: form.step, answers };
-}
-
-/** A draft that this flow can show again, or null: unknown questions and options are dropped, a single question keeps one value. */
-export function readDraft(flow, draft) {
-  if (!draft || typeof draft !== "object" || draft.v !== DRAFT_VERSION) return null;
-  const answers = {};
-  for (const question of flow.questions) {
-    const values = draft.answers?.[question.id]?.values;
-    if (!Array.isArray(values)) continue;
-    const known = new Set(question.options.map(option => option.value));
-    const kept = [...new Set(values.filter(value => typeof value === "string" && known.has(value)))];
-    if (kept.length) answers[question.id] = { values: question.type === "multi" ? kept : kept.slice(0, 1) };
-  }
-  const step = Number.isSafeInteger(draft.step) && draft.step >= 0 && draft.step <= reviewStep(flow) ? draft.step : 0;
-  return { step, answers };
-}
-
-/** The `submit.response` of bridge v1 for what is chosen now. */
-export function responseOf(flow, form) {
-  const answers = {};
-  for (const question of flow.questions) {
-    const values = form.answers[question.id]?.values ?? [];
-    if (values.length) answers[question.id] = { values: [...values] };
-  }
-  return { kind: "answer", answers };
-}
-
-export const isAnswered = (form, question) => (form.answers[question.id]?.values.length ?? 0) > 0;
+export const TYPE_CONFIRM_NOTICE = "Switching to one answer clears the chosen options.";
 
 export class AskFormController {
   /**
    * @param {{ store: import("./rpc-ask-store.js").AskStore, call: (name: string, fields: object) => Promise<object | null>,
-   *   wake: () => void, after?: (ms: number, task: () => void) => void, behaviour?: object }} options
+   *   wake: () => void, after?: (ms: number, task: () => void) => void, behaviour?: object, writable?: () => boolean,
+   *   editorHost?: { create: (options: { text: string }) => object | undefined }}} options
+   *   `editorHost.create` makes the text state of the in-form editor (a native Textarea in the view); without one a text
+   *   target can still be written with `setEditorText`, so tests and a host that edits elsewhere (slice E) need no state.
    */
-  constructor({ store, call, wake, after = (ms, task) => setTimeout(task, ms), behaviour = {}, writable = () => true }) {
+  constructor({ store, call, wake, after = (ms, task) => setTimeout(task, ms), behaviour = {}, writable = () => true, editorHost }) {
     this.store = store;
     /** Only the view that owns the composer may write (draft, submit, cancel); another view only shows the form. */
     this.writable = writable;
     this.call = call;
     this.wake = wake;
     this.after = after;
+    this.editorHost = editorHost;
     this.behaviour = { ...DEFAULT_BEHAVIOUR, ...behaviour };
     /** @type {Map<string, object>} what the reader has chosen, per flow, for as long as the flow is open here */
     this.forms = new Map();
@@ -82,9 +60,12 @@ export class AskFormController {
     this.closed = false;
     /** The background queue as this view shows it (LPT-2300): which flows take the surface, the pending count, aside and resume. */
     this.queue = new AskQueueView(this);
+    /** The text state of the open in-form editor (one at a time), and the flow it belongs to. */
+    this.textarea = undefined;
+    this.textareaFlow = undefined;
   }
 
-  close() { this.closed = true; }
+  close() { this.closed = true; this.#releaseText(); }
 
   // Which flow is shown ----------------------------------------------------------------------
 
@@ -110,7 +91,9 @@ export class AskFormController {
     if (!form) {
       const draft = flow.draftOmitted ? null : readDraft(flow, flow.draft);
       form = {
-        flowId: flow.flowId, step: draft?.step ?? 0, answers: draft?.answers ?? {}, guard: "", notice: "",
+        flowId: flow.flowId, step: draft?.step ?? 0, answers: draft?.answers ?? Object.create(null), types: draft?.types ?? Object.create(null),
+        skipped: draft?.skipped ?? [], comments: draft?.comments ?? blankComments(),
+        editor: null, jump: false, guard: "", notice: "",
         phase: "editing", op: undefined, draftRevision: flow.revision, draftSaving: false, draftDirty: false, checking: false, attempts: 0,
       };
       this.forms.set(flow.flowId, form);
@@ -127,6 +110,25 @@ export class AskFormController {
   /** This view shows the form but another one owns the pane's composer, so only that one may answer. */
   get readOnly() { return !this.writable(); }
 
+  /** The flow, its form and the question on screen, when the reader may act; the shape of every action below. */
+  #acting() {
+    const flow = this.flow();
+    const form = this.form();
+    if (!flow || !this.canAct(form)) return undefined;
+    return { flow, form, question: flow.questions[form.step] };
+  }
+
+  /** The answer record of a question, made on first use. */
+  #answer(form, question) {
+    return form.answers[question.id] ??= blankAnswer();
+  }
+
+  /** Drop a record that holds nothing, so an untouched question leaves no trace in the draft. */
+  #tidy(form, question) {
+    const answer = form.answers[question.id];
+    if (answer && !answer.values.length && !answer.customText && !answer.note && !Object.values(answer.optionNotes).some(Boolean)) delete form.answers[question.id];
+  }
+
   // Store changes -----------------------------------------------------------------------------
 
   /** The store changed (a record, a reconnect or a reset): drop forms of closed flows, resolve what a reconnect makes possible. */
@@ -137,15 +139,24 @@ export class AskFormController {
       if (open.has(flowId) || !this.store.ready) continue;
       // The flow is gone from a trustworthy picture. Our own uncertain send is resolved by `state`; otherwise it ended elsewhere.
       if (form.phase === "checking" || form.phase === "sending") continue;
-      this.forms.delete(flowId);
+      this.#forget(flowId);
       this.#finish(flowId, "closed");
     }
+    const visibleId = this.flow()?.flowId;
     for (const form of this.forms.values()) {
+      // A queue change from another view can hand the dock to a different flow while this one is still open.
+      // Keep the text in the original draft and detach its editor before the next flow takes focus.
+      if (form.flowId !== visibleId && form.editor) this.#commitEditor(form);
       if (form.phase === "checking" && !form.checking) void this.#resolve(form);
       if (form.draftDirty && !form.draftSaving) void this.#flushDraft(form);
     }
     // A stale or unknown picture must not block the surface for a flow that is no longer in a fresh one.
     if (this.store.ready && this.retained && !open.has(this.retained.flowId) && !this.forms.has(this.retained.flowId)) this.retained = undefined;
+  }
+
+  #forget(flowId) {
+    if (this.textareaFlow === flowId) this.#releaseText();
+    this.forms.delete(flowId);
   }
 
   #finish(flowId, outcome) {
@@ -161,30 +172,94 @@ export class AskFormController {
     form.notice = notice;
   }
 
-  /** Pick or toggle an option. A pick never moves to the next step (rule of every variant). */
+  /**
+   * Pick or toggle an option, or open the custom answer (the row after the options). A pick never moves to the next step
+   * (rule of every variant); a pick on a single question replaces the choice, on a multiple one it toggles.
+   */
   pick(index) {
-    const flow = this.flow();
-    const form = this.form();
-    if (!flow || !this.canAct(form) || form.step >= reviewStep(flow)) return;
-    const question = flow.questions[form.step];
-    const option = question.options[index];
-    if (!option) return;
-    const current = form.answers[question.id]?.values ?? [];
-    let values;
-    if (question.type === "multi") values = current.includes(option.value) ? current.filter(value => value !== option.value) : [...current, option.value];
-    else values = [option.value];
-    form.answers = { ...form.answers, [question.id]: { values } };
+    const context = this.#acting();
+    if (!context || context.form.step >= reviewStep(context.flow)) return;
+    const { form, question } = context;
+    if (!Number.isSafeInteger(index) || index < 0 || index > question.options.length) return;
+    this.#commitEditor(form);
+    if (index === question.options.length) { this.#pickOwn(form, question); return; }
+    const answer = this.#answer(form, question);
+    const value = question.options[index].value;
+    if (typeOf(form, question) === "multi") answer.values = answer.values.includes(value) ? answer.values.filter(item => item !== value) : [...answer.values, value];
+    else { answer.values = [value]; answer.customSelected = false; }
+    this.#tidy(form, question);
     this.#touch(form);
     this.#changed(form);
   }
 
-  /** Move to a step (a question index or the review); wraps around like the mockup's Previous and Next. */
+  /** The "Write your own" row: a custom text that exists is toggled on a multiple question, otherwise it is written. */
+  #pickOwn(form, question) {
+    const answer = form.answers[question.id];
+    if (typeOf(form, question) === "multi" && answer && hasText(answer.customText)) {
+      answer.customSelected = !answer.customSelected;
+      this.#touch(form);
+      this.#changed(form);
+    } else this.openEditor("custom");
+  }
+
+  /**
+   * Change the type of the question on screen ("Allow multiple", "Allow only one"). Going to one answer from several asks to
+   * confirm first, because it clears the chosen options; any other move to another step or choice cancels the confirmation.
+   */
+  toggleType() {
+    const context = this.#acting();
+    if (!context || context.form.step >= reviewStep(context.flow)) return;
+    const { form, question } = context;
+    this.#commitEditor(form);
+    const type = typeOf(form, question);
+    const loses = type === "multi" && committedCount(form, question) > 1;
+    if (loses && form.guard !== "type") {
+      form.guard = "type";
+      form.notice = TYPE_CONFIRM_NOTICE;
+      this.wake();
+      return;
+    }
+    const next = type === "multi" ? "single" : "multi";
+    if (next === question.type) delete form.types[question.id]; else form.types[question.id] = next;
+    const answer = form.answers[question.id];
+    if (loses && answer) { answer.values = []; answer.customSelected = hasText(answer.customText); }
+    this.#tidy(form, question);
+    this.#touch(form);
+    this.#changed(form);
+  }
+
+  /** Skip the question on screen on purpose: its answer and notes are dropped, it leaves the navigation and Review marks it. */
+  skip() {
+    const context = this.#acting();
+    if (!context || context.form.step >= reviewStep(context.flow)) return;
+    const { flow, form, question } = context;
+    this.#closeEditor(form);
+    delete form.answers[question.id];
+    delete form.types[question.id];
+    if (!form.skipped.includes(question.id)) form.skipped.push(question.id);
+    form.step = stepAfter(flow, form, form.step);
+    form.jump = false;
+    this.#touch(form);
+    this.#changed(form);
+  }
+
+  // Navigation ----------------------------------------------------------------------------------
+
+  /** Leave what is open on screen: a menu closes, an editor saves. */
+  #leave(form) {
+    form.jump = false;
+    this.#commitEditor(form);
+  }
+
+  /** Move to a step; wraps around like the mockup's Previous and Next, over the questions that are not skipped, then Review. */
   step(delta) {
-    const flow = this.flow();
-    const form = this.form();
-    if (!flow || !this.canAct(form)) return;
-    const count = reviewStep(flow) + 1;
-    form.step = (form.step + delta + count) % count;
+    const context = this.#acting();
+    if (!context) return;
+    const { flow, form } = context;
+    this.#leave(form);
+    const steps = stepsOf(flow, form);
+    const at = Math.max(0, steps.indexOf(form.step));
+    form.step = steps[(at + delta + steps.length) % steps.length];
     this.#touch(form);
     this.#changed(form);
   }
@@ -192,14 +267,165 @@ export class AskFormController {
   next() { this.step(1); }
   back() { this.step(-1); }
 
-  /** Jump to a question (from Review) or to the review itself. */
+  /** Jump to a question (from Review or the question menu) or to the review itself. A skipped question is not a place to go to. */
   go(index) {
-    const flow = this.flow();
-    const form = this.form();
-    if (!flow || !this.canAct(form) || !Number.isSafeInteger(index) || index < 0 || index > reviewStep(flow)) return;
+    const context = this.#acting();
+    if (!context) return;
+    const { flow, form } = context;
+    if (!Number.isSafeInteger(index) || index < 0 || index > reviewStep(flow) || !stepsOf(flow, form).includes(index)) return;
+    this.#leave(form);
     form.step = index;
     this.#touch(form);
     this.#changed(form);
+  }
+
+  /** Open or close the menu on the question name. */
+  toggleJump() {
+    const context = this.#acting();
+    if (!context) return;
+    const { form } = context;
+    if (!form.jump) this.#commitEditor(form);
+    form.jump = !form.jump;
+    this.#touch(form);
+    this.wake();
+  }
+
+  /** The menu's pick: go there and close the menu. */
+  jumpTo(index) { this.go(index); }
+
+  // Notes and the custom answer --------------------------------------------------------------------
+
+  /** The text a target holds now. */
+  #textOf(form, editor) {
+    if (editor.kind === "comment") return form.comments[editor.value] ?? "";
+    const answer = form.answers[editor.questionId];
+    if (!answer) return "";
+    if (editor.kind === "custom") return answer.customText;
+    if (editor.kind === "question") return answer.note;
+    return answer.optionNotes[editor.value] ?? "";
+  }
+
+  /**
+   * Start writing a text: a custom answer or a note on the question (`kind` "custom", "question", "option" with the option's
+   * index) or a Review note ("comment" with "submit" or "cancel"). One editor is open at a time; the text lives in the form
+   * as the reader types, and Save, Esc or any move to another step commits it.
+   */
+  openEditor(kind, arg) {
+    const context = this.#acting();
+    if (!context) return;
+    const { flow, form, question } = context;
+    const onReview = form.step === reviewStep(flow);
+    let editor;
+    if (kind === "comment") {
+      if (!onReview || (arg !== "submit" && arg !== "cancel")) return;
+      editor = { kind, value: arg };
+    } else {
+      if (onReview) return;
+      if (kind === "option") {
+        const option = question.options[arg];
+        if (!option) return;
+        editor = { kind, questionId: question.id, value: option.value };
+      } else if (kind === "custom" || kind === "question") editor = { kind, questionId: question.id };
+      else return;
+    }
+    const committed = this.#commitEditor(form);
+    form.editor = editor;
+    form.jump = false;
+    this.#touch(form);
+    this.#openText(form, this.#textOf(form, editor));
+    if (committed) this.#changed(form); else this.wake();
+  }
+
+  /** The text of the open editor changed (the native text state calls this on every change). */
+  setEditorText(value) {
+    const flow = this.flow();
+    const form = this.form();
+    if (!flow || !form?.editor || !this.canAct(form)) return;
+    const { editor } = form;
+    const text = typeof value === "string" ? value.slice(0, TEXT_LIMIT) : "";
+    if (text === this.#textOf(form, editor)) return;
+    if (editor.kind === "comment") form.comments[editor.value] = text;
+    else {
+      const question = flow.questions.find(item => item.id === editor.questionId);
+      if (!question) return;
+      const answer = this.#answer(form, question);
+      if (editor.kind === "custom") answer.customText = text;
+      else if (editor.kind === "question") answer.note = text;
+      else if (text) answer.optionNotes[editor.value] = text; else delete answer.optionNotes[editor.value];
+      this.#tidy(form, question);
+    }
+    this.#touch(form);
+    this.#changed(form);
+  }
+
+  /** Save the open editor and close it (the Save buttons and Esc). `advance` is Save & continue. */
+  saveEditor({ advance = false } = {}) {
+    const context = this.#acting();
+    if (!context?.form.editor) return;
+    const { flow, form } = context;
+    this.#commitEditor(form);
+    if (advance && form.step < reviewStep(flow)) {
+      form.step = stepAfter(flow, form, form.step);
+      this.#touch(form);
+    }
+    this.#changed(form);
+  }
+
+  /** Esc in the editor, in the question menu, or on the form: the innermost open thing closes; with none, the form is dismissed. */
+  escape() {
+    const form = this.form();
+    if (!form) return;
+    if (form.jump) { form.jump = false; this.wake(); return; }
+    if (form.editor) { this.saveEditor(); return; }
+    this.dismiss();
+  }
+
+  /** Commit and close the editor of a form: trimmed texts, and a custom answer that now has text is selected. */
+  #commitEditor(form) {
+    const { editor } = form;
+    if (!editor) return false;
+    const flow = this.store.get(form.flowId);
+    if (editor.kind === "comment") form.comments[editor.value] = form.comments[editor.value].trim();
+    else if (flow) {
+      const question = flow.questions.find(item => item.id === editor.questionId);
+      const answer = question && form.answers[question.id];
+      if (answer && editor.kind === "custom") {
+        answer.customText = answer.customText.trim();
+        answer.customSelected = hasText(answer.customText);
+        if (answer.customSelected && typeOf(form, question) === "single") answer.values = [];
+      } else if (answer && editor.kind === "question") answer.note = answer.note.trim();
+      else if (answer && editor.kind === "option") {
+        const note = (answer.optionNotes[editor.value] ?? "").trim();
+        if (note) answer.optionNotes[editor.value] = note; else delete answer.optionNotes[editor.value];
+      }
+      if (question) this.#tidy(form, question);
+    }
+    this.#closeEditor(form);
+    form.draftDirty = true;
+    return true;
+  }
+
+  #closeEditor(form) {
+    form.editor = null;
+    if (this.textareaFlow === form.flowId) this.#releaseText();
+  }
+
+  #openText(form, text) {
+    this.#releaseText();
+    const state = this.editorHost?.create({ text });
+    if (!state) return;
+    this.textarea = state;
+    this.textareaFlow = form.flowId;
+    state.on?.("change", () => {
+      if (this.textarea === state && this.flow()?.flowId === form.flowId) this.setEditorText(state.value());
+    });
+  }
+
+  #releaseText() {
+    const state = this.textarea;
+    this.textarea = undefined;
+    this.textareaFlow = undefined;
+    try { state?.release?.(); } catch { /* a state the host already freed */ }
   }
 
   #changed(form) {
@@ -249,15 +475,15 @@ export class AskFormController {
 
   // Answer and cancel ---------------------------------------------------------------------------------
 
-  /** Cancel from the question steps (the header's dismiss): with an answer chosen it asks to confirm first. */
+  /** Cancel from the question steps (the header's dismiss): with something chosen or written it asks to confirm first. */
   dismiss() {
     const flow = this.flow();
     const form = this.form();
     if (!flow || !this.canAct(form)) return;
+    this.#leave(form);
     // A queued form is not cancelled by the header's button or Escape: they put the whole queue aside, drafts kept.
     if (this.queue.isBackground(flow)) { void this.queue.putAside(); return; }
-    const dirty = Object.keys(draftOf(form).answers).length > 0;
-    if (this.behaviour.confirmDismissWhenDirty && dirty && form.guard !== "dismiss") {
+    if (this.behaviour.confirmDismissWhenDirty && isDirty(form) && form.guard !== "dismiss") {
       form.guard = "dismiss";
       form.notice = "This form has a draft. Cancel again to discard it.";
       this.wake();
@@ -271,7 +497,7 @@ export class AskFormController {
     const flow = this.flow();
     const form = this.form();
     if (!flow || !this.canAct(form) || form.step !== reviewStep(flow)) return;
-    if (action === "submit" && !flow.questions.every(question => isAnswered(form, question))) return;
+    this.#commitEditor(form);
     const trigger = `review:${action}`;
     if (this.behaviour.doublePressReviewShortcuts && form.guard !== trigger) {
       form.guard = trigger;
@@ -282,11 +508,11 @@ export class AskFormController {
     void this.#send(form, action);
   }
 
-  /** Whether Submit answers may be pressed: every question has an answer (skipping is a later slice). */
-  canSubmit(form = this.form()) {
-    const flow = this.flow();
-    return Boolean(flow && form) && this.canAct(form) && flow.questions.every(question => isAnswered(form, question));
-  }
+  /**
+   * Whether Submit answers may be pressed. Always, once the form can act: a question left unanswered is reported as
+   * unanswered and a skipped one as skipped (as in the TUI), even when every question was skipped.
+   */
+  canSubmit(form = this.form()) { return this.canAct(form); }
 
   async #send(form, action) {
     const flow = this.store.get(form.flowId);
@@ -298,7 +524,9 @@ export class AskFormController {
     const opId = this.store.begin(call, form.flowId);
     form.op = { opId, call };
     this.wake();
-    const fields = call === "submit" ? { flowId: form.flowId, opId, response: responseOf(flow, form) } : { flowId: form.flowId, opId };
+    const comment = cancelCommentOf(form);
+    const fields = call === "submit" ? { flowId: form.flowId, opId, response: responseOf(flow, form) }
+      : { flowId: form.flowId, opId, ...(comment ? { comment } : {}) };
     const reply = await this.call(call, fields);
     this.#settled(form, this.store.settle(opId, reply), reply);
   }
@@ -309,14 +537,14 @@ export class AskFormController {
     if (status === "done") {
       form.phase = "done";
       this.#finish(form.flowId, call === "submit" ? "answered" : "cancelled");
-      this.forms.delete(form.flowId);
+      this.#forget(form.flowId);
     } else if (status === "refused") {
       const error = reply.error;
       if (error.code === "closed" || error.code === "not-found") {
         // Someone else ended the flow first (or it is gone): nothing more to do here.
         form.phase = "done";
         this.#finish(form.flowId, "closed");
-        this.forms.delete(form.flowId);
+        this.#forget(form.flowId);
       } else {
         form.phase = "editing";
         form.notice = `Pi did not accept this: ${error.message ?? error.code}`;
@@ -350,11 +578,11 @@ export class AskFormController {
       if (outcome === "done") {
         form.phase = "done";
         this.#finish(form.flowId, form.op.call === "submit" ? "answered" : "cancelled");
-        this.forms.delete(form.flowId);
+        this.#forget(form.flowId);
       } else if (outcome === "refused") {
         form.phase = "done";
         this.#finish(form.flowId, "closed");
-        this.forms.delete(form.flowId);
+        this.#forget(form.flowId);
       } else {
         // not-applied: the flow is still open and the operation did not happen. The reader decides again, with a new operation.
         form.phase = "editing";
@@ -373,8 +601,9 @@ export class AskFormController {
     const form = flow && this.forms.get(flow.flowId);
     return {
       visible: Boolean(flow), flowId: flow?.flowId, stale: this.stale, step: form?.step, phase: form?.phase,
-      answered: form ? Object.keys(draftOf(form).answers).length : 0, draftRevision: form?.draftRevision,
-      draftDirty: form?.draftDirty, guard: form?.guard, finished: this.finished.size,
+      answered: form ? flow.questions.filter(question => isAnswered(form, question)).length : 0,
+      skipped: form?.skipped.length ?? 0, editor: form?.editor?.kind ?? null, jump: form?.jump ?? false,
+      draftRevision: form?.draftRevision, draftDirty: form?.draftDirty, guard: form?.guard, finished: this.finished.size,
       background: flow?.background === true, queue: this.queue.probe(),
     };
   }
