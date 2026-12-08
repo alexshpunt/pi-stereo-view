@@ -336,14 +336,22 @@ it("copies saved Activity from its source before any tool details are requested"
     const full = JSON.stringify({ args, content, details });
     client.send({ op: "copy-tool", id: call?.id, offset: 0, rq: 3 });
     const first = await client.result(3) as { text: string; total: number };
-    expect(first).toEqual({ text: full.slice(0, 64 * 1024), total: full.length });
-    const offset = first.text.length;
-    other.send({ op: "copy-tool", id: call?.id, offset, rq: 4 });
+    expect(first.total).toBe(full.length);
+    expect(first.text.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(first.text)).toBeLessThanOrEqual(64 * 1024);
+    expect(first.text).toBe(full.slice(0, first.text.length));
+    other.send({ op: "copy-tool", id: call?.id, offset: first.text.length, rq: 4 });
     expect(await other.result(4)).toMatchObject({ error: expect.any(String) });
-    client.send({ op: "copy-tool", id: call?.id, offset, rq: 5 });
-    const last = await client.result(5) as { text: string; total: number };
-    expect(last.total).toBe(full.length);
-    expect(first.text + last.text).toBe(full);
+    let text = first.text;
+    for (let rq = 5; text.length < first.total; rq++) {
+      client.send({ op: "copy-tool", id: call?.id, offset: text.length, rq });
+      const chunk = await client.result(rq) as { text: string; total: number };
+      expect(chunk.total).toBe(full.length);
+      expect(chunk.text.length).toBeGreaterThan(0);
+      expect(Buffer.byteLength(chunk.text)).toBeLessThanOrEqual(64 * 1024);
+      text += chunk.text;
+    }
+    expect(text).toBe(full);
   } finally { await close(); }
 });
 

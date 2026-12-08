@@ -27,7 +27,12 @@ export class RpcHistoryIndex {
   private fault?: Error;
 
   constructor(file: string, root: string) {
-    this.worker = new Worker(new URL("./rpc-history-index-worker.ts", import.meta.url), { workerData: { file, root }, execArgv: [] });
+    this.worker = new Worker(new URL("./rpc-history-index-worker.ts", import.meta.url), {
+      workerData: { file, root }, execArgv: [],
+      // Scanning produces many short-lived strings. Keep the nursery small
+      // rather than allowing a larger replay to grow this isolate's heap.
+      resourceLimits: { maxYoungGenerationSizeMb: 8 },
+    });
     this.worker.on("message", (reply: IndexReply) => {
       const task = this.pending.get(reply.id);
       if (!task) return;
