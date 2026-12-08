@@ -29,10 +29,11 @@ export type AskHubEvent =
   | { type: "ask.flow"; epoch: string; seq: number; flow: { flowId: string } & Fields }
   | { type: "ask.closed"; epoch: string; seq: number; flowId: string; outcome: string; opId?: string };
 
-/** `queue` (LPT-2300) puts the background queue aside or resumes it; it names no flow. */
-const OPERATIONS = ["state", "draft", "submit", "cancel", "context", "queue"] as const;
+/** The queue action names no flow; the staged-image calls name the flow holding the image. */
+const OPERATIONS = ["state", "draft", "submit", "cancel", "context", "queue", "image", "image-read", "image-drop", "image-paste"] as const;
 /** Only these fields travel from a view to the extension. */
-const REQUEST_FIELDS = ["flowId", "opId", "baseRevision", "draft", "response", "comment", "questionId", "offset", "limit", "action"] as const;
+const REQUEST_FIELDS = ["flowId", "opId", "baseRevision", "draft", "response", "comment", "questionId", "offset", "limit",
+  "action", "imageId", "mimeType", "index", "count", "data"] as const;
 
 /**
  * The broker's end of the private ask channel (LPT-2296). It mirrors the terminal hub: the broker

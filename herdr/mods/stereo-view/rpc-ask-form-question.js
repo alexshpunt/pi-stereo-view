@@ -10,6 +10,9 @@ import { div } from "gpui-kit";
 import { Button, Textarea, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { hasText, typeOf } from "./rpc-ask-form-model.js";
+import { looksLikeFile, peekLines } from "./rpc-ask-context.js";
+import { isShown, toggleContext } from "./rpc-ask-context-window.js";
+import { attachedText, imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
 const SMALL_CONTROL = 24;
 const PROMPT_ROW = 28; // the row of the prompt keeps the height of the note button
@@ -44,6 +47,18 @@ export function openerId(editor, question, qi) {
   return index >= 0 ? `${prefix}-option-note-${index}` : undefined;
 }
 
+/** How many images an editor of a question holds, as "N attached images" text for a preview ("" for none). */
+function attached(ctx, question, kind, value) {
+  const images = ctx.form.answers[question.id]?.images;
+  const count = !images ? 0 : kind === "custom" ? images.custom.length : kind === "question" ? images.note.length : (images.options[value]?.length ?? 0);
+  return attachedText(count);
+}
+
+/** The line that says an editor holds images (mockup `.q-note` / `.opt-note`: the images are named, the pictures live in the editor). */
+function attachedLine(ctx, words) {
+  return words ? ctx.text().whitespace_normal().text_color(ctx.t.muted).child(words) : null;
+}
+
 /** A note preview under a prompt or an option: "Note · text", at most two lines (mockup `.q-note`, `.opt-note`). */
 function notePreview(ctx, note) {
   const { t, text } = ctx;
@@ -75,9 +90,11 @@ export function promptRow(ctx, question, opts = {}) {
   const row = h_flex().w_full().min_w(0).min_h(PROMPT_ROW).items_start().gap(8).pt(PROMPT_TOP).mb(8)
     .child(text().flex_1().min_w(0).whitespace_normal().font_semibold().text_color(t.foreground).child(question.prompt))
     .child(noteButton);
-  if (!hasText(note)) return row;
+  const pictures = attachedLine(ctx, attached(ctx, question, "question"));
+  if (!hasText(note) && !pictures) return row;
   // `.q-note` sits 4 px up into the row's margin and keeps 8 below.
-  return v_flex().w_full().min_w(0).child(row).child(div().w_full().min_w(0).mt(-4).mb(8).child(notePreview(ctx, note)));
+  return v_flex().w_full().min_w(0).child(row).child(div().w_full().min_w(0).mt(-4).mb(8)
+    .when(hasText(note), el => el.child(notePreview(ctx, note))).when(Boolean(pictures), el => el.child(pictures)));
 }
 
 /** "Choose one" or "Choose any", with the type toggle at the other end (mockup `choice-mode-row`). */
@@ -110,13 +127,16 @@ export function choiceList(ctx, question, opts = {}) {
     if (option.recommended) label.child(text().whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
     else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
     if (hasText(optionNote)) label.child(notePreview(ctx, optionNote));
+    const optionPictures = attachedLine(ctx, attached(ctx, question, "option", option.value));
+    if (optionPictures) label.child(optionPictures);
     list.child(choiceRow(ctx, { index, on, multi, label, id: optionId(index), name: option.label, pick, keys,
       action: ctx.iconButton(noteId(index), "ask-note", `${hasText(optionNote) ? "Edit" : "Add"} note for ${option.label}`,
         () => (opts.onOption ?? (() => controller.openEditor("option", index)))(index), { dot: hasText(optionNote), key: keys(index) }) }));
   });
   // "Write your own": the row after the options. With text it is the custom answer and its edit button.
   const own = answer?.customText ?? "";
-  const hasOwn = hasText(own);
+  const ownPictures = attached(ctx, question, "custom");
+  const hasOwn = hasText(own) || Boolean(ownPictures);
   const ownIndex = question.options.length;
   const writingOwn = form.editor?.kind === "custom" && form.editor.questionId === question.id;
   const ownName = hasOwn && !writingOwn ? "Your own answer" : "Write your own";
@@ -124,10 +144,11 @@ export function choiceList(ctx, question, opts = {}) {
   // The mockup points to the message box; until slice E, the answer is edited below the options.
   if (writingOwn) {
     ownLabel.child(text().whitespace_normal().text_color(t.muted).child("Writing below…"));
-  } else if (hasOwn) {
+  } else if (hasText(own)) {
     ownLabel.child(div().w_full().min_w(0).max_h(ctx.lineHeight * CUSTOM_LINES).overflow_hidden()
       .child(text().whitespace_normal().text_color(t.muted).child(own)));
   }
+  if (ownPictures) ownLabel.child(attachedLine(ctx, ownPictures));
   return list.child(choiceRow(ctx, { index: ownIndex, on: Boolean(answer?.customSelected) && hasOwn, multi, label: ownLabel,
     id: optionId(ownIndex), name: ownName, pick, keys,
     action: hasOwn && !writingOwn ? ctx.iconButton(opts.ownEditId ?? "rpc-ask-own-edit", "ask-note", "Edit your own answer", opts.onOwn ?? (() => controller.openEditor("custom")), { key: keys(ownIndex) }) : undefined }));
@@ -151,21 +172,44 @@ function choiceRow(ctx, { index, on, multi, label, id, name, action, pick, keys 
     .child(button).when(Boolean(action), el => el.child(action));
 }
 
-/** The context's first lines, always visible (mockup `contextPeek`); opening it in full is slice C's. */
+/**
+ * The context's first lines, always visible (mockup `contextPeek`, variant F's `.context.peek`): a header with the Open button and the
+ * three lines under it. Open (and a click on the lines) toggles the context window of slice C (rpc-ask-context-window.js); the lines
+ * are monospace for file context and for formatted text such as tables.
+ */
 export function contextPeek(ctx, question) {
-  const { t, text } = ctx;
-  const lines = (question.context ?? "").split("\n").filter(item => item.trim()).slice(0, PEEK_LINES);
+  const { t, text, flow, windows } = ctx;
+  const lines = peekLines(question.context ?? "", PEEK_LINES);
   if (!lines.length) return null;
-  const head = h_flex().w_full().min_h(28).items_center().px(8).py(3)
-    .child(text().font_semibold().text_color(t.foreground).child("Context"));
+  const qi = ctx.page ? flow.questions.indexOf(question) : -1;
+  const id = (part) => qi < 0 ? `rpc-ask-context-${part}` : `rpc-ask-q${qi}-context-${part}`;
+  const open = Boolean(windows) && isShown(windows, flow.flowId, question.id);
+  const toggle = () => {
+    if (!ctx.active || !windows) return;
+    toggleContext(windows, flow, question, { opener: ctx.focusHandle?.(id("open")) });
+    ctx.wake?.();
+  };
+  const source = question.contextSource;
+  const head = h_flex().w_full().min_h(28).items_center().pl(8).pr(4).py(3).gap(6)
+    .child(text().flex_none().font_semibold().text_color(t.foreground).child("Context"));
+  if (source) {
+    head.child(text().min_w(0).truncate().font_family(ctx.typography.mono).text_color(t.muted).child(source.name));
+  }
+  head.child(div().flex_1());
+  if (windows) head.child(ctx.button(id("open"), open ? "Close" : "Open", toggle, { quiet: true, height: 22 }));
   // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
+  const mono = source?.kind === "file" || looksLikeFile(question.context ?? "");
   const content = div().w_full().min_w(0).max_h(ctx.lineHeight * PEEK_LINES).overflow_hidden()
-    .child(text().whitespace_normal().text_color(t.muted).child(lines.join("\n")));
+    .child(text().when(mono, el => el.font_family(ctx.typography.mono)).when(!mono, el => el.whitespace_normal())
+      .text_color(t.muted).child(lines.join("\n")));
+  // The lines are a click target too (mockup `.peek-body`): mouse only, the Open button is the keyboard's way in.
+  const body = v_flex().id(id("body")).w_full().min_w(0).px(8).pt(6).pb(8).when(Boolean(windows) && ctx.active, el => el.cursor_pointer()
+    .hover(style => style.bg(t.hover)).on_click(toggle)).child(content);
   // The mockup's `.peek` wrapper (padding 4px 8px) insets the bordered box, so the context text starts 17 px right of the prompt.
-  const box = v_flex().id("rpc-ask-context").w_full().min_w(0).rounded(8).border_1().border_color(ctx.palette.line).overflow_hidden()
+  const box = v_flex().id(qi < 0 ? "rpc-ask-context" : id("peek")).w_full().min_w(0).rounded(8).border_1().border_color(ctx.palette.line).overflow_hidden()
     .bg(t.background).accessibility_label("Question context")
-    .child(head).child(divider).child(v_flex().w_full().min_w(0).px(8).pt(6).pb(8).child(content));
+    .child(head).child(divider).child(body);
   return v_flex().w_full().min_w(0).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
 }
 
@@ -211,18 +255,40 @@ export function editorBox(ctx, question) {
   if (controller.textarea && controller.textareaFlow === form.flowId) {
     field.child(Textarea.new(controller.textarea).id("rpc-ask-editor").w_full().min_w(0));
   }
+  // Images of this editor (slice C): the composer draws its own chips while it owns the editor.
+  const images = controller.images;
+  const imageTarget = !controller.answerInComposer && images?.available ? controller.imageTarget(form) : undefined;
   return v_flex().id("rpc-ask-editor-box").w_full().min_w(0).mt(10).p(8).gap(6).rounded(8).border_1().border_color(palette.line).bg(t.background)
     .child(h_flex().w_full().min_h(SMALL_CONTROL).items_center()
       .child(text().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(editorLabel(form, target))))
-    .child(field).child(editorActions(ctx));
+    .child(field).when(Boolean(imageTarget), box => box.child(editorImages(ctx, target, imageTarget))).child(editorActions(ctx, imageTarget));
 }
 
-function editorActions(ctx) {
-  const actions = h_flex().w_full().min_w(0).items_center().gap(4).child(div().flex_1());
+function editorActions(ctx, imageTarget) {
+  const actions = h_flex().w_full().min_w(0).items_center().gap(4);
+  if (imageTarget) {
+    actions.child(ctx.iconButton("rpc-ask-attach", "ask-attach", "Attach the clipboard image", () => { void ctx.controller.images.paste(imageTarget); }, { width: SMALL_CONTROL }));
+  }
+  actions.child(div().flex_1());
   const kind = ctx.form.editor.kind;
   if (kind === "custom") {
     return actions.child(ctx.button("rpc-ask-save", "Save draft", () => saveEditor(ctx)))
       .child(ctx.button("rpc-ask-save-next", "Save & continue", () => saveEditor(ctx, { advance: true }), { primary: true }));
   }
   return actions.child(ctx.button("rpc-ask-save", kind === "comment" ? "Save note" : "Save", () => saveEditor(ctx), { primary: true }));
+}
+
+/** The chips of one editor and, under them, the words of the last image refusal. */
+function editorImages(ctx, question, target) {
+  const { controller, form, palette, text } = ctx;
+  const { images } = controller;
+  const strip = imageStrip(ctx, images.tiles(question, target), {
+    onPreview: (tile, title) => previewTile(ctx, tile, title),
+    onRemove: tile => images.remove(target, tile.id),
+    onRetry: tile => images.retry(tile.id),
+  });
+  const column = v_flex().w_full().min_w(0).gap(2);
+  if (strip) column.child(strip);
+  if (form.imageNotice) column.child(text().id("rpc-ask-image-notice").w_full().min_w(0).whitespace_normal().text_color(palette.gold).child(form.imageNotice));
+  return column;
 }

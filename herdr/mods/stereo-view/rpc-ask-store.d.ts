@@ -15,8 +15,20 @@ export interface AskQuestionView {
   options: AskOption[];
   /** The inline part of the context; when `contextClipped` is set the rest is read with the `context` call. */
   context?: string;
+  /** Basename only, from the extension's file resolver. */
+  contextSource?: { kind: "file"; name: string };
   contextClipped?: true;
   contextLength?: number;
+}
+
+/** An answer image the extension has staged (bridge v1 "Images"): facts about it, never its bytes. */
+export interface AskStagedImage {
+  id: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  bytes: number;
+  sha256: string;
+  width?: number;
+  height?: number;
 }
 
 /** A flow as the view keeps it: the extension's record, checked and bounded. */
@@ -27,6 +39,8 @@ export interface AskFlow {
   createdAt: number;
   questions: AskQuestionView[];
   title?: string;
+  /** The images the extension holds for this flow, in the order they were staged. */
+  images?: AskStagedImage[];
   draft?: unknown;
   draftOmitted?: true;
   /** A form of the extension's background queue (LPT-2300), with the queue's request id. */
@@ -37,7 +51,7 @@ export interface AskFlow {
 }
 
 export type AskOperationStatus = "sending" | "done" | "refused" | "uncertain" | "not-sent" | "not-applied";
-export type AskOperationKind = "draft" | "submit" | "cancel" | "state" | "context";
+export type AskOperationKind = "draft" | "submit" | "cancel" | "state" | "context" | "image" | "image-read" | "image-drop" | "image-paste";
 export interface AskOperation {
   kind: AskOperationKind;
   flowId: string;
@@ -48,6 +62,7 @@ export interface AskOperation {
 }
 
 export function sanitizeFlow(raw: unknown): AskFlow | null;
+export function sanitizeImages(raw: unknown): AskStagedImage[];
 
 export class AskStore {
   constructor(hooks?: { onChange?: () => void; onResync?: () => void; now?: () => number });

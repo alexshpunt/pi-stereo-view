@@ -227,9 +227,9 @@ export function jsonRows(source, colors) {
   ));
 }
 
-/** Scale to the available rectangle without enlarging the original. */
-export function fitImage(bitmap, maxWidth, maxHeight) {
-  const scale = Math.min(maxWidth / bitmap.w, maxHeight / bitmap.h, 1);
+/** Fit an image. Tool previews keep the original size or shrink; ask preview can fill its panel. */
+export function fitImage(bitmap, maxWidth, maxHeight, maxScale = 1) {
+  const scale = Math.min(maxWidth / bitmap.w, maxHeight / bitmap.h, maxScale);
   if (!Number.isFinite(scale) || scale <= 0) return null;
   return { w: Math.max(1, Math.floor(bitmap.w * scale)), h: Math.max(1, Math.floor(bitmap.h * scale)) };
 }
