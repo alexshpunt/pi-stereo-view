@@ -1002,6 +1002,9 @@ export class RpcPreviewView {
           if (this.canGoTo(row, "button")) controlIds.add(`rpc-jump-${row.id}`);
           if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
           if (this.terminalLink(row)) controlIds.add(`rpc-terminal-${row.id}`);
+        } else if (this.activity && row.kind === "tool" && row.askStatus) {
+          controlIds.add(`rpc-disclosure-${row.id}`);
+          if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
         }
         if (row.kind === "assistant" && row.rich) {
           this.fetch(this.replies, row, "reply");
@@ -2006,7 +2009,8 @@ export class RpcPreviewView {
     } else if (row.kind === "tool") {
       const open = this.expanded.has(row.id);
       const activityRow = column === this.activity;
-      const chatAskCopy = this.activity && !activityRow && !!row.askStatus && this.display?.showCopyButtons !== false;
+      const chatAsk = this.activity && !activityRow && !!row.askStatus;
+      const chatAskCopy = chatAsk && this.display?.showCopyButtons !== false;
       const toolSlot = open ? this.tools.get(row.id) : undefined;
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
@@ -2044,7 +2048,9 @@ export class RpcPreviewView {
         .cursor_pointer().hover(style => style.text_color(t.foreground))
         .when(!activity, button => button.hover(style => style.bg(t.hover).text_color(t.foreground)))
         .when(!!activity, button => this.toolFocus(button.text_color(t.dim ?? t.muted), row, t))
-        .when(!activity, button => button.focus(style => style.border_2().border_color(t.accent)))
+        .when(!!chatAsk, button => this.keyboardFocus(this.trackActivityControl(button, `rpc-disclosure-${row.id}`),
+          row.id, style => style.border_2().border_color(t.accent)))
+        .when(!activity && !chatAsk, button => button.focus(style => style.border_2().border_color(t.accent)))
         .accessibility_label(label)
         .when(!activity, button => button.tooltip(label))
         .on_click(() => {

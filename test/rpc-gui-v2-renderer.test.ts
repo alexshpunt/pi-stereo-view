@@ -207,6 +207,8 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
       expect(contents().includes("Bench · West bench")).toBe(outcome === "answered");
       expect(draw().byId("rpc-tool-ask").styles.get("accessibility_label")?.[0]).toContain("Collapse ask_user");
+      expect(draw().byId("rpc-tool-ask").styles.has("focus_visible")).toBe(true);
+      expect(draw().byId("rpc-tool-ask").styles.has("focus")).toBe(false);
       expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
       toggleActivity();
       expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
