@@ -33,7 +33,7 @@ function writePlan(overrides: Record<string, unknown> = {}, name = "plan.json"):
 const fallback = () => JSON.stringify({ hc: "/usr/bin/hc", cwd: dir, entry, args: ["--session", session], env: { PI_CODING_AGENT_DIR: "/agent" } });
 
 function host(options: { env?: NodeJS.ProcessEnv; serve?: Host["serve"]; checkEntry?: Host["checkEntry"]; keep?: Host["keep"]; exec?: Host["exec"] } = {}) {
-  const calls = { labels: [] as Record<string, string>[], keeps: [] as unknown[], served: [] as unknown[], execs: [] as Exec[], waited: 0, chdir: [] as string[] };
+  const calls = { labels: [] as Record<string, string>[], keeps: [] as unknown[], served: [] as { view: string; recovery: Parameters<Host["serve"]>[3] }[], execs: [] as Exec[], waited: 0, chdir: [] as string[] };
   const value: Host = {
     env: options.env ?? { PATH: "/new/login/path", HC_TERMINAL_ID: "t9" },
     exec: options.exec ?? ((program, args, env) => { const call = new Exec(program, args, env); calls.execs.push(call); throw call; }),
@@ -41,8 +41,8 @@ function host(options: { env?: NodeJS.ProcessEnv; serve?: Host["serve"]; checkEn
     labels: (_hc, _terminal, fields) => { calls.labels.push(fields); },
     waitForWriter: () => { calls.waited++; },
     keep: options.keep ?? (async (_terminal, record) => { calls.keeps.push(record); }),
-    serve: options.serve ?? (async (plan, _file, view, recovered) => { calls.served.push({ plan, view, recovered }); }),
-    reopen: (_plan, _file, mode, reason) => { throw new Reopen(mode, reason); },
+    serve: options.serve ?? (async (_plan, _file, view, recovery) => { calls.served.push({ view, recovery }); }),
+    reopen: (_plan, reason) => { throw new Reopen("tui", reason); },
     checkEntry: options.checkEntry ?? (() => {}),
   };
   return { host: value, calls };
@@ -69,7 +69,7 @@ describe("the recovery flag of the RPC child (LPT-2249)", () => {
   it("recoverPane starts the broker as a recovery, and a failed start reopens the terminal without it", async () => {
     const { host: h, calls } = host();
     await recoverPane(writePlan(), "tui", fallback(), h);
-    expect(calls.served).toMatchObject([{ view: "tui", recovered: true }]);
+    expect(calls.served).toMatchObject([{ view: "tui", recovery: { position: { leafId: "e2" } } }]);
     const failing = host({ serve: async () => { throw new Error("no"); } });
     await expect(recoverPane(writePlan(), "tui", fallback(), failing.host)).rejects.toBeInstanceOf(Reopen);
   });
@@ -84,8 +84,7 @@ describe("recovering a GUI v2 pane", () => {
     expect(calls.served).toHaveLength(1);
     expect(calls.execs).toHaveLength(0);
     expect(calls.waited).toBe(1);
-    // herdr.rpc.error names the restored variables and nothing else.
-    expect(calls.labels.at(-1)).toEqual({ "herdr.rpc.error": "Restored launch settings: PI_CODING_AGENT_DIR, PI_OFFLINE, PI_SKIP_VERSION_CHECK." });
+    expect(calls.served[0].recovery.note).toBe("Restored launch settings: PI_CODING_AGENT_DIR, PI_OFFLINE, PI_SKIP_VERSION_CHECK.");
   });
 
   it("does not report anything when the environment already matches", async () => {
@@ -93,17 +92,16 @@ describe("recovering a GUI v2 pane", () => {
     const { host: h, calls } = host({ env: { PI_OFFLINE: "1", HC_TERMINAL_ID: "t9" } });
     await recoverPane(file, "tui", fallback(), h);
     expect(calls.served).toHaveLength(1);
-    expect(calls.labels.every(fields => !fields["herdr.rpc.error"])).toBe(true);
+    expect(calls.served[0].recovery.note).toBe("");
   });
 
   it("opens the broker on the session as it is now, not as it was when the plan was staged", async () => {
     const file = writePlan();
     const { host: h, calls } = host();
     await recoverPane(file, "tui", fallback(), h);
-    const { plan } = calls.served[0] as { plan: { leafId: string; sessionBoundary: { size: number } } };
-    expect(plan.leafId).toBe("e2");
-    expect(plan.sessionBoundary.size).toBeGreaterThan(0);
-    expect(plan.sessionBoundary.size).not.toBe(0);
+    const { position } = calls.served[0].recovery;
+    expect(position.leafId).toBe("e2");
+    expect(position.sessionBoundary.size).toBeGreaterThan(0);
   });
 
   it("re-arms the recovery record before anything else, with the command, folder and stored environment", async () => {
