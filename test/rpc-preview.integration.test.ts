@@ -565,7 +565,7 @@ it("rejects an oversized pasted draft without sending it or disconnecting the wr
     (rows, busy, _failure, composer) => {
       state = { rows: rows as Row[], busy, writable: (composer as { writable: boolean }).writable };
     }, () => { state = undefined; });
-    await expect.poll(() => state).toMatchObject({ rows: [{ id: "m0" }], busy: false, writable: true });
+    await expect.poll(() => state).toMatchObject({ rows: [{ id: "e:seed0" }], busy: false, writable: true });
 
     // Every raw line break or quote takes two JSON code units. The draft itself is under 128 Ki.
     const pasted = ("line \"quoted\"\n").repeat(8_500);
@@ -575,14 +575,14 @@ it("rejects an oversized pasted draft without sending it or disconnecting the wr
     expect(writes).toHaveLength(1);
 
     // Copy must fail explicitly, never use the projected large-history placeholder as source.
-    const copy = await client.request("copy", { id: "m0" });
+    const copy = await client.request("copy", { id: "e:seed0" });
     expect(copy).toMatchObject({ error: expect.any(String) });
     expect(copy).not.toHaveProperty("text");
     expect(await client.request("control", { request: { action: "model", model: "rpc-preview-fixture/fixture-thinking" } }))
       .toMatchObject({ id: "fixture-thinking" });
     expect(await client.request("prompt", { message: SAVED_PROMPT })).not.toHaveProperty("error");
     await expect.poll(() => state).toMatchObject({
-      rows: [{ id: "m0" }, { kind: "user", text: SAVED_PROMPT }, { kind: "assistant", text: RICH_REPLY }],
+      rows: [{ id: "e:seed0" }, { kind: "user", text: SAVED_PROMPT }, { kind: "assistant", text: RICH_REPLY }],
       busy: false, writable: true,
     });
     expect(client.closed).not.toBe(true);

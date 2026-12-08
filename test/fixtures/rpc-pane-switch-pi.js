@@ -1,4 +1,5 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 
 const { CASE_FILE, CASE_FAILURE, HC_TERMINAL_ID, PI_HERDR_RPC_OWNER } = process.env;
@@ -31,8 +32,18 @@ if (args[0] !== "--mode") {
       console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",
         statusText: "reserved:" + message.split(" ").at(-1) }));
     }
-    if (CASE_FAILURE === "history" && type === "get_entries") {
-      console.log(JSON.stringify({ type: "response", id, success: false, error: "Private tool output must not appear in the label." }));
+    if (type === "prompt" && message.startsWith("/herdr-stereo-history-checkpoint ")) {
+      if (CASE_FAILURE === "history") {
+        console.log(JSON.stringify({ type: "response", id, success: false, error: "Private tool output must not appear in the label." }));
+        return;
+      }
+      const { request, baseLeaf } = JSON.parse(message.slice(message.indexOf(" ") + 1));
+      const { dev, ino, size } = statSync(sessionFile);
+      const proof = baseLeaf === null ? { baseLeaf, count: 0, digest: createHash("sha256").digest("hex") } : undefined;
+      const head = { version: 1, sequence: 1, phase: "requested", request, sessionId, leafId: null, boundary: { dev, ino, size }, proof };
+      console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "stereo-history-head",
+        statusText: JSON.stringify(head) }));
+      console.log(JSON.stringify({ type: "response", id, success: true, data: { disposition: "handled" } }));
       return;
     }
     const data = {
@@ -40,8 +51,8 @@ if (args[0] !== "--mode") {
         thinkingLevel: reserved ? "low" : "off", isStreaming: false, isCompacting: false, pendingMessageCount: 0 },
       get_available_thinking_levels: { levels: ["off", "low"] },
       get_available_models: { models: [] },
-      get_commands: { commands: [{ name: "paste-composer-control", source: "extension" }] },
-      get_entries: { entries: [], leafId: null },
+      get_commands: { commands: [{ name: "paste-composer-control", source: "extension" },
+        { name: "herdr-stereo-history-checkpoint", source: "extension" }] },
     }[type];
     console.log(JSON.stringify({ type: "response", id, success: true, data }));
   });
