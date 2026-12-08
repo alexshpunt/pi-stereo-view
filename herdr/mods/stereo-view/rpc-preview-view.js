@@ -154,6 +154,8 @@ const ASK_FEED_INSET = 200;
 /** The maximized ask form leaves this much of its pane's height around it. */
 const OVERLAY_VERTICAL = OVERLAY_INSET.top + OVERLAY_INSET.bottom;
 const RETRY_MS = 1500;
+// Leave time to report an unresolved warm start before the App's 8 s handoff deadline.
+const RETURN_WARM_WAIT_MS = 5_000;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
 
@@ -363,10 +365,10 @@ export class RpcPreviewView {
           writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
           draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
           width: MAX_TRANSCRIPT_WIDTH,
-          viewportWidth: () => this.bodyWidth(),
+          viewportWidth: () => this.bodyWidth(this.activity && !this.composer?.answering?.() ? this.chat : undefined),
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
-          ...(this.activity ? { typography: () => this.typography(), secondaryIconColor: rpcActionColor } : {}),
+          ...(this.activity ? { busySend: true, typography: () => this.typography(), secondaryIconColor: rpcActionColor } : {}),
           request: async (op, fields) => {
             this.clearNotice();
             const response = await this.client?.request(op, fields);
@@ -383,9 +385,11 @@ export class RpcPreviewView {
           },
         }, next);
         this.composer.syncRpcDraft();
+        this.composer.syncRpcFollowUpKeys?.(next);
       } catch {
         this.composerMissing = true;
       }
+      this.advancePendingReturn();
       this.wake();
     });
     cx.spawn(async next => {
@@ -440,6 +444,7 @@ export class RpcPreviewView {
           this.asks.reset();
           this.failure = note;
           this.retryAt = Date.now() + RETRY_MS;
+          this.advancePendingReturn();
           this.wake();
         }, note => {
           this.notice = note;
@@ -464,6 +469,7 @@ export class RpcPreviewView {
   }
 
   close() {
+    this.pendingReturn = undefined;
     this.dialog.close();
     this.askAnswer.close();
     this.composer?.closeRpc();
@@ -500,8 +506,43 @@ export class RpcPreviewView {
   }
 
   returnTo(mode, report = () => {}) {
-    if (this.switching) { report("refused"); return; }
-    if (!this.ready || this.failure || !this.client || this.client.closed || !this.composer) {
+    if (this.switching || this.pendingReturn) { report("refused"); return; }
+    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
+    const intent = { mode, report, owner, session, client: this.client };
+    if (!this.returnIsWarming()) { this.sendReturn(intent); return; }
+    this.pendingReturn = intent;
+    this.notice = "Waiting for Pi to connect before switching…";
+    this.wake();
+    this.cx.timer.after(RETURN_WARM_WAIT_MS, () => {
+      if (this.pendingReturn !== intent) return;
+      this.pendingReturn = undefined;
+      this.notice = "Pi is still connecting. Try switching again after it connects.";
+      this.wake();
+      report("refused", "warming");
+    });
+  }
+
+  returnIsWarming() {
+    return !this.closed && !this.failure && this.client && !this.client.closed && !this.composerMissing
+      && (!this.ready || !this.composer);
+  }
+
+  advancePendingReturn() {
+    const intent = this.pendingReturn;
+    if (!intent || (intent.client === this.client && this.returnIsWarming())) return;
+    this.pendingReturn = undefined;
+    this.sendReturn(intent);
+  }
+
+  sendReturn({ mode, report, owner, session, client }) {
+    const current = props() ?? {};
+    if (current.rpcOwner !== owner || current.rpcSession !== session || this.client !== client) {
+      this.notice = "Pi changed while switching. Try again from the current pane.";
+      this.wake();
+      report("refused");
+      return;
+    }
+    if (this.closed || this.failure || !client || client.closed || !this.composer || this.composerMissing) {
       this.notice = "Pi is not connected. Reconnect or use the pane’s recovery action.";
       this.wake();
       report("unavailable");
@@ -513,13 +554,12 @@ export class RpcPreviewView {
       report("refused");
       return;
     }
-    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
     this.switching = true;
     this.notice = "Returning to Pi…";
     this.wake();
     this.cx.spawn(async () => {
       try {
-        const result = await this.client.request("handoff", { owner, session, mode, draft: false });
+        const result = await client.request("handoff", { owner, session, mode, draft: false });
         if (result?.outcome === "switching") { report("switching"); return; }
         report(result?.error && !result.unavailable ? "refused" : "unavailable");
         this.notice = result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.";
@@ -543,6 +583,7 @@ export class RpcPreviewView {
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
     this.composerState = composer;
     this.composer?.syncRpcDraft();
+    if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.busy = busy;
     this.failure = failure;
     this.ready = true;
@@ -568,6 +609,7 @@ export class RpcPreviewView {
       for (const column of this.visibleColumns()) this.observeHistory("ready", column);
     }
     if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
+    this.advancePendingReturn();
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
   }
 
@@ -656,9 +698,9 @@ export class RpcPreviewView {
     const projected = this.guiHistory?.project(source) ?? source;
     const hidden = this.activity && !this.splitLayout().open;
     const lane = projected.filter(row => {
-      if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery";
-      if (!this.activity) return row.kind !== "reasoning";
-      if (row.kind === "reasoning") return false;
+      if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
+      if (!this.activity) return row.kind !== "reasoning" && !row.pendingSend;
+      if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
       if (row.kind === "delivery") return hidden && !!row.delivery.title;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
@@ -791,7 +833,7 @@ export class RpcPreviewView {
 
   estimate(row, column, { width, uiSize, toolHeight, headerHeight }) {
     if (row.kind === "history-gap") return row.height;
-    if (row.kind === "reasoning" || row.kind === "delivery" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
+    if (row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
@@ -803,7 +845,9 @@ export class RpcPreviewView {
     const cols = Math.max(12, Math.floor(bubble / averageGlyph));
     const wraps = lines.reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
     const header = this.messageHeaderHeight(row, headerHeight);
-    return line * wraps + header + (row.kind === "notice" ? 0 : ACTION_HEIGHT + PART_GAP) + (row.kind === "user" ? 2 * CARD_INSET : 0);
+    const actions = row.kind === "notice" || row.pendingSend ? 0 : ACTION_HEIGHT + PART_GAP;
+    const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
+    return line * wraps + header + actions + receipt + (row.kind === "user" ? 2 * CARD_INSET : 0);
   }
 
   bodyWidth(column) {
@@ -1358,7 +1402,7 @@ export class RpcPreviewView {
     if (!this.activity || this.display?.turns === false || (trigger === "clock" && !this.visibleClock(row))) return false;
     const mode = this.display?.goTo ?? "both";
     if (mode !== trigger && mode !== "both") return false;
-    const opposite = row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" ? this.chat : this.activity;
+    const opposite = row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" ? this.chat : this.activity;
     return opposite.rows.length > 0 && (opposite === this.chat || this.splitLayout().canOpen);
   }
 
@@ -1784,7 +1828,74 @@ export class RpcPreviewView {
     return card;
   }
 
+  sendModeColor(t, mode) {
+    return rpcSignalColor(t, mode === "steer" ? t.ansi4 ?? t.accent : t.ansi5 ?? t.accent);
+  }
+
+  sendPendingOutline(row, bubble, t, zoom) {
+    const sending = row.pendingSend.state === "sending";
+    const measured = this.pendingOutline;
+    if (!sending) return bubble.border_1().border_dashed().border_color(t.border);
+    const transparent = `${t.background.slice(0, 7)}00`;
+    bubble.id(`rpc-sending-outline-${row.id}`).relative().on_size_change(({ width, height }) => {
+      width /= zoom;
+      height /= zoom;
+      const old = this.pendingOutline;
+      if (width <= 0 || height <= 0 || (old?.id === row.id && old.width === width && old.height === height)) return;
+      this.pendingOutline = { id: row.id, width, height };
+      this.wake();
+    });
+    if (measured?.id !== row.id) return bubble.border_1().border_color(transparent);
+    const x = measured.width - 0.5;
+    const y = measured.height - 0.5;
+    const r = Math.min(BUBBLE_RADIUS, x / 2, y / 2);
+    const path = PathBuilder.stroke(1).dash_array([1, 2]).move_to(r, 0.5).line_to(x - r, 0.5)
+      .arc_to(r, r, 0, false, true, x, r).line_to(x, y - r).arc_to(r, r, 0, false, true, x - r, y)
+      .line_to(r, y).arc_to(r, r, 0, false, true, 0.5, y - r).line_to(0.5, r)
+      .arc_to(r, r, 0, false, true, r, 0.5).close().build();
+    return bubble.border_1().border_color(transparent)
+      .child(window.paint_path(path, Background.solid(t.muted).opacity(0.45)).absolute().inset_0());
+  }
+
+  sendMetadata(row, t) {
+    let label, icon, ink;
+    const sending = row.pendingSend?.state === "sending";
+    if (row.pendingSend) {
+      const { state, mode } = row.pendingSend;
+      label = state === "sending" ? "Sending…" : mode === "steer" ? "Steer · at the next tool step" : "Follow-up · after this turn";
+      icon = state === "sending" ? null : mode === "steer" ? "rpc-steer" : "rpc-follow-up";
+      ink = this.sendModeColor(t, mode);
+    } else {
+      const clock = this.display?.showTimestamps === false ? "" : row.receiptClock;
+      label = row.sendReceipt.mode === "steer" ? "Delivered mid-turn" : "Delivered";
+      if (clock) label += ` · ${clock}`;
+      icon = "check";
+      ink = rpcSignalColor(t, t.ansi2 ?? t.success);
+    }
+    return h_flex().id(`rpc-send-meta-${row.id}`).role("status").accessibility_label(label)
+      .max_w_full().items_center().gap(4)
+      .text_size(this.metadataSize()).text_color(t.muted)
+      .when(sending, el => el.child(this.actionIcon("rpc-sending", t.muted).size(12).flex_none()))
+      .when(icon !== null, el => el.child(this.actionIcon(icon, ink).size(12).flex_none()))
+      .child(div().min_w(0).child(label));
+  }
+
+  sendActivityRow(row, t, fill) {
+    const { mode } = row.sendReceipt;
+    const ink = this.sendModeColor(t, mode);
+    const steer = mode === "steer";
+    const clock = this.visibleClock(row);
+    const label = `${steer ? "Steer delivered" : "Follow-up started the turn"} · ${deliveryPreviewText(row.text ?? "")}`;
+    return h_flex().id(`rpc-send-activity-${row.id}`).role("group").accessibility_label(label)
+      .h(this.toolHeight()).w_full().min_w(0).items_center().gap(6)
+      .text_size(this.metadataSize()).text_color(ink)
+      .child(this.actionIcon(steer ? "rpc-steer" : "rpc-follow-up", ink).size(12).flex_none())
+      .child(div().min_w(0).flex_1().truncate().child(label))
+      .when(!!clock, el => el.child(this.activityClock(clock, t, row, true, fill)));
+  }
+
   messageHeaderHeight(row, height) {
+    if (row.sendReceipt || row.pendingSend) return 0;
     return this.activity && ((this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
   }
 
@@ -2253,7 +2364,7 @@ export class RpcPreviewView {
     const { ui, uiSize, mono, monoSize } = this.typography();
     const unifiedTypography = !!this.activity;
     const colors = this.turnColors(row, t);
-    const onMessage = row.kind === "user" || row.kind === "assistant";
+    const onMessage = (row.kind === "user" && !row.pendingSend) || row.kind === "assistant";
     let fill = colors.fill;
     if (onMessage) {
       if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
@@ -2271,13 +2382,15 @@ export class RpcPreviewView {
     // Width is part of the measurement key, not of the retained text view's identity.
     const content = v_flex().id(`rpc-row-size-${row.id}/${width}`).w_full().flex_none().gap(PART_GAP)
       .on_size_change(size => this.measure(column, row, size.height / zoom));
-    const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool"
+    const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" || row.kind === "send-receipt"
       ? 0 : this.messageHeaderHeight(row);
     if (headerHeight) content.child(this.messageHeader(row, t, fill));
     // Expanded Activity cards belong to the resting turn. An unrelated hover
     // can tint the turn behind them without re-tinting the cards themselves.
     const restingTint = colors.tint;
-    if (row.kind === "delivery") {
+    if (row.kind === "send-receipt") {
+      content.child(this.sendActivityRow(row, t, fill));
+    } else if (row.kind === "delivery") {
       content.child(this.deliveryRow(column, row, t, fill, restingTint));
     } else if (row.kind === "tool") {
       const open = this.expanded.has(row.id);
@@ -2428,9 +2541,13 @@ export class RpcPreviewView {
         .font_family(ui).text_size(uiSize);
       if (row.kind === "user") {
         const raised = t.raised ?? t.surface;
+        const pending = row.pendingSend;
         content.items_end().child(div().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS)
-          .bg(unifiedTypography ? rpcCardSurface(t, raised, fill) : raised)
-          .px(CARD_INSET).py(CARD_INSET).child(text));
+          .when(!pending, el => el.bg(unifiedTypography ? rpcCardSurface(t, raised, fill) : raised))
+          .when(!!pending, el => this.sendPendingOutline(row, el, t, zoom))
+          .px(CARD_INSET).py(CARD_INSET)
+          .child(pending ? text.text_color(t.muted) : text));
+        if (unifiedTypography && (pending || row.sendReceipt)) content.child(this.sendMetadata(row, t));
         if (actions) content.child(actions);
       } else {
         content.child(div().text_size(this.metadataSize()).text_color(t.muted).child(row.text));
@@ -2709,6 +2826,7 @@ export class RpcPreviewView {
       // In particular, the separator can include a stripe from the previous turn.
       keys.push(JSON.stringify([
         contextKey, this.rowVersion(row), index === 0, sizes[index], this.rowGap(column, index),
+        row.pendingSend?.state === "sending" && this.pendingOutline?.id === id ? this.pendingOutline : null,
         previousTurn, rows[index + 1]?.turn, turnHot(turn),
         stripe && this.turnGap(column, index) > 0 && turnHot(previousTurn),
         this.rowIsLanding(row), this.turnHover.highlightsRow(row), clock, header, action,
@@ -2833,7 +2951,7 @@ export class RpcPreviewView {
       this.wakeRow(this.detailResizeRow);
       if (!this.detailState.drag) this.detailResizeRow = undefined;
     });
-    const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
+    const status = this.copyError ?? this.failure ?? this.notice ?? (!this.ready ? "Connecting to Pi…" : null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
@@ -2859,11 +2977,20 @@ export class RpcPreviewView {
     const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.activity ? this.typography() : undefined) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(this.metadataSize())
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     let chatDock = null;
+    let footerRow = footer;
     if (!this.activity) {
       area.child(this.renderColumn(this.chat, t));
     } else if (this.width > 0) {
       const split = this.splitLayout();
       const { chatWidth } = split;
+      // The ordinary draft and the send menu belong to Chat. Keep global Pi
+      // dialogs and the Ask answer editor in their existing full-width lane.
+      if (split.open && footer && !this.dialog.dialog && this.composer && !this.composer.answering?.()) {
+        footerRow = h_flex().flex_none().w_full().items_stretch()
+          .child(div().w(chatWidth).min_w(0).flex_none().child(footer))
+          .child(div().w(DIVIDER_WIDTH).flex_none().child(this.dividerPaint(t, false)))
+          .child(div().flex_1().bg(t.background));
+      }
       const chatJump = this.jumpState(this.chat);
       const activityJump = split.open ? this.jumpState(this.activity) : undefined;
       // The dock is pinned below Activity while Activity is open, and above the composer in Chat when it is hidden.
@@ -2906,6 +3033,6 @@ export class RpcPreviewView {
     return app.when(header !== null, el => el.child(header))
       .when(!!this.historySearch, el => el.child(this.historySearch.bar.render(this.historySearch, t)))
       .child(area).when(!!chatDock, el => el.child(chatDock))
-      .when(footer !== null, el => el.child(footer));
+      .when(footerRow !== null, el => el.child(footerRow));
   }
 }

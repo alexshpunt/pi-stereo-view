@@ -44,6 +44,10 @@ const calls: ToolCall[] = [
 /** A local in-process Pi provider. It never uses the model's declared URL. */
 export default function rpcPreviewProvider(pi: ExtensionAPI): void {
   let sendFixtureNotices = false;
+  pi.on("input", async event => {
+    // Let the broker expose the in-flight state before Pi accepts this fixture draft.
+    if (event.text === "History marker follow-up") await sleep(250);
+  });
   pi.on("before_agent_start", event => {
     if (event.messageType === "user" && event.prompt === NOTICES_PROMPT) sendFixtureNotices = true;
   });

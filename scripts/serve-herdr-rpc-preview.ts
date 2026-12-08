@@ -29,6 +29,7 @@ import { timestampLabel } from "../src/timestamp-label.ts";
 import { toolCallHeader, type ToolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { projectHistoryWindow, RpcPreviewHistory, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
+import { RpcPreviewSendQueue, type PendingSend, type SendMode, type SendReceipt } from "../src/rpc-preview-send-queue.ts";
 import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
@@ -65,6 +66,7 @@ type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
   title?: string; caption?: string; herdr?: true;
+  pendingSend?: PendingSend; sendReceipt?: SendReceipt; receiptClock?: string;
   /** Pi's id of a tool call and the saved endings of the background terminals it started (terminal rows, LPT-2256). */
   callId?: string; terminals?: TerminalEnd[];
 } & Partial<ToolCallHeader>;
@@ -86,7 +88,8 @@ function summarize(row: HistoryRow, version: number): WireRow {
   }
   const { entryId, copyText: _copyText, textSpans: _textSpans, ...textRow } = row;
   const clean = historyExcerpt(stripTerminalSequences(textRow.text), 16 * 1024);
-  return { ...textRow, text: clean, saved: !!entryId, ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
+  return { ...textRow, text: clean, saved: !!entryId,
+    ...(row.sendReceipt ? { receiptClock: timestampLabel(row.sendReceipt.at) } : {}), ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
 }
 
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
@@ -107,14 +110,16 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
       (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr)) return false;
   return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
     a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming &&
-    a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage;
+    a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage &&
+    a.pendingSend?.state === b.pendingSend?.state && a.pendingSend?.mode === b.pendingSend?.mode &&
+    a.sendReceipt === b.sendReceipt;
 }
 
 function describeWork(rows: WireRow[]): string {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     if (row.kind === "tool" && row.status === "running") return `Running ${row.name}…`;
-    if (row.kind === "user") break;
+    if (row.kind === "user" && !row.pendingSend && row.sendReceipt?.mode !== "steer") break;
   }
   return "Pi is working…";
 }
@@ -171,7 +176,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let session: SessionState | undefined;
   let composer: Record<string, unknown> = {};
   const footer = new RpcPreviewFooter();
-  let pasteState: { attached: number; staged: unknown[] } = { attached: 0, staged: [] };
+  const sendQueue = new RpcPreviewSendQueue();
+  let pasteState: { attached: number; staged: unknown[]; followUpKeys?: string[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let startupFault: RpcPaneStartupError | undefined;
   type CapturedHead = { head: HistoryHead; cutoff: number; revision: number };
@@ -299,7 +305,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   function publish(): void {
     if (publishTimer) clearTimeout(publishTimer);
     publishTimer = undefined;
-    const next = history.rows().slice(-MAX_HISTORY_ROWS);
+    const next = [...history.rows(), ...sendQueue.rows()].slice(-MAX_HISTORY_ROWS);
     let from = 0;
     while (from < next.length && sameRow(rows[from], next[from]!)) from++;
     const previous = wire;
@@ -447,7 +453,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }
 
   receiveLines(pi.stdout, MAX_PI_LINE, line => {
-    let event: RpcEvent & RpcResponse & { id?: string; method?: string; statusKey?: string; statusText?: string; message?: RpcEvent["message"] };
+    let event: RpcEvent & RpcResponse & { id?: string; method?: string; statusKey?: string; statusText?: string; message?: RpcEvent["message"]; steering?: unknown; followUp?: unknown };
     try { event = JSON.parse(line); }
     catch {
       if (!attached) startupFault ??= new RpcPaneStartupError("malformed");
@@ -475,7 +481,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         try {
           const state = JSON.parse(event.statusText);
           if (!Number.isSafeInteger(state.attached) || !Array.isArray(state.staged)) throw new Error("Invalid attachment state");
-          pasteState = state;
+          const keys: unknown = state.followUpKeys;
+          pasteState = { attached: state.attached, staged: state.staged,
+            followUpKeys: Array.isArray(keys) && keys.every(key => typeof key === "string") ? keys : undefined };
           wake();
         } catch { failure = "The paste extension returned invalid composer state"; wake(); }
       } else if (event.method === "setStatus" && event.statusKey === COMPOSER_FOOTER_STATUS && event.statusText) {
@@ -493,12 +501,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     } else if (event.type === "response" && event.id) {
       pending.get(event.id)?.(event);
       pending.delete(event.id);
+    } else if (event.type === "queue_update") {
+      if (sendQueue.update(event.steering, event.followUp)) wake();
     } else if (event.type === "agent_start") {
       activityRevision++;
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
       reportHistory("agent_settled");
+      sendQueue.settle();
       const revision = ++activityRevision;
       const captured = settledHead;
       settledHead = undefined;
@@ -508,7 +519,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           if (activityRevision === revision) busy = false;
           wake();
         });
-    } else if (history.receive(event)) {
+    } else if (history.receive(event, event.type === "message_start" && event.message
+      ? sendQueue.messageStarted(event.message, Date.now()) : undefined)) {
       if (event.type === "message_end") reportHistory("message_end");
       const message = event.message;
       if (event.type === "message_end" && message?.role === "assistant" &&
@@ -530,12 +542,25 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
+  async function messagePrompt(fields: { message: string }, behavior: SendMode): Promise<unknown> {
+    if (busy) {
+      sendQueue.begin(fields.message, behavior);
+      wake();
+    }
+    try {
+      return await rpc("prompt", { ...fields, streamingBehavior: behavior });
+    } finally {
+      sendQueue.finish();
+      wake();
+    }
+  }
+
   async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void): Promise<unknown> {
     const input = routeRpcInput(text, commands);
     if (input.type !== "prompt" || input.command) throw new Error("Send a message, or put the questions aside before running a command.");
     // Pi runs input hooks and validates the real prompt before reporting that it was queued. Never release the wait for
     // a refused, handled, or unconfirmed prompt, or for any prompt that did not come from the writable composer.
-    const result = await rpc("prompt", { ...input.fields, streamingBehavior: "steer" });
+    const result = await messagePrompt(input.fields, "steer");
     if ((result as { disposition?: string })?.disposition === "queued") {
       // A slow or lost defer acknowledgment must not make an already-queued prompt look unsent.
       acknowledge();
@@ -545,7 +570,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return result;
   }
 
-  async function submit(text: string, behavior: "steer" | "followUp", acknowledge: () => void): Promise<unknown> {
+  async function submit(text: string, behavior: SendMode, acknowledge: () => void): Promise<unknown> {
     const input = routeRpcInput(text, commands);
     const command = input.type === "prompt" && input.command;
     const direct = input.type !== "prompt" || command;
@@ -556,7 +581,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     wake();
     try {
       // Pi decides whether to start a turn or queue this prompt. The broker view may lag a turn boundary.
-      const result = await rpc(input.type, direct ? input.fields : { ...input.fields, streamingBehavior: behavior }, direct ? 0 : undefined);
+      const result = direct ? await rpc(input.type, input.fields, 0) : await messagePrompt(input.fields, behavior);
       if (directBash) {
         const { output, exitCode, cancelled } = result as { output?: string; exitCode?: number; cancelled?: boolean };
         notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
@@ -680,7 +705,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const window = await progressing("reading a history page", (watch, report) =>
         source.page(captured.head, query, AbortSignal.any([signal, watch]), report));
       if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
-      const projected = projectHistoryWindow(window.entries, window.initialTurn, window.tools);
+      const projected = history.projectWindow(window.entries, window.initialTurn, window.tools);
       const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
       const packet = packHistory(windowInfo(window, captured), projected.map(row => summarize(row, 1)), bias, 128);
       if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-history-page", kind: query.kind, start: window.start, total: window.total,
@@ -958,7 +983,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else if (op === "copy") {
           const projected = typeof id === "string" ? lookupRow(id) : undefined;
           const row = projected && await exactCopyRow(projected, closed.signal);
-          if (!row || row.kind === "tool" || row.kind === "notice") {
+          if (!row || row.kind === "tool" || row.kind === "notice" || (row.kind === "user" && row.pendingSend)) {
             throw new Error("This message is no longer available");
           }
           result = { text: row.kind === "reasoning" ? row.text : row.copyText ?? row.text };
@@ -1048,6 +1073,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (!closing) {
       failure = error;
       busy = false;
+      sendQueue.clear();
       publish();
     }
   };

@@ -4,6 +4,7 @@ import { savedAskCompletions, withAskCompletion } from "./rpc-ask-history.ts";
 import { LiveNested, savedNested, type ToolTree } from "./rpc-preview-nested.ts";
 import { savedTerminalEnds, type TerminalEnd } from "./rpc-terminal-notices.ts";
 import { sessionCard, type SessionCard } from "./rpc-session-cards.ts";
+import type { PendingSend, SendReceipt } from "./rpc-preview-send-queue.ts";
 import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
 import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnState } from "./transcript-turn.ts";
 import type { ToolLink } from "./rpc-history-index.ts";
@@ -69,12 +70,13 @@ export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId
   originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree;
   /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
   terminals?: TerminalEnd[] };
-export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string };
+export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
+  pendingSend?: PendingSend; sendReceipt?: SendReceipt };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
 export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow) & { turn?: number; textSpans?: HistorySpan[] };
 
-type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work" };
+type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work"; sendReceipt?: SendReceipt };
 type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
 const LATEST_RESULTS = 128;
 type SavedStart = { messageCount: number; time: number | undefined };
@@ -118,7 +120,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
   const hasTool = (id: string) => callIds.has(id) || options.savedCallIds?.has(id) === true;
   let messageIndex = 0;
   let cardCount = 0;
-  for (const { message, serial, rowSerial, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly } of messages) {
+  for (const { message, serial, rowSerial, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly, sendReceipt } of messages) {
     if (boundaryOnly) {
       turn = advanceTranscriptTurn(turn, boundaryOnly);
       continue;
@@ -170,10 +172,10 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       const text = typeof content === "string" ? content : content.map(block =>
         block.type === "text" ? block.text ?? "" : block.type === "image" ? "[Image attached]" : "").filter(Boolean).join("\n");
       if (text) {
-        turn = advanceTranscriptTurn(turn, "input");
+        if (sendReceipt?.mode !== "steer" || !turn.turn) turn = advanceTranscriptTurn(turn, "input");
         const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(content) ? content.flatMap(block => block.textSpan ? [block.textSpan] : []) : [];
         rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}),
-          ...(textSpans.length ? { textSpans } : {}) });
+          ...(textSpans.length ? { textSpans } : {}), ...(sendReceipt ? { sendReceipt } : {}) });
       }
       continue;
     }
@@ -252,13 +254,14 @@ function savedCustomMessage(entry: Entry): Message | undefined {
   return { role: "custom", customType, display, content, details };
 }
 
-function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState, stableIds: boolean) {
+function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState, stableIds: boolean,
+  receipts?: ReadonlyMap<string, SendReceipt>) {
   const messages: EventMessage[] = [];
   const savedStarts = new Map<string, SavedStart | null>();
   let messageCount = 0;
   for (const entry of branch) {
     if (entry.type === "message" && entry.message) {
-      messages.push({ message: entry.message, entryId: entry.id, savedAt: entry.timestamp });
+      messages.push({ message: entry.message, entryId: entry.id, savedAt: entry.timestamp, sendReceipt: receipts?.get(entry.id) });
       if (entry.message.role !== "custom") messageCount++;
     } else if (entry.type === "custom_message") {
       const message = savedCustomMessage(entry);
@@ -296,9 +299,10 @@ function linkSavedTools(rows: HistoryRow[], links?: readonly ToolLink[]) {
 }
 
 /** Project one saved window with identities independent of its position in that window. */
-export function projectHistoryWindow(branch: readonly Entry[], initialTurn = INITIAL_TRANSCRIPT_TURN, links?: readonly ToolLink[]): HistoryRow[] {
+export function projectHistoryWindow(branch: readonly Entry[], initialTurn = INITIAL_TRANSCRIPT_TURN, links?: readonly ToolLink[],
+  receipts?: ReadonlyMap<string, SendReceipt>): HistoryRow[] {
   const asks = savedAskCompletions(branch);
-  return linkSavedTools(projectSaved(branch, initialTurn, true).rows, links)
+  return linkSavedTools(projectSaved(branch, initialTurn, true, receipts).rows, links)
     .map(row => row.kind === "tool" ? withAskCompletion(row, asks) : row);
 }
 function sameDelivery(live: Message, saved: Message) {
@@ -318,6 +322,7 @@ export class RpcPreviewHistory {
   private executions = new Map<string, Execution>();
   private nested = new LiveNested();
   private savedRows: HistoryRow[] = [];
+  private savedReceipts = new Map<string, SendReceipt>();
   private askCompletions = savedAskCompletions([]);
   private savedMessageCount = 0;
   private savedCardCount = 0;
@@ -346,8 +351,18 @@ export class RpcPreviewHistory {
     return saved ? saved + (dot < 0 ? "" : id.slice(dot)) : id;
   }
 
+  projectWindow(branch: readonly Entry[], initialTurn?: TranscriptTurnState, links?: readonly ToolLink[]) {
+    return projectHistoryWindow(branch, initialTurn, links, this.savedReceipts);
+  }
+
+  private rememberReceipt(id: string, receipt: SendReceipt) {
+    this.savedReceipts.set(id, receipt);
+    if (this.savedReceipts.size > LATEST_RESULTS) {
+      this.savedReceipts.delete(this.savedReceipts.keys().next().value!);
+    }
+  }
+
   replaceWindow(branch: readonly Entry[], leafId: string | null, cutoff: number, initialTurn = INITIAL_TRANSCRIPT_TURN, links?: readonly ToolLink[]) {
-    const saved = projectSaved(branch, initialTurn, this.stableIds);
     const prior = this.cursor;
     if (leafId !== prior && this.stableIds) {
       const anchor = prior === undefined ? -1 : branch.findIndex(entry => entry.id === prior);
@@ -367,6 +382,7 @@ export class RpcPreviewHistory {
           if (!entry || !message) break;
           if (!sameDelivery(live.message, message)) continue;
           this.aliases[`p:${live.rowSerial ?? live.serial}`] = `e:${entry.id}`;
+          if (live.sendReceipt && message.role === "user") this.rememberReceipt(entry.id, live.sendReceipt);
           index++;
         }
       }
@@ -374,6 +390,7 @@ export class RpcPreviewHistory {
       // only while the writer continues the same branch.
       this.aliases = Object.fromEntries(Object.entries(this.aliases).slice(-128));
     }
+    const saved = projectSaved(branch, initialTurn, this.stableIds, this.savedReceipts);
     this.entries.clear();
     this.cursor = leafId ?? undefined;
     this.askCompletions = savedAskCompletions(branch);
@@ -395,13 +412,24 @@ export class RpcPreviewHistory {
     this.cursor = entries.at(-1)?.id ?? this.cursor;
     const branch = activeBranch(leafId, id => this.entries.get(id));
     this.askCompletions = savedAskCompletions(branch);
-    const saved = projectSaved(branch, INITIAL_TRANSCRIPT_TURN, this.stableIds);
+    const completeLive = this.live.filter(item => item.message.role !== "custom");
+    let messageCount = 0;
+    for (const entry of branch) {
+      if (entry.type !== "message" || !entry.message || entry.message.role === "custom") continue;
+      const live = completeLive[messageCount++ - this.savedMessageCount];
+      if (live?.sendReceipt && entry.message.role === "user" && sameDelivery(live.message, entry.message)) {
+        this.rememberReceipt(entry.id, live.sendReceipt);
+      }
+    }
+    const saved = projectSaved(branch, INITIAL_TRANSCRIPT_TURN, this.stableIds, this.savedReceipts);
+    const liveCount = Math.max(0, saved.messageCount - this.savedMessageCount);
+    const unsavedReceipt = completeLive.slice(liveCount).some(item => item.sendReceipt);
     this.savedMessageCount = saved.messageCount;
     this.savedCardCount = saved.cardCount;
     this.savedCallIds = saved.callIds;
     this.savedRows = saved.rows;
     this.savedTurn = saved.turn;
-    this.live = [];
+    this.live = unsavedReceipt ? completeLive.slice(liveCount) : [];
     // An entry does not exist until message_end. A new message may already
     // have started by the time Pi answers the previous turn's checkpoint.
     this.executions.clear();
@@ -421,11 +449,11 @@ export class RpcPreviewHistory {
     return true;
   }
 
-  receive(event: RpcEvent): boolean {
+  receive(event: RpcEvent, sendReceipt?: SendReceipt): boolean {
     const { message, type, toolCallId, toolName } = event;
     if (type === "message_start" && message && message.role !== "toolResult") {
       this.partial = { serial: ++this.serial, message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content },
-        streaming: message.role === "assistant", generating: new Set(), finishedThinking: new Set() };
+        streaming: message.role === "assistant", sendReceipt, generating: new Set(), finishedThinking: new Set() };
       return true;
     }
     if (type === "message_update" && this.partial) {
@@ -466,7 +494,7 @@ export class RpcPreviewHistory {
     }
     if (type === "message_end" && message) {
       const serial = ++this.serial;
-      this.live.push({ message, serial, ...(message.role !== "toolResult" && this.partial ? { rowSerial: this.partial.serial } : {}) });
+      this.live.push({ message, serial, sendReceipt: message.role === "user" ? this.partial?.sendReceipt : undefined, ...(message.role !== "toolResult" && this.partial ? { rowSerial: this.partial.serial } : {}) });
       if (message.role !== "toolResult") this.partial = undefined;
       return true;
     }
