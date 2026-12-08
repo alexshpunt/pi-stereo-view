@@ -988,6 +988,7 @@ export class RpcPreviewView {
     const chat = this.visibleRows(this.chat);
     const activity = this.activity ? (this.splitLayout().open ? this.visibleRows(this.activity)
       : { first: 0, limit: 0, includes: () => false }) : chat;
+    const toolVisible = id => activity.includes(id) || chat.includes(id);
     const jobs = [];
     const clockIds = new Set();
     const controlIds = new Set();
@@ -1011,14 +1012,14 @@ export class RpcPreviewView {
     }
     this.syncFocusHandles(this.clockFocus, clockIds);
     this.syncFocusHandles(this.activityControlFocus, controlIds);
-    this.toolScrolls.sync(id => activity.includes(id) && this.expanded.has(id), id => {
+    this.toolScrolls.sync(id => toolVisible(id) && this.expanded.has(id), id => {
       const column = this.activity ?? this.chat;
       const row = column.rows[column.index.get(id)];
       if (row) this.wakeRow(row);
     });
     for (const id of this.replies.keys()) if (!chat.includes(id)) this.replies.delete(id);
     for (const [id, slot] of this.tools) {
-      if (slot.data?.originalCopy !== true && (!activity.includes(id) || !this.expanded.has(id))) this.tools.delete(id);
+      if (slot.data?.originalCopy !== true && (!toolVisible(id) || !this.expanded.has(id))) this.tools.delete(id);
     }
     const t = theme();
     if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wakeRich();
@@ -2406,7 +2407,7 @@ export class RpcPreviewView {
       const row = rows[index];
       const { id, turn } = row;
       const previousTurn = rows[index - 1]?.turn;
-      const open = activity && this.activityExpanded(row);
+      const open = (activity || row.kind === "tool") && this.activityExpanded(row);
       const expandedTool = open && row.kind === "tool";
       const tool = expandedTool ? this.tools.get(id) : undefined;
       const rich = row.kind === "assistant" && row.rich;

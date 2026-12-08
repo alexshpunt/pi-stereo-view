@@ -199,18 +199,18 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       const entry = draw().byId("rpc-tool-ask");
       expect(entry.styles.get("accessibility_label")?.[0]).toContain(`38.0 s · ${outcome} · Greenhouse opening`);
       expect(contents()).not.toContain("Note · Keep both entrances clear.");
-      entry.fire("on_click");
+      const toggleActivity = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      toggleActivity();
+      expect(contents()).not.toContain("Note · Keep both entrances clear.");
+      open(draw(), "rpc-tool-ask");
       await drain();
-      expect(contents()).toContain("Note · Keep both entrances clear.");
-      expect(contents().includes("Bench · West bench")).toBe(outcome === "answered");
-      expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
-      expect(draw().byId("rpc-jump-ask").styles.get("accessibility_label")?.[0]).toBe("Go to");
-      draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
       expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
+      expect(contents().includes("Bench · West bench")).toBe(outcome === "answered");
       expect(draw().byId("rpc-tool-ask").styles.get("accessibility_label")?.[0]).toContain("Collapse ask_user");
       expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
-      draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      toggleActivity();
       expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
+      expect(draw().byId("rpc-jump-ask").styles.get("accessibility_label")?.[0]).toBe("Go to");
       open(draw(), "rpc-tool-ask");
       expect(contents()).not.toContain("Note · Keep both entrances clear.");
     } finally { close(); }
