@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { preservesStartupLeaf, savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
-import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
+import { confirmRecoveryReady, keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
@@ -210,7 +210,17 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       await waitForRpcLabel(plan, pid);
       labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket }),
         "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2" });
+    },
+    async ready() {
       supervision.notify({ type: "ready" });
+      const { HC_TERMINAL_SOCKET: socket, HC_SCOPE: scope } = process.env;
+      if (!socket || !scope) return;
+      try {
+        // The worker shares the supervisor's PID. Only use this launch's ambient scope.
+        await confirmRecoveryReady(socketCore(socket), plan.terminal, process.pid, scope);
+      } catch {
+        throw new PaneError("Core could not confirm that GUI v2 was ready.");
+      }
     },
     status(next) {
       if (next === status) return;

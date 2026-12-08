@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -16,14 +17,19 @@ if (args[0] !== "--mode") {
   if (CASE_FAILURE === "child") process.exit(21);
   const sessionId = JSON.parse(readFileSync(sessionFile, "utf8")).id;
   if (CASE_FAILURE !== "label") {
-    const record = JSON.parse(readFileSync(CASE_FILE));
-    record.labels["herdr.pi"] = JSON.stringify({ pid: process.pid, session: sessionId,
+    const label = JSON.stringify({ pid: process.pid, session: sessionId,
       rpcOwner: Number(PI_HERDR_RPC_OWNER), inspect: 1 });
-    record.parent = process.ppid;
-    record.recovered = args.includes("--herdr-workflow-recovery");
-    record.child = { cwd: process.cwd(), sessionFile, ...login };
-    writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
-    renameSync(CASE_FILE + ".next", CASE_FILE);
+    if (process.env.PI_HERDR_TEST_HC) {
+      execFileSync(process.env.PI_HERDR_TEST_HC, ["label", HC_TERMINAL_ID, "--json", `herdr.pi=${label}`]);
+    } else {
+      const record = JSON.parse(readFileSync(CASE_FILE));
+      record.labels["herdr.pi"] = label;
+      record.parent = process.ppid;
+      record.recovered = args.includes("--herdr-workflow-recovery");
+      record.child = { cwd: process.cwd(), sessionFile, ...login };
+      writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
+      renameSync(CASE_FILE + ".next", CASE_FILE);
+    }
   }
   const lines = createInterface({ input: process.stdin });
   let reserved = false;
@@ -45,6 +51,6 @@ if (args[0] !== "--mode") {
     console.log(JSON.stringify({ type: "response", id, success: true, data }));
   });
   // An RPC Pi that never exits on EOF must not strand the pane in the return.
-  if (CASE_FAILURE.endsWith("return-timeout")) setInterval(() => {}, 1_000);
+  if (CASE_FAILURE?.endsWith("return-timeout")) setInterval(() => {}, 1_000);
   if (CASE_FAILURE === "return-crash") lines.once("close", () => process.exit(24));
 }

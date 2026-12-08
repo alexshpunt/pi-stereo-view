@@ -8,6 +8,7 @@ export type CoreCall = (method: string, params: Record<string, unknown>) => Prom
 
 const TIMEOUT = 2500;
 const RECORD_FEATURE = "recovery_record";
+const READY_FEATURE = "exit_fallback_ready";
 
 /** Talks to the Core that started this terminal (`HC_TERMINAL_SOCKET`). No routing, no terminal text. */
 export function socketCore(socket: string): CoreCall {
@@ -19,7 +20,9 @@ export function socketCore(socket: string): CoreCall {
       if (error) reject(error); else resolve(result);
     };
     connection.setEncoding("utf8");
-    connection.setTimeout(TIMEOUT, () => finish(new Error("Core did not answer.")));
+    // Recovery readiness waits up to 5s for the holder, then flushes Core's saved state.
+    const timeout = method === "terminal.recovery_ready" ? 10_000 : TIMEOUT;
+    connection.setTimeout(timeout, () => finish(new Error("Core did not answer.")));
     connection.once("error", () => finish(new Error("The pane lost its Core connection.")));
     connection.once("close", () => finish(new Error("The pane lost its Core connection.")));
     connection.once("connect", () => connection.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) + "\n"));
@@ -36,6 +39,20 @@ export function socketCore(socket: string): CoreCall {
       } catch (error) { finish(error as Error); }
     });
   });
+}
+
+/** Waits for the holder to confirm that this launch can now exit to its armed shell. */
+export async function confirmRecoveryReady(core: CoreCall, terminal: string, pid: number, scope: string): Promise<void> {
+  const hello = await core("hello", {});
+  if (!Array.isArray(hello?.features) || !hello.features.includes(READY_FEATURE)) return;
+  const current = await core("terminal.get", { terminal, fields: ["state", "keep", "pid", "exit_fallback"] });
+  if (current?.state !== "live" || current.keep !== true || current.pid !== pid || !current.exit_fallback) return;
+  try {
+    await core("terminal.recovery_ready", { terminal, pid, scope });
+  } catch (error) {
+    // Core can be new while the retained holder is still from an older release.
+    if ((error as { kind?: string }).kind !== "unsupported") throw error;
+  }
 }
 
 /**

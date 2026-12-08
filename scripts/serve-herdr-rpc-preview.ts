@@ -124,6 +124,7 @@ export type LivePane = {
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   preservesStartupLeaf(entries: Entries): boolean;
   start(socket: string, pid: number): Promise<void>;
+  ready(): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
   stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number): void;
@@ -711,7 +712,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
     attached = true;
     wake();
+    // Only confirm readiness once the published route can answer live requests.
+    await live?.ready();
   } catch (error) {
+    if (closing || returnCommitted) return;
+    attached = false;
     const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {

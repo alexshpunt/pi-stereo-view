@@ -31,7 +31,7 @@ afterEach(async () => {
 
 type CoreRecord = { pid: number; parent?: number; terminal: string; state: string; labels: Record<string, string> };
 
-async function launch(failure: string, view = "tui", login?: "live" | "cold") {
+async function launch(failure: string, view = "tui", login?: "live" | "cold", readiness?: "armed" | "unarmed" | "old-holder" | "old-core") {
   // Keep the copied package inside the repository so it resolves the real dependencies.
   mkdirSync(join(root, ".tmp"), { recursive: true });
   dir = mkdtempSync(join(root, ".tmp", "rpc-switch-"));
@@ -45,8 +45,11 @@ async function launch(failure: string, view = "tui", login?: "live" | "cold") {
   const loginShell = "/bin/bash";
   const prefix = ["/bin/sh", loginExec, loginShell];
   const keepRequests: Record<string, unknown>[] = [];
+  const readyRequests: { params: Record<string, unknown>; route?: string }[] = [];
+  const launchScope = "original-launch-scope";
+  const recoveredScope = "recovered-launch-scope";
   const env: NodeJS.ProcessEnv = { ...(login ? { PATH: "/usr/bin:/bin" } : process.env), CASE_FILE: file, CASE_FAILURE: failure,
-    HC_TERMINAL_ID: "t9", HOME: dir, PI_CODING_AGENT_DIR: undefined, PI_OFFLINE: "1" };
+    HC_TERMINAL_ID: "t9", HC_SCOPE: launchScope, HOME: dir, PI_CODING_AGENT_DIR: undefined, PI_OFFLINE: "1" };
   const args = ["--session", sessionFile, "--no-tools", "--model", "offline/fixture", "--thinking", "off"];
   cpSync(join(root, "src"), join(dir, "src"), { recursive: true });
   cpSync(join(root, "scripts/serve-herdr-rpc-preview.ts"), join(dir, "scripts/serve-herdr-rpc-preview.ts"));
@@ -87,8 +90,17 @@ exec "$@"`);
         if (!input.includes("\n")) return;
         const { method, params, id } = JSON.parse(input);
         if (method === "terminal.keep") keepRequests.push(params);
-        const result = method === "hello" ? { features: ["recovery_record", "exit_fallback"] }
-          : method === "terminal.get" ? { recovery: { revision: 1 } } : {};
+        if (method === "terminal.recovery_ready") {
+          readyRequests.push({ params, route: readCore()?.labels["herdr.rpc"] });
+          if (readiness === "old-holder") {
+            socket.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, data: { kind: "unsupported" } } }) + "\n");
+            return;
+          }
+        }
+        const result = method === "hello" ? { features: ["recovery_record", "exit_fallback", ...(readiness && readiness !== "old-core" ? ["exit_fallback_ready"] : [])] }
+          : method === "terminal.get" ? { ...readCore(), keep: true, recovery: { revision: 1 },
+            exit_fallback: readiness === "armed" || readiness === "old-holder" ? { argv: ["/bin/bash", "-li"], env_policy: "login" } : null }
+            : {};
         socket.end(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
       });
     });
@@ -137,7 +149,7 @@ process.once("exit", () => {
     expect(record.command.slice(0, 3)).toEqual(prefix);
     expect(record.env).toEqual({ PI_OFFLINE: "1" });
     // The holder starts a new process from the saved argv, not from the original Pi's environment.
-    pane = spawnPane(record.command, record.folder, { ...env, ...record.env, CASE_COLD: "yes" });
+    pane = spawnPane(record.command, record.folder, { ...env, ...record.env, CASE_COLD: "yes", HC_SCOPE: recoveredScope });
     writeFileSync(file, JSON.stringify({ ...readCore(), pid: pane.pid }));
   }
   const originalPid = pane.pid;
@@ -169,7 +181,7 @@ process.once("exit", () => {
       return label ? JSON.parse(label) as { owner: number; socket: string; session: string } : undefined;
     });
   }
-  return { args, until, readCore, assertTui, assertLoginCount, readStaged, keepRequests, prefix, waitForRoute, dir };
+  return { args, until, readCore, assertTui, assertLoginCount, readStaged, keepRequests, readyRequests, recoveredScope, prefix, waitForRoute, dir };
 }
 
 async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
@@ -244,6 +256,21 @@ describe.skipIf(process.platform !== "linux")("switching an App login-launched p
       ...(recovered ? [keep(staged)] : []),
       keep({ command: [...current.prefix, process.execPath, fixture, ...returnedArgs], folder: current.dir, env: staged.env }),
     ]);
+  });
+
+  it.each(["armed", "unarmed", "old-holder", "old-core"] as const)("handles %s exit fallback readiness", async readiness => {
+    const current = await launch("normal", "tui", "cold", readiness);
+    const route = await current.waitForRoute();
+    if (readiness === "armed" || readiness === "old-holder") {
+      const request = await current.until(() => current.readyRequests[0]);
+      expect(request.params).toEqual({ terminal: "t9", pid: pane?.pid, scope: current.recoveredScope });
+      expect(JSON.parse(request.route ?? "null")).toEqual(route);
+      expect(JSON.stringify(current.readStaged())).not.toContain("launch-scope");
+      expect(JSON.stringify(current.readCore()?.labels)).not.toContain("launch-scope");
+    }
+    await handoff(route, "tui");
+    await current.assertTui([...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"]);
+    expect(current.readyRequests).toHaveLength(readiness === "armed" || readiness === "old-holder" ? 1 : 0);
   });
 
   it.each(["cold-import", "cold-plan"])("opens the cold TUI on the same saved session after %s", async failure => {
