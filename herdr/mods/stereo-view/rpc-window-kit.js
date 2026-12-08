@@ -15,7 +15,7 @@
 import { div, svg } from "gpui-kit";
 import { Button, v_flex, h_flex } from "gpui-base";
 import { closeOverlay, openOverlay, props as modProps, settings, theme, uiPixels } from "herdr";
-import { RESIZE_CURSOR, RESIZE_DIRS, autoRect, clampRect, inside, keyRect, overhang, resizeRect } from "./rpc-window-geometry.js";
+import { RESIZE_CURSOR, RESIZE_DIRS, autoRect, clampRect, inside, intersects, keyRect, overhang, resizeRect } from "./rpc-window-geometry.js";
 import { guiTypography } from "./rpc-typography.js";
 
 export { RESIZE_DIRS } from "./rpc-window-geometry.js";
@@ -38,6 +38,7 @@ const GRIP_CORNER = 16;
  * @typedef {{ x: number, y: number, w: number, h: number }} Rect
  * @typedef {{ l: number, t: number, r: number, b: number }} Box
  * @typedef {{ title: string | (() => string), min: [number, number], pref: [number, number], build: (copy: KitCopy) => any,
+ *   init?: (copy: KitCopy) => void, dispose?: (copy: KitCopy) => void,
  *   opener?: { focus(): void }, onClose?: (kind: string) => void,
  *   titleRole?: "form" | "dialog", titleDetail?: () => string | undefined, controls?: (copy: KitCopy) => any[], background?: (theme: any) => string }} KitWindowSpec
  * `controls` replaces the title bar's close button; `background` is the frame's surface (default: the theme's popover).
@@ -138,15 +139,32 @@ export class FormBox {
   forget() { this.size = this.origin = undefined; }
 }
 
-function targetRect(kind) {
+function targetRect(kind, { sheet = rectOf("sheet"), answerOpen = isOpen("answer") } = {}) {
   const def = shared.defs[kind];
   const bounds = viewport();
   const memory = shared.memory[kind];
   if (memory) return clampRect(memory, bounds, def.min);
   // While the form is a sheet, use its live window rectangle, not the last dock or maximized rectangle.
-  const sheet = kind !== "sheet" && isOpen("sheet") ? rectOf("sheet") : undefined;
-  const form = sheet ? { l: sheet.x, t: sheet.y, r: sheet.x + sheet.w, b: sheet.y + sheet.h } : shared.host.form();
-  return autoRect(kind, def, bounds, form, { answerOpen: kind === "sheet" && isOpen("answer"), answerMoved: Boolean(shared.memory.answer) && isOpen("answer") });
+  const form = kind === "sheet" ? null : sheet ? { l: sheet.x, t: sheet.y, r: sheet.x + sheet.w, b: sheet.y + sheet.h } : shared.host.form();
+  return autoRect(kind, def, bounds, form, { answerOpen, answerMoved: Boolean(shared.memory.answer) });
+}
+
+function reflowSheet(rect) {
+  const current = rectOf("sheet");
+  if (current.x === rect.x && current.y === rect.y && current.w === rect.w && current.h === rect.h) return;
+  swap("sheet", rect, "auto-layout");
+}
+
+function openingRect(kind) {
+  const rect = targetRect(kind);
+  if (kind !== "answer" || !isOpen("sheet") || shared.memory.sheet || shared.memory.answer) return rect;
+  const sheet = targetRect("sheet", { answerOpen: true });
+  const answer = targetRect("answer", { sheet });
+  // Keep the ordinary fallback if even the shared layout cannot fit both minimum sizes.
+  if (intersects(sheet, answer)) return rect;
+  // Open the replacement sheet first so the new answer window is the last one shown and receives focus.
+  reflowSheet(sheet);
+  return answer;
 }
 
 function overlaySpec(kind, rect) {
@@ -164,7 +182,7 @@ export function open(kind, { opener, focus = true } = {}) {
   if (opener) shared.defs[kind].opener = opener;
   if (isOpen(kind)) { raise(kind); return shared.wins[kind].rect; }
   shared.restore = undefined;
-  const rect = targetRect(kind);
+  const rect = openingRect(kind);
   const t0 = now();
   const overlay = openOverlay(overlaySpec(kind, rect));
   shared.wins[kind] = { overlay, rect, seen: undefined, swaps: 0, closed: false, openedAt: t0 };
@@ -198,6 +216,7 @@ export function close(kind, { restore = true } = {}) {
   if (shared.resize?.kind === kind) shared.resize = undefined;
   try { closeOverlay(win.overlay); } catch (error) { log("close-error", { kind, message: String(error?.message ?? error) }); }
   shared.stats.closes++;
+  if (kind === "answer" && isOpen("sheet") && !shared.memory.sheet) reflowSheet(targetRect("sheet"));
   if (restore && def?.opener) restoreOpener(def.opener);
   def?.onClose?.(kind);
   log("close", { kind });
@@ -331,6 +350,8 @@ export class KitCopy {
     this.closeButton = cx.focus_handle();
     this.version = 0;
     shared.copies.set(this.overlay, this);
+    // Native handles must be created here, outside render.
+    this.def?.init?.(this);
     const pending = shared.pendingFocus;
     if (pending?.kind === this.kind) {
       shared.pendingFocus = undefined;
@@ -345,6 +366,7 @@ export class KitCopy {
   /** The copy goes away (its overlay closed). */
   dispose() {
     if (shared.copies.get(this.overlay) === this) shared.copies.delete(this.overlay);
+    this.def?.dispose?.(this);
     for (const handle of [this.title, this.closeButton]) {
       try { handle.release?.(); } catch { /* already released */ }
     }
