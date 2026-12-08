@@ -304,7 +304,7 @@ export class AskFormOccupant {
     // Keep trailing space in the scroll extent, and clip the viewport separately from the fixed footer.
     scroll.child(div().id("rpc-ask-body-end-space").h(BODY_PAD.bottom).flex_none());
     const surface = rpcRowSurface(t);
-    const viewportBody = div().id("rpc-ask-body-clip").relative().flex_1().min_h(0).w_full().overflow_hidden().child(scroll);
+    const viewportBody = v_flex().id("rpc-ask-body-clip").relative().flex_1().min_h(0).w_full().overflow_hidden().child(scroll);
     if (ctx.paintOverflowFade) {
       if (this.bodyTopClipped) viewportBody.child(ctx.paintOverflowFade(surface, true, "y").id("rpc-ask-body-fade-top")
         .absolute().top_0().left_0().w_full().h(BODY_FADE));

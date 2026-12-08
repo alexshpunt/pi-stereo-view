@@ -496,6 +496,7 @@ describe("the form in the real view", () => {
     const scrollParts = () => {
       const tree = draw();
       const clip = tree.byId("rpc-ask-body-clip");
+      expect(clip.kind).toBe("v_flex");
       expect(clip.styles.has("overflow_hidden")).toBe(true);
       expect(ids(clip)).not.toContain("rpc-ask-continue");
       expect(clip.byId("rpc-ask-body-end-space").styles.get("h")?.[0]).toBe(12);
