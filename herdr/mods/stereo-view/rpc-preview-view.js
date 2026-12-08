@@ -919,6 +919,47 @@ export class RpcPreviewView {
     this.wake();
   }
 
+  syncColumnScroll(column) {
+    if (this.closed || !column.rows.length || column.scroll.viewport_size().height <= 0) return;
+    const offset = column.scroll.offset().y;
+    // A wheel packet consumed by an inner viewport never reaches this
+    // list. Retire the hover only when the list itself actually moves.
+    if (this.activity && column.hoverOffset !== undefined && column.hoverOffset !== offset) this.clearTurnHover();
+    column.hoverOffset = offset;
+    if (column.anchor && !column.pendingScroll &&
+      Math.abs(offset - column.anchor.offset) > END_SLOP) column.anchor = undefined;
+    const atEnd = column.rows.at(-1)?.kind !== "history-gap" && nearEnd(column.scroll);
+    const pastTop = offset > 0;
+    if (this.activity && (column.atEnd !== atEnd || column.pastTop !== pastTop)) {
+      column.atEnd = atEnd;
+      column.pastTop = pastTop;
+      this.wake();
+    }
+    if (column.pendingScroll) column.pendingScroll = false;
+    else if (atEnd && column.anchor) {
+      // A clamped Go to is a real bottom landing. Return to tail
+      // following now, so a later reflow cannot drop that landing.
+      column.anchor = undefined;
+      column.follow = true;
+    } else if (!column.anchor && atEnd !== column.follow) {
+      column.follow = atEnd;
+      this.wake();
+    }
+    this.trackHistoryWindow(column, offset);
+  }
+
+  afterHistoryLayout(column) {
+    if (!this.historyWindow || column.layoutScrollQueued) return;
+    column.layoutScrollQueued = true;
+    // The native list also lays out on a scrollbar drag with no mod render.
+    // Read the resolved position outside layout, even if the global pane
+    // visibility snapshot has not caught up with this rendered viewport.
+    this.cx.timer.after(0, () => {
+      column.layoutScrollQueued = false;
+      this.syncColumnScroll(column);
+    });
+  }
+
   tick() {
     if (this.closed) return;
     if (this.shown()) {
@@ -928,33 +969,7 @@ export class RpcPreviewView {
       this.syncDock();
       if (this.activity) this.syncDockFocus();
       if (this.popupRestore) this.restoreTerminalFocus();
-      for (const column of this.visibleColumns()) {
-        const offset = column.scroll.offset().y;
-        // A wheel packet consumed by an inner viewport never reaches this
-        // list. Retire the hover only when the list itself actually moves.
-        if (this.activity && column.hoverOffset !== undefined && column.hoverOffset !== offset) this.clearTurnHover();
-        column.hoverOffset = offset;
-        if (column.anchor && !column.pendingScroll &&
-          Math.abs(offset - column.anchor.offset) > END_SLOP) column.anchor = undefined;
-        const atEnd = column.rows.at(-1)?.kind !== "history-gap" && nearEnd(column.scroll);
-        const pastTop = offset > 0;
-        if (this.activity && (column.atEnd !== atEnd || column.pastTop !== pastTop)) {
-          column.atEnd = atEnd;
-          column.pastTop = pastTop;
-          this.wake();
-        }
-        if (column.pendingScroll) column.pendingScroll = false;
-        else if (atEnd && column.anchor) {
-          // A clamped Go to is a real bottom landing. Return to tail
-          // following now, so a later reflow cannot drop that landing.
-          column.anchor = undefined;
-          column.follow = true;
-        } else if (!column.anchor && atEnd !== column.follow) {
-          column.follow = atEnd;
-          this.wake();
-        }
-        this.trackHistoryWindow(column, offset);
-      }
+      for (const column of this.visibleColumns()) this.syncColumnScroll(column);
       if (this.activity && this.splitLayout().open && this.showActivityLabels(this.activity) !== this.activityLabels) this.wake();
       this.syncVisible();
     } else if (this.livePages?.hide()) this.wakeRich();
@@ -2700,6 +2715,7 @@ export class RpcPreviewView {
         .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
           range => {
             if ((column.page ?? this.historyWindow)?.debug) this.cx.timer.after(0, () => this.observeHistory("paint", column, range));
+            this.afterHistoryLayout(column);
             return rows.slice(range.start, range.end).map(row => this.row(column, row, t));
           },
           this.columnCacheOptions(column, t)).w_full().h(viewportHeight).track_scroll(scroll));
