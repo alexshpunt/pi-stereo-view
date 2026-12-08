@@ -571,7 +571,7 @@ export class RpcPreviewView {
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
   }
 
-  observeHistory(point, column, range) {
+  observeHistory(point, column) {
     const history = column.page ?? this.historyWindow;
     if (!history?.debug) return;
     const rows = column.rows.filter(row => row.kind !== "history-gap");
@@ -949,14 +949,20 @@ export class RpcPreviewView {
   }
 
   afterHistoryLayout(column) {
-    if (!this.historyWindow || column.layoutScrollQueued) return;
-    column.layoutScrollQueued = true;
+    if (!this.historyWindow) return;
     // The native list also lays out on a scrollbar drag with no mod render.
-    // Read the resolved position outside layout, even if the global pane
-    // visibility snapshot has not caught up with this rendered viewport.
+    // Read the resolved position outside layout rather than relying solely
+    // on the global pane visibility snapshot.
     this.cx.timer.after(0, () => {
-      column.layoutScrollQueued = false;
-      this.syncColumnScroll(column);
+      this.observeHistory("paint", column);
+      try {
+        this.observeHistory("scroll-start", column);
+        this.syncColumnScroll(column);
+        this.observeHistory("scroll-finish", column);
+      } catch (error) {
+        this.observeHistory("scroll-failed", column);
+        throw error;
+      }
     });
   }
 
@@ -2714,7 +2720,6 @@ export class RpcPreviewView {
       const viewport = div().relative().w_full().h(viewportHeight)
         .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
           range => {
-            if ((column.page ?? this.historyWindow)?.debug) this.cx.timer.after(0, () => this.observeHistory("paint", column, range));
             this.afterHistoryLayout(column);
             return rows.slice(range.start, range.end).map(row => this.row(column, row, t));
           },

@@ -778,7 +778,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         return;
       }
       if (op === "history-observe") {
-        if (HISTORY_METRICS && ["ready", "paint"].includes(String(message.point)) && Number.isSafeInteger(message.generation) &&
+        if (HISTORY_METRICS && ["ready", "paint", "scroll-start", "scroll-finish", "scroll-failed"].includes(String(message.point)) && Number.isSafeInteger(message.generation) &&
             (message.lane === "chat" || message.lane === "activity") && Number.isSafeInteger(message.count) &&
             typeof message.offset === "number" && Number.isFinite(message.offset)) {
           const key = (value: unknown) => typeof value === "string" && /^[ep]:[\w:.-]{1,512}$/.test(value) ? value : undefined;
