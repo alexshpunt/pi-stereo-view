@@ -113,7 +113,13 @@ export function choiceList(ctx, question, opts = {}) {
   const { controller, form, t, text, palette } = ctx;
   const multi = typeOf(form, question) === "multi";
   const answer = form.answers[question.id];
-  const selected = new Set(answer?.values ?? []);
+  const own = answer?.customText ?? "";
+  const ownPictures = attached(ctx, question, "custom");
+  const hasOwn = hasText(own) || Boolean(ownPictures);
+  const writingOwn = form.editor?.kind === "custom" && form.editor.questionId === question.id;
+  const ownSelected = hasOwn && (writingOwn || Boolean(answer?.customSelected));
+  // Preview the draft as the only pick in single-choice mode. Keep the saved pick until commit so deleting the draft can restore it.
+  const selected = new Set(!multi && ownSelected ? [] : answer?.values ?? []);
   const optionId = opts.optionId ?? (index => `rpc-ask-option-${index}`);
   const noteId = opts.noteId ?? (index => `rpc-ask-option-note-${index}`);
   const pick = opts.pick ?? (index => controller.pick(index));
@@ -135,13 +141,8 @@ export function choiceList(ctx, question, opts = {}) {
       action: ctx.iconButton(noteId(index), "ask-note", `${hasText(optionNote) ? "Edit" : "Add"} note for ${option.label}`,
         () => (opts.onOption ?? (() => controller.openEditor("option", index)))(index), { dot: hasText(optionNote), key: keys(index) }) }));
   });
-  // "Write your own": the row after the options. With text it is the custom answer and its edit button.
-  const own = answer?.customText ?? "";
-  const ownPictures = attached(ctx, question, "custom");
-  const hasOwn = hasText(own) || Boolean(ownPictures);
   const ownIndex = question.options.length;
-  const writingOwn = form.editor?.kind === "custom" && form.editor.questionId === question.id;
-  const ownName = hasOwn && !writingOwn ? "Your own answer" : "Write your own";
+  const ownName = hasOwn ? "Your own answer" : "Write your own";
   const ownLabel = v_flex().flex_1().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(ownName));
   if (writingOwn) {
     const where = writingLine(ctx, question, "custom");
@@ -150,8 +151,8 @@ export function choiceList(ctx, question, opts = {}) {
     ownLabel.child(div().w_full().min_w(0).max_h(ctx.lineHeight * CUSTOM_LINES).overflow_hidden()
       .child(text().whitespace_normal().text_color(t.muted).child(own)));
   }
-  if (ownPictures) ownLabel.child(attachedLine(ctx, ownPictures));
-  return list.child(choiceRow(ctx, { index: ownIndex, on: Boolean(answer?.customSelected) && hasOwn, multi, label: ownLabel,
+  if (ownPictures && !writingOwn) ownLabel.child(attachedLine(ctx, ownPictures));
+  return list.child(choiceRow(ctx, { index: ownIndex, on: ownSelected, multi, label: ownLabel,
     id: optionId(ownIndex), name: ownName, pick, keys,
     action: hasOwn && !writingOwn ? ctx.iconButton(opts.ownEditId ?? "rpc-ask-own-edit", "ask-note", "Edit your own answer", opts.onOwn ?? (() => controller.openEditor("custom")), { key: keys(ownIndex) }) : undefined }));
 }

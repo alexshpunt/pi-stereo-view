@@ -64,6 +64,53 @@ describe("the form while the composer's answer mode owns the text editors", () =
     expect(texts(draw())).toContain("Writing in the answer window…");
   });
 
+  test("the custom draft replaces a single pick while writing, but empty Escape restores the pick", () => {
+    const { controller, draw } = answerModeForm();
+    const choice = (index: number) => draw().byId(`rpc-ask-option-${index}`);
+    const label = (index: number) => choice(index).styles.get("accessibility_label")?.[0];
+    choice(0).fire("on_click");
+    const tint = draw().byId("rpc-ask-option-0-row").styles.get("bg");
+    choice(2).fire("on_click");
+    expect(label(0)).toBe("12 labels, selected");
+    expect(label(2)).toBe("Write your own");
+
+    controller.setEditorText("Print 18 labels");
+    expect(label(0)).toBe("12 labels");
+    expect(label(2)).toBe("Your own answer, selected");
+    expect(texts(choice(2))).toContain("Writing in the message box…");
+    expect(draw().byId("rpc-ask-option-2-row").styles.get("bg")).toEqual(tint);
+
+    controller.setEditorText("  ");
+    controller.escape();
+    expect(label(0)).toBe("12 labels, selected");
+    expect(label(2)).toBe("Write your own");
+
+    choice(2).fire("on_click");
+    controller.setEditorText("Print 18 labels");
+    controller.escape();
+    expect(label(0)).toBe("12 labels");
+    expect(label(2)).toBe("Your own answer, selected");
+    expect(texts(choice(2))).toContain("Print 18 labels");
+    expect(controller.form().answers.print).toMatchObject({ values: [], customText: "Print 18 labels", customSelected: true });
+  });
+
+  test("an image-only custom draft lights up without deselecting a multiple choice", () => {
+    const { controller, draw, setWhere } = answerModeForm();
+    controller.toggleType();
+    draw().byId("rpc-ask-option-0").fire("on_click");
+    draw().byId("rpc-ask-option-2").fire("on_click");
+    setWhere("answer window");
+    const [question] = controller.flow().questions;
+    controller.editAnswer(question, (answer: { images: { custom: string[]; note: string[]; options: object } }) => {
+      answer.images = { custom: ["fixture-image"], note: [], options: {} };
+    });
+
+    const tree = draw();
+    expect(tree.byId("rpc-ask-option-0").styles.get("accessibility_label")).toEqual(["12 labels, selected"]);
+    expect(tree.byId("rpc-ask-option-2").styles.get("accessibility_label")).toEqual(["Your own answer, selected"]);
+    expect(texts(tree.byId("rpc-ask-option-2"))).toContain("Writing in the answer window…");
+  });
+
   test("the sheet and its Review omit their in-form editor while the floating answer holds the draft", () => {
     const { controller, drawSheet, setWhere } = answerModeForm();
     setWhere("answer window");
