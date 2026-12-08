@@ -151,6 +151,8 @@ const ASK_FEED_INSET = 200;
 /** The maximized ask form leaves this much of its pane's height around it. */
 const OVERLAY_VERTICAL = OVERLAY_INSET.top + OVERLAY_INSET.bottom;
 const RETRY_MS = 1500;
+// Leave time to report an unresolved warm start before the App's 8 s handoff deadline.
+const RETURN_WARM_WAIT_MS = 5_000;
 const END_SLOP = 4;
 const GO_TO_HIGHLIGHT_MS = 1500;
 
@@ -383,6 +385,7 @@ export class RpcPreviewView {
       } catch {
         this.composerMissing = true;
       }
+      this.advancePendingReturn();
       this.wake();
     });
     cx.spawn(async next => {
@@ -437,6 +440,7 @@ export class RpcPreviewView {
           this.asks.reset();
           this.failure = note;
           this.retryAt = Date.now() + RETRY_MS;
+          this.advancePendingReturn();
           this.wake();
         }, note => {
           this.notice = note;
@@ -461,6 +465,7 @@ export class RpcPreviewView {
   }
 
   close() {
+    this.pendingReturn = undefined;
     this.dialog.close();
     this.askAnswer.close();
     this.composer?.closeRpc();
@@ -495,8 +500,43 @@ export class RpcPreviewView {
   }
 
   returnTo(mode, report = () => {}) {
-    if (this.switching) { report("refused"); return; }
-    if (!this.ready || this.failure || !this.client || this.client.closed || !this.composer) {
+    if (this.switching || this.pendingReturn) { report("refused"); return; }
+    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
+    const intent = { mode, report, owner, session, client: this.client };
+    if (!this.returnIsWarming()) { this.sendReturn(intent); return; }
+    this.pendingReturn = intent;
+    this.notice = "Waiting for Pi to connect before switching…";
+    this.wake();
+    this.cx.timer.after(RETURN_WARM_WAIT_MS, () => {
+      if (this.pendingReturn !== intent) return;
+      this.pendingReturn = undefined;
+      this.notice = "Pi is still connecting. Try switching again after it connects.";
+      this.wake();
+      report("refused", "warming");
+    });
+  }
+
+  returnIsWarming() {
+    return !this.closed && !this.failure && this.client && !this.client.closed && !this.composerMissing
+      && (!this.ready || !this.composer);
+  }
+
+  advancePendingReturn() {
+    const intent = this.pendingReturn;
+    if (!intent || (intent.client === this.client && this.returnIsWarming())) return;
+    this.pendingReturn = undefined;
+    this.sendReturn(intent);
+  }
+
+  sendReturn({ mode, report, owner, session, client }) {
+    const current = props() ?? {};
+    if (current.rpcOwner !== owner || current.rpcSession !== session || this.client !== client) {
+      this.notice = "Pi changed while switching. Try again from the current pane.";
+      this.wake();
+      report("refused");
+      return;
+    }
+    if (this.closed || this.failure || !client || client.closed || !this.composer || this.composerMissing) {
       this.notice = "Pi is not connected. Reconnect or use the pane’s recovery action.";
       this.wake();
       report("unavailable");
@@ -508,13 +548,12 @@ export class RpcPreviewView {
       report("refused");
       return;
     }
-    const { rpcOwner: owner, rpcSession: session } = props() ?? {};
     this.switching = true;
     this.notice = "Returning to Pi…";
     this.wake();
     this.cx.spawn(async () => {
       try {
-        const result = await this.client.request("handoff", { owner, session, mode, draft: false });
+        const result = await client.request("handoff", { owner, session, mode, draft: false });
         if (result?.outcome === "switching") { report("switching"); return; }
         report(result?.error && !result.unavailable ? "refused" : "unavailable");
         this.notice = result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.";
@@ -562,6 +601,7 @@ export class RpcPreviewView {
       }
     }
     if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
+    this.advancePendingReturn();
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
   }
 
@@ -2567,7 +2607,7 @@ export class RpcPreviewView {
       this.wakeRow(this.detailResizeRow);
       if (!this.detailState.drag) this.detailResizeRow = undefined;
     });
-    const status = this.copyError ?? this.failure ?? (!this.ready ? "Connecting to Pi…" : this.notice ?? null);
+    const status = this.copyError ?? this.failure ?? this.notice ?? (!this.ready ? "Connecting to Pi…" : null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
