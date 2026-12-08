@@ -1214,11 +1214,15 @@ def run_sheet(theme: str, size: str) -> None:
         sheet_open = (((probe.get("windows") or {}).get("wins") or {}).get("sheet") or {}).get("open") is True
         check(f"[{n}] sheet: Esc closes only the answer window and keeps the note",
               sheet_open and hub_matches(case, "bench", "note", text), {"sheetOpen": sheet_open})
+        centered = case.wait_probe(lambda p: window_rect(p, "sheet") == sheet_rect, "the sheet to return to its original rectangle")
+        check(f"[{n}] sheet: auto placement recenters the sheet after Esc",
+              window_rect(centered, "sheet") == sheet_rect, {"before": sheet_rect, "after": window_rect(centered, "sheet")})
         focused = case.wait_probe(lambda p: p.get("askFocused") == "rpc-ask-q0-note", "focus to return to the sheet's note button")
         check(f"[{n}] sheet: Esc returns focus to the note button, not the covered composer",
               not comp(focused).get("fieldFocused"), focused.get("askFocused"))
         ordinary_ok(case, "sheet")
         nothing_sent(case, base, "sheet")
+        case.shot("sheet-esc-kept", full=True)
     except Exception as error:  # noqa: BLE001
         check(f"[{n}] sheet completed", False, str(error)[:900])
         dump(case, "sheet-failure")
