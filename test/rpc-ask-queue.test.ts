@@ -72,6 +72,35 @@ describe("the background queue in the store", () => {
 });
 
 describe("the queue view", () => {
+  test("a new blocking ask takes the dock, then the open background draft returns ahead of later queued forms", async () => {
+    const { store, controller, draw, calls, settle } = setup(280);
+    store.receive(bridge.snapshot("e1", 0, [bridge.background("first", 1), bridge.background("later", 2)]));
+    controller.pick(1);
+    controller.openEditor("question");
+    controller.setEditorText("Keep the first background note.");
+    expect(controller.flow().flowId).toBe("first");
+
+    store.receive(bridge.changed("e1", 1, bridge.flow("blocking", { order: 3, title: "Blocking now" })));
+    expect(texts(draw().byId("rpc-ask-form"))).toContain("Blocking now");
+    expect(controller.queue.items().map(({ flowId, state }: { flowId: string; state: string }) => [flowId, state]))
+      .toEqual([["blocking", "Open"], ["first", "Queued"], ["later", "Queued"]]);
+    expect(controller.probe().answered).toBe(0);
+    expect(calls.filter(call => call.name === "submit" || call.name === "cancel")).toHaveLength(0);
+
+    controller.pick(0);
+    controller.next();
+    controller.review("submit");
+    expect(calls.filter(call => call.name === "submit")).toHaveLength(0);
+    controller.review("submit");
+    await settle();
+
+    expect(controller.flow().flowId).toBe("first");
+    expect(controller.form()).toMatchObject({ editor: null, step: 0, answers: { color: { values: ["red"], note: "Keep the first background note." } } });
+    expect(controller.queue.items().map(({ flowId }: { flowId: string }) => flowId)).toEqual(["first", "later"]);
+    expect(calls.filter(call => call.name === "submit").map(call => call.fields.flowId)).toEqual(["blocking"]);
+    expect(calls.filter(call => call.name === "cancel" || call.name === "queue")).toHaveLength(0);
+  });
+
   test("pending counts the questions of the background forms; a blocking form is not pending; an answered form drops out", () => {
     const { store, controller } = setup();
     store.receive(bridge.snapshot("e1", 0, [bridge.flow("fg", { order: 1 }), bridge.background("b1", 2), bridge.background("b2", 3)]));

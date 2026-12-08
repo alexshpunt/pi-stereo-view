@@ -29,6 +29,17 @@ export class AskQueueView {
   /** Whether the flow may take the surface: a put-aside queue gives it up, a blocking form never does. */
   shows(flow) { return !(this.isBackground(flow) && this.store.aside); }
 
+  /** A blocking ask holds the agent's turn. Take it first without changing the order or aside state of the background queue. */
+  front() {
+    let background;
+    for (const flow of this.store.open()) {
+      if (this.controller.finished.has(flow.flowId)) continue;
+      if (!this.isBackground(flow)) return flow;
+      if (this.shows(flow)) background ??= flow;
+    }
+    return background;
+  }
+
   /** Open background forms this view has not answered or cancelled itself, in surface order. */
   pendingFlows() {
     return this.store.open().filter(flow => this.isBackground(flow) && !this.controller.finished.has(flow.flowId));
@@ -44,7 +55,12 @@ export class AskQueueView {
     const shown = open.filter(flow => this.shows(flow));
     const aside = open.filter(flow => !this.shows(flow));
     const row = (flow, state) => ({ flowId: flow.flowId, title: flow.title ?? flow.questions[0]?.label ?? "Questions", state: STATES[state] });
-    return [...shown.map(flow => row(flow, flow.flowId === current?.flowId ? "open" : "queued")), ...aside.map(flow => row(flow, "aside"))];
+    const visible = shown.find(flow => flow.flowId === current?.flowId);
+    return [
+      ...(visible ? [row(visible, "open")] : []),
+      ...shown.filter(flow => flow !== visible).map(flow => row(flow, "queued")),
+      ...aside.map(flow => row(flow, "aside")),
+    ];
   }
 
   /** No form on screen, but the queue holds forms that are put aside: the dock offers "Resume questions". */
