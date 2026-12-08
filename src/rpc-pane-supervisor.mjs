@@ -52,7 +52,8 @@ async function reopen(mode, reason = "") {
 }
 
 function failed(reason) {
-  void reopen("tui", `${reason} Reopening the saved Pi session in the terminal.`);
+  const note = launch.recovery?.note;
+  void reopen("tui", `${reason} Reopening the saved Pi session in the terminal.${note ? ` ${note}` : ""}`);
 }
 
 function handle(message) {
@@ -85,9 +86,11 @@ try {
   worker = new Worker(`
     const { parentPort, workerData } = require("node:worker_threads");
     import(workerData.runtime).then(runtime =>
-      runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, message => parentPort.postMessage(message))
+      runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory,
+        message => parentPort.postMessage(message), workerData.recovery)
     ).catch(() => parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." }));
-  `, { eval: true, execArgv: [], workerData: { runtime: launch.runtime, file: launch.file, view: launch.view, directory } });
+  `, { eval: true, execArgv: [], workerData: { runtime: launch.runtime, file: launch.file, view: launch.view, directory,
+    recovery: launch.recovery } });
   worker.on("message", handle);
   worker.once("error", () => failed("The GUI v2 broker stopped unexpectedly."));
   worker.once("exit", code => failed(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`));

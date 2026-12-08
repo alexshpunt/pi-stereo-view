@@ -170,6 +170,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let closing = false;
   let attached = false;
   let shuttingDown = false;
+  let returnCommitted = false;
   let transitionFence: string | undefined;
   let receivedSignal = false;
   const preferencesFile = join(live?.launch.env?.PI_CODING_AGENT_DIR ?? process.env.PI_CODING_AGENT_DIR ??
@@ -520,6 +521,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
               if (!current.model || !current.thinkingLevel) throw new Error("Pi did not report its model and reasoning level.");
               if (performance.now() >= beforeExpiry) throw new Error("The switch took too long. Try again.");
               live.stop(message.mode, { model: modelKey(current.model), thinking: current.thinkingLevel }, beforeExpiry);
+              returnCommitted = true;
               // Commit cannot depend on the viewer staying connected or reading its reply.
               clients.delete(socket);
               socket.end(JSON.stringify({ type: "response", rq, result: { outcome: "switching" } }) + "\n");
@@ -683,10 +685,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   };
   pi.once("error", error => exited(error.message));
-  pi.once("close", code => {
-    exited(`Pi RPC exited (${code ?? "signal"})`);
+  pi.once("close", (code, signal) => {
+    const reason = `Pi RPC exited (${code ?? signal ?? "unknown"}).`;
+    exited(reason);
     if (attached && live && !receivedSignal) {
-      void close().finally(() => live.exit(shuttingDown ? undefined : "Pi RPC closed unexpectedly."));
+      void close().finally(() => live.exit(returnCommitted && code === 0 ? undefined : reason));
     }
   });
   try {
