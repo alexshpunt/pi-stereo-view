@@ -51,6 +51,7 @@ type RpcResponse = { success: boolean; data?: unknown; error?: string };
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
+  title?: string; caption?: string; herdr?: true;
   /** Pi's id of a tool call and the saved endings of the background terminals it started (terminal rows, LPT-2256). */
   callId?: string; terminals?: TerminalEnd[];
 } & Partial<ToolCallHeader>;
@@ -104,6 +105,8 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
     return a.text === b.text && a.streaming === b.streaming &&
       a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage;
   }
+  if (a.kind === "session-card" && b.kind === "session-card" &&
+      (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr)) return false;
   return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
     a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming &&
     a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage;
@@ -178,7 +181,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let display = await loadPreferences(preferencesFile).catch(() => undefined);
   const stopPreferences = watchPreferences(preferencesFile, next => { display = next; wake(); });
 
-  function rpc(type: string, fields: object = {}, timeout?: number): Promise<unknown> {
+  function rpc(type: string, fields: object = {}, timeout?: number, onResponse?: (data: unknown) => void): Promise<unknown> {
     const id = String(++requestId);
     return new Promise((resolve, reject) => {
       const timer = timeout === 0 ? undefined : setTimeout(() => {
@@ -187,8 +190,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }, timeout ?? REQUEST_TIMEOUT_MS);
       pending.set(id, response => {
         clearTimeout(timer);
-        if (response.success) resolve(response.data);
-        else reject(new Error(response.error || `Pi rejected ${type}`));
+        if (!response.success) {
+          reject(new Error(response.error || `Pi rejected ${type}`));
+          return;
+        }
+        try {
+          onResponse?.(response.data);
+          resolve(response.data);
+        } catch (error) { reject(error); }
       });
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
         if (error) pending.get(id)?.({ success: false, error: error.message });
@@ -301,11 +310,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
 
   async function commit(): Promise<void> {
     try {
-      const data = await rpc("get_entries", history.cursor ? { since: history.cursor } : {});
-      if (!data || !Array.isArray((data as Entries).entries)) throw new Error("Pi did not return session entries");
-      const entries = data as Entries;
-      if (!attached && live && !live.preservesStartupLeaf(entries)) throw new Error("Pi reopened a different history position.");
-      history.commit(entries);
+      await rpc("get_entries", history.cursor ? { since: history.cursor } : {}, undefined, data => {
+        if (!data || !Array.isArray((data as Entries).entries)) throw new Error("Pi did not return session entries");
+        const entries = data as Entries;
+        if (!attached && live && !live.preservesStartupLeaf(entries)) throw new Error("Pi reopened a different history position.");
+        // Apply the checkpoint at its position in Pi's stdout stream. The next
+        // delivery can already follow the response in the same stdout chunk.
+        history.commit(entries);
+      });
     } catch (error) {
       // Keep the live suffix, so a failed checkpoint can be retried without dropping an accepted turn.
       failure = errorMessage(error);
@@ -606,7 +618,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           result ??= { ok: true };
         } else if (op === "copy") {
           const row = typeof id === "string" ? byId.get(id) : undefined;
-          if (!row || (row.kind !== "user" && row.kind !== "assistant" && row.kind !== "reasoning")) {
+          if (!row || row.kind === "tool" || row.kind === "notice") {
             throw new Error("This message is no longer available");
           }
           result = { text: row.kind === "reasoning" ? row.text : row.copyText ?? row.text };
