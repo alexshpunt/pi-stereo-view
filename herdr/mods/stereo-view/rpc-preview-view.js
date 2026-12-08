@@ -8,7 +8,7 @@ import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { focused, layoutOptions, props, setShared, settings, shared, theme } from "herdr";
+import { checking, focused, layoutOptions, props, run, setShared, settings, shared, theme } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
@@ -431,12 +431,37 @@ export class RpcPreviewView {
     this.wake();
   }
 
+  reportConnection(connected) {
+    // Older Apps interpret this as an unknown command, so opt in only with the host's capability.
+    if (!!this.reportedConnection === connected || checking() || props()?.rpcViewResults !== 3) return;
+    this.reportedConnection = connected;
+    run("pane.view_result", { outcome: "ready", connected });
+  }
+
+  reportMountedConnection() {
+    // A previous connection's rows may still be on screen during reconnect.
+    this.reportConnection(!!this.client && this.connectedClient === this.client && !this.client.closed
+      && !this.closed && !this.failure && !!this.composer && !this.composerMissing
+      && this.width > 0 && this.height > 0);
+  }
+
   connect() {
     this.retryAt = undefined;
+    this.connectedClient = undefined;
+    this.reportConnection(false);
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
-      this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
-        (rows, busy, failure, composer, dialog, display) => this.updateRows(rows, busy, failure, composer, dialog, display), note => {
+      const client = this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
+        (rows, busy, failure, composer, dialog, display) => {
+          if (this.client !== client) return;
+          const firstSnapshot = this.connectedClient !== client;
+          this.connectedClient = client;
+          this.updateRows(rows, busy, failure, composer, dialog, display);
+          if (failure) this.reportConnection(false);
+          if (firstSnapshot) this.wake(false);
+        }, note => {
+          if (this.client !== client) return;
+          this.reportConnection(false);
           this.terminals.reset();
           this.asks.reset();
           this.failure = note;

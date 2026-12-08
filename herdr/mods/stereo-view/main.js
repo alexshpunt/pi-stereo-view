@@ -2048,7 +2048,11 @@ export default class StereoView extends View {
     if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
     if (current?.overlay && current?.kitWindow) return this.kitCopy?.render() ?? div().size_full();
     if (current?.overlay && current?.terminalPopup) return this.terminalPopup?.renderPanel() ?? div().size_full();
-    if (this.rpcPreview) return this.rpcPreview.render();
+    if (this.rpcPreview) {
+      const frame = this.rpcPreview.render();
+      this.rpcPreview.reportMountedConnection();
+      return frame;
+    }
     this.visibleHistoryPanels = new Set();
     this.trees?.setVisibleLivePanes(this.visibleHistoryPanels);
     syncTypography();
