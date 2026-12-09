@@ -45,6 +45,13 @@ function Configure-Home([string]$Case, [string]$Appearance) {
 }
 
 function New-Environment([string]$Case, [string]$Profile) {
+    # Model the interactive Windows user's machine + user PATH without reading
+    # the live App or inheriting unrelated environment variables into the stand.
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $path = [Environment]::ExpandEnvironmentVariables("$machinePath;$userPath")
+    $node = @($path -split ';' | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'node.exe') -PathType Leaf) })
+    if (!$node.Count) { throw 'Windows Node is required on the modeled PATH to stage diagram images.' }
     @{
         SystemRoot=$env:SystemRoot; WINDIR=$env:SystemRoot; SystemDrive=$env:SystemDrive
         ComSpec=(Join-Path $system 'cmd.exe'); USERNAME=$env:USERNAME; OS='Windows_NT'; PATHEXT='.COM;.EXE;.BAT;.CMD'
@@ -52,7 +59,7 @@ function New-Environment([string]$Case, [string]$Profile) {
         LOCALAPPDATA=(Join-Path $Case 'local'); APPDATA=(Join-Path $Case 'roaming')
         TEMP=(Join-Path $Case 'tmp'); TMP=(Join-Path $Case 'tmp')
         PI_CODING_AGENT_DIR=(Join-Path $Case 'agent'); HERDR_APP_HOME=$Profile
-        HC_SESSION=($run.runtime -split '/')[-1]; PATH="$system;$env:SystemRoot"
+        HC_SESSION=($run.runtime -split '/')[-1]; PATH=$path
         PI_OFFLINE='1'; DISABLE_AUTOUPDATER='1'; HERDR_TELEMETRY='0'; DO_NOT_TRACK='1'
         HERDR_RELEASES_URL='http://127.0.0.1:1'
     }
