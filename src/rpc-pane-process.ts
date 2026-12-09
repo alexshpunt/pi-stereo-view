@@ -34,6 +34,7 @@ export class RpcPaneProcess extends EventEmitter {
     switch (message.type) {
       case "pi-spawned":
         this.pid = message.pid;
+        this.emit("spawn");
         break;
       case "pi-output":
         this.stdout.write(message.chunk!, () => this.port.postMessage({ type: "pi-drained" }));

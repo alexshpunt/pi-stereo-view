@@ -1,7 +1,9 @@
-import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { HistorySnapshot, type SessionBoundary } from "./rpc-history-jsonl.ts";
+import { readHistoryIdentity } from "./rpc-history-record.ts";
 import type { Entries } from "./rpc-preview-history.ts";
 
-export type SessionBoundary = { dev: number; ino: number; size: number };
+export type { SessionBoundary } from "./rpc-history-jsonl.ts";
 
 export function sessionBoundary(file: string): SessionBoundary {
   const { dev, ino, size } = statSync(file);
@@ -12,17 +14,26 @@ export function sessionBoundary(file: string): SessionBoundary {
  * Where the saved session ends now: its last entry and the file's identity. A recovered pane reopens the file after
  * the writer that staged the plan has added turns to it, so the plan's own boundary is out of date by then.
  */
-export function savedSessionPosition(file: string): { leafId: string | null; sessionBoundary: SessionBoundary } {
-  const { dev, ino } = statSync(file);
-  const bytes = readFileSync(file);
-  // The size is that of the bytes read, so a writer appending meanwhile is caught by the broker's own comparison.
-  const sessionBoundary = { dev, ino, size: bytes.length };
-  const lines = bytes.toString("utf8").split("\n").filter(line => line.trim());
-  const last = lines.at(-1);
-  if (!last || lines.length < 2) return { leafId: null, sessionBoundary };
-  const id = (JSON.parse(last) as { id?: unknown }).id;
-  if (typeof id !== "string" || !id) throw new Error("The saved session does not end with an entry.");
-  return { leafId: id, sessionBoundary };
+export async function savedSessionPosition(file: string): Promise<{ leafId: string | null; sessionBoundary: SessionBoundary }> {
+  const snapshot = await HistorySnapshot.open(file);
+  try {
+    const sessionBoundary = snapshot.boundary;
+    for await (const span of snapshot.scan({ direction: "reverse" })) {
+      const identity = await readHistoryIdentity(snapshot, span);
+      if (identity) return { leafId: identity.id, sessionBoundary };
+      const text = (await snapshot.read(span, 64 * 1024))?.toString("utf8").trim();
+      if (text === "") continue;
+      if (span.start === 0 && text) {
+        try {
+          if (JSON.parse(text)?.type === "session") break;
+        } catch { /* A malformed tail is not a verified checkpoint. */ }
+      }
+      throw new Error("The saved session does not end with an entry.");
+    }
+    return { leafId: null, sessionBoundary };
+  } finally {
+    await snapshot.close();
+  }
 }
 
 /** Pi 1.8 appends plain custom entries without adding them to the model context. */

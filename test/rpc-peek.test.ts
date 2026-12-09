@@ -72,8 +72,8 @@ function mount(place: "tab" | "peek" | "reader", route = "ABCDEF") {
   }), new Map(), () => true);
   actions.length = 0; // The native host independently mounts the browser and composer.
   const runActions = async () => { for (const action of actions.splice(0)) await action(); };
-  function ready(writable: boolean, dialog?: unknown) {
-    line(JSON.stringify({ type: "ready", count: 0, composer: { writable }, dialog }));
+  function ready(writable: boolean, dialog?: unknown, history?: unknown) {
+    line(JSON.stringify({ type: "ready", count: 0, composer: { writable }, dialog, history }));
     for (const job of jobs.splice(0)) job();
   }
   return { view, sent, ready, focus, kill, cx, runActions };
@@ -145,7 +145,9 @@ test("a duplicate history-only peek leaves the tab as the only view that can han
   const f = mount("reader");
   try {
     expect(f.sent[0]).toEqual({ op: "subscribe", writable: false });
-    f.ready(false);
+    const tail = { sessionId: "saved", branch: 1, generation: 1, before: "previous", sourceCount: 1, complete: false };
+    f.ready(false, undefined, tail);
+    expect(f.view.historyWindow).toEqual(tail);
     expect(f.view.ownsComposer()).toBe(false);
     const tree = f.view.render() as Element;
     expect(tree.byId("rpc-peek-history-only")).toBeTruthy();
@@ -223,9 +225,13 @@ test("a closed relay cannot strand the peek's child windows or change the tab's 
     expect(terminalPopupHost(peekPopup).store).toBe(old.view.terminals);
 
     const disposeLivePage = vi.fn();
+    const disposeHistorySearch = vi.fn();
     old.view.livePages = { hide: disposeLivePage };
+    old.view.historySearch = { bar: { dispose: disposeHistorySearch } };
     old.kill.mockImplementation(() => { throw new Error("Relay was already stopped by App"); });
     expect(() => old.view.close()).toThrow();
+    expect(disposeHistorySearch).toHaveBeenCalledOnce();
+    expect(old.view.historySearch).toBeUndefined();
     expect(disposeLivePage).toHaveBeenCalledWith(true);
     expect([...app.opened.keys()]).toEqual([tabWindow, tabPopup]);
     expect(copy(lastPeekWindow)).toBeUndefined();
