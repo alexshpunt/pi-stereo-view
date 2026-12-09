@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
 import { plainHtml } from "./rpc-preview-tools.js";
 import { activityClockSample, CLOCK_INK_PAD } from "./rpc-activity-clock.js";
-import { rpcSignalColor, rpcStatusColor } from "./rpc-turn-colors.js";
+import { rpcNoticeSignalColor, rpcStatusColor } from "./rpc-turn-colors.js";
 
 const DOT_SIZE = 8;
 const ROW_GAP = 8;
@@ -13,8 +13,8 @@ const severityLabel = { info: "Information", warning: "Warning", error: "Error" 
 
 function noticeColors(t, severity) {
   if (severity === "info") return { dot: rpcStatusColor(t, t.info ?? t.ansi4), text: t.foreground };
-  const signal = severity === "error" ? t.danger ?? t.ansi1 ?? t.blocked : t.warning ?? t.ansi3 ?? t.working;
-  const ink = rpcSignalColor(t, signal);
+  const signal = severity === "error" ? t.ansi1 ?? t.blocked : t.working ?? t.ansi3;
+  const ink = rpcNoticeSignalColor(t, signal);
   return { dot: ink, text: ink };
 }
 
@@ -27,7 +27,8 @@ export function renderNotice(row, { t, ui, uiSize, firstLine, clock, copy }) {
     .py(ROW_PAD).role("group").accessibility_label(label);
   if (clock) line.child(clock);
   line.child(h_flex().flex_none().h(firstLine).items_center().px(DOT_INSET)
-    .child(div().size(DOT_SIZE).rounded_full().bg(ink.dot).tooltip(severity)));
+    .child(div().size(DOT_SIZE).rounded_full().bg(ink.dot)
+      .when(row.severity === "info", dot => dot.opacity(0.55)).tooltip(severity)));
   line.child(div().flex_1().min_w(0).child(
     TextView.html(`rpc-notice-text-${row.id}/${ui}/${uiSize}`, plainHtml(row.text))
       .selectable(true).scrollable(false).font_family(ui).text_size(uiSize).text_color(ink.text)));
@@ -36,10 +37,10 @@ export function renderNotice(row, { t, ui, uiSize, firstLine, clock, copy }) {
 }
 
 /** The virtual list only measures the visible rows; use the same fixed columns for its estimates. */
-export function estimateNotice(row, width, glyph, firstLine, showClock, copyHeight) {
+export function estimateNotice(row, width, glyph, firstLine, showClock, copyWidth, copyHeight) {
   const clockWidth = showClock ? activityClockSample(true).length * glyph + 2 * CLOCK_INK_PAD + ROW_GAP : 0;
-  const bodyWidth = width - clockWidth - DOT_SIZE - 2 * DOT_INSET - ROW_GAP - (copyHeight ? copyHeight + ROW_GAP : 0);
+  const bodyWidth = width - clockWidth - DOT_SIZE - 2 * DOT_INSET - ROW_GAP - (copyWidth ? copyWidth + ROW_GAP : 0);
   const cols = Math.max(1, Math.floor(bodyWidth / glyph));
   const lines = row.text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / cols)), 0);
-  return Math.max(copyHeight, lines * firstLine) + 2 * ROW_PAD;
+  return Math.max(copyWidth ? copyHeight : 0, lines * firstLine) + 2 * ROW_PAD;
 }

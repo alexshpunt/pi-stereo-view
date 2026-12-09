@@ -121,6 +121,7 @@ const TOOL_FOLD_MINOR = 5;
 const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
+const NOTICE_ACTION_WIDTH = 30; // Notice Copy plate keeps the mockup's horizontal breathing room.
 const NESTED_HOVER_INSET = 4;
 const NESTED_ROW_BLEED = 6;
 const ACTIVITY_ROW_EXTRA_BLEED = 3; // Shared side inset for Activity bands and cards; leaves room around the clock.
@@ -892,7 +893,7 @@ export class RpcPreviewView {
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(uiSize),
-      !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : ACTION_HEIGHT);
+      !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : NOTICE_ACTION_WIDTH, ACTION_HEIGHT);
     const lines = this.messageText(row).split("\n");
     // Code units suffice for an estimate; only visible rows need exact native
     // measurements. Expanding every historical line into code points is costly.
@@ -1648,19 +1649,20 @@ export class RpcPreviewView {
     return svg(`mods/stereo-view/icons/${name}.svg`).text_color(color);
   }
 
-  actionPlate(name, t, parent, { hot, pressed, color, visible = true, toolCard = false }) {
+  actionPlate(name, t, parent, { hot, pressed, color, visible = true, toolCard = false, notice = false }) {
     const layers = rpcActionLayers(t, parent, toolCard);
     const bg = pressed ? layers.down : layers.hot;
     const ink = color ?? (hot ? rpcPlatedActionColor(t, bg, pressed, toolCard) : rpcActionColor(t));
-    return h_flex().size(ACTION_HEIGHT - 2 * NESTED_HOVER_INSET).rounded(TOOL_RADIUS)
+    return h_flex().w(notice ? NOTICE_ACTION_WIDTH : ACTION_HEIGHT - 2 * NESTED_HOVER_INSET)
+      .h(notice ? ACTION_HEIGHT : ACTION_HEIGHT - 2 * NESTED_HOVER_INSET).rounded(TOOL_RADIUS)
       .items_center().justify_center().when(hot, el => el.bg(bg))
       .child(this.actionIcon(name, ink).size(ICON).when(!visible && !hot, icon => icon.opacity(0)));
   }
 
-  actionWell(name, t, id, parent, color = undefined, toolCard = false, visible = true) {
+  actionWell(name, t, id, parent, color = undefined, toolCard = false, visible = true, notice = false) {
     const hot = this.turnHover.pointsAtAction(id, window.mouse_position());
     const pressed = this.pressedTarget?.id === id;
-    return this.actionPlate(name, t, parent, { hot, pressed, color, visible, toolCard });
+    return this.actionPlate(name, t, parent, { hot, pressed, color, visible, toolCard, notice });
   }
 
   pressAction(element, id, row, goTo = false) {
@@ -1702,7 +1704,7 @@ export class RpcPreviewView {
         : row.kind === "reasoning" ? "Copy thought"
           : row.kind === "user" ? "Copy user message" : "Copy Pi reply";
     const id = `rpc-copy-${row.id}`;
-    return Button.new(id).flex_none().size(ACTION_HEIGHT)
+    return Button.new(id).flex_none().w(isNotice ? NOTICE_ACTION_WIDTH : ACTION_HEIGHT).h(ACTION_HEIGHT)
       .rounded(TOOL_RADIUS).cursor_pointer().text_color(copied ? t.accent : t.muted)
       .when(!!this.activity, button => this.pressAction(
         this.trackActivityControl(this.keyboardFocus(button, id, style => style.border_2().border_color(t.accent)), id), id, row))
@@ -1737,7 +1739,7 @@ export class RpcPreviewView {
         });
       })
       .child(this.activity
-        ? this.actionWell(copied ? "check" : "copy", t, id, parent, copied ? t.accent : undefined, false, visible)
+        ? this.actionWell(copied ? "check" : "copy", t, id, parent, copied ? t.accent : undefined, false, visible, isNotice)
         : this.actionIcon(copied ? "check" : "copy", copied ? t.accent : t.muted).size(ICON));
   }
 
@@ -2116,7 +2118,7 @@ export class RpcPreviewView {
   noticeLineHeight(uiSize) { return Math.ceil(uiSize * NATIVE_LINE_RATIO); }
 
   noticeClock(row, clock, t, fill, firstLine) {
-    const layers = rpcClockLayers(t, this.turnColors(row, t), fill, false);
+    const layers = rpcClockLayers(t, this.turnColors(row, t), fill, this.rowIsHighlighted(row));
     return renderActivityClock({
       sizingInk: sample => this.clockInk(this.clockDigits(sample)).opacity(0),
       slot: (height, sizingInk, overlay) => h_flex().flex_none().relative().h(height).items_center()
@@ -2441,7 +2443,7 @@ export class RpcPreviewView {
     const colors = this.turnColors(row, t);
     const onMessage = (row.kind === "user" && !row.pendingSend) || row.kind === "assistant";
     let fill = colors.fill;
-    if (onMessage) {
+    if (onMessage || row.kind === "extension-notice") {
       if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
       else if (this.turnHover.highlightsRow(row) && this.display?.turns && this.display.turnHover && row.turn) {
         fill = row.kind === "assistant" ? rpcReplySurface(t, fill) : rpcRowSurface(t, fill);
