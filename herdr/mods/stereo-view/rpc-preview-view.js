@@ -2444,7 +2444,7 @@ export class RpcPreviewView {
     if (onMessage || row.kind === "extension-notice") {
       if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
       else if (this.turnHover.highlightsRow(row) && this.display?.turns && this.display.turnHover && row.turn) {
-        fill = row.kind === "assistant" ? rpcReplySurface(t, fill) : rpcRowSurface(t, fill);
+        fill = row.kind === "user" ? rpcRowSurface(t, fill) : rpcReplySurface(t, fill);
       }
     }
     const ctx = { theme: t, scale: zoom, fontSize: uiSize, fontFamily: ui,

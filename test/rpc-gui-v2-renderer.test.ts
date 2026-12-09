@@ -309,6 +309,28 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     } finally { close(); }
   });
 
+  test("uses the same hover plate for a notice and an assistant message in one turn", () => {
+    const rows: HistoryRow[] = [
+      { id: "user", kind: "user", text: "Hello", turn: 1 },
+      { id: "reply", kind: "assistant", text: "A reply", timestamp: 345_000, turn: 1 },
+      { id: "notify:hover", kind: "extension-notice", lane: "chat", severity: "warning", text: "A warning", timestamp: 345_000, turn: 1 },
+    ];
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const rowPlate = (tree: Element, id: string) => {
+      const plates = tree.byId(`rpc-turn-part-${id}`).nodes.filter((node): node is Element =>
+        node instanceof Element && node.styles.has("bg") && node.styles.has("rounded"));
+      expect(plates).toHaveLength(1);
+      return plates[0]!.styles.get("bg");
+    };
+    try {
+      syncVisible();
+      draw().byId("rpc-copy-reply").fire("on_hover", true);
+      const replyPlate = rowPlate(draw(), "reply");
+      draw().byId("rpc-copy-notify:hover").fire("on_hover", true);
+      expect(rowPlate(draw(), "notify:hover")).toEqual(replyPlate);
+    } finally { close(); }
+  });
+
   test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
     const rows: HistoryRow[] = [
       { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },
