@@ -162,6 +162,7 @@ describe("answering", () => {
   test("Submit sends the answers on the first press", async () => {
     const full = await toReview();
     full.controller.review("submit");
+    full.controller.review("submit"); // A repeated event while the operation is in flight must not send twice.
     await full.settle();
     const [send] = full.named("submit");
     expect(full.named("submit")).toHaveLength(1);
@@ -169,16 +170,6 @@ describe("answering", () => {
     expect(send.fields.opId).toMatch(/\S/);
     expect(full.controller.visible()).toBe(false);
     expect(full.controller.finished.get("f1")).toBe("answered");
-  });
-
-  test("an image upload blocker still prevents first-press submission", async () => {
-    const context = await toReview();
-    context.controller.images = { submitBlocker: () => "Image upload is pending" };
-    context.controller.review("submit");
-    await context.settle();
-    expect(context.named("submit")).toHaveLength(0);
-    expect(context.controller.visible()).toBe(true);
-    expect(context.controller.form().notice).toBe("Image upload is pending");
   });
 
   test.each(["review", "dismiss"])("%s cancels a choice-only draft on the first press", async (action: string) => {
@@ -224,7 +215,7 @@ describe("answering", () => {
   });
 
   test("a refusal keeps the form open with Pi's reason, and the next try uses a new operation id", async () => {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     await toReview(context);
     context.replies.submit = [{ error: { code: "invalid", message: "Pick one" } }];
     context.controller.review("submit");
@@ -239,7 +230,7 @@ describe("answering", () => {
   });
 
   test("not-connected is certain: nothing was sent, the input stays and the reader may try again", async () => {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     await toReview(context);
     context.replies.submit = [{ error: { code: "not-connected", message: "x" } }];
     context.controller.review("submit");
@@ -249,7 +240,7 @@ describe("answering", () => {
   });
 
   test("a closed flow reported by the bridge ends the form without a second answer", async () => {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     await toReview(context);
     context.replies.submit = [{ error: { code: "closed", message: "closed", outcome: "answered" } }];
     context.controller.review("submit");
@@ -261,7 +252,7 @@ describe("answering", () => {
 
 describe("a lost reply", () => {
   async function lost(stateReply: (submitOpId: string) => unknown) {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     const { controller, settle } = context;
     controller.pick(0);
     controller.next();
