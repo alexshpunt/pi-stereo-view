@@ -16,6 +16,12 @@ import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.t
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
+const WRITER_WATCHDOG = new URL("./rpc-pane-writer-watchdog.mjs", import.meta.url);
+
+/** The kept root's recovery must work even if package files disappear after exec. */
+export function stagedSupervisorSource(): string {
+  return [WRITER_WATCHDOG, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
+}
 const LABEL_WAIT_MS = 5_000;
 const FLOCK = "/usr/bin/flock";
 const SETPRIV = "/usr/bin/setpriv";
@@ -37,7 +43,7 @@ type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: R
 
 type BrokerNotice =
   | { type: "ready" }
-  | { type: "startup-phase"; phase: number; label: string }
+  | { type: "startup-phase"; phase: number; label: string; writer: boolean }
   | { type: "startup-progress"; phase: number; value: number }
   | { type: "returning"; args: string[]; attempt?: string }
   | { type: "exit"; mode: string; args: string[]; reason?: string }
@@ -118,7 +124,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
 
 function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch): () => never {
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
-  const source = readFileSync(SUPERVISOR, "utf8");
+  const source = stagedSupervisorSource();
   const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
     recovery, attempt: recovery ? undefined : plan.attempt });
   return () => {
@@ -200,7 +206,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
   await serveRpcPane([], {
     identity: plan,
     sessionBoundary: boundary,
-    startupPhase: (phase, label) => supervision.notify({ type: "startup-phase", phase, label }),
+    startupPhase: (phase, label, writer) => supervision.notify({ type: "startup-phase", phase, label, writer }),
     startupProgress: (phase, value) => supervision.notify({ type: "startup-progress", phase, value }),
     directory: supervision.directory,
     spawn: (program, args, env) => new RpcPaneProcess(supervision.port, program, args, env),

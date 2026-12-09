@@ -1,6 +1,3 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import type { SessionBoundary } from "./rpc-history-jsonl.ts";
-
 export const HISTORY_IDLE_MS = 10_000;
 
 export class HistoryStalled extends Error {
@@ -32,31 +29,4 @@ export async function progressing<T>(phase: string, work: (signal: AbortSignal, 
     clearTimeout(timer!);
     abort.abort();
   }
-}
-
-/** Only looks at the owned child and advances on reads of the staged session inode. */
-export function watchPiHistoryRead(pid: number, boundary: SessionBoundary, signal: AbortSignal, progress: (value: number) => void) {
-  const path = `/proc/${pid}`;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  async function poll() {
-    if (signal.aborted) return;
-    try {
-      const names = await readdir(`${path}/fd`);
-      let position = 0;
-      for (const fd of names) {
-        if (signal.aborted) return;
-        const info = await stat(`${path}/fd/${fd}`).catch(() => undefined);
-        if (!info || info.dev !== boundary.dev || info.ino !== boundary.ino) continue;
-        const fdinfo = await readFile(`${path}/fdinfo/${fd}`, "utf8").catch(() => "");
-        const confirm = await stat(`${path}/fd/${fd}`).catch(() => undefined);
-        if (confirm?.dev !== boundary.dev || confirm.ino !== boundary.ino) continue;
-        const offset = Number(/^pos:\s*(\d+)$/m.exec(fdinfo)?.[1]);
-        if (Number.isSafeInteger(offset)) position = Math.max(position, Math.min(boundary.size, offset));
-      }
-      if (!signal.aborted) progress(position);
-    } catch { /* The owning child exited or procfs is unavailable; only its real handshake can advance now. */ }
-    if (!signal.aborted) timer = setTimeout(poll, 75).unref();
-  }
-  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
-  void poll();
 }
