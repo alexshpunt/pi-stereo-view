@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -24,6 +24,9 @@ export function installedRuntime(loadedUrl: string): { runtime: string; supervis
       selected = join(revisions, pin.revision, "src");
       const contract = JSON.parse(readFileSync(join(selected, "rpc-switch-contract.json"), "utf8"));
       if (contract.version !== CONTRACT) throw new Error();
+      for (const name of ["rpc-pane-runtime.ts", "rpc-pane-supervisor.mjs", "rpc-pane-writer-watchdog.mjs"]) {
+        accessSync(join(selected, name), constants.R_OK);
+      }
     } catch { throw new Error(RELOAD); }
   }
   return { runtime: pathToFileURL(join(selected, "rpc-pane-runtime.ts")).href,

@@ -28,6 +28,7 @@ describe("installed GUI v2 runtime", () => {
     mkdirSync(src, { recursive: true }); mkdirSync(nextSrc, { recursive: true });
     writeFileSync(join(src, "rpc-pane-runtime.ts"), "");
     writeFileSync(join(nextSrc, "rpc-switch-contract.json"), '{"version":1}');
+    for (const name of ["rpc-pane-runtime.ts", "rpc-pane-supervisor.mjs", "rpc-pane-writer-watchdog.mjs"]) writeFileSync(join(nextSrc, name), "");
     writeFileSync(join(root, "package.json"), JSON.stringify({ pierdrManaged: { owner: "pierdr/curated-package-v1", revision: next } }));
     const result = installedRuntime(pathToFileURL(join(src, "rpc-pane-runtime.ts")).href);
     expect(result.runtime).toBe(pathToFileURL(join(nextSrc, "rpc-pane-runtime.ts")).href);
