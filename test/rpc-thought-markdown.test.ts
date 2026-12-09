@@ -1,3 +1,4 @@
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { describe, expect, it, vi } from "vitest";
 import { thoughtPreviewParts, softWrapThoughtHtml, thoughtMarkdown } from "../herdr/mods/stereo-view/rpc-thought-markdown.js";
@@ -86,21 +87,24 @@ describe("single-line thought preview", () => {
 describe("native thought code styling", () => {
   it("sets the chip surface and ink independently from prose without rewriting the code", () => {
     const view = Object.fromEntries([
-      "unified_typography", "static_code", "inline_code_style", "selectable", "scrollable",
+      "typography", "static_code", "inline_code_style", "selectable", "scrollable",
       "font_family", "text_size", "line_height", "italic", "text_color", "w_full", "min_w", "flex_none",
     ].map(name => [name, vi.fn().mockReturnThis()]));
     const TextView = { html: vi.fn().mockReturnValue(view) };
     const source = "Read `key`.\n\n```text\nabc\n```";
     const html = "<p>Read <code>key</code>.</p><pre><code>abc</code></pre>";
     const options = {
-      ui: "Inter", uiSize: 15, monoSize: 13, line: 22, width: 400, html,
+      type: defaultTypography, width: 400, html,
       color: "#717171" as const, codeSurface: "#eaeaea", codeColor: "#676767" as const,
     };
     expect(thoughtMarkdown(TextView, "thought", source, options)).toBe(view);
-    expect(TextView.html).toHaveBeenCalledWith("thought/Inter/15/13/22/31", html);
-    expect(view.inline_code_style).toHaveBeenCalledWith(options.codeSurface, 0.175, options.codeColor, 13);
+    expect(TextView.html).toHaveBeenCalledWith("thought", html);
+    expect(view.inline_code_style).toHaveBeenCalledWith(options.codeSurface, 0.175, options.codeColor);
     expect(view.text_color).toHaveBeenCalledWith(options.color);
-    expect(view.static_code).toHaveBeenCalledWith(true, 13);
+    expect(view.static_code).toHaveBeenCalledWith(true)
+    expect(view.typography).toHaveBeenCalledWith(expect.objectContaining({
+      body: defaultTypography.roles["activity.body"], inlineCode: defaultTypography.roles["code.inline"], blockCode: defaultTypography.roles["code.block"],
+    }));
     expect(view.scrollable).toHaveBeenCalledWith(false);
     expect(view.selectable).toHaveBeenCalledWith(false);
   });

@@ -1,3 +1,4 @@
+import { paintRole } from "../rpc-typography.js";
 import { paintToolBlock } from "./render.js";
 
 /** This body lives inside the existing tool disclosure, not in a second card. */
@@ -5,8 +6,10 @@ export function paintAskResult(gpui, row, data, ctx) {
   const { div, v_flex } = gpui;
   const details = data.details ?? {};
   const line = (text, { title = false, muted = false } = {}) =>
-    div().w_full().min_w(0).whitespace_normal().font_family(ctx.fontFamily).text_size(ctx.fontSize)
-      .text_color(muted ? ctx.theme.muted : ctx.theme.foreground).when(title, el => el.font_semibold()).child(text);
+    div().w_full().min_w(0).whitespace_normal().when(true, el => {
+      const role = title ? ctx.sectionRole : ctx.metaRole;
+      return role ? paintRole(el, role) : el.font_family(ctx.fontFamily).text_size(ctx.fontSize);
+    }).text_color(muted ? ctx.theme.muted : ctx.theme.foreground).child(text);
   const body = v_flex().w_full().min_w(0).px(4).gap(4)
     .child(line(details.title || row.hint || "Questions", { title: true }));
   for (const question of details.questions ?? []) {

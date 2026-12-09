@@ -1,3 +1,9 @@
+import { readFileSync } from "node:fs";
+
+export const defaultTypography = JSON.parse(readFileSync(new URL("./herdr-typography.json", import.meta.url), "utf8")).snapshot;
+let appliedTypography = defaultTypography;
+export function setHostTypography(next = defaultTypography) { appliedTypography = next; }
+
 type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
@@ -119,7 +125,7 @@ export class Element {
 // wrappers. Native screenshots cover the resulting geometry and font metrics.
 const snapshotStyles = new Set([
   "id", "accessibility_label", "tooltip", "bg", "text_color", "border_color", "shadow", "rounded", "rounded_full",
-  "font_family", "font_weight", "font_semibold", "font_bold", "italic", "text_size", "line_height", "tabular_numbers",
+  "font_family", "font_weight", "font_semibold", "font_bold", "italic", "text_size", "line_height", "tabular_numbers", "typography",
   "w", "h", "size", "max_w", "gap", "px", "py", "pl", "pr", "pt", "pb", "ml", "mr", "mt", "mb", "left", "right", "top",
   "opacity", "active", "hover", "focus", "focus_visible", "tab_stop", "disabled", "overflow_x_scroll", "overflow_y_scroll",
   "selectable", "scrollable", "line_clamp", "truncate",
@@ -217,6 +223,7 @@ export const host = {
   checking: () => rpcMountHost.checking === true,
   run: (name: string, args: unknown) => { rpcMountCommands.push({ name, args }); },
   theme: () => appearance,
+  typography: () => appliedTypography,
   settings: () => ({ zoom: 1, ui_font_family: "Segoe UI", ui_font_size: 14, font_family: "CaskaydiaCove Nerd Font", font_size: 12 }),
   layoutOptions: () => ({ stereo_divider: "shadow" }),
   shared: () => JSON.stringify({ open: true, lastActivityWidth: activityWidth }),

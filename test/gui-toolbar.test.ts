@@ -1,3 +1,4 @@
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 // @ts-expect-error The mod has no TypeScript declarations.
@@ -186,7 +187,7 @@ test("a tree item awaiting its body fills visible rows with skeletons", async ()
   panels.claim("chat");
   receive(JSON.stringify({ t: "snap", pane: "chat", epoch: 1, rev: 1, total: 1, at: 0, items: [{ id: "one", k: "md", n: 12, c: 100 }], last: true }));
   const state = h.view.chat; state.width = 80; state.height = 170;
-  const list: any = panels.list("chat", state, { theme: { muted: "muted-color" }, lineHeight: 17, font: "mono", fontSize: 12, gutter: 0, notify() {} });
+  const list: any = panels.list("chat", state, { theme: { muted: "muted-color" }, lineHeight: 17, type: defaultTypography, font: "mono", fontSize: 12, gutter: 0, notify() {} });
   const item = list.renderRange({ start: 0, end: 1 })[0];
   expect(item.nodes.filter((node: any) => node.name?.startsWith("stereo-loading-row-")).length).toBeGreaterThan(1);
   panels.close();
@@ -201,7 +202,7 @@ test.each([false, true])("a tall item (loaded: %s) follows the live scroll offse
   const state = h.view.chat; state.width = 80; state.height = 170;
   const handle = { y: 0, offset() { return { y: this.y }; }, viewport_size: () => ({ height: 170 }), content_size: () => ({ height: 20000 }), scroll_to_bottom() {}, scroll_to_item() {} };
   state.handle = handle;
-  const list: any = panels.list("chat", state, { theme: { muted: "muted-color", foreground: "text-color" }, lineHeight: 17, font: "mono", fontSize: 12, gutter: 0, notify() {} });
+  const list: any = panels.list("chat", state, { theme: { muted: "muted-color", foreground: "text-color" }, lineHeight: 17, type: defaultTypography, font: "mono", fontSize: 12, gutter: 0, notify() {} });
   // The scroll offset changes after the list is described and before the host asks for visible items.
   handle.y = list.itemSizes[0] + 500 * 17;
   const item = list.renderRange({ start: 1, end: 2 })[0];

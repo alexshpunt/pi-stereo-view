@@ -1,3 +1,4 @@
+import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, Input, InputState, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 
@@ -88,16 +89,19 @@ export class RpcDialogView {
 
   render(t, width, typography) {
     const dialog = this.dialog;
-    const button = (id, label, action) => Button.new(`rpc-dialog-${id}`).h(ROW_HEIGHT).px(PAD)
-      .when(!!typography, el => el.text_size(typography.uiSize))
+    const { roles } = typography;
+    const control = roles["settings.control"];
+    const rowHeight = Math.max(ROW_HEIGHT, Math.ceil(control.lineHeightDip));
+    const button = (id, label, action) => Button.new(`rpc-dialog-${id}`).h(rowHeight).px(PAD)
+      .when(true, el => paintRole(el, control))
       .disabled(this.sending).cursor_pointer().hover(style => style.bg(t.hover))
       .focus(style => style.border_2().border_color(t.accent)).on_click(() => this.answer(action)).child(label);
     const actions = h_flex().justify_end().gap(GAP).child(button("cancel", "Cancel", { cancelled: true }));
     const panel = v_flex().id("rpc-extension-dialog").track_focus(this.focus).key_context(`${CONTEXT}_${dialog.method}`).w_full().max_w(width)
       .gap(GAP).p(PAD).rounded(PAD).bg(t.surface).border_1().border_color(t.border)
-      .child(div().font_semibold().child(dialog.title));
+      .child(paintRole(div(), roles["settings.heading"]).child(dialog.title));
     for (const [, action] of KEY_ACTIONS[dialog.method]) panel.on_action(`${CONTEXT}:${action}`, (_event, cx) => this.key(action, cx));
-    if (dialog.message) panel.child(div().text_color(t.muted).child(dialog.message));
+    if (dialog.message) panel.child(paintRole(div(), roles["settings.help"]).text_color(t.muted).child(dialog.message));
     if (dialog.method === "select") {
       const options = v_flex().w_full();
       for (const [index, option] of (dialog.options ?? []).entries()) options.child(button(`option-${index}`, option, { value: option })
@@ -107,14 +111,14 @@ export class RpcDialogView {
       actions.child(button("no", "No", { confirmed: false })).child(button("yes", "Yes", { confirmed: true }));
     } else {
       const field = dialog.method === "input" ? Input.new(this.field) : Textarea.new(this.field);
-      panel.child(field.w_full().when(!!typography, control => control.font_family(typography.ui).text_size(typography.uiSize)));
-      actions.child(Button.new("rpc-dialog-submit").h(ROW_HEIGHT).px(PAD).disabled(this.sending)
-        .when(!!typography, el => el.text_size(typography.uiSize))
+      panel.child(paintRole(field.w_full(), control));
+      actions.child(Button.new("rpc-dialog-submit").h(rowHeight).px(PAD).disabled(this.sending)
+        .when(true, el => paintRole(el, control))
         .cursor_pointer().hover(style => style.bg(t.hover)).focus(style => style.border_2().border_color(t.accent))
         .tooltip(dialog.method === "editor" ? "Submit (Ctrl+Enter)" : "Submit (Enter)")
         .on_click(() => this.answer({ value: this.field.value() })).child("Submit"));
     }
-    if (this.error) panel.child(div().text_color(t.error).child(this.error));
+    if (this.error) panel.child(paintRole(div(), roles["settings.help"]).text_color(t.error).child(this.error));
     return h_flex().w_full().flex_none().justify_center().p(PAD).child(panel.child(actions));
   }
 }

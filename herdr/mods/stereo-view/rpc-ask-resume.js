@@ -6,6 +6,7 @@ import { Button, h_flex } from "gpui-base";
 import { askPalette } from "./rpc-ask-form.js";
 import { pendingQuestionsLabel } from "./rpc-ask-queue.js";
 import { focusRing } from "./rpc-terminal-dock.js";
+import { paintRole } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 
 export const ASK_RESUME_ID = "ask-queue";
@@ -13,7 +14,6 @@ const RADIUS = 10;
 const CONTROL = 28;
 const ICON = 14;
 const PAD = { x: 8, y: 4 };
-const LINE_RATIO = 1.43;
 
 export class AskResumeStrip {
   /** @param {{ controller: import("./rpc-ask-form-model.js").AskFormController, order?: number }} options */
@@ -38,8 +38,7 @@ export class AskResumeStrip {
     const { t, typography } = base;
     const palette = askPalette(t);
     const plate = rpcRowSurface(t);
-    const size = typography.uiSize;
-    const text = (el = div()) => el.text_size(size).line_height(`${Math.round(size * LINE_RATIO)}px`);
+    const text = (el = div()) => paintRole(el, typography.roles["composer.body"]);
     const id = "rpc-ask-resume";
     this.handle = base.focusHandle?.(id);
     const enabled = queue.canSend();

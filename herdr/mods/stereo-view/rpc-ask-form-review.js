@@ -2,6 +2,7 @@
 // (Answered, Unanswered or Skipped), what was chosen, the notes on the question and on options that were not chosen, and
 // the two independent notes of the Review actions ("Note with answers", "Note if cancelled"). Only the chosen action's note
 // is sent: the submit note with the answer, the cancel note with the cancellation (see rpc-ask-form-answers.js).
+import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-terminal-dock.js";
@@ -26,7 +27,7 @@ export function reviewBody(ctx) {
     const state = questionState(form, question);
     const chosen = (answer?.values ?? []).map(value => question.options.find(option => option.value === value)?.label ?? value);
     // A skipped question is not a place to go back to: its heading is plain text.
-    const label = text().font_semibold().text_color(t.foreground).child(question.label);
+    const label = paintRole(div(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(question.label);
     let heading;
     if (skipped) heading = h_flex().min_h(SMALL_CONTROL).px(4).items_center().gap(4).child(label).child(text().text_color(t.muted).child("· Skipped"));
     else {

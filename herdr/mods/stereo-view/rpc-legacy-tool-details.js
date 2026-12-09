@@ -1,3 +1,4 @@
+import { paintRole } from "./rpc-typography.js";
 import { replyMarkdown } from "./rich-replies.js";
 
 const FILE_TOOLS = new Set(["read", "write", "edit", "replace", "insert", "delete", "copy", "move"]);
@@ -41,7 +42,8 @@ function callSections(name, args) {
 
 export function renderToolBody({ div, v_flex, TextView }, item, result, ctx) {
   const body = v_flex().w_full().gap(ctx.toolGap);
-  const label = title => div().when(!!ctx.fontFamily, el => el.text_size(ctx.fontSize)).when(!ctx.fontFamily, el => el.text_sm()).font_semibold().text_color(ctx.theme.muted).child(title);
+  const label = title => (ctx.sectionRole ? paintRole(div(), ctx.sectionRole) : div().font_family(ctx.fontFamily).text_size(ctx.fontSize))
+    .text_color(ctx.theme.muted).child(title);
   if (!result || result.error) return body.child(div().when(!!ctx.fontFamily, el => el.text_size(ctx.fontSize))
     .text_color(ctx.theme.muted).child(result?.error ?? "Loading call…"));
   const blocks = result.truncated ? [["Call and result excerpt", result.excerpt]] : callSections(item.name, result.args);

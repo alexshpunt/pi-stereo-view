@@ -1,3 +1,4 @@
+import { paintRole } from "../rpc-typography.js";
 import { CALL_LABEL_GAP, callDisclosureLabel, callLabelHeight, paintCallLabel } from "./call-label.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
 import { detailColors, toolHoverSurface } from "./presentation.js";
@@ -15,9 +16,11 @@ const RADIUS = 6;
 export function paintDetailLabel(gpui, ctx, label) {
   const { theme, fontFamily, fontSize } = ctx;
   const { metadata } = detailColors(theme, ctx.toolSurface ?? theme.surface);
-  const height = Math.ceil(fontSize * LINE_RATIO);
-  return gpui.div().min_w(0).h(height).line_height(`${height}px`).truncate()
-    .font_family(fontFamily).text_size(fontSize).text_color(metadata).child(label);
+  const role = ctx.sectionRole;
+  const height = Math.ceil(role?.lineHeightDip ?? fontSize * LINE_RATIO);
+  const el = gpui.div().min_w(0).h(height).truncate();
+  return (role ? paintRole(el, role) : el.font_family(fontFamily).text_size(fontSize).line_height(`${height}px`))
+    .text_color(metadata).child(label);
 }
 
 export function paintDetailDisclosure(gpui, id, label, open, onClick, ctx, state, { call, width, firstLineEndInset }) {
@@ -32,7 +35,7 @@ export function paintDetailDisclosure(gpui, id, label, open, onClick, ctx, state
       .w(open ? DETAIL_FOLD_ICON : DETAIL_FOLD_ICON - 1).h(open ? DETAIL_FOLD_ICON - 1 : DETAIL_FOLD_ICON)
       .text_color(hot ? colors.foldHover : colors.foldRest));
   const callCtx = { ...ctx, width: width - DETAIL_FOLD_OUTSET - DETAIL_FOLD_ICON - CALL_LABEL_GAP, firstLineEndInset };
-  const height = call ? callLabelHeight(call, callCtx) : DETAIL_FOLD_TARGET;
+  const height = call ? callLabelHeight(call, callCtx) : Math.max(DETAIL_FOLD_TARGET, Math.ceil(ctx.sectionRole?.lineHeightDip ?? 0));
   const content = call ? paintCallLabel(gpui, call, callCtx) : paintDetailLabel(gpui, ctx, label);
   return Button.new(id).flex_1().min_w(0).h(height).ml(-DETAIL_FOLD_OUTSET).justify_start().rounded(RADIUS)
     .border_2().border_color("#00000000").px(FOLD_PADDING)

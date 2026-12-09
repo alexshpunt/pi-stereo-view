@@ -1,0 +1,308 @@
+{
+  "platform": "windows",
+  "settings": {
+    "ui_font": "Segoe UI",
+    "ui_font_size": 10,
+    "ui_font_size_unit": "pt",
+    "font": "Cascadia Mono",
+    "font_size": 9,
+    "terminal_line_height": 1.2,
+    "zoom": 1.25,
+    "typography": {
+      "chat": {
+        "size": 11
+      },
+      "activity": {
+        "line_height": 1.6
+      }
+    }
+  },
+  "installedFamilies": [
+    "Geist",
+    "JetBrains Mono",
+    "Segoe UI",
+    "Cascadia Mono"
+  ],
+  "snapshot": {
+    "revision": 1,
+    "zoom": 1.25,
+    "categories": {
+      "interface": {
+        "requestedFamily": "Segoe UI",
+        "family": "Segoe UI",
+        "fallback": null,
+        "size": 10,
+        "sizeUnit": "pt",
+        "editSizeUnit": "pt",
+        "sizeDip": 13.3333333,
+        "lineHeight": 1.4,
+        "provenance": {
+          "family": {
+            "source": "global"
+          },
+          "size": {
+            "source": "global"
+          },
+          "lineHeight": {
+            "source": "default"
+          }
+        }
+      },
+      "terminal": {
+        "requestedFamily": "Cascadia Mono",
+        "family": "Cascadia Mono",
+        "fallback": null,
+        "size": 9,
+        "sizeUnit": "pt",
+        "editSizeUnit": "pt",
+        "sizeDip": 12,
+        "lineHeight": null,
+        "provenance": {
+          "family": {
+            "source": "global"
+          },
+          "size": {
+            "source": "global"
+          },
+          "lineHeight": {
+            "source": "global"
+          }
+        }
+      },
+      "chat": {
+        "requestedFamily": "Segoe UI",
+        "family": "Segoe UI",
+        "fallback": null,
+        "size": 11,
+        "sizeUnit": "pt",
+        "editSizeUnit": "pt",
+        "sizeDip": 14.6666667,
+        "lineHeight": 1.55,
+        "provenance": {
+          "family": {
+            "source": "global",
+            "inheritedFrom": "interface"
+          },
+          "size": {
+            "source": "global"
+          },
+          "lineHeight": {
+            "source": "default"
+          }
+        }
+      },
+      "activity": {
+        "requestedFamily": "Segoe UI",
+        "family": "Segoe UI",
+        "fallback": null,
+        "size": 10,
+        "sizeUnit": "pt",
+        "editSizeUnit": "pt",
+        "sizeDip": 13.3333333,
+        "lineHeight": 1.6,
+        "provenance": {
+          "family": {
+            "source": "global",
+            "inheritedFrom": "interface"
+          },
+          "size": {
+            "source": "global",
+            "inheritedFrom": "interface"
+          },
+          "lineHeight": {
+            "source": "global"
+          }
+        }
+      },
+      "code": {
+        "requestedFamily": "Cascadia Mono",
+        "family": "Cascadia Mono",
+        "fallback": null,
+        "size": 9,
+        "sizeUnit": "pt",
+        "editSizeUnit": "pt",
+        "sizeDip": 12,
+        "lineHeight": 1.45,
+        "provenance": {
+          "family": {
+            "source": "global",
+            "inheritedFrom": "terminal"
+          },
+          "size": {
+            "source": "global",
+            "inheritedFrom": "terminal"
+          },
+          "lineHeight": {
+            "source": "default"
+          }
+        }
+      }
+    },
+    "roles": {
+      "activity.body": { "category": "activity", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 400, "lineHeight": 1.6, "lineHeightDip": 21.3333333 },
+      "activity.h1": { "category": "activity", "family": "Segoe UI", "sizeDip": 18.3333333, "weight": 600, "lineHeight": 1.6, "lineHeightDip": 29.3333333 },
+      "activity.h2": { "category": "activity", "family": "Segoe UI", "sizeDip": 15, "weight": 600, "lineHeight": 1.6, "lineHeightDip": 24 },
+      "activity.h3": { "category": "activity", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 600, "lineHeight": 1.6, "lineHeightDip": 21.3333333 },
+      "activity.meta": { "category": "activity", "family": "Segoe UI", "sizeDip": 11.6666667, "weight": 400, "lineHeight": 1.6, "lineHeightDip": 18.6666667 },
+      "activity.section": { "category": "activity", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 600, "lineHeight": 1.6, "lineHeightDip": 21.3333333 },
+      "chat.body": { "category": "chat", "family": "Segoe UI", "sizeDip": 14.6666667, "weight": 400, "lineHeight": 1.55, "lineHeightDip": 22.7333333 },
+      "chat.h1": { "category": "chat", "family": "Segoe UI", "sizeDip": 20.1666667, "weight": 600, "lineHeight": 1.55, "lineHeightDip": 31.2583333 },
+      "chat.h2": { "category": "chat", "family": "Segoe UI", "sizeDip": 16.5, "weight": 600, "lineHeight": 1.55, "lineHeightDip": 25.575 },
+      "chat.h3": { "category": "chat", "family": "Segoe UI", "sizeDip": 14.6666667, "weight": 600, "lineHeight": 1.55, "lineHeightDip": 22.7333333 },
+      "chat.meta": { "category": "chat", "family": "Segoe UI", "sizeDip": 12.8333333, "weight": 400, "lineHeight": 1.55, "lineHeightDip": 19.8916667 },
+      "chat.table": { "category": "chat", "family": "Segoe UI", "sizeDip": 14.6666667, "weight": 400, "lineHeight": 1.55, "lineHeightDip": 22.7333333 },
+      "chrome.badge": { "category": "interface", "family": "Segoe UI", "sizeDip": 10, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 14 },
+      "chrome.tab": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "chrome.title": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "code.block": { "category": "code", "family": "Cascadia Mono", "sizeDip": 12, "weight": 400, "lineHeight": 1.45, "lineHeightDip": 17.4 },
+      "code.inline": { "category": "code", "family": "Cascadia Mono", "sizeDip": 12, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "code.toolHint": { "category": "code", "family": "Cascadia Mono", "sizeDip": 12, "weight": 400, "lineHeight": 1.45, "lineHeightDip": 17.4 },
+      "code.toolName": { "category": "code", "family": "Cascadia Mono", "sizeDip": 12, "weight": 600, "lineHeight": 1.45, "lineHeightDip": 17.4 },
+      "composer.body": { "category": "chat", "family": "Segoe UI", "sizeDip": 14.6666667, "weight": 400, "lineHeight": 1.55, "lineHeightDip": 22.7333333 },
+      "composer.meta": { "category": "chat", "family": "Segoe UI", "sizeDip": 12.8333333, "weight": 400, "lineHeight": 1.55, "lineHeightDip": 19.8916667 },
+      "composer.section": { "category": "chat", "family": "Segoe UI", "sizeDip": 16.5, "weight": 600, "lineHeight": 1.55, "lineHeightDip": 25.575 },
+      "composer.shell": { "category": "code", "family": "Cascadia Mono", "sizeDip": 12, "weight": 400, "lineHeight": 1.45, "lineHeightDip": 17.4 },
+      "legacy.answerBody": { "category": "interface", "family": "Segoe UI", "sizeDip": 14, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.answerMeta": { "category": "interface", "family": "Segoe UI", "sizeDip": 13, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.pasteAnswerMeta": { "category": "interface", "family": "Segoe UI", "sizeDip": 12, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.pasteBody": { "category": "interface", "family": "Segoe UI", "sizeDip": 12, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.pasteMeta": { "category": "interface", "family": "Segoe UI", "sizeDip": 11, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.pasteRpcBody": { "category": "interface", "family": "Segoe UI", "sizeDip": 14, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.pasteRpcShell": { "category": "code", "family": "Cascadia Mono", "sizeDip": 14, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.pasteShell": { "category": "code", "family": "Cascadia Mono", "sizeDip": 12, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.stereoChrome": { "category": "interface", "family": "Segoe UI", "sizeDip": 12, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.stereoDiagramLabel": { "category": "interface", "family": "Arial", "sizeDip": 13, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.stereoDiagramTitle": { "category": "interface", "family": "Arial", "sizeDip": 13, "weight": 700, "lineHeight": null, "lineHeightDip": null },
+      "legacy.stereoHistory": { "category": "terminal", "family": "JetBrains Mono", "sizeDip": 9, "weight": 400, "lineHeight": null, "lineHeightDip": 14.3 },
+      "legacy.stereoPreview": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 400, "lineHeight": null, "lineHeightDip": 20 },
+      "legacy.stereoPreviewCode": { "category": "code", "family": "Cascadia Mono", "sizeDip": 9, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "legacy.stereoPreviewMeta": { "category": "interface", "family": "Segoe UI", "sizeDip": 11.3333333, "weight": 400, "lineHeight": null, "lineHeightDip": null },
+      "pane.badge": { "category": "interface", "family": "Segoe UI", "sizeDip": 10, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 14 },
+      "pane.context": { "category": "interface", "family": "Segoe UI", "sizeDip": 11.6666667, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 16.3333333 },
+      "pane.title": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 500, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "settings.code": { "category": "code", "family": "Cascadia Mono", "sizeDip": 12, "weight": 400, "lineHeight": 1.45, "lineHeightDip": 17.4 },
+      "settings.control": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 500, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "settings.heading": { "category": "interface", "family": "Segoe UI", "sizeDip": 15, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 21 },
+      "settings.help": { "category": "interface", "family": "Segoe UI", "sizeDip": 11.6666667, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 16.3333333 },
+      "settings.label": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "settings.resetCount": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "settings.source": { "category": "interface", "family": "Segoe UI", "sizeDip": 11.6666667, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 16.3333333 },
+      "settings.title": { "category": "interface", "family": "Segoe UI", "sizeDip": 18.3333333, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 25.6666667 },
+      "settings.value": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "sidebar.alert": { "category": "interface", "family": "Segoe UI", "sizeDip": 10, "weight": 700, "lineHeight": 1.4, "lineHeightDip": 14 },
+      "sidebar.badge": { "category": "interface", "family": "Segoe UI", "sizeDip": 10, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 14 },
+      "sidebar.caption": { "category": "interface", "family": "Segoe UI", "sizeDip": 10, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 14 },
+      "sidebar.detail": { "category": "interface", "family": "Segoe UI", "sizeDip": 11.6666667, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 16.3333333 },
+      "sidebar.group": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 700, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "sidebar.item": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 400, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "sidebar.quota": { "category": "interface", "family": "Segoe UI", "sizeDip": 13.3333333, "weight": 600, "lineHeight": 1.4, "lineHeightDip": 18.6666667 },
+      "terminal.grid": { "category": "terminal", "family": "Cascadia Mono", "sizeDip": 12, "weight": 500, "lineHeight": null, "lineHeightDip": null }
+    },
+    "weights": {
+      "body": 400,
+      "medium": 500,
+      "label": 600,
+      "strong": 700
+    },
+    "terminalGrid": {
+      "iconFamily": "Symbols Nerd Font",
+      "weight": 500,
+      "boldWeight": 700,
+      "lineFactor": 1.2,
+      "cellWidth": 1,
+      "ligatures": false,
+      "rtl": false,
+      "provenance": {
+        "weight": {
+          "source": "default"
+        },
+        "boldWeight": {
+          "source": "default"
+        },
+        "lineFactor": {
+          "source": "global"
+        },
+        "cellWidth": {
+          "source": "default"
+        },
+        "iconFamily": {
+          "source": "default"
+        }
+      }
+    }
+  },
+  "layoutCase": {
+    "name": "legacy-theme",
+    "look": {
+      "ui_font": "Geist",
+      "font": "Missing Style",
+      "font_size": 12,
+      "font_weight": 600,
+      "terminal_line_height": 1.1,
+      "terminal_cell_width": 0.95
+    },
+    "expect": {
+      "categories": {
+        "interface": {
+          "family": "Geist",
+          "provenance": {
+            "family": {
+              "source": "layout",
+              "layout": "legacy-theme"
+            },
+            "size": {
+              "source": "global"
+            }
+          }
+        },
+        "chat": {
+          "family": "Geist",
+          "size": 11,
+          "provenance": {
+            "family": {
+              "source": "layout",
+              "layout": "legacy-theme",
+              "inheritedFrom": "interface"
+            },
+            "size": {
+              "source": "global"
+            }
+          }
+        },
+        "code": {
+          "requestedFamily": "Missing Style",
+          "family": "JetBrains Mono",
+          "fallback": "bundled",
+          "sizeDip": 16,
+          "provenance": {
+            "family": {
+              "source": "layout",
+              "layout": "legacy-theme",
+              "inheritedFrom": "terminal"
+            },
+            "size": {
+              "source": "layout",
+              "layout": "legacy-theme",
+              "inheritedFrom": "terminal"
+            },
+            "lineHeight": {
+              "source": "default"
+            }
+          }
+        }
+      },
+      "terminalGrid": {
+        "weight": 600,
+        "lineFactor": 1.1,
+        "cellWidth": 0.95
+      },
+      "roles": {
+        "terminal.grid": {
+          "family": "JetBrains Mono",
+          "sizeDip": 16,
+          "weight": 600
+        }
+      }
+    }
+  }
+}

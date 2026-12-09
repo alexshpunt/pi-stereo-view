@@ -10,13 +10,13 @@
 // opens the window and keeps current (a copy shares module state with the host, as the kit does).
 import { div } from "gpui-kit";
 import { Button, Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { settings, theme } from "herdr";
+import { theme } from "herdr";
+import { paintRole } from "./rpc-typography.js";
 import { ContextRows, MAX_CONTEXT } from "./rpc-ask-context.js";
 
 export const CONTEXT_KIND = "context";
 const PAD = 12;
 const SCROLLBAR = 14;
-const LINE_RATIO = 1.43;
 const PROBE_CHARS = 40;
 const STATUS_HEIGHT = 32;
 const PAGE_ROWS = 10;
@@ -101,12 +101,17 @@ export function buildContext(copy, windows) {
   if (!live) return div().size_full().p(PAD).text_color(t.muted).child("This context is no longer available.");
   const { host, flow, question } = live;
   const entry = host.loader.entry(flow, question);
-  const { mono, monoSize, uiSize } = host.typography();
-  const rowH = Math.round(monoSize * LINE_RATIO);
+  const { roles, revision, zoom } = host.typography();
+  const code = roles["code.block"];
+  const rowH = Math.ceil(code.lineHeightDip);
   const mine = copy.askContext;
+  if (mine.fontRevision !== revision) {
+    if (mine.rowH) mine.handle.scroll_to_offset(mine.handle.offset().y * rowH / mine.rowH);
+    Object.assign(mine, { fontRevision: revision, rowH, cellW: undefined });
+  }
   const rect = windows.rectOf(CONTEXT_KIND);
   const width = (rect ? rect.w / windows.designScale() : PREF_SIZE[0]) - 2 * PAD - SCROLLBAR;
-  const cellW = mine.cellW ?? monoSize * 0.6;
+  const cellW = mine.cellW ?? code.sizeDip * 0.6;
   const cols = Math.max(8, Math.floor(width / cellW));
   const layout = rowsFor(copy, entry, cols);
   const rows = layout.rows;
@@ -115,15 +120,15 @@ export function buildContext(copy, windows) {
   const list = v_virtual_list("kc-rows", count, rowH, index => String(index), range => {
     const out = [];
     for (let index = range.start; index < range.end; index++) {
-      out.push(div().h(rowH).w_full().flex_none().overflow_hidden().px(PAD).font_family(mono).text_size(monoSize)
-        .line_height(`${rowH}px`).whitespace_nowrap().text_color(t.foreground).child(rows[index] ?? tail ?? ""));
+      out.push(paintRole(div().h(rowH).w_full().flex_none().overflow_hidden().px(PAD), code).whitespace_nowrap().text_color(t.foreground).child(rows[index] ?? tail ?? ""));
     }
     return out;
-  }, { content_key: JSON.stringify([flow.flowId, question.id, layout.offset, layout.done, cols, mono, monoSize, t.foreground]) }).track_scroll(mine.handle).size_full();
+  }, { content_key: JSON.stringify([flow.flowId, question.id, layout.offset, layout.done, cols, revision, t.foreground]) }).track_scroll(mine.handle).size_full();
   // The width of one character, measured once: the layout above needs it to know how many fit.
-  const probe = div().id("kc-probe").absolute().top(-200).left(0).flex_none().font_family(mono).text_size(monoSize)
+  const probe = paintRole(div().id(`kc-probe/${revision}`).absolute().top(-200).left(0).flex_none(), code)
     .whitespace_nowrap().on_size_change(size => {
-      const cell = size.width / (settings().zoom || 1) / PROBE_CHARS;
+      if (mine.fontRevision !== revision) return;
+      const cell = size.width / zoom / PROBE_CHARS;
       if (cell > 1 && (!mine.cellW || Math.abs(mine.cellW - cell) > 0.01)) { mine.cellW = cell; copy.invalidate(); }
     }).child("0".repeat(PROBE_CHARS));
   const scroll = (event, cx) => {
@@ -143,7 +148,7 @@ export function buildContext(copy, windows) {
     .on_key_down(scroll).child(probe).child(list).child(Scrollbar.vertical("kc-rows").absolute().inset_0());
   const body = v_flex().size_full().min_h(0).child(region);
   const note = statusLine(entry, host, layout);
-  if (note) body.child(statusRow(note, t, uiSize, host, flow, question, copy));
+  if (note) body.child(statusRow(note, t, roles["composer.meta"], host, flow, question, copy));
   return body;
 }
 
@@ -185,9 +190,9 @@ function statusLine(entry, host, layout) {
   return null;
 }
 
-function statusRow(note, t, uiSize, host, flow, question, copy) {
+function statusRow(note, t, role, host, flow, question, copy) {
   const row = h_flex().id("kc-status").flex_none().h(STATUS_HEIGHT).w_full().items_center().gap(8).px(PAD).border_t_1().border_color(t.border)
-    .text_size(uiSize).text_color(t.muted)
+    .when(true, el => paintRole(el, role)).text_color(t.muted)
     .child(div().flex_1().min_w(0).truncate().child(note.text));
   if (note.retry) {
     row.child(Button.new("kc-retry").h(24).px(8).rounded(6).cursor_pointer().tab_stop(true).hover(el => el.bg(t.hover))

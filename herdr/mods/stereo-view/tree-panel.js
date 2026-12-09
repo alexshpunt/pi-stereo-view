@@ -12,14 +12,14 @@ import { projectedToolHeader } from "./tool-header.js";
 import { parseAnsi } from "./ansi.js";
 import { RichReplies } from "./rich-replies.js";
 import { createReplyRenderer } from "./reply-renderer.js";
-import { ReplyDiagrams } from "./reply-diagrams.js";
+import { ReplyDiagrams, diagramFonts } from "./reply-diagrams.js";
 import { ReplyLivePages } from "./reply-live-pages.js";
 
 /** Content and callbacks captured by a list range. A changed signature gets a new host content key. */
 export function treeRenderSignature(entry, ctx, hoveredTurn, itemCache = false) {
   const { view, ui } = entry, selection = ui.selection, find = ui.find;
   return JSON.stringify([entry.contentVersion, view.cacheEpoch, view.model.epoch, view.model.rev, view.layout.version, view.layout.cols, view.viewport,
-    ctx.theme, ctx.preferences, ctx.font, ctx.fontSize, ctx.lineHeight, ctx.gutter, ctx.cellWidth,
+    ctx.theme, ctx.preferences, ctx.type.revision, ctx.font, ctx.fontSize, ctx.lineHeight, ctx.gutter, ctx.cellWidth,
     itemCache ? null : hoveredTurn, itemCache ? null : entry.hover, selection.anchor, selection.focus, selection.mode,
     find.open, find.query, find.indexed, find.current, find.search.hits.length, find.busy,
     entry.copied?.id, !!entry.copied && Date.now() - entry.copied.at < 1500]);
@@ -85,7 +85,7 @@ export function createTreePanels(gpui, deps) {
   function headerFragment(text, style, bold, ctx) {
     const run = style ? parseAnsi(style)[0] : undefined;
     let element = div().flex_none().whitespace_nowrap().text_color(turnColor(run?.fg, ctx.theme) ?? ctx.theme.foreground);
-    if (bold || run?.bold) element = element.font_semibold();
+    if (bold || run?.bold) element = element.font_weight(ctx.type.weights.label);
     if (run?.dim) element = element.opacity(0.65);
     return element.child(text);
   }
@@ -173,7 +173,7 @@ export function createTreePanels(gpui, deps) {
       }
       el = el.child(text || " ");
       if (opts.italic) el = el.italic();
-      if (opts.bold) el = el.font_semibold();
+      if (opts.bold) el = el.font_weight(ctx.type.weights.label);
       out.push(el);
     }
     if (skipped) out.push(spacer(skipped, ctx));
@@ -798,7 +798,7 @@ export function createTreePanels(gpui, deps) {
             for (const block of source?.diagramBlocks ?? []) jobs.push({ id, block });
           }
         }
-        entry.diagrams.sync(jobs, replyWidth(view.layout, ctx), ctx.theme, ctx.schedule, ctx.stageDiagram);
+        entry.diagrams.sync(jobs, replyWidth(view.layout, ctx), ctx.theme, diagramFonts(ctx.type, true), ctx.schedule, ctx.stageDiagram);
       }
       for (const id of entry.ui.spans.items.keys()) if (!view.inBuffer(id)) entry.ui.spans.items.delete(id);
       // Heights settle and bodies arrive over several frames: the mod's tick asks for the next render (wantsRender).

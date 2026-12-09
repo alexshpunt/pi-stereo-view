@@ -16,6 +16,7 @@
 import { div } from "gpui-kit";
 import { Button, Scrollbar, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
+import { paintRole } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
@@ -40,7 +41,6 @@ const narrow = ctx => Number.isFinite(ctx.width) && ctx.width <= NARROW_WIDTH;
 const TRAIL_HEIGHT = 30;
 const BODY_PAD = { x: 12, top: 8, bottom: 12 };
 const FOOT_PAD = { left: 12, right: 8, top: 4, bottom: 8 };
-const LINE_RATIO = 1.43;
 /** Variant F's natural height caps, before fitting the form into the measured dock room. */
 const FOREGROUND_HEIGHT = 650;
 const FOREGROUND_INSET = 200;
@@ -95,7 +95,6 @@ export function askFocusKeys(flow) {
     ...Array.from({ length: flow.questions.length + 1 }, (_, index) => `rpc-ask-jump-${index}`)];
 }
 
-const line = size => Math.round(size * LINE_RATIO);
 
 export class AskFormOccupant {
   /**
@@ -232,12 +231,13 @@ export class AskFormOccupant {
     // A step change redraws the body, and the control that had focus (Next, a Review row) may be gone: keyboard focus then stays
     // on the header's Next question arrow, which every step has, so Tab keeps walking from inside the form.
     const stepTo = change => { change(); focus("rpc-ask-next"); };
-    const size = typography.uiSize;
+    const bodyRole = typography.roles["composer.body"];
+    const size = bodyRole.sizeDip;
     const compact = narrow(base);
     const ctx = { ...base, compact, palette, ring: { accent: palette.focus }, track, stepTo, focus, controller, flow, form, size,
       active: controller.canAct(form), formHeight: this.formHeight };
-    ctx.text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
-    ctx.lineHeight = line(size);
+    ctx.text = (el = div()) => paintRole(el, bodyRole);
+    ctx.lineHeight = bodyRole.lineHeightDip;
     const { text } = ctx;
     const stale = controller.stale;
     const active = ctx.active;
@@ -254,7 +254,7 @@ export class AskFormOccupant {
     ctx.keys = keys;
     this.setupButtons(ctx);
     // Line 1: the form name and the dismiss button. Line 2: where you are (question first, counter and arrows last).
-    const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions")
+    const title = paintRole(div().flex_1().min_w(0).truncate(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(flow.title ?? "Questions")
       .when((flow.title ?? "").length > LONG_LABEL * 2, el => el.tooltip(flow.title));
     // The pending pill, queue list and background form's put-aside action (LPT-2300).
     const queue = queueParts({ controller, ctx, text, flow, narrow: compact, iconButton: ctx.iconButton });
@@ -400,10 +400,10 @@ export class AskFormOccupant {
     if (!form) return null;
     const { t, typography } = base;
     const palette = askPalette(t);
-    const size = typography.uiSize;
+    const bodyRole = typography.roles["composer.body"];
     // These controls belong to the composer or its overlay, not the dock's keyboard walk.
     const ctx = { ...base, form, palette, ring: { accent: palette.focus }, active: this.controller.canAct(form),
-      track: el => el, keys: () => () => {}, text: () => div().text_size(size).line_height(`${line(size)}px`) };
+      track: el => el, keys: () => () => {}, text: (el = div()) => paintRole(el, bodyRole) };
     this.setupButtons(ctx);
     return imageStrip(ctx, tiles, {
       onPreview: (tile, title) => previewTile(ctx, tile, title),
@@ -436,7 +436,7 @@ export class AskFormOccupant {
       // The primary action is F's green: dark green with white text in Paper, mint with dark text in Ink.
       if (primary) el = el.bg(enabled ? palette.solid : t.hover);
       const color = primary ? (enabled ? palette.solidText : t.dim ?? t.muted) : danger ? palette.danger : quiet ? t.muted : t.foreground;
-      return el.child(text().whitespace_nowrap().text_color(color).when(primary || hold, node => node.font_semibold()).child(label));
+      return el.child(text().whitespace_nowrap().text_color(color).when(primary || hold, node => paintRole(node, ctx.typography.roles["composer.section"])).child(label));
     };
   }
 
@@ -674,15 +674,16 @@ export class AskFormOccupant {
       });
     };
     const ctx = { ...base, width: width ?? base.width, palette, ring: { accent: palette.focus }, track, stepTo, page: true, escape };
-    const size = typography.uiSize;
-    const text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
+    const bodyRole = typography.roles["composer.body"];
+    const size = bodyRole.sizeDip;
+    const text = (el = div()) => paintRole(el, bodyRole);
     const flow = controller.flow();
     const form = controller.form();
     const active = controller.canAct(form);
     const onReview = form.step === reviewStep(flow);
     const question = onReview ? undefined : flow.questions[form.step];
     Object.assign(ctx, {
-      controller, flow, form, active, size, text, lineHeight: line(size), focus: id => { if (id) base.focusHandle?.(id)?.focus(); },
+      controller, flow, form, active, size, text, lineHeight: bodyRole.lineHeightDip, focus: id => { if (id) base.focusHandle?.(id)?.focus(); },
       advanceFocus: () => (controller.form()?.step === reviewStep(flow) && this.size() === "max" ? "rpc-ask-restore" : "rpc-ask-continue"),
     });
     ctx.keys = this.keyHandler(question, ctx);
@@ -702,7 +703,7 @@ export class AskFormOccupant {
   pagePrompt(question, index, current, ctx, text, opts) {
     return h_flex().w_full().min_w(0).items_start().gap(8)
       .child(text().flex_none().min_w(16).pt(4).text_color(current ? ctx.palette.accent : ctx.t.muted)
-        .when(current, el => el.font_semibold()).child(String(index + 1)))
+        .when(current, el => paintRole(el, ctx.typography.roles["composer.section"])).child(String(index + 1)))
       .child(v_flex().flex_1().min_w(0).child(promptRow(ctx, question, opts)));
   }
 

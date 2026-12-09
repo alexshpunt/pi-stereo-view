@@ -184,7 +184,7 @@ test("the reply stream fetches the current fence on demand, never a path from th
   }
 });
 
-test("the reply stream gives live documents the reply font before authored styles", async () => {
+test("the reply stream leaves font defaults to the retained WebView and keeps authored bytes", async () => {
   const cwd = "/tmp";
   const manager = SessionManager.inMemory(cwd);
   const session = new LivePageSession(manager);
@@ -200,7 +200,7 @@ test("the reply stream gives live documents the reply font before authored style
     const block = one(source).block;
     socket.request({ op: "replyLivePage", rq: 1, id, from: block.from, hash: block.hash });
     await expect.poll(() => socket.sent.find(item => item.t === "replyLivePage" && item.rq === 1)).toMatchObject({
-      result: { html: expect.stringMatching(/^<!DOCTYPE html><!-- before head --><html lang='en'><head data-fixture><style>\s*@layer\s*\{[^<]*font-family:\s*Arial[^<]*<\/style><style>@layer page/) },
+      result: { html: page },
     });
   } finally { stop(); }
 });

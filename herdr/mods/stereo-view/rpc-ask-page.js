@@ -7,6 +7,7 @@
 // It draws what the occupant holds; the parts of a question (prompt, context peek, options, review, footer) are the occupant's,
 // shared with the compact form, so slices Q, C and B change them once. Ids of the page: `rpc-ask-outline`, `rpc-ask-outline-N`,
 // `rpc-ask-page`, `rpc-ask-section-N`, `rpc-ask-qN-option-M`, `rpc-ask-finish`, `rpc-ask-restore`, `rpc-ask-back`.
+import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
@@ -220,7 +221,7 @@ function finishSheet(occupant, pc, maxHeight) {
   const answered = flow.questions.filter(question => isAnswered(form, question)).length;
   const head = h_flex().id("rpc-ask-finish-head").w_full().flex_none().items_center().gap(6).min_h(36).pt(4).pl(4).pr(12)
     .child(headerButton(pc, "rpc-ask-back", "ask-back", "Back to questions", () => ctx.stepTo(() => occupant.controller.back())))
-    .child(text().flex_none().font_semibold().text_color(t.foreground).child("Review answers"))
+    .child(paintRole(div().flex_none(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child("Review answers"))
     .child(div().flex_1())
     .child(text().flex_none().text_color(t.muted).child(`${answered} of ${flow.questions.length} answered`));
   const body = v_flex().id("rpc-ask-finish-body").w_full().min_w(0).min_h(0).flex_1().px(12).pt(6).pb(8).overflow_y_scroll()

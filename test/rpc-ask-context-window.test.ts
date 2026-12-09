@@ -1,3 +1,4 @@
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { describe, expect, test, vi } from "vitest";
 
 const app = vi.hoisted(() => ({ opened: [] as any[], closed: [] as number[], next: 1 }));
@@ -35,7 +36,7 @@ function setup(question: any, call: (name: string, fields: any) => Promise<any> 
     notify: () => {}, later: () => {},
   });
   ctxWindow.defineContextWindow(kit, {
-    flow: () => current, loader, typography: () => ({ mono: "Mono", monoSize: 12, uiSize: 13 }), wake,
+    flow: () => current, loader, typography: () => defaultTypography, wake,
   });
   const jobs: Array<() => void> = [];
   const copy = () => {

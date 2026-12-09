@@ -8,7 +8,7 @@ import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { checking, focused, layoutOptions, props, run, setShared, settings, shared, theme } from "herdr";
+import { checking, focused, layoutOptions, props, run, setShared, shared, theme, typography } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
@@ -34,13 +34,13 @@ import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { createReplyRenderer, renderInertMarkdown } from "./reply-renderer.js";
-import { ReplyDiagrams } from "./reply-diagrams.js";
+import { ReplyDiagrams, diagramFonts } from "./reply-diagrams.js";
 import { ReplyLivePages } from "./reply-live-pages.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-text.js";
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
-import { guiTypography } from "./rpc-typography.js";
+import { markdownTypography, paintRole } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
 import { thoughtMarkdown, thoughtPreviewParts } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
@@ -71,10 +71,6 @@ const DIVIDER_BAR_WIDTH = 3.5; // About five native pixels at 150%.
 const DIVIDER_SHADOW_WIDTH = (DIVIDER_WIDTH - DIVIDER_BAR_WIDTH) / 2;
 const GRADIENT_RIGHT = 90;
 const GRADIENT_LEFT = 270;
-const DEFAULT_UI_FONT = "Arial";
-const DEFAULT_UI_SIZE = 14;
-const LEGACY_LINE_RATIO = 1.45;
-const NATIVE_LINE_RATIO = 1.618; // GPUI regular line height; rows add their own padding.
 const GAP = 20; // Space between messages; adjacent tool rows have their own compact rhythm.
 const PART_GAP = 6;
 const TURN_SEPARATOR_THICKNESS = 2; // Guarantees a full-coverage core at fractional display scales.
@@ -87,7 +83,6 @@ const TURN_JOIN_OVERLAP = 1; // Cover subpixel raster seams between virtual rows
 
 const CLOCK_BUTTON_HEIGHT = 24;
 const CLOCK_APPROXIMATE_WIDTH = 6;
-const CLOCK_APPROXIMATE_SIZE = 9;
 const RICH_PART_GAP = 14;
 const BLOCK_INSET = 12; // Inset content inside the highlight, not the stripe gap.
 const ACTIVITY_DIVIDER_GAP = 8;
@@ -200,8 +195,7 @@ export class RpcPreviewView {
       { keystroke: "shift-tab", action: PREVIOUS_CONTROL, context: PREVIEW_TAB_CONTEXT },
       ...ASK_EDITOR_TAB_BINDINGS,
     ]);
-    /** @type {Map<string, import("./rpc-typography.js").FontMetrics | undefined>} */
-    this.fontMetrics = new Map();
+    this.type = typography();
     this.columns = this.activity ? [this.chat, this.activity] : [this.chat];
     this.historyRows = [];
     this.receivedTools = new Map();
@@ -313,7 +307,7 @@ export class RpcPreviewView {
     };
     windowKit.registerHost(this.windowHost);
     defineContextWindow(windowKit, {
-      flow: () => this.askForm.flow(), loader: this.askContexts, typography: () => this.typography(), wake: () => this.wake(false),
+      flow: () => this.askForm.flow(), loader: this.askContexts, typography, wake: () => this.wake(false),
     });
     // Answers and notes are written in the message composer or, enlarged, in the floating answer window (LPT-2302).
     this.askAnswer = new AskAnswerBridge({
@@ -335,7 +329,7 @@ export class RpcPreviewView {
       store: this.terminals,
       // The popup outlives a reconnect of the hub socket: it asks the current client every time.
       client: () => ({ terminal: (call, fields) => this.client?.terminal(call, fields) ?? Promise.resolve(null) }),
-      typography: () => this.typography(),
+      typography,
       restoreFocus: opener => { this.popupRestore = opener ?? {}; },
     });
     this.dockMeasured = 0;
@@ -349,7 +343,7 @@ export class RpcPreviewView {
         if (this.closed) return;
         // The composer's answer mode needs the answer route (an older embedded composer has none: then answers stay in the form).
         const answer = typeof this.askForm.setEditorText === "function" ? await this.askAnswer.install({
-          assetRoot: "mods/stereo-view/paste-composer", typography: () => this.typography(), palette: askPalette,
+          assetRoot: "mods/stereo-view/paste-composer", mode: this.activity ? "gui-v2" : "gui-v1", palette: askPalette,
         }).catch(() => undefined) : undefined;
         if (this.closed) return;
         this.composer = createRpcComposer({
@@ -365,7 +359,7 @@ export class RpcPreviewView {
           viewportWidth: () => this.bodyWidth(this.activity && !this.composer?.answering?.() ? this.chat : undefined),
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
-          ...(this.activity ? { busySend: true, typography: () => this.typography(), secondaryIconColor: rpcActionColor } : {}),
+          ...(this.activity ? { busySend: true, guiV2: true, secondaryIconColor: rpcActionColor } : {}),
           request: async (op, fields) => {
             this.clearNotice();
             const response = await this.client?.request(op, fields);
@@ -658,10 +652,7 @@ export class RpcPreviewView {
     if (rows === previous) return false;
     // Estimate before publishing the new rows. The App can interrupt a layout
     // callback; the previous list must still have one extent for every item.
-    const geometry = {
-      width: this.bodyWidth(column), uiSize: this.typography().uiSize,
-      toolHeight: this.toolHeight(), headerHeight: this.headerHeight(),
-    };
+    const geometry = this.estimateGeometry(column);
     const measured = Float64Array.from(rows, row => {
       const i = oldIndex.get(row.id);
       return previous[i]?.kind === row.kind ? oldSizes[i] : this.estimate(row, column, geometry);
@@ -676,10 +667,17 @@ export class RpcPreviewView {
     return true;
   }
 
-  estimate(row, column, { width, uiSize, toolHeight, headerHeight }) {
+  estimateGeometry(column) {
+    const body = this.bodyRole(column);
+    return {
+      width: this.bodyWidth(column), uiSize: body.sizeDip, line: Math.ceil(body.lineHeightDip),
+      toolHeight: this.toolHeight(), headerHeight: this.headerHeight(column),
+    };
+  }
+
+  estimate(row, column, { width, uiSize, line, toolHeight, headerHeight }) {
     if (row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
-    const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
     const lines = this.messageText(row).split("\n");
     // Code units suffice for an estimate; only visible rows need exact native
@@ -711,7 +709,7 @@ export class RpcPreviewView {
   bubbleWidth(row, width) {
     const longest = this.messageText(row).split("\n").reduce((n, line) => Math.max(n, [...line].length), 0);
     return Math.min(width * BUBBLE_MAX_FRACTION,
-      Math.max(BUBBLE_MIN_WIDTH, longest * this.typography().uiSize * AVERAGE_GLYPH_RATIO + 2 * CARD_INSET));
+      Math.max(BUBBLE_MIN_WIDTH, longest * this.bodyRole(this.chat).sizeDip * AVERAGE_GLYPH_RATIO + 2 * CARD_INSET));
   }
 
   activityGap() {
@@ -793,7 +791,7 @@ export class RpcPreviewView {
         const { top } = this.turnBlockPadding(column, index);
         const headerOffset = top + this.turnGap(column, index) + (index === 0 ? GAP : 0);
         const { offset } = rpcJumpLayout({
-          start: starts[index], headerOffset, topInset: Math.ceil(this.typography().uiSize * NATIVE_LINE_RATIO),
+          start: starts[index], headerOffset, topInset: Math.ceil(this.bodyRole(column).lineHeightDip),
           extent: starts.at(-1), viewport: this.viewportHeight(column),
         });
         if (anchor.offset !== offset) {
@@ -812,7 +810,8 @@ export class RpcPreviewView {
     column.pendingScroll = true;
   }
 
-  measure(column, row, height) {
+  measure(column, row, height, revision = this.type.revision) {
+    if (revision !== this.type.revision) return;
     const { rows, measured, index: indices, starts, scroll } = column;
     const index = indices.get(row.id);
     if (rows[index] !== row) return;
@@ -829,9 +828,11 @@ export class RpcPreviewView {
     if (reveal) {
       column.toolReveal = undefined;
       this.cx.timer.after(0, () => {
+        const index = column.index.get(row.id);
+        if (revision !== this.type.revision || column.rows[index] !== row) return;
         column.follow = false;
         column.pendingScroll = true;
-        scroll.scroll_to_offset(Math.max(0, column.starts[column.index.get(row.id)] + reveal.at));
+        scroll.scroll_to_offset(Math.max(0, column.starts[index] + reveal.at));
         this.wake();
       });
     } else if (shift && !column.follow && !column.anchor) scroll.scroll_to_offset(offset + shift);
@@ -969,7 +970,7 @@ export class RpcPreviewView {
 
   dockViewportHeight() {
     const size = window.viewport_size?.();
-    return size?.height > 0 ? size.height / (settings().zoom || 1) : undefined;
+    return size?.height > 0 ? size.height / (this.type.zoom) : undefined;
   }
 
   /** The pane is already above the composer. For Chat, add back the dock's own height before budgeting the stack. */
@@ -1033,7 +1034,7 @@ export class RpcPreviewView {
   dockContext(placement, t) {
     return {
       // `width` is the width of the column the dock sits in (the Activity column, or the whole pane above the composer).
-      t, typography: this.typography(), placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
+      t, typography: this.type, placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
       wake: () => this.wake(false),
       // The floating-window kit (window kit v1) and the tracker an occupant reports its rectangle to (windows open beside it).
       windows: windowKit, formBox: this.formBox,
@@ -1065,7 +1066,7 @@ export class RpcPreviewView {
     const stack = this.dockHost.render(this.dockContext(placement, t));
     if (!stack) return null;
     return div().id(`rpc-dock-${placement}`).flex_none().w_full().min_w(0).on_size_change(size => {
-      const height = size.height / (settings().zoom || 1);
+      const height = size.height / (this.type.zoom);
       if (placement !== "activity") {
         // Above the composer the dock takes its height from the area; only the stack's room budget needs to know it.
         this.dockMeasuredChat = height;
@@ -1133,7 +1134,7 @@ export class RpcPreviewView {
       if (slot.data?.originalCopy !== true && (!toolVisible(id) || !this.expanded.has(id))) this.tools.delete(id);
     }
     const t = theme();
-    if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wakeRich();
+    if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, diagramFonts(this.type, !this.activity), (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wakeRich();
     if (this.livePages?.update(chat.offset, this.height, (id, reply) => {
       const index = this.chat.index.get(id);
       const row = this.chat.rows[index];
@@ -1255,7 +1256,7 @@ export class RpcPreviewView {
       if (collapsedActions && bounds) {
         // The header can receive the first move before GPUI dispatches it to
         // an overlay button. Its fixed slots also identify that first target.
-        const width = ACTION_HEIGHT * (settings().zoom || 1);
+        const width = ACTION_HEIGHT * (this.type.zoom);
         let right = bounds.left + bounds.width;
         for (const [action, present] of [["copy", this.display?.showCopyButtons !== false],
           ["jump", this.canGoTo(row, "button")]]) {
@@ -1327,18 +1328,19 @@ export class RpcPreviewView {
     if (changed) this.wake();
   }
 
-  clockInkHeight() {
-    return Math.max(CLOCK_BUTTON_HEIGHT - 2 * CLOCK_OUTSET, this.metadataSize() + 2);
+  clockInkHeight(column) {
+    const role = this.metaRole(column);
+    return Math.max(CLOCK_BUTTON_HEIGHT - 2 * CLOCK_OUTSET, role.lineHeightDip ?? role.sizeDip);
   }
 
-  clockInk(label) {
-    return h_flex().flex_none().items_center().h(this.clockInkHeight())
-      .px(CLOCK_INK_PAD).rounded_full().line_height(`${this.metadataSize()}px`).child(label);
+  clockInk(label, column) {
+    return paintRole(h_flex().flex_none().items_center().h(this.clockInkHeight(column))
+      .px(CLOCK_INK_PAD).rounded_full(), this.metaRole(column)).child(label);
   }
 
-  clockFrame(element) {
+  clockFrame(element, column) {
     // Reserve the focus ring and its gutter at rest too, so no state shifts the ink.
-    return element.flex_none().h(this.clockInkHeight() + 2 * CLOCK_OUTSET).justify_center().items_center()
+    return element.flex_none().h(this.clockInkHeight(column) + 2 * CLOCK_OUTSET).justify_center().items_center()
       .px(CLOCK_FOCUS_OFFSET).rounded_full().border_2().border_color("#00000000");
   }
 
@@ -1352,16 +1354,16 @@ export class RpcPreviewView {
       });
   }
 
-  clockPill(row, clock, t, text = undefined, clickable = true, parent = undefined) {
+  clockPill(row, clock, t, text = undefined, clickable = true, parent = undefined, column = this.chat) {
     const id = `rpc-clock-${row.id}`;
     const action = clickable && this.canGoTo(row, "clock");
     const label = text ?? div().whitespace_nowrap().child(clock);
     const layers = rpcClockLayers(t, this.turnColors(row, t), parent, this.rowIsHighlighted(row));
     const hot = this.turnHover.owns("clock", row.id);
     const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : layers.rest;
-    const ink = this.clockInk(label);
+    const ink = this.clockInk(label, column);
     if (bg) ink.bg(bg);
-    const el = this.clockFrame(action ? Button.new(id) : h_flex().id(id))
+    const el = this.clockFrame(action ? Button.new(id) : h_flex().id(id), column)
       .text_color(hot ? t.foreground : t.muted).child(ink);
     if (action) {
       const handle = this.clockFocus.get(row.id);
@@ -1556,12 +1558,8 @@ export class RpcPreviewView {
 
   messageText(row) { return this.activity ? displayedText(row) : row.text; }
 
-  deliveryLabel(text, el = div()) {
-    // GPUI clips a truncated text node to its own line box. Use one explicit
-    // box for the label, sender and preview so their descenders survive.
-    const size = this.metadataSize();
-    const line = Math.ceil(size * NATIVE_LINE_RATIO);
-    return el.h(line).line_height(`${line}px`).child(text);
+  deliveryLabel(text, el, role = this.metaRole(this.activity)) {
+    return paintRole(el.h(Math.ceil(role.lineHeightDip)), role).child(text);
   }
 
   deliveryRow(column, row, t, fill, restingTint) {
@@ -1576,8 +1574,7 @@ export class RpcPreviewView {
       : `${sender} · Sender unavailable: unverified delivery in saved history`;
     const description = delivery.title ? tooltip : `Herdr message · ${tooltip}`;
 
-    const { ui, uiSize, monoSize } = this.typography();
-    const compact = this.activityTextWidth(this.bodyWidth(column), uiSize, false) < NARROW_ACTIVITY_BODY_MIN;
+    const compact = this.activityTextWidth(this.bodyWidth(column), false) < NARROW_ACTIVITY_BODY_MIN;
     const base = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, base);
     const jump = this.canGoTo(row, "clock");
@@ -1596,9 +1593,9 @@ export class RpcPreviewView {
         this.toggleDisclosure(column, row);
         this.wake();
       }).child(h_flex().w_full().min_w(0).h(this.toolHeight()).items_center().gap(this.activityColumnGap())
-        .text_size(this.metadataSize()).child(leading)
-        .child(this.deliveryLabel(title, div().flex_none().font_semibold().text_color(t.foreground)
-          .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate())).tooltip(tooltip))
+        .child(leading)
+        .child(this.deliveryLabel(title, div().flex_none().text_color(t.foreground)
+          .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate()), this.type.roles["activity.section"]).tooltip(tooltip))
         .when(!!caption, el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
           .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
         .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))), row, t));
@@ -1610,7 +1607,7 @@ export class RpcPreviewView {
     card.child(header);
     if (open) {
       const body = renderInertMarkdown(TextView, `rpc-delivery-${row.id}`, delivery.body, {
-        theme: t, fontFamily: ui, fontSize: uiSize, monoSize, unifiedTypography: true, inlineCode: true,
+        theme: t, type: this.type, markdownCategory: "activity", inlineCode: true,
         markdownParent: base ?? t.background,
       });
       // At minimum width, use the whole row like a narrow tool body.
@@ -1668,7 +1665,7 @@ export class RpcPreviewView {
     }
     return h_flex().id(`rpc-send-meta-${row.id}`).role("status").accessibility_label(label)
       .max_w_full().items_center().gap(4)
-      .text_size(this.metadataSize()).text_color(t.muted)
+      .when(true, el => paintRole(el, this.metaRole())).text_color(t.muted)
       .when(sending, el => el.child(this.actionIcon("rpc-sending", t.muted).size(12).flex_none()))
       .when(icon !== null, el => el.child(this.actionIcon(icon, ink).size(12).flex_none()))
       .child(div().min_w(0).child(label));
@@ -1682,7 +1679,7 @@ export class RpcPreviewView {
     const label = `${steer ? "Steer delivered" : "Follow-up started the turn"} · ${deliveryPreviewText(row.text ?? "")}`;
     return h_flex().id(`rpc-send-activity-${row.id}`).role("group").accessibility_label(label)
       .h(this.toolHeight()).w_full().min_w(0).items_center().gap(6)
-      .text_size(this.metadataSize()).text_color(ink)
+      .when(true, el => paintRole(el, this.metaRole(this.activity))).text_color(ink)
       .child(this.actionIcon(steer ? "rpc-steer" : "rpc-follow-up", ink).size(12).flex_none())
       .child(div().min_w(0).flex_1().truncate().child(label))
       .when(!!clock, el => el.child(this.activityClock(clock, t, row, true, fill)));
@@ -1718,47 +1715,69 @@ export class RpcPreviewView {
   messageHeader(row, t, parent) {
     const clock = this.visibleClock(row);
     const usage = this.visibleUsage(row);
-    return h_flex().h(this.headerHeight()).min_w(0).max_w_full().items_center().gap(PART_GAP).text_size(this.metadataSize())
+    return h_flex().h(this.headerHeight()).min_w(0).max_w_full().items_center().gap(PART_GAP).when(true, el => paintRole(el, this.metaRole()))
       .when(!!clock, header => header.child(this.clockPill(row, clock, t, undefined, true, parent)
         .when(row.kind === "user" && !usage, el => el.mr(-CLOCK_OUTSET))
         .when(row.kind !== "user" || !!usage, el => el.ml(-CLOCK_OUTSET))))
       .when(!!usage, header => header.child(div().min_w(0).truncate().text_color(t.muted).tooltip(usage).child(usage)));
   }
 
-  syncFontMetrics() {
-    // The host window API is available during render, not in detached data callbacks.
-    const host = globalThis.window;
-    if (!this.activity || typeof host?.font_metrics !== "function") return;
-    const { ui_font_family, font_family } = /** @type {{ui_font_family: string, font_family: string}} */ (settings());
-    for (const family of [ui_font_family, font_family]) {
-      if (!this.fontMetrics.has(family)) this.fontMetrics.set(family, host.font_metrics(family));
+  syncTypography() {
+    const next = typography();
+    if (this.type.revision === next.revision) return;
+    this.type = next;
+    this.activityMetricGutters.clear();
+    for (const column of this.columns) {
+      // For an ordinary scroll, keep the same top item and offset within it.
+      // Jump and tail-follow anchors have their own rules.
+      const offset = column.scroll.offset().y;
+      let first = 0, end = column.rows.length;
+      while (first < end) {
+        const middle = Math.floor((first + end) / 2);
+        if (column.starts[middle + 1] <= offset) first = middle + 1;
+        else end = middle;
+      }
+      const within = offset - column.starts[first];
+      const geometry = this.estimateGeometry(column);
+      column.measured = Float64Array.from(column.rows, row => this.estimate(row, column, geometry));
+      column.toolReveal = undefined;
+      this.rebuildPositions(column);
+      if (!column.follow && !column.anchor && first < column.rows.length) {
+        column.pendingScroll = true;
+        column.scroll.scroll_to_offset(column.starts[first] +
+          Math.min(Math.max(0, within), Math.max(0, column.sizes[first] - 1)));
+      }
     }
   }
 
-  typography() {
-    const config = settings();
-    if (!this.activity) return {
-      ui: config.ui_font_family ?? DEFAULT_UI_FONT,
-      mono: config.font_family,
-      uiSize: config.ui_font_size ?? DEFAULT_UI_SIZE,
-      monoSize: config.font_size ?? config.ui_font_size ?? DEFAULT_UI_SIZE,
-    };
-    return guiTypography(config, this.fontMetrics.get(config.ui_font_family), this.fontMetrics.get(config.font_family));
+  bodyRole(column = this.chat) {
+    return this.type.roles[this.activity ? column === this.activity ? "activity.body" : "chat.body" : "legacy.stereoPreview"];
   }
 
-  metadataSize() { return this.typography().uiSize - (this.activity ? 0 : 2); }
+  metaRole(column = this.chat) {
+    return this.type.roles[this.activity ? column === this.activity ? "activity.meta" : "chat.meta" : "legacy.stereoPreviewMeta"];
+  }
 
-  headerHeight() {
-    const size = this.metadataSize();
-    return Math.max(this.activity ? CLOCK_BUTTON_HEIGHT : MESSAGE_HEADER_HEIGHT,
-      this.activity ? Math.ceil(size * NATIVE_LINE_RATIO) : size + MESSAGE_HEADER_VERTICAL_ROOM);
+  codeRole() { return this.type.roles[this.activity ? "code.block" : "legacy.stereoPreviewCode"]; }
+
+  paintBody(el, column = this.chat) {
+    const role = this.bodyRole(column);
+    // The legacy preview role's lineHeightDip is an estimate, not a paint override.
+    return this.activity ? paintRole(el, role) : el.font_family(role.family).text_size(role.sizeDip).font_weight(role.weight);
+  }
+
+  headerHeight(column = this.chat) {
+    const role = this.metaRole(column);
+    return this.activity ? this.clockInkHeight(column) + 2 * CLOCK_OUTSET
+      : Math.max(MESSAGE_HEADER_HEIGHT, role.sizeDip + MESSAGE_HEADER_VERTICAL_ROOM);
   }
 
   toolHeight() {
-    if (!this.activity) return Math.max(TOOL_HEIGHT, this.metadataSize() + LEGACY_TOOL_VERTICAL_ROOM);
-    const { uiSize, monoSize } = this.typography();
-    const line = Math.ceil(Math.max(uiSize, monoSize) * NATIVE_LINE_RATIO);
-    return Math.max(this.clockInkHeight() + 2 * CLOCK_OUTSET, line + TOOL_VERTICAL_ROOM);
+    if (!this.activity) return Math.max(TOOL_HEIGHT, this.metaRole().sizeDip + LEGACY_TOOL_VERTICAL_ROOM);
+    const { roles } = this.type;
+    const line = Math.ceil(Math.max(roles["activity.section"].lineHeightDip, roles["activity.meta"].lineHeightDip,
+      roles["code.toolName"].lineHeightDip, roles["code.toolHint"].lineHeightDip));
+    return Math.max(this.clockInkHeight(this.activity) + 2 * CLOCK_OUTSET, line + TOOL_VERTICAL_ROOM);
   }
 
   toolFocus(button, row, t) {
@@ -1769,11 +1788,10 @@ export class RpcPreviewView {
     return this.keyboardFocus(button, row.id, ring);
   }
 
-  /** @param {{id: string, hint: string}} row @param {string} family @param {number} size @param {string} tint @param {number} width */
-  activitySummary(row, family, size, tint, width) {
-    const zoom = settings().zoom || 1;
-    const cell = (line = h_flex()) => line.relative().min_w(0).flex_1().overflow_hidden().items_center()
-      .font_family(family).text_size(size).text_color(tint);
+  /** @param {{id: string, hint: string}} row @param {object} role @param {string} tint @param {number} width */
+  activitySummary(row, role, tint, width) {
+    const zoom = this.type.zoom;
+    const cell = (line = h_flex()) => paintRole(line.relative().min_w(0).flex_1().overflow_hidden().items_center(), role).text_color(tint);
     const label = /** @type {ReturnType<typeof div> & {text_ellipsis_fit?: (reserve: number) => ReturnType<typeof div>}} */
       (div().min_w(0).flex_1());
     if ("text_ellipsis_fit" in label && typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
@@ -1781,7 +1799,7 @@ export class RpcPreviewView {
       return cell().child(label.text_ellipsis_fit(2 / zoom).child(row.hint));
     }
 
-    const variant = `${family}/${size}/${zoom}/${width}`;
+    const variant = `${this.type.revision}/${width}`;
     let variants = this.summaryFits.get(row);
     if (!variants) this.summaryFits.set(row, variants = new Map());
     let saved = variants.get(variant);
@@ -1814,7 +1832,7 @@ export class RpcPreviewView {
   clockDigits(value) {
     const field = text => {
       const digits = /** @type {ReturnType<typeof div> & {tabular_numbers?: () => void}} */
-        (div().flex_none().whitespace_nowrap().line_height(`${this.metadataSize()}px`));
+        (div().flex_none().whitespace_nowrap());
       if (typeof digits.tabular_numbers === "function") digits.tabular_numbers();
       return digits.child(text);
     };
@@ -1828,22 +1846,22 @@ export class RpcPreviewView {
     const label = this.clockDigits(digits);
     if (!approximate) return label;
     // Keep the prefix within the content inset without moving the clock's right edge.
-    const marker = h_flex().flex_none().w(CLOCK_APPROXIMATE_WIDTH).justify_center().items_center()
-      .child(div().whitespace_nowrap().text_size(CLOCK_APPROXIMATE_SIZE).child("~"));
+    const marker = h_flex().flex_none().min_w(CLOCK_APPROXIMATE_WIDTH).justify_center().items_center()
+      .child(div().whitespace_nowrap().child("~"));
     return h_flex().flex_none().items_center().child(marker).child(label);
   }
 
   /** @param {string} clock @param {{muted: string}} t */
   activityClock(clock, t, row, action = false, surface = undefined) {
     return renderActivityClock({
-      sizingInk: sample => this.clockInk(this.clockDigits(sample)).opacity(0),
+      sizingInk: sample => this.clockInk(this.clockDigits(sample), this.activity).opacity(0),
       slot: (height, sizingInk, overlay) => {
         const slot = h_flex().flex_none().relative().h(height).items_center().child(sizingInk);
         return overlay ? slot.child(overlay) : slot;
       },
-      pill: (visible, right) => this.clockPill(row, clock, t, this.activityClockLabel(visible), action, surface)
+      pill: (visible, right) => this.clockPill(row, clock, t, this.activityClockLabel(visible), action, surface, this.activity)
         .absolute().right(right).top_0(),
-    }, false, row ? clock : "", this.clockInkHeight() + 2 * CLOCK_OUTSET);
+    }, false, row ? clock : "", this.clockInkHeight(this.activity) + 2 * CLOCK_OUTSET);
   }
 
   /** All Activity rows start with time, fold and content. Nonfoldable rows keep the fold column.
@@ -1873,17 +1891,16 @@ export class RpcPreviewView {
 
   activityColumnGap() { return TOOL_LABEL_GAP; }
 
-  /** @param {number} width @param {number} uiSize @param {boolean} withStatus */
-  activityTextWidth(width, uiSize, withStatus) {
-    const clockWidth = activityClockSample(false).length * uiSize * AVERAGE_GLYPH_RATIO;
+  /** @param {number} width @param {boolean} withStatus */
+  activityTextWidth(width, withStatus) {
+    const clockWidth = activityClockSample(false).length * this.metaRole(this.activity).sizeDip * AVERAGE_GLYPH_RATIO;
     const status = withStatus ? TOOL_LIGHT_SIZE + TOOL_STATUS_GAP : 0;
     const gutter = CLOCK_TO_FOLD_GAP + TOOL_FOLD_MAJOR + 2 * CLOCK_INK_PAD + this.activityColumnGap();
     return width - clockWidth - gutter - status;
   }
 
   activityMetricFont() {
-    const { ui, uiSize } = this.typography();
-    return `${ui}/${uiSize}/${settings().zoom || 1}`;
+    return String(this.type.revision);
   }
 
   activityMetricGutterProbe(t) {
@@ -1903,7 +1920,7 @@ export class RpcPreviewView {
   activityUsageBudget() {
     const width = this.bodyWidth(this.activity);
     const gutter = this.activityMetricGutters.get(this.activityMetricFont());
-    return gutter === undefined ? undefined : activityMetricBudget(width * (settings().zoom || 1), gutter);
+    return gutter === undefined ? undefined : activityMetricBudget(width * (this.type.zoom), gutter);
   }
 
   /** Compute a single policy using just rows intersecting the actual viewport, not overscan. */
@@ -1929,7 +1946,8 @@ export class RpcPreviewView {
   }
 
   activityMetricText() {
-    const label = /** @type {ReturnType<typeof div> & {tabular_numbers?: () => void}} */ (div().whitespace_nowrap());
+    const label = /** @type {ReturnType<typeof div> & {tabular_numbers?: () => void}} */
+      (paintRole(div().whitespace_nowrap(), this.metaRole(this.activity)));
     if (typeof label.tabular_numbers === "function") label.tabular_numbers();
     return label;
   }
@@ -1946,7 +1964,7 @@ export class RpcPreviewView {
       this.thoughtMetricFits.set(row, measured);
     }
     const { labels, widths, key, preview } = measured;
-    const zoom = settings().zoom || 1;
+    const zoom = this.type.zoom;
     const available = this.activityUsageBudget() ?? 0;
     const previewReserve = (measured.previewWidth ?? available) + (preview ? (this.activityColumnGap() + 2) * zoom : 0);
     const budget = Math.max(0, available - previewReserve);
@@ -1955,7 +1973,10 @@ export class RpcPreviewView {
     const probes = h_flex().absolute().left_0().top_0().w(8192).opacity(0);
     if (measured.previewWidth === undefined) {
       probes.child(div().id(`${id}/preview`).flex_none().whitespace_nowrap().italic()
-        .when(!!title, label => label.font_bold())
+        .when(true, label => {
+          const body = this.bodyRole(this.activity);
+          return paintRole(label, title ? { ...body, weight: this.type.weights.strong } : body);
+        })
         .on_size_change(({ width }) => {
           if (measured.previewWidth !== undefined) return;
           measured.previewWidth = width;
@@ -2023,8 +2044,8 @@ export class RpcPreviewView {
     const clock = this.visibleClock(row);
     const timeLabel = clock ? `Message time ${clock}` : "Message time unknown";
     const open = this.openReasoning.has(row.id);
-    const { ui, uiSize, monoSize } = this.typography();
-    const line = Math.ceil(uiSize * NATIVE_LINE_RATIO);
+    const bodyRole = this.bodyRole(this.activity);
+    const strong = { ...bodyRole, weight: this.type.weights.strong };
     const width = this.bodyWidth(column);
     const expanded = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, expanded);
@@ -2036,10 +2057,10 @@ export class RpcPreviewView {
     if (!open) {
       const { title, tail } = thoughtPreviewParts(row.text, row.thoughtHtml);
       if (usage) heading.child(this.collapsedThoughtMetric(row, t, usage, title, tail));
-      const label = () => div().min_w(0).truncate().line_height(`${line}px`);
+      const label = role => paintRole(div().min_w(0).truncate(), role);
       heading.child(h_flex().min_w(0).flex_1().items_center().italic().text_color(color)
-        .when(!!title, preview => preview.child(label().max_w("100%").flex_none().font_bold().child(title)))
-        .when(!!tail, preview => preview.child(label().flex_1().child(tail))));
+        .when(!!title, preview => preview.child(label(strong).max_w("100%").flex_none().child(title)))
+        .when(!!tail, preview => preview.child(label(bodyRole).flex_1().child(tail))));
     } else if (usage) {
       heading.child(this.activityMetric(row, t));
     }
@@ -2064,11 +2085,11 @@ export class RpcPreviewView {
     if (controls) firstLine.child(controls);
     card.child(open ? firstLine : this.watchTurnPointer(firstLine, row, "header", row.id, true));
     if (open) {
-      const indentedWidth = this.activityTextWidth(width, uiSize, false);
+      const indentedWidth = this.activityTextWidth(width, false);
       const indent = indentedWidth >= NARROW_ACTIVITY_BODY_MIN;
       const codeSurface = rpcMarkdownCodeSurface(t, expanded ?? t.background);
       const body = thoughtMarkdown(TextView, `rpc-thought-markdown-${row.id}`, row.text, {
-        ui, uiSize, monoSize, line, width: indent ? indentedWidth : width, color, html: row.thoughtHtml,
+        type: this.type, width: indent ? indentedWidth : width, color, html: row.thoughtHtml,
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
       card.child(indent ? this.activityContinuation(body, t) : body);
@@ -2104,12 +2125,17 @@ export class RpcPreviewView {
   }
 
   callLabelContext(t, surface, width) {
-    const { ui, uiSize, mono, monoSize } = this.typography();
-    return { theme: t, toolSurface: surface, width, fontFamily: ui, fontSize: uiSize, monoFamily: mono, monoSize,
+    const body = this.bodyRole(this.activity), code = this.codeRole();
+    const toolHint = this.activity ? this.type.roles["code.toolHint"] : code;
+    const toolName = this.activity ? this.type.roles["code.toolName"] : code;
+    return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
+      monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
+      metaRole: this.metaRole(this.activity), sectionRole: this.activity ? this.type.roles["activity.section"] : body,
+      boldWeight: this.type.weights.label,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
       paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
-      paintCallSummary: (row, width) => this.activitySummary(row, mono, monoSize, t.muted, width),
+      paintCallSummary: (row, width) => this.activitySummary(row, toolHint, t.muted, width),
     };
   }
 
@@ -2137,7 +2163,7 @@ export class RpcPreviewView {
     // action lane; on hover or focus it is measured with the lane removed.
     const firstLineEndInset = showActions ? reserved : 0;
     const firstLineActionOverlay = showActions ? 0 : reserved;
-    const available = this.activityTextWidth(width, this.typography().uiSize, false);
+    const available = this.activityTextWidth(width, false);
     const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay };
     const height = callLabelHeight(shown, ctx);
     const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
@@ -2152,9 +2178,11 @@ export class RpcPreviewView {
   }
 
   row(column, row, t) {
-    const zoom = settings().zoom || 1;
+    const { zoom, revision } = this.type;
     const width = this.bodyWidth(column);
-    const { ui, uiSize, mono, monoSize } = this.typography();
+    const { family: ui, sizeDip: uiSize } = this.bodyRole(column);
+    const code = this.codeRole();
+    const { family: mono, sizeDip: monoSize } = code;
     const unifiedTypography = !!this.activity;
     const colors = this.turnColors(row, t);
     const onMessage = (row.kind === "user" && !row.pendingSend) || row.kind === "assistant";
@@ -2166,15 +2194,20 @@ export class RpcPreviewView {
       }
     }
     const ctx = { theme: t, scale: zoom, fontSize: uiSize, fontFamily: ui,
-      unifiedTypography, inlineCode: unifiedTypography, monoSize, codeSize: monoSize, markdownParent: fill ?? t.background,
+      ...(unifiedTypography ? { type: this.type, markdownCategory: column === this.activity ? "activity" : "chat" } : {}),
+      unifiedTypography, inlineCode: unifiedTypography, codeRole: code, monoSize, codeSize: monoSize, markdownParent: fill ?? t.background,
       width, gap: GAP, toolGap: unifiedTypography ? TOOL_SECTION_GAP : GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
       replyImage: (bitmap, w, h, alt, tooltip) => this.image(bitmap, w, h, alt, t, tooltip),
       drawDiagram: (path, w, h, label) => div().w(w).h(h).flex_none().role("image").accessibility_label(label).child(image(path).size_full()) };
     const actions = onMessage ? this.messageActions(row, t, fill) : null;
     // Measure the natural content, never the outer virtual slot or the opposite panel.
     // Width is part of the measurement key, not of the retained text view's identity.
-    const content = v_flex().id(`rpc-row-size-${row.id}/${width}`).w_full().flex_none().gap(PART_GAP)
-      .on_size_change(size => this.measure(column, row, size.height / zoom));
+    const probe = div().id(`rpc-row-size-${row.id}/${width}/${revision}`).absolute().inset_0()
+      .on_size_change(size => {
+        if (width === this.bodyWidth(column)) this.measure(column, row, size.height / zoom, revision);
+      });
+    const content = this.paintBody(v_flex().relative().w_full().flex_none().gap(PART_GAP), column)
+      .child(probe);
     const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" || row.kind === "send-receipt"
       ? 0 : this.messageHeaderHeight(row);
     if (headerHeight) content.child(this.messageHeader(row, t, fill));
@@ -2198,7 +2231,7 @@ export class RpcPreviewView {
       const expandedSurface = typed ? toolCardSurface(t, base) : base;
       const headerBase = open ? expandedSurface : fill;
       const typedHeader = typed && activityRow;
-      const compactToolCard = activityRow && this.activityTextWidth(width, uiSize, true) < NARROW_ACTIVITY_BODY_MIN;
+      const compactToolCard = activityRow && this.activityTextWidth(width, true) < NARROW_ACTIVITY_BODY_MIN;
       const copyEnd = detailActionEnd(compactToolCard);
       const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
       const actionInset = bodyEndInset + copyEnd;
@@ -2329,9 +2362,9 @@ export class RpcPreviewView {
       }));
       if (actions) content.child(actions);
     } else {
-      const key = this.activity ? `rpc-${row.id}/${ui}/${uiSize}` : `rpc-${row.id}`;
-      const text = TextView.html(key, plainHtml(this.messageText(row))).selectable(true).scrollable(false)
-        .font_family(ui).text_size(uiSize);
+      const key = `rpc-${row.id}`;
+      const view = TextView.html(key, plainHtml(this.messageText(row))).selectable(true).scrollable(false);
+      const text = this.activity ? view.typography({ body: this.bodyRole(column) }) : this.paintBody(view, column);
       if (row.kind === "user") {
         const raised = t.raised ?? t.surface;
         const pending = row.pendingSend;
@@ -2343,7 +2376,7 @@ export class RpcPreviewView {
         if (unifiedTypography && (pending || row.sendReceipt)) content.child(this.sendMetadata(row, t));
         if (actions) content.child(actions);
       } else {
-        content.child(div().text_size(this.metadataSize()).text_color(t.muted).child(row.text));
+        content.child(div().when(true, el => paintRole(el, this.metaRole())).text_color(t.muted).child(row.text));
       }
     }
     const index = column.index.get(row.id);
@@ -2510,7 +2543,7 @@ export class RpcPreviewView {
       .child(this.dividerPaint(t, active))
       .on_mouse_down("left", (event, cx) => {
         const { chatWidth, activityWidth } = this.splitLayout();
-        this.drag = { start: event.position.x / (settings().zoom || 1), initial: chatWidth, size: chatWidth, activityWidth };
+        this.drag = { start: event.position.x / (this.type.zoom), initial: chatWidth, size: chatWidth, activityWidth };
         cx.stop_propagation();
         this.wake();
       })
@@ -2518,7 +2551,7 @@ export class RpcPreviewView {
         if (!this.drag) return;
         if (event.pressed_button !== "left") { this.finishDividerDrag(); return; }
         const drag = this.drag;
-        drag.size = drag.initial + event.position.x / (settings().zoom || 1) - drag.start;
+        drag.size = drag.initial + event.position.x / (this.type.zoom) - drag.start;
         if (this.splitLayout().crossedActivityMinimum) this.setActivityOpen(false, drag.activityWidth);
         else this.wake();
       })
@@ -2541,7 +2574,7 @@ export class RpcPreviewView {
       ? column.anchor.offset + this.viewportHeight(column) >= column.starts.at(-1) - END_SLOP
       : nearEnd(column.scroll);
     if (atEnd) return undefined;
-    const height = Math.max(JUMP_HEIGHT, this.metadataSize() + JUMP_GUTTER * 2);
+    const height = Math.max(JUMP_HEIGHT, (this.metaRole(column).lineHeightDip ?? this.metaRole(column).sizeDip) + JUMP_GUTTER * 2);
     const gap = this.activity ? JUMP_COMPOSER_GAP : JUMP_GUTTER;
     const band = height + JUMP_GUTTER + gap;
     return this.viewportHeight(column) > band ? { height, gap, band } : undefined;
@@ -2551,7 +2584,7 @@ export class RpcPreviewView {
     const activity = column === this.activity;
     const pill = Button.new(`${column.id}-latest`).h(jump.height).px(CARD_INSET).rounded_full()
       .border_1().border_color(t.border).bg(t.raised ?? t.surface)
-      .text_size(this.metadataSize()).accessibility_label(activity ? "Jump to latest activity" : "Jump to latest")
+      .when(true, el => paintRole(el, this.metaRole(column))).accessibility_label(activity ? "Jump to latest activity" : "Jump to latest")
       .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
       .on_click((_event, cx) => { cx.stop_propagation(); column.follow = true; this.scrollEnd(column); this.wake(); })
       .child("Jump to latest");
@@ -2636,10 +2669,10 @@ export class RpcPreviewView {
   }
 
   columnCacheOptions(column, theme) {
-    const appearance = [theme, this.typography()];
+    const appearance = [theme, this.type.revision];
     // Older single-lane hosts retain the original range behavior.
     if (!this.activity) return { content_key: `${this.generation}:${JSON.stringify(appearance)}` };
-    const signature = JSON.stringify([appearance, settings().zoom || 1, this.bodyWidth(column),
+    const signature = JSON.stringify([appearance, this.type.zoom, this.bodyWidth(column),
       column === this.activity ? this.activityGap() : null, this.displayKey, this.sessionRevision,
       this.chat.rows.length > 0, this.activity.rows.length > 0, this.splitLayout().canOpen]);
     if (signature !== column.cacheSignature) {
@@ -2655,7 +2688,7 @@ export class RpcPreviewView {
     const activity = column === this.activity;
     const area = div().id(`${id}-viewport`).relative().size_full().min_w(0).min_h(0)
       .on_size_change(size => {
-        const width = size.width / (settings().zoom || 1);
+        const width = size.width / (this.type.zoom);
         if (column.width === width) return;
         column.width = width;
         this.wake();
@@ -2689,10 +2722,9 @@ export class RpcPreviewView {
   }
 
   render() {
-    this.syncFontMetrics();
+    this.syncTypography();
     const t = theme();
-    const { ui, uiSize } = this.typography();
-    const app = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(ui).text_size(uiSize)
+    const app = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
       // Composer Input bindings are more specific and retain Pi's Tab and
       // Shift+Tab behavior; Tab can continue from its adjacent controls.
       .when(!!this.activity && !this.dialog.dialog, root => root.key_context(PREVIEW_TAB_CONTEXT)
@@ -2714,19 +2746,19 @@ export class RpcPreviewView {
           this.pointerFocusedTool = null;
           this.wake();
         }));
-    this.detailState.listen(app, () => settings().zoom || 1, () => {
+    this.detailState.listen(app, () => this.type.zoom, () => {
       this.wakeRow(this.detailResizeRow);
       if (!this.detailState.drag) this.detailResizeRow = undefined;
     });
     const status = this.copyError ?? this.failure ?? this.notice ?? (!this.ready ? "Connecting to Pi…" : null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
-      .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))
+      .child(div().flex_1().min_w(0).truncate().when(true, el => paintRole(el, this.metaRole())).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
         .cursor_pointer().hover(e => e.bg(t.hover)).on_click(() => this.connect()).child("Retry"))) : null;
     const area = div().id("rpc-history-area").relative().flex_1().min_h(0).w_full()
       .when(!!this.activity, el => el.on_hover(hovered => { if (!hovered) this.clearTurnHover(); }))
       .on_size_change(size => {
-        const zoom = settings().zoom || 1;
+        const zoom = this.type.zoom;
         const width = size.width / zoom, height = size.height / zoom;
         if (this.width === width && this.height === height) return;
         this.clearTurnHover();
@@ -2741,7 +2773,7 @@ export class RpcPreviewView {
         }
         this.wake();
       });
-    const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.activity ? this.typography() : undefined) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(this.metadataSize())
+    const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.type) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).when(true, el => paintRole(el, this.metaRole()))
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     let chatDock = null;
     let footerRow = footer;

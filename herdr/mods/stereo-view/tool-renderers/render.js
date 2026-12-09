@@ -1,3 +1,4 @@
+import { markdownTypography, paintRole } from "../rpc-typography.js";
 import { replyMarkdown } from "../rich-replies.js";
 import { collectToolCopy } from "./copy.js";
 import { terminalRows } from "./terminal.js";
@@ -37,6 +38,7 @@ const LABEL_ADVANCE = .64; // Leave room for the label in a mixed-font inline ro
 const FENCE_CLIP = FENCE_TOP + 1;
 const SGR = /\x1b\[[\d;]*m/g;
 const measurements = new WeakMap();
+let nextDocumentMeasurement = 0;
 
 const fileBitmap = bitmap => bitmap && Number.isFinite(bitmap.w) && Number.isFinite(bitmap.h) && bitmap.w > 0 && bitmap.h > 0;
 
@@ -118,27 +120,29 @@ export function paintToolCopy(gpui, row, ctx) {
 }
 
 function measuredDocument(gpui, name, ctx, source, kind, width, estimate, view) {
-  const box = gpui.div().id(name + "/measure").w_full().min_w(0).flex_none().child(view);
+  const box = gpui.div().relative().w_full().min_w(0).flex_none().child(view);
   if (!ctx.detailState) return { box, height: estimate };
   let docs = measurements.get(ctx.detailState);
   if (!docs) measurements.set(ctx.detailState, docs = new Map());
   const previous = docs.get(name);
   // A size listener need not fire again when a new source occupies exactly
   // the same area. Use the previous measurement until the layout says otherwise.
-  const metrics = [kind, width, ctx.scale, ctx.fontSize, ctx.fontFamily, ctx.codeSize, ctx.monoFamily, ctx.monoSize].join("/");
+  const metrics = [kind, width, ctx.type?.revision, ctx.scale, ctx.fontSize, ctx.fontFamily, ctx.codeSize, ctx.monoFamily, ctx.monoSize].join("/");
   const slot = previous?.source === source && previous.metrics === metrics
-    ? previous : { source, metrics, height: previous?.metrics === metrics ? previous.height : undefined };
+    ? previous : { source, metrics, serial: ++nextDocumentMeasurement,
+      height: previous?.metrics === metrics ? previous.height : undefined };
   docs.delete(name);
   docs.set(name, slot);
   if (docs.size > MEASURED_DOCUMENTS) docs.delete(docs.keys().next().value);
   return {
     height: slot.height ?? estimate,
-    box: box.on_size_change(({ height }) => {
-      const shown = Math.ceil(height / (ctx.scale || 1));
-      if (shown <= 0 || !Number.isFinite(shown) || docs.get(name) !== slot || slot.height === shown) return;
-      slot.height = shown;
-      ctx.wake();
-    }),
+    box: box.child(gpui.div().id(name + "/" + slot.serial + "/measure").absolute().inset_0()
+      .on_size_change(({ height }) => {
+        const shown = Math.ceil(height / (ctx.scale || 1));
+        if (shown <= 0 || !Number.isFinite(shown) || docs.get(name) !== slot || slot.height === shown) return;
+        slot.height = shown;
+        ctx.wake();
+      })),
   };
 }
 
@@ -151,6 +155,11 @@ function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoS
   const line = div().w_full().min_w(0).px(PANEL_INSET)
     .when(!!tooltip, el => el.tooltip(tooltip));
   // One native inline flow uses the same alphabetic baseline for both fonts.
+  if (ctx.type) {
+    return line.child(view.w_full().min_w(0).scrollable(false).selectable(false)
+      .typography({ ...markdownTypography(ctx.type, "activity"), body: ctx.metaRole })
+      .text_color(color).inline_code_style("#00000000", 0, theme.foreground));
+  }
   if (typeof view.inline_code_style === "function") {
     return line.child(view.w_full().min_w(0).scrollable(false).selectable(false)
       .font_family(fontFamily).text_size(fontSize).text_color(color)
@@ -169,6 +178,10 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
   const name = "rpc-tool-details-" + row.id + "/" + key;
   const document = name + "/document";
+  const roles = ctx.type ? markdownTypography(ctx.type, "activity") : undefined;
+  const codeRole = roles?.blockCode;
+  const bodyRole = roles?.body;
+  const metaRole = ctx.type && ctx.metaRole;
   const value = block.text ?? "";
   const parts = v_flex().w_full().min_w(0).gap(argument ? DETAIL_DISCLOSURE_GAP : KEY_GAP);
   const panelWidth = Math.max(1, width - 2 * PANEL_INSET);
@@ -180,9 +193,12 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
     .rounded(RADIUS).bg(colors.panel)
     .child(boundedViewport(gpui, name, row.id, ctx, { width: panelWidth, ...size }, colors.panel, content));
   const selected = doc => doc.selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
-  const codeView = (id, source) => selected(TextView.markdown(id, source).raw_html(false).static_code(true)
-    .font_family(monoFamily).text_size(monoSize).text_color(t.foreground));
-  const label = text => div().px(PANEL_INSET).text_size(fontSize).text_color(colors.metadata).child(text);
+  const codeView = (id, source) => {
+    const view = TextView.markdown(id, source).raw_html(false).static_code(true).text_color(t.foreground);
+    return selected(roles ? view.typography({ ...roles, body: codeRole }) : view.font_family(monoFamily).text_size(monoSize));
+  };
+  const label = text => (metaRole ? paintRole(div(), metaRole) : div().text_size(fontSize))
+    .px(PANEL_INSET).text_color(colors.metadata).child(text);
 
   function image(bitmap) {
     if (!fileBitmap(bitmap)) return label("Image unavailable");
@@ -198,8 +214,8 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   }
 
   function ansi(rows, foreground, lineHeight, intrinsic = false) {
-    const options = { foreground, inverseBackground: colors.panel, fontFamily: monoFamily,
-      fontSize: monoSize, lineHeight, clipRows: intrinsic,
+    const font = codeRole ? { role: codeRole, boldWeight: ctx.boldWeight } : { fontFamily: monoFamily, fontSize: monoSize, lineHeight };
+    const options = { foreground, inverseBackground: colors.panel, ...font, clipRows: intrinsic,
       palette: Array.from({ length: 16 }, (_, i) => t["ansi" + i] ?? foreground),
     };
     const col = v_flex().when(!intrinsic, el => el.w_full());
@@ -224,7 +240,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   }
 
   function code(lines, language) {
-    const lineHeight = monoSize * FENCE_LINE_RATIO;
+    const lineHeight = codeRole?.lineHeightDip ?? monoSize * FENCE_LINE_RATIO;
     const contentHeight = Math.ceil(lines.length * lineHeight);
     const expandedTabs = lines.map(line => line.replaceAll("\t", "    "));
     const view = codeView(document, fenced(lines.join("\n"), language).source);
@@ -233,7 +249,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
 
   function renderedRows(rows, plain) {
     if (!AnsiRows) return code(plain, "");
-    const lineHeight = Math.ceil(monoSize * LINE_RATIO);
+    const lineHeight = codeRole?.lineHeightDip ?? Math.ceil(monoSize * LINE_RATIO);
     return panel(ansi(rows, t.foreground, lineHeight, true), {
       intrinsic: true, contentWidth: pixelWidth(plain), contentHeight: rows.length * lineHeight, lineHeight,
     });
@@ -268,7 +284,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
       }
       at += text[i].length + 1;
     }
-    const lineHeight = monoSize * FENCE_LINE_RATIO;
+    const lineHeight = codeRole?.lineHeightDip ?? monoSize * FENCE_LINE_RATIO;
     const contentHeight = Math.ceil(rows.length * lineHeight);
     const gutters = columns.map(part => part.gutter);
     const gutterWidth = gutters.some(Boolean)
@@ -289,18 +305,23 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   }
 
   function prose(markdown) {
-    const lineHeight = Math.ceil(fontSize * LINE_RATIO);
+    const lineHeight = bodyRole?.lineHeightDip ?? Math.ceil(fontSize * LINE_RATIO);
     const cols = Math.max(1, Math.floor(documentWidth / (fontSize * PROSE_ADVANCE)));
     const text = value || "(empty)";
     const estimatedRows = wrapProseRows(text, cols).length;
-    const view = markdown
-      ? replyMarkdown(TextView, document, inertMarkdown(value), fontSize, fontFamily)
-        .cursor_text().on_link_click((_url, click) => click.stop_propagation())
-      : selected(TextView.html(document, plainHtml(text)))
-        .font_family(fontFamily).text_size(fontSize).text_color(t.foreground);
+    let view;
+    if (markdown) {
+      view = roles
+        ? selected(TextView.markdown(document, inertMarkdown(value)).raw_html(false).typography(roles).static_code("panel"))
+        : replyMarkdown(TextView, document, inertMarkdown(value), fontSize, fontFamily);
+      view.cursor_text().on_link_click((_url, click) => click.stop_propagation());
+    } else {
+      view = selected(TextView.html(document, plainHtml(text))).text_color(t.foreground);
+      if (roles) view.typography(roles); else view.font_family(fontFamily).text_size(fontSize);
+    }
     const { box, height } = measuredDocument(gpui, document, ctx, text, block.kind, documentWidth, estimatedRows * lineHeight, view);
     return panel(box, { contentWidth: documentWidth, contentHeight: height, lineHeight,
-      floorLineHeight: fontSize * NATIVE_PROSE_LINE_RATIO });
+      floorLineHeight: bodyRole?.lineHeightDip ?? fontSize * NATIVE_PROSE_LINE_RATIO });
   }
 
   const caption = block.label && argument ? block.label + ":" : block.label;
@@ -330,12 +351,13 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
     case "code": return parts.child(code(value.split(/\r\n?|\n/), block.command ? "" : block.language));
     case "chip": {
       const lines = (value || "(empty)").split(/\r\n?|\n/);
-      const lineHeight = Math.ceil(monoSize * NATIVE_PROSE_LINE_RATIO);
+      const lineHeight = codeRole?.lineHeightDip ?? Math.ceil(monoSize * NATIVE_PROSE_LINE_RATIO);
       // Let the unwrapped native text set the extent. Cell counts only
       // predict overflow before the scroll handle reports its real size.
       const view = TextView.html(document, plainHtml(lines.join("\n")))
         .selectable(true).scrollable(false).cursor_text().w_auto().whitespace_nowrap()
-        .font_family(monoFamily).text_size(monoSize).text_color(t.foreground);
+        .text_color(t.foreground);
+      if (codeRole) view.typography({ body: codeRole }); else view.font_family(monoFamily).text_size(monoSize);
       return parts.child(panel(view, {
         intrinsic: true, contentWidth: pixelWidth(lines), contentHeight: lines.length * lineHeight, lineHeight,
       }));
@@ -381,7 +403,7 @@ export function paintToolDetails(gpui, row, { model }, ctx, plainHtml) {
   const { div, v_flex } = gpui;
   const colors = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   const body = v_flex().w_full().min_w(0).gap(SECTION_GAP);
-  const note = value => div().px(PANEL_INSET).text_size(ctx.fontSize).text_color(colors.metadata).child(value);
+  const note = value => (ctx.metaRole ? paintRole(div(), ctx.metaRole) : div().text_size(ctx.fontSize)).px(PANEL_INSET).text_color(colors.metadata).child(value);
   if (model.arguments.length) body.child(paintDetailSection(gpui, row, ctx, "arguments", "Arguments", true,
     () => paintToolArguments(gpui, row, model.arguments, ctx, plainHtml)));
   if (model.hasResult || model.output.length) body.child(paintDetailSection(gpui, row, ctx, "result", "Result", true,

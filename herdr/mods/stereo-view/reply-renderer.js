@@ -1,6 +1,7 @@
 import { replyMarkdown, replyParts } from "./rich-replies.js";
 import { diagramBox, diagramColors } from "./reply-diagrams.js";
 import { REPLY_PART_GAP, liveSourceMarkdown } from "./reply-live-pages.js";
+import { markdownTypography } from "./rpc-typography.js";
 import { rpcMarkdownCodeSurface } from "./rpc-turn-colors.js";
 
 // Diagram placeholders align with the native code panel insets.
@@ -8,25 +9,21 @@ const DIAGRAM_RADIUS = 6;
 const DIAGRAM_LABEL_INSET = 12;
 const DIAGRAM_FALLBACK_GAP = 6;
 const INLINE_CODE_PADDING_EM = 0.175; // Each side, inside the chip; the native default is 4 px.
-const BODY_WEIGHT = 400;
 function renderMarkdown(TextView, id, source, ctx, inheritSize = !!ctx.fontFamily) {
-  const opticalSize = ctx.unifiedTypography ? ctx.monoSize : undefined;
-  const view = replyMarkdown(TextView, id, source, ctx.fontSize, ctx.fontFamily, inheritSize, opticalSize);
-  if (!ctx.inlineCode || typeof view.inline_code_style !== "function") return view;
+  if (!ctx.type) return replyMarkdown(TextView, id, source, ctx.fontSize, ctx.fontFamily, inheritSize);
+  const view = TextView.markdown(id, source).raw_html(false)
+    .typography(markdownTypography(ctx.type, ctx.markdownCategory)).static_code("panel")
+    .selectable(true).scrollable(false).w_full();
+  if (!ctx.inlineCode) return view;
   const { foreground, raised, surface } = ctx.theme;
   const background = ctx.markdownParent === undefined
     ? raised ?? surface
     : rpcMarkdownCodeSurface(ctx.theme, ctx.markdownParent);
-  // Unmarked inline code inherits the document weight; Markdown emphasis
-  // remains its own native text mark.
-  const regular = view.font_weight(BODY_WEIGHT);
-  return opticalSize !== undefined && typeof regular.unified_typography === "function"
-    ? regular.inline_code_style(background, INLINE_CODE_PADDING_EM, foreground, opticalSize)
-    : regular.inline_code_style(background, INLINE_CODE_PADDING_EM, foreground);
+  return view.inline_code_style(background, INLINE_CODE_PADDING_EM, foreground);
 }
 
 function renderSource(TextView, id, source, ctx) {
-  return ctx.unifiedTypography ? renderMarkdown(TextView, id, source, ctx)
+  return ctx.type ? renderMarkdown(TextView, id, source, ctx)
     : renderMarkdown(TextView, id, source, { ...ctx, fontSize: ctx.codeSize ?? ctx.fontSize }, false);
 }
 
@@ -90,7 +87,8 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
       .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
       .on_size_change(onSize);
     const parts = replyParts(reply);
-    const liveRow = pages?.prepare(item.id, reply, parts, headerHeight, partGap);
+    const geometry = `${width}/${ctx.type?.revision ?? ""}`;
+    const liveRow = pages?.prepare(item.id, reply, parts, headerHeight, partGap, geometry);
     for (const [i, part] of parts.entries()) {
       const slot = liveRow?.slots.get(i);
       let element;
@@ -113,8 +111,10 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
       const needsMeasurement = liveRow && i <= liveRow.lastPage && (!slot || slot.error ||
         (!item.m?.replyStreaming && (!slot.spec.closed || !liveRow.identity)));
       if (needsMeasurement) {
-        element = div().id(`stereo-live-measure-${item.id}-${liveRow.serial}-${i}`).w_full().flex_none()
-          .on_size_change(size => pages.measure(liveRow, i, size.height / (ctx.scale || 1))).child(element);
+        const serial = liveRow.serial;
+        const probe = div().id(`stereo-live-measure-${item.id}-${serial}-${i}`).absolute().inset_0()
+          .on_size_change(size => pages.measure(liveRow, i, size.height / (ctx.scale || 1), serial));
+        element = div().relative().w_full().flex_none().child(probe).child(element);
       }
       rich.child(element);
     }

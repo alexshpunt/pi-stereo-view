@@ -6,6 +6,7 @@
 // The editor here is the form's own (a native Textarea made by the view and owned by the controller). Slice E moves answer
 // text into the message composer; it replaces `editorBox` and nothing else, because the controller already keeps the text
 // as one target of the form's draft.
+import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, Textarea, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-terminal-dock.js";
@@ -88,7 +89,7 @@ export function promptRow(ctx, question, opts = {}) {
   const noteButton = ctx.iconButton(opts.noteId ?? "rpc-ask-note", "ask-note", hasText(note) ? "Edit question note" : "Add question note",
     onNote, { dot: hasText(note), key: opts.keys?.() });
   const row = h_flex().w_full().min_w(0).min_h(PROMPT_ROW).items_start().gap(8).pt(PROMPT_TOP).mb(8)
-    .child(text().flex_1().min_w(0).whitespace_normal().font_semibold().text_color(t.foreground).child(question.prompt))
+    .child(paintRole(div().flex_1().min_w(0).whitespace_normal(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(question.prompt))
     .child(noteButton);
   const pictures = attachedLine(ctx, attached(ctx, question, "question"));
   if (!hasText(note) && !pictures) return row;
@@ -194,9 +195,9 @@ export function contextPeek(ctx, question) {
   };
   const source = question.contextSource;
   const head = h_flex().w_full().min_h(28).items_center().pl(8).pr(4).py(3).gap(6)
-    .child(text().flex_none().font_semibold().text_color(t.foreground).child("Context"));
+    .child(paintRole(div().flex_none(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child("Context"));
   if (source) {
-    head.child(text().min_w(0).truncate().font_family(ctx.typography.mono).text_color(t.muted).child(source.name));
+    head.child(paintRole(div().min_w(0).truncate(), ctx.typography.roles["code.inline"]).text_color(t.muted).child(source.name));
   }
   head.child(div().flex_1());
   if (windows) head.child(ctx.button(id("open"), open ? "Close" : "Open", toggle, { quiet: true, height: 22 }));
@@ -204,7 +205,7 @@ export function contextPeek(ctx, question) {
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
   const mono = source?.kind === "file" || looksLikeFile(question.context ?? "");
   const content = div().w_full().min_w(0).max_h(ctx.lineHeight * PEEK_LINES).overflow_hidden()
-    .child(text().when(mono, el => el.font_family(ctx.typography.mono)).when(!mono, el => el.whitespace_normal())
+    .child((mono ? paintRole(div(), ctx.typography.roles["code.block"]) : text().whitespace_normal())
       .text_color(t.muted).child(lines.join("\n")));
   // The lines are a click target too (mockup `.peek-body`): mouse only, the Open button is the keyboard's way in.
   const body = v_flex().id(id("body")).w_full().min_w(0).px(8).pt(6).pb(8).when(Boolean(windows) && ctx.active, el => el.cursor_pointer()
@@ -280,7 +281,7 @@ export function editorBox(ctx, question) {
   const imageTarget = !controller.answerInComposer && images?.available ? controller.imageTarget(form) : undefined;
   return v_flex().id("rpc-ask-editor-box").w_full().min_w(0).mt(10).p(8).gap(6).rounded(8).border_1().border_color(palette.line).bg(t.background)
     .child(h_flex().w_full().min_h(SMALL_CONTROL).items_center()
-      .child(text().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(editorLabel(form, target))))
+      .child(paintRole(div().flex_1().min_w(0).truncate(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(editorLabel(form, target))))
     .child(field).when(Boolean(imageTarget), box => box.child(editorImages(ctx, target, imageTarget))).child(editorActions(ctx, imageTarget));
 }
 

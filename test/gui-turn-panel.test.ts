@@ -1,3 +1,4 @@
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { expect, test } from "vitest";
 import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 import { fallbackRowRuns, uniformAnsiBackground } from "../herdr/mods/stereo-view/tree-layout.js";
@@ -19,7 +20,7 @@ test("hover updates the same turn in both panes locally and never requests Pi", 
   panels.claim("chat"); panels.claim("activity");
   for (const pane of ["chat", "activity"]) receivers.get(pane)!(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: pane, k: "md", n: 1, c: 5, b: { t: "hello" }, m: { turn: 7, turnStyle: { stripe: "block", normal: { stripe: "#102030" }, hover: { stripe: "#405060" } } } }] }));
   const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
-  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#000", muted: "#888" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, preferences: { turns: true, turnStripe: "block", turnHover: true } };
+  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#000", muted: "#888" }, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, preferences: { turns: true, turnStripe: "block", turnHover: true } };
   const render = (pane: string) => { const list: any = panels.list(pane, state, ctx); return all(list.renderRange({ start: 0, end: 1 })[0]); };
   expect(render("activity").some(node => node.styles?.bg?.[0] === "#102030")).toBe(true);
   render("chat"); // Let initial width/focus messages settle before measuring pointer movement.
@@ -38,7 +39,7 @@ test("draws native semantic tool rows and reserves their height", () => {
   panels.claim("activity");
   receive(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "tool", k: "native-tool", n: 2, c: 9, b: { t: "copy\nargs", s: [{ ansi: "copy", continuation: "" }, { ansi: "args", continuation: "" }] }, m: { projected: true, depth: 0, chrome: { width: 60, label: "12:00", showTime: true, annotation: "", inline: false, copy: true, goTo: true, icons: false, hasBody: true, standalone: false } } }] }));
   const handle = { offset: () => ({ y: 50000 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
-  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#000", muted: "#888" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
+  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#000", muted: "#888" }, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
   const list: any = panels.list("activity", state, ctx);
   const item = list.renderRange({ start: 0, end: 1, geometry: [{ offset: 0, size: 80 }] })[0];
   const nodes = all(item);
@@ -58,7 +59,7 @@ test.each([
   panels.claim(pane);
   receive(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "message", k: kind, n: 1, c: 5, b: { t: "hello", s: [{ ansi: "hello", continuation: "" }] }, m: { projected: true, turnStyle: { normal: { backgrounds } }, chrome: { width: 60, label: "12:00", showTime: true, annotation: "", inline: false, copy: true, goTo: true, icons: false, hasBody: true, standalone: false } } }] }));
   const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
-  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#eee", muted: "#888" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: () => el(), styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
+  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#eee", muted: "#888" }, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: () => el(), styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
   const list: any = panels.list(pane, state, ctx), item = list.renderRange({ start: 0, end: 1 })[0];
   const bar = all(item).find(node => node.styles?.id?.[0] === "stereo-tree-bar-message");
   const footer = all(item).find(node => node.nodes?.includes(bar));
@@ -75,7 +76,7 @@ test.each(["rows", "user", "native-tool"])('extends native $0 rows and actions w
   panels.claim("chat");
   receive(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "message", k: kind, n: 3, c: 5, b: { t: "hello", r: true }, m: { projected: true, depth: 2, status: "error", chrome: { width: 60, label: "12:00", showTime: false, annotation: "", inline: false, copy: true, goTo: true, icons: false, hasBody: true, standalone: false } } }] }));
   const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
-  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#eee", muted: "#888", raised: "#222" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: () => el(), styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
+  const state = { width: 80, height: 200, handle }, ctx: any = { theme: { foreground: "#eee", muted: "#888", raised: "#222" }, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: () => el(), styledRow: (runs: any[]) => (el() as any).child(runs.map(r => r.text).join("")), preferences: {} };
   panels.list("chat", state, ctx);
   const view = panels.view("chat")!;
   const draw = (line: string) => {
@@ -112,7 +113,7 @@ test.each(["plain", "semantic", "native"])("keeps %s user cards readable when He
   receive(JSON.stringify({ t: "snap", epoch: 1, rev: 1, at: 0, total: 1, last: true, items: [{ id: "message", k: "user", n: 1, c: 17, b: body, m: { projected: true, turnStyle: { normal: { backgrounds: { user: piBackground } } }, chrome: { width: 60, label: "12:00", showTime: false, annotation: "", inline: false, copy: true, goTo: false, icons: false, hasBody: true, standalone: false } } }] }));
   const state = { width: 300, height: 200, handle: { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} } };
   const draw = (theme: any, advancedRendering: boolean) => {
-    const ctx: any = { theme, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: el, styledRow: (runs: any[]) => (el() as any).child(runs), preferences: { advancedRendering } };
+    const ctx: any = { theme, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, svg: el, styledRow: (runs: any[]) => (el() as any).child(runs), preferences: { advancedRendering } };
     panels.list("chat", state, ctx);
     if (route === "native") {
       const view = panels.view("chat")!;

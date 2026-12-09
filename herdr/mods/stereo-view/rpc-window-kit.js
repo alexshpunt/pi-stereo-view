@@ -14,9 +14,9 @@
 // Nothing here knows the form, its drafts or its texts; `snapshot()` carries rectangles, kinds and counts only.
 import { div, svg } from "gpui-kit";
 import { Button, v_flex, h_flex } from "gpui-base";
-import { closeOverlay, openOverlay, props as modProps, settings, theme, uiPixels } from "herdr";
+import { closeOverlay, openOverlay, props as modProps, settings, theme, typography, uiPixels } from "herdr";
 import { RESIZE_CURSOR, RESIZE_DIRS, autoRect, clampRect, inside, intersects, keyRect, overhang, resizeRect } from "./rpc-window-geometry.js";
-import { guiTypography } from "./rpc-typography.js";
+import { paintRole } from "./rpc-typography.js";
 
 export { RESIZE_DIRS } from "./rpc-window-geometry.js";
 /** Transparent ring around the visible frame: the outer half of the grips and the shadow live in it. */
@@ -470,15 +470,13 @@ export class KitCopy {
     const title = titleOf(kind);
     const detail = def.titleDetail?.();
     const dialog = def.titleRole === "dialog";
-    const fonts = guiTypography(settings());
+    const { roles } = typography();
+    const titleRole = roles[dialog ? "settings.heading" : "settings.label"];
     const words = h_flex().flex_1().min_w(0).gap(8).items_center()
-      .when(Number.isFinite(fonts.uiSize), el => el.text_size(fonts.uiSize))
-      .when(Boolean(fonts.ui), el => el.font_family(fonts.ui))
-      .child(div().min_w(0).truncate().font_weight(dialog ? 600 : 400).text_color(dialog ? t.foreground : t.muted)
+      .child(paintRole(div().min_w(0).truncate(), titleRole).text_color(dialog ? t.foreground : t.muted)
         .when(Boolean(detail), el => el.max_w("68%")).child(title));
-    if (detail) words.child(div().flex_1().min_w(0).truncate().text_color(t.muted)
-      .when(Boolean(fonts.mono), el => el.font_family(fonts.mono)).child(detail));
-    const titleBar = h_flex().id(`kw-${kind}-title`).flex_none().h(TITLE_H).items_center().gap(6).pl(12).pr(6).cursor_grab()
+    if (detail) words.child(paintRole(div().flex_1().min_w(0).truncate(), roles["code.inline"]).text_color(t.muted).child(detail));
+    const titleBar = h_flex().id(`kw-${kind}-title`).flex_none().h(Math.max(TITLE_H, Math.ceil(titleRole.lineHeightDip))).items_center().gap(6).pl(12).pr(6).cursor_grab()
       .track_focus(this.title).tab_stop(true)
       .on_key_down((event, cx) => { if (this.title.is_focused()) this.key(event, cx); })
       .accessibility_label(detail ? `${title}, ${detail}, window` : `${title}, window`)
