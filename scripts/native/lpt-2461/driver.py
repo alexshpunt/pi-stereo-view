@@ -66,17 +66,39 @@ def baseline(theme: str, size: str) -> None:
         if base.ask_state(case.probe()).get("step") != 1:
             return
 
-        # Clicking outside the form, including the composer, must not activate Review.
+        # Prove the click actually reaches the ordinary composer by typing into it; tree focus alone is not reliable here.
         state = case.app.do("window.state")
         width, height = state["client"]["width"], state["client"]["height"]
-        for label, x, y in (("composer Enter", width * 0.3, height - 45 * case.scale),
-                            ("other pane click and Enter", width * 0.25, height * 0.35)):
-            case.app.do("ui.pointer", action="click", x=x, y=y, settle_ms=300)
-            tree = case.app.do("ui.tree")
-            focused_nodes = [{"id": node.get("id"), "role": node.get("role")} for node in tree.get("nodes", []) if node.get("focused")]
-            print(f"[{case.name}] {label} focused nodes: {focused_nodes}", flush=True)
-            case.key("enter")
-            assert_untouched(case, title, 1, label)
+        before = case.probe().get("composerLength")
+        case.app.do("ui.pointer", action="click", x=width * 0.3, y=height - 110 * case.scale, settle_ms=300)
+        case.app.do("ui.key", text="Q", settle_ms=300)
+        probe = case.wait_probe(lambda p: p.get("composerLength") == before + 1, "composer marker", 10)
+        base.check(f"[{case.name}] marker entered the ordinary composer", probe.get("composerFocus") is True
+                   and probe.get("composerLength") == before + 1, {"focused": probe.get("composerFocus"), "delta": 1})
+        case.key("enter")
+        assert_untouched(case, title, 1, "Enter in composer")
+
+        # Open a real second terminal pane. Its shell writes a private marker only after receiving Q + Enter.
+        marker = f"{base.args.runtime}/other-pane-marker"
+        command = f'IFS= read -r line; [ "$line" = Q ] && touch "{marker}"; sleep 60'
+        split = case.app.do("pane.split", pane=case.pane, direction="right", argv=["/bin/sh", "-c", command])
+        time.sleep(2)
+        case.app.do("ui.pointer", action="click", x=width * 0.75, y=height * 0.5, settle_ms=300)
+        case.app.do("ui.key", text="Q", settle_ms=300)
+        case.key("enter")
+        deadline = time.monotonic() + 10
+        received = False
+        while time.monotonic() < deadline:
+            try:
+                base.wsl("test", "-f", marker)
+                received = True
+                break
+            except RuntimeError:
+                time.sleep(0.3)
+        base.check(f"[{case.name}] other pane received marker and Enter", received)
+        assert_untouched(case, title, 1, "Enter in other terminal pane")
+        case.app.do("pane.close", pane=split["pane"])
+        time.sleep(1)
 
         # Body click is deliberately away from the Review buttons.
         submit = case.uia_retry("Submit answers*", bool, 8)[0]
