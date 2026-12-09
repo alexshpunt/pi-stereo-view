@@ -105,11 +105,21 @@ function Set-FrameScale([double]$Scale) {
 
 function Open-Session([string]$Name, [string]$Cwd, [string[]]$Command) {
     $null = Invoke-AppDo 'space.new' @{name=$Name; tab=$Name; machine=''; folder=$Cwd; argv=$Command}
-    Wait-StandFor "owned terminal $Name" {
-        $world = Invoke-App @('ls') | ConvertFrom-Json
-        $terms = @($world.spaces | Where-Object {$_.name -ceq $Name} | ForEach-Object {$_.tabs} | ForEach-Object {$_.terminals})
-        if ($terms.Count -eq 1 -and $terms[0].pane -and $terms[0].terminal) { $terms[0] }
-    } 40
+    try {
+        Wait-StandFor "owned terminal $Name" {
+            $world = Invoke-App @('ls') | ConvertFrom-Json
+            $terms = @($world.spaces | Where-Object {$_.name -ceq $Name} | ForEach-Object {$_.tabs} | ForEach-Object {$_.terminals})
+            if ($terms.Count -eq 1 -and $terms[0].pane -and $terms[0].terminal) { $terms[0] }
+        } 40
+    } catch {
+        try {
+            $world = Invoke-App @('ls') | ConvertFrom-Json
+            $matches = @($world.spaces | Where-Object {$_.name -ceq $Name})
+            $terms = @($matches | ForEach-Object {$_.tabs} | ForEach-Object {$_.terminals})
+            Write-Host "Session lookup: name=$Name spaces=$($matches.Count) terminals=$($terms.Count)"
+        } catch { Write-Host 'Session lookup diagnostic failed' }
+        throw
+    }
 }
 
 function Read-Labels([string]$Terminal) {
@@ -188,6 +198,7 @@ function Capture-Activity([string]$Name, [string]$Profile, [string]$Pane, [strin
         catch { Trace-ActivityUi 'tool-wait-retry' $selector; $null }
     } 8
     $center = $element.element.center
+    if ((Invoke-AppDo 'ui.find' $selector).count -ne 1) { throw 'Ambiguous codemode disclosure.' }
     Move-StandPointer $center.x $center.y 250
     Move-StandPointer (220 * $Window.scale) $center.y 250
     Move-StandPointer (220 * $Window.scale) ($Window.client[1] - 114 * $Window.scale) 3000
@@ -264,7 +275,7 @@ function Save-Diagrams([string]$Name, $Window, $Diagram) {
 }
 
 function Capture-DiagramCases([string]$Name, [string]$Cwd, [string]$Profile) {
-    $diagram = Open-Session 'Mermaid reading column' "$Cwd/diagram" (@($script:piLaunch) + @('--session',"$Cwd/diagram/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture'))
+    $diagram = Open-Session "Mermaid reading column $Name" "$Cwd/diagram" (@($script:piLaunch) + @('--session',"$Cwd/diagram/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture'))
     Await-Rpc $Profile $diagram
     $original = @{}
     foreach ($scale in $scales.Keys) {
@@ -340,7 +351,7 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
         }
         Write-Host 'App verified the pinned Pi runtime'
         Trace-GuestSettings 'app-ready'
-        $session = Open-Session 'Greenhouse inventory' $cwd (@($script:piLaunch) + @('--session',"$cwd/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture'))
+        $session = Open-Session "Greenhouse inventory $Name" $cwd (@($script:piLaunch) + @('--session',"$cwd/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture'))
         $null = Wait-StandFor 'the scoped Stereo bridge' { (Read-Labels $session.terminal).'herdr.stereo.bridge' } 40
         Await-PiOffer $session 'before-restart'
         Trace-GuestSettings 'pi-ready'
@@ -382,7 +393,7 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
         }
         if ($Width -eq 520) {
             Capture-DiagramCases $Name $cwd $profile
-            $grid = Open-Session 'Terminal grid specimen' $cwd @('/bin/bash',"$($run.runtime)/bin/grid")
+            $grid = Open-Session "Terminal grid specimen $Name" $cwd @('/bin/bash',"$($run.runtime)/bin/grid")
             foreach ($scale in $scales.Keys) {
                 $window = Set-FrameScale $scales[$scale]
                 Capture-Grid "$Name-$scale-grid" $grid $window
