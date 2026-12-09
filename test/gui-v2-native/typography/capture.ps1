@@ -316,10 +316,11 @@ function Capture-DiagramCases([string]$Name, [string]$Cwd, [string]$Profile) {
 }
 
 function Capture-Grid([string]$Name, $Terminal, $Window) {
-    # The fixture occupies 16 PTY rows inset from the client edge. Crop the pane interior,
-    # not the system title bar, outline, scroll bar or native chrome outside those cells.
+    # The fixture occupies 16 PTY rows inset from the client edge. Start below the
+    # editor-group tab strip (which ends before 80 DIP), so its text antialiasing
+    # cannot affect the terminal-grid comparison. Include every specimen row.
     $factor = $Window.scale
-    $box = @{x=[int](24*$factor); y=[int](48*$factor); width=[int](760*$factor); height=[int](430*$factor)}
+    $box = @{x=[int](24*$factor); y=[int](80*$factor); width=[int](760*$factor); height=[int](398*$factor)}
     $null = Invoke-AppDo 'pane.focus' @{pane=$Terminal.pane}
     Move-StandPointer ($Window.client[0] - 30 * $factor) ($Window.client[1] - 30 * $factor) 1000
     $null = Assert-StandWindow $Window

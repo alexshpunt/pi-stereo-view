@@ -32,6 +32,12 @@ function image(root, name, scale) {
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   if (frame.sha256 !== sha256) throw new Error(`Native original changed: ${name}`);
   const { x, y, width, height } = extra.gridCrop;
+  // The pane-only rectangle excludes the editor-group tab strip while retaining
+  // every specimen row; reject old or accidentally expanded capture metadata.
+  const expected = [24, 80, 760, 398].map(value => value * scale);
+  if (JSON.stringify([x, y, width, height]) !== JSON.stringify(expected)) {
+    throw new Error(`Unexpected terminal pane rectangle: ${name}`);
+  }
   if (![x, y, width, height].every(Number.isSafeInteger) ||
       x < 0 || y < 0 || width < 1 || height < 1 ||
       x + width > frame.size[0] || y + height > frame.size[1]) {
