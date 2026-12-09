@@ -145,8 +145,8 @@ function Scroll-Activity-Top([string]$Profile, [string]$Pane, $Window) {
     }
 }
 
-function Trace-ActivityUi([string]$Phase, [string]$Id) {
-    $sample = [ordered]@{ phase=$Phase; target=$Id }
+function Trace-ActivityUi([string]$Phase, $Selector) {
+    $sample = [ordered]@{ phase=$Phase; target=$Selector }
     try {
         $process = Get-Process -Id $script:Stand.Process.Id -ErrorAction Stop
         $sample.cpuSeconds = [Math]::Round($process.CPU, 2)
@@ -157,11 +157,12 @@ function Trace-ActivityUi([string]$Phase, [string]$Id) {
         $null = Get-AppStatus
         $sample.statusMs = $watch.ElapsedMilliseconds
         $watch.Restart()
-        $found = Invoke-AppDo 'ui.find' @{id=$Id}
+        $found = Invoke-AppDo 'ui.find' $Selector
         $sample.findMs = $watch.ElapsedMilliseconds
         $sample.targetCount = $found.count
         $tree = Invoke-AppDo 'ui.tree' @{}
-        $sample.visibleToolIds = @($tree.nodes | Where-Object { $_.id -match '^rpc-tool-' } | ForEach-Object { $_.id })
+        $sample.visibleIds = @($tree.nodes | Where-Object { $_.id } | ForEach-Object { $_.id })
+        $sample.disclosures = @($tree.nodes | Where-Object { $_.label -match '^(Expand|Collapse) (codemode|bash)' } | ForEach-Object { @{id=$_.id; label=$_.label} })
     } catch { $sample.probeError = $_.Exception.Message }
     Write-Host ('Activity UI trace ' + ($sample | ConvertTo-Json -Compress -Depth 5))
 }
@@ -172,12 +173,12 @@ function Capture-Activity([string]$Name, [string]$Profile, [string]$Pane, [strin
     } 30
     if ([Math]::Abs([double]$state.activityWidth - $Width) -gt 1) { throw "Activity width $($state.activityWidth) did not match $Width DIP." }
     Scroll-Activity-Top $Profile $Pane $Window
-    $codemode = $state.tools | Where-Object {$_.name -ceq 'codemode'}
-    $selector = @{id="rpc-tool-$($codemode.id)"}
-    Trace-ActivityUi 'before-tool-wait' $selector.id
+    $action = if ($Open -ccontains 'codemode') { 'Collapse' } else { 'Expand' }
+    $selector = @{contains="$action codemode"; role='button'}
+    Trace-ActivityUi 'before-tool-wait' $selector
     $element = Wait-StandFor 'the stable codemode tool' {
         try { Wait-UiElement $selector 'stable' 3000 }
-        catch { Trace-ActivityUi 'tool-wait-retry' $selector.id; $null }
+        catch { Trace-ActivityUi 'tool-wait-retry' $selector; $null }
     } 8
     $center = $element.element.center
     Move-StandPointer $center.x $center.y 250
@@ -344,7 +345,7 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
             foreach ($toolName in @('codemode','bash')) {
                 $tool = (Read-Probe $profile $session.pane).tools | Where-Object {$_.name -ceq $toolName}
                 if ($tool.open) {
-                    $null = Invoke-UiClick @{id="rpc-tool-$($tool.id)"}
+                    $null = Invoke-UiClick @{contains="Collapse $toolName"; role='button'}
                     $null = Wait-StandFor "closed $toolName" {
                         $row = (Read-Probe $profile $session.pane).tools | Where-Object {$_.name -ceq $toolName}
                         $row -and !$row.open
@@ -355,7 +356,7 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
             # Open the lower row first so Codemode cannot push Bash out of view.
             foreach ($toolName in $toolNames) {
                 $tool = (Read-Probe $profile $session.pane).tools | Where-Object {$_.name -ceq $toolName}
-                $null = Invoke-UiClick @{id="rpc-tool-$($tool.id)"}
+                $null = Invoke-UiClick @{contains="Expand $toolName"; role='button'}
                 $null = Wait-StandFor "opened $toolName" {
                     $row = (Read-Probe $profile $session.pane).tools | Where-Object {$_.name -ceq $toolName}
                     $row -and $row.open
