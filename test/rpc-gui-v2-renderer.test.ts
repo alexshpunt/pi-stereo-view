@@ -10,6 +10,7 @@ import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
 import { Element, rpcMountCommands, setHostTheme, setNativeSummaryFit, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
+import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
 
 // Only the modules supplied by Herdr's native host are substituted.
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -254,6 +255,25 @@ const appearance = [
 ] as const;
 
 describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, width }) => {
+  test("places extension notices only in Chat with a severity label and a keyboard Copy control", () => {
+    const rows: HistoryRow[] = NOTICE_SAMPLES.map(([severity, text], index) => ({
+      id: `notify:fixture-${index}`, kind: "extension-notice", lane: "chat", severity, text, timestamp: 345_000, turn: 1,
+    }));
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const countNotices = (tree: Element) => [...tree.walk()].filter(el =>
+      String(el.identifier).startsWith("rpc-extension-notice-")).length;
+    try {
+      syncVisible();
+      const split = draw();
+      expect(countNotices(split)).toBe(NOTICE_SAMPLES.length);
+      expect(split.byId("rpc-extension-notice-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Warning: " + NOTICE_SAMPLES[1][1]]);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.get("tab_stop")).toEqual([true]);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.has("focus_visible")).toBe(true);
+      split.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      expect(countNotices(draw())).toBe(NOTICE_SAMPLES.length);
+    } finally { close(); }
+  });
+
   test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
     const rows: HistoryRow[] = [
       { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },

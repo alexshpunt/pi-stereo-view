@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import { scriptResult, scriptSource, shellCommand, shellOutput, specialtiesDeliv
   toolSpecialtiesSession } from "./fixtures/rpc-tool-specialties-session.ts";
 import { RpcGuiHistory, type RpcPreviewRow } from "../herdr/mods/stereo-view/rpc-gui-history.js";
 import { timestampLabel } from "../src/timestamp-label.ts";
+import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", import.meta.url));
@@ -24,6 +25,7 @@ const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", impo
 type Row = {
   id: string; kind: RpcPreviewRow["kind"]; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number;
   hidden?: boolean; assistantId?: string; timestamp?: number;
+  lane?: "chat"; severity?: "info" | "warning" | "error";
   pendingSend?: RpcPreviewRow["pendingSend"]; sendReceipt?: RpcPreviewRow["sendReceipt"];
 };
 
@@ -65,11 +67,13 @@ function view(path: string, writable = true, inspectLine?: (line: string) => voi
   };
 }
 
-async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean; regression?: boolean; queueMode?: "one-at-a-time" | "all" } = {}) {
+async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean; regression?: boolean; noticeSource?: string; notices?: boolean; queueMode?: "one-at-a-time" | "all" } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
-  if (options.regression) {
+  if (options.noticeSource) {
+    await copyFile(options.noticeSource, session);
+  } else if (options.regression || options.notices) {
     await writeFile(session, guiV2RegressionSession(cwd));
   } else if (options.specialties) {
     await writeFile(session, toolSpecialtiesSession(cwd, "rpc-preview-fixture", "fixture", true));
@@ -86,10 +90,11 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
     ].map(line => JSON.stringify(line)).join("\n") + "\n");
   }
   const agentDir = join(cwd, "agent");
-  if (options.queueMode) {
+  if (options.queueMode || options.notices) {
     await mkdir(agentDir);
     await writeFile(join(agentDir, "settings.json"), JSON.stringify({
       steeringMode: options.queueMode, followUpMode: options.queueMode,
+      ...(options.notices ? { compaction: { enabled: false }, fullscreenExitOutput: "resume-hint" } : {}),
     }));
   }
   const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: agentDir,
@@ -97,7 +102,8 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
     PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80",
     RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0), RPC_PREVIEW_FIXTURE_TIMING_FOOTER: options.startDelay ? "1" : "0",
     RPC_PREVIEW_REASONING_DELAY_MS: "250" };
-  const args = ["-ne", "-ns", "-np", "-e", fixture, "--provider", "rpc-preview-fixture",
+  const extra = options.notices ? ["-e", fileURLToPath(new URL("./fixtures/rpc-notice-extension.ts", import.meta.url))] : [];
+  const args = ["-ne", "-ns", "-np", "-e", fixture, ...extra, "--provider", "rpc-preview-fixture",
     "--model", options.model ?? "fixture", "--session", session];
   const children: ChildProcessWithoutNullStreams[] = [];
   const views: ReturnType<typeof view>[] = [];
@@ -299,6 +305,69 @@ it("streams and reopens actual reasoning in tool order without exposing redacted
     expect(reloaded.filter(row => row.kind === "reasoning")).toEqual(activity.filter(row => row.kind === "reasoning"));
   } finally { await close(); }
 });
+
+it("keeps stock Pi notifications once in story order across a checkpoint and a new view, not a new Pi", async () => {
+  const { start, open, stop, close, session } = await previewFixture({
+    notices: true, noticeSource: process.env.RPC_NOTICE_LONG_SESSION,
+  });
+  const notices = (rows: Row[]) => rows.filter(row => row.kind === "extension-notice");
+  const quiet = (line: string) => expect(JSON.parse(line).type).not.toBe("notice");
+  const before = "History marker before notifications";
+  const after = "History marker after notifications";
+  const saved = (text: string) => (rows: Row[], busy: boolean) => !busy && rows.some(row => row.saved && row.text === text);
+  try {
+    let owner = await start();
+    let client = open(owner.socket, quiet);
+    await client.until((_rows, busy) => !busy);
+    client.send({ op: "prompt", rq: 1, message: before });
+    await client.until(saved(before));
+    client.send({ op: "prompt", rq: 2, message: "/fixture-notices" });
+    const first = notices(await client.until(rows => notices(rows).length === NOTICE_SAMPLES.length));
+    expect(first.map(({ severity, text }) => [severity, text])).toEqual(NOTICE_SAMPLES);
+    for (const row of first) {
+      expect(row).toMatchObject({ lane: "chat", id: expect.stringMatching(/^notify:/), timestamp: expect.any(Number) });
+      expect(row).not.toHaveProperty("detail");
+    }
+    expect(await client.result(2)).not.toHaveProperty("error");
+    client.send({ op: "prompt", rq: 3, message: after });
+    await client.until(saved(after));
+    client.send({ op: "prompt", rq: 4, message: "/fixture-notice-repeat" });
+    const withRepeats = await client.until(rows => notices(rows).length === 6);
+    const ref = notices(withRepeats);
+    expect(new Set(ref.map(row => row.id)).size).toBe(6);
+    expect(ref.slice(3, 5).map(row => [row.severity, row.text])).toEqual([NOTICE_SAMPLES[0], NOTICE_SAMPLES[0]]);
+    expect(withRepeats.findIndex(row => row.text === before)).toBeLessThan(withRepeats.indexOf(ref[0]!));
+    const afterIndex = withRepeats.findIndex(row => row.text === after);
+    expect(withRepeats.indexOf(ref[2]!)).toBeLessThan(afterIndex);
+    expect(afterIndex).toBeLessThan(withRepeats.indexOf(ref[3]!));
+
+    client.close();
+    client = open(owner.socket, quiet);
+    expect(notices(await client.until(rows => notices(rows).length === 6))).toEqual(ref);
+    client.send({ op: "copy", id: first[0]!.id, rq: 5 });
+    expect(await client.result(5)).toEqual({ text: NOTICE_SAMPLES[0][1] });
+
+    // Broker-only shell feedback still uses the transient packet.
+    client.close();
+    const feedback: string[] = [];
+    client = open(owner.socket, line => {
+      const packet = JSON.parse(line);
+      if (packet.type === "notice") feedback.push(packet.message);
+    });
+    await client.until(rows => notices(rows).length === 6);
+    client.send({ op: "prompt", rq: 6, message: "!printf 'transient fixture feedback'" });
+    expect(await client.result(6)).not.toHaveProperty("error");
+    expect(feedback).toEqual(["transient fixture feedback"]);
+
+    client.close();
+    await stop(owner.child);
+    const journal = await readFile(session, "utf8");
+    for (const row of ref) expect(journal).not.toContain(row.id.slice("notify:".length));
+    owner = await start();
+    client = open(owner.socket, quiet);
+    expect(notices(await client.until(saved(after)))).toEqual([]);
+  } finally { await close(); }
+}, 90_000);
 
 it("publishes Pi's visible custom messages in order, and reopens them without duplicates", async () => {
   const { start, open, stop, close } = await previewFixture({ startDelay: 500 });
