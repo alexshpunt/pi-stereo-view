@@ -5,7 +5,11 @@ import { viewContext } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
 vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
-vi.mock("herdr", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).host);
+const identity = vi.hoisted(() => ({ rpcOwner: 17, rpcSession: "chat" }));
+vi.mock("herdr", async () => {
+  const { host } = await import("./fixtures/rpc-gui-v2-renderer-host.ts");
+  return { ...host, props: () => ({ ...host.props(), ...identity }) };
+});
 
 function fixture() {
   const outgoing: string[] = [];
@@ -33,7 +37,7 @@ function fixture() {
     input: { value: () => text }, pendingCount: () => 0, syncRpcDraft() {}, closeRpc() {},
   };
   return { view, outgoing, report: vi.fn(), timers,
-    ready: () => onLine(JSON.stringify({ type: "ready", count: 0 })),
+    ready: (snapshot: { refreshFailure?: string } = {}) => onLine(JSON.stringify({ type: "ready", count: 0, ...snapshot })),
     lose: () => onExit(),
     draft: (value: string) => { text = value; },
     drain: async () => { for (const job of jobs.splice(0)) await job(); },
@@ -53,6 +57,107 @@ test("one early TUI click waits for the GUI snapshot and starts exactly one grac
     await f.drain();
     expect(f.outgoing).toEqual(["handoff"]);
     expect(f.report.mock.calls).toEqual([["switching"]]);
+  } finally { f.view.close(); }
+});
+
+test("a data refresh failure reaches the view without blocking the graceful return", async () => {
+  const f = fixture();
+  try {
+    f.view.returnTo("tui", f.report);
+    f.ready({ refreshFailure: "History refresh failed" });
+    await f.drain();
+    expect(f.view.refreshFailure).toBe("History refresh failed");
+    expect(f.outgoing).toEqual(["handoff"]);
+    expect(f.report.mock.calls).toEqual([["switching"]]);
+    f.ready();
+    expect(f.view.refreshFailure).toBeUndefined();
+  } finally { f.view.close(); }
+});
+
+test("the first TUI click during a replacement relay's initial snapshot is kept", async () => {
+  const f = fixture();
+  try {
+    f.ready();
+    f.lose();
+    f.view.connect();
+    f.view.returnTo("tui", f.report);
+    expect(f.report).not.toHaveBeenCalled();
+    expect(f.outgoing).toEqual([]);
+    f.ready();
+    await f.drain();
+    expect(f.outgoing).toEqual(["handoff"]);
+    expect(f.report.mock.calls).toEqual([["switching"]]);
+  } finally { f.view.close(); }
+});
+
+test("a TUI click during automatic reconnect starts one handoff on the replacement relay", async () => {
+  const f = fixture();
+  try {
+    f.ready();
+    f.lose();
+    f.view.returnTo("tui", f.report);
+    expect(f.report).not.toHaveBeenCalled();
+    expect(f.outgoing).toEqual([]);
+    f.view.connect();
+    expect(f.outgoing).toEqual([]);
+    f.ready();
+    await f.drain();
+    expect(f.outgoing).toEqual(["handoff"]);
+    expect(f.report.mock.calls).toEqual([["switching"]]);
+  } finally { f.view.close(); }
+});
+
+test("a click during automatic reconnect cannot switch a different chat", async () => {
+  const f = fixture();
+  try {
+    f.ready();
+    f.lose();
+    f.view.returnTo("tui", f.report);
+    expect(f.report).not.toHaveBeenCalled();
+    identity.rpcSession = "replacement chat";
+    f.view.connect();
+    f.ready();
+    await f.drain();
+    expect(f.report.mock.calls).toEqual([["refused"]]);
+    expect(f.outgoing).toEqual([]);
+  } finally {
+    identity.rpcSession = "chat";
+    f.view.close();
+  }
+});
+
+test("an expired reconnect click cannot switch modes when a relay eventually connects", async () => {
+  const f = fixture();
+  try {
+    f.ready();
+    f.lose();
+    f.view.returnTo("tui", f.report);
+    expect(f.report).not.toHaveBeenCalled();
+    expect(f.timers).toHaveLength(1);
+    f.timers[0].fire();
+    f.view.connect();
+    f.ready();
+    await f.drain();
+    expect(f.report.mock.calls).toEqual([["refused", "warming"]]);
+    expect(f.outgoing).toEqual([]);
+  } finally { f.view.close(); }
+});
+
+test("a failed replacement relay is not allowed to replay the same click again", async () => {
+  const f = fixture();
+  try {
+    f.ready();
+    f.lose();
+    f.view.returnTo("tui", f.report);
+    expect(f.report).not.toHaveBeenCalled();
+    f.view.connect();
+    f.lose();
+    expect(f.report.mock.calls).toEqual([["unavailable"]]);
+    f.view.connect();
+    f.ready();
+    await f.drain();
+    expect(f.outgoing).toEqual([]);
+    expect(f.report.mock.calls).toEqual([["unavailable"]]);
   } finally { f.view.close(); }
 });
 

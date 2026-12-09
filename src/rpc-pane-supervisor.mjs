@@ -2,6 +2,7 @@
 // This process must be able to reopen the TUI even when the GUI package cannot be loaded.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -25,11 +26,31 @@ let closing = false;
 let brokerLost = false;
 let startPhase = 0;
 let startProgress = 0;
+let writerWatchdog;
 let startLabel = "starting the GUI v2 broker";
+
+function clearStartupTimers() {
+  clearTimeout(timer);
+  writerWatchdog?.stop();
+  writerWatchdog = undefined;
+}
 
 function startTimer() {
   clearTimeout(timer);
   timer = setTimeout(() => failed(`No progress for 10 seconds while ${startLabel}.`), START_IDLE_MS);
+}
+
+function startWriterTimer() {
+  writerWatchdog = watchPiWriter({
+    readStat() {
+      if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+      return readFile(`/proc/${child.pid}/stat`, "utf8").catch(() => undefined);
+    },
+    onTimeout(kind) {
+      failed(kind === "cap" ? `Timed out after 90 seconds while ${startLabel}.`
+        : `No progress for 10 seconds while ${startLabel}.`);
+    },
+  });
 }
 
 function run(program, args, timeout) {
@@ -55,6 +76,7 @@ function spawnPi(message) {
   child.stdin.on("error", () => { /* The write callback reports errors to the broker. */ });
   child.stdout.on("data", chunk => {
     if (brokerLost || closing) return;
+    if (chunk.length > 0) writerWatchdog?.output();
     // At most one read is queued for the broker. When the broker goes away the
     // kept root resumes and drains stdout itself, without closing Pi's pipe.
     child.stdout.pause();
@@ -82,7 +104,7 @@ async function stop() {
 async function reopen(mode, reason = "") {
   if (closing) return;
   closing = true;
-  clearTimeout(timer);
+  clearStartupTimers();
   try {
     await stop();
     cleanSocketDirectory();
@@ -129,11 +151,14 @@ function handle(message) {
         startPhase = message.phase;
         startLabel = message.label;
         startProgress = 0;
-        startTimer();
+        clearStartupTimers();
+        if (message.writer === true) startWriterTimer();
+        else startTimer();
       }
       break;
     case "startup-progress":
-      if (!ready && !returning && message.phase === startPhase && Number.isSafeInteger(message.value) && message.value > startProgress) {
+      if (!ready && !returning && !writerWatchdog && message.phase === startPhase &&
+          Number.isSafeInteger(message.value) && message.value > startProgress) {
         startProgress = message.value;
         startTimer();
       }
@@ -155,13 +180,13 @@ function handle(message) {
       break;
     case "ready":
       ready = true;
-      clearTimeout(timer);
+      clearStartupTimers();
       break;
     case "returning":
       args = message.args;
       attempt = message.attempt;
       returning = true;
-      clearTimeout(timer);
+      clearStartupTimers();
       timer = setTimeout(() => failed("Timed out waiting for GUI v2 to return to Pi."), RETURN_MS);
       break;
     case "exit":
@@ -224,7 +249,7 @@ for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]
   process.once(signal, () => {
     if (closing) return;
     closing = true;
-    clearTimeout(timer);
+    clearStartupTimers();
     void stop().finally(() => {
       cleanSocketDirectory();
       process.exit(code);

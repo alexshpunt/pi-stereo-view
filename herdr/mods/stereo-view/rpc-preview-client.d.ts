@@ -9,7 +9,8 @@ type TimerContext = { timer: { after(ms: number, callback: () => void): void } }
 export class RpcPreviewClient {
   constructor(spawnStream: (program: string, args: string[], options: { on?: string }) => Relay,
     cx: TimerContext, target: { socket: string; machine?: string },
-    changed: (rows: unknown[], busy: boolean, failure: string | undefined, composer: unknown, dialog?: unknown, display?: unknown) => void,
+    changed: (rows: unknown[], busy: boolean, failure: string | undefined, composer: unknown, dialog?: unknown, display?: unknown,
+      refreshFailure?: string) => void,
     lost: (error: string) => void, notice?: (message: string) => void, terminal?: (record: { type: string }) => void);
   readonly closed?: boolean;
   readonly supportsReplyDiagrams: true;
