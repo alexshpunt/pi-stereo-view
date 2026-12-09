@@ -121,8 +121,9 @@ def run_case(theme: str, size: str) -> None:
         case.click_named("Submit answers*")
         closed_once(case, flow_id, "answered", "Submit first press", results_before)
         results = case.ask_results()[results_before:]
-        base.check(f"[{case.name}] Submit: one real tool result carries the chosen value", len(results) == 1 and "12" in results[0],
-                   {"count": len(results), "has_value": bool(results) and "12" in results[0]})
+        body = results[0].partition("\n")[2] if len(results) == 1 else ""
+        base.check(f"[{case.name}] Submit: one real tool result carries the chosen value", len(results) == 1 and "12" in body,
+                   {"count": len(results), "has_value": "12" in body})
         print(f"[{case.name}] No post-submit crop: closed form is replaced by private session history.", flush=True)
 
         results_before = len(case.ask_results())
