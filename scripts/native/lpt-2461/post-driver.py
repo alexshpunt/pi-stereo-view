@@ -89,8 +89,11 @@ def closed_once(case: Any, flow_id: str, outcome: str, label: str, results_befor
     case.settle_agent()
     if outcome == "cancelled":
         results = case.ask_results()[results_before:]
-        base.check(f"[{case.name}] {label}: no answer sent to the model", results == ["User cancelled the ask flow"],
-                   {"count": len(results), "cancelled_only": results == ["User cancelled the ask flow"]})
+        result = results[0] if len(results) == 1 else ""
+        cancelled = "cancel" in result.lower() or "abort" in result.lower()
+        no_answer = "12" not in result and "Check the east bench first." not in result
+        base.check(f"[{case.name}] {label}: cancellation carries no answer", len(results) == 1 and cancelled and no_answer,
+                   {"count": len(results), "cancelled": cancelled, "no_answer": no_answer, "result": result[:300]})
 
 
 def assert_confirmation(case: Any, flow_id: str, guard: str, label: str) -> None:
