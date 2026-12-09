@@ -61,7 +61,6 @@ type SessionState = {
 };
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
-class RpcTimeoutError extends Error {}
 class HandoffRefusal extends Error {
   readonly code: string;
   constructor(code: string, message: string) { super(message); this.code = code; }
@@ -137,6 +136,7 @@ export type LivePane = {
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   spawn?(program: string, args: string[], env: NodeJS.ProcessEnv): import("../src/rpc-pane-process.ts").RpcPaneProcess;
   start(socket: string, pid: number): Promise<void>;
+  ready(signal: AbortSignal): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
   stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number, attempt?: string): void;
@@ -183,6 +183,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const sendQueue = new RpcPreviewSendQueue();
   let pasteState: { attached: number; staged: unknown[]; followUpKeys?: string[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
+  let historyFailure: string | undefined;
+  let composerFailure: string | undefined;
+  let attachmentFailure: string | undefined;
   let startupFault: RpcPaneStartupError | undefined;
   type CapturedHead = { head: HistoryHead; cutoff: number; revision: number };
   const requestedHeads = new Map<string, CapturedHead | undefined>();
@@ -203,6 +206,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let askCheckpointRunning = false;
   let askCheckpointPending = false;
   let closing = false;
+  const readiness = new AbortController();
   let attached = false;
   let shuttingDown = false;
   let returnCommitted = false;
@@ -222,23 +226,17 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return (value: number) => live?.startupProgress(phase, value);
   }
 
-  function rpc(type: string, fields: object = {}, timeout?: number, onResponse?: (data: unknown) => void): Promise<unknown> {
+  function rpc(type: string, fields: object = {}, timeout?: number): Promise<unknown> {
     const id = String(++requestId);
     return new Promise((resolve, reject) => {
       const timer = timeout === 0 ? undefined : setTimeout(() => {
         pending.delete(id);
-        reject(new RpcTimeoutError(`Pi did not answer ${type}`));
+        reject(new Error(`Pi did not answer ${type}`));
       }, timeout ?? REQUEST_TIMEOUT_MS);
       pending.set(id, response => {
         clearTimeout(timer);
-        if (!response.success) {
-          reject(new Error(response.error || `Pi rejected ${type}`));
-          return;
-        }
-        try {
-          onResponse?.(response.data);
-          resolve(response.data);
-        } catch (error) { reject(error); }
+        if (response.success) resolve(response.data);
+        else reject(new Error(response.error || `Pi rejected ${type}`));
       });
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
         if (error) pending.get(id)?.({ success: false, error: error.message });
@@ -286,13 +284,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       while (listener.dirty && !socket.destroyed) {
         listener.dirty = false;
         const snapshot = wire;
-        const ready = { type: "ready", count: snapshot.length, busy, failure, display,
+        const writable = writer === socket && !failure && !attachmentFailure;
+        const ready = { type: "ready", count: snapshot.length, busy, failure, refreshFailure: attachmentFailure ?? historyFailure ?? composerFailure, display,
           history: activeHead && loadedWindow ? { ...windowInfo(loadedWindow, activeHead), aliases: history.aliases } : undefined,
           dialog: writer === socket ? dialogs.current : undefined,
           composer: { ...composer, ...pasteState, ...footer.snapshot(), busy,
-            ...(busy && askHub.answerWaitId && !shuttingDown && !failure && !dialogs.current ? { canDeferAnswerWait: true } : {}),
+            ...(busy && writable && askHub.answerWaitId && !shuttingDown && !dialogs.current ? { canDeferAnswerWait: true } : {}),
             workingMessage: busy ? describeWork(snapshot) : undefined,
-            writable: writer === socket && !failure } };
+            writable } };
         const { rows, ...framing } = packHistory({ type: "rows", at: 0, ready }, snapshot);
         let from = 0;
         while (from < rows.length && listener.sent[from] === rows[from]) from++;
@@ -369,16 +368,26 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     const run = savingTail.then(async () => {
       if (closing || !file || file !== session?.sessionFile || captured.head.sessionId !== session?.sessionId ||
           (activeHead?.revision ?? 0) >= captured.revision) return;
-      if (historyFile !== file || !dataSource) {
-        void dataSource?.close().catch(() => undefined);
-        dataSource = new RpcHistoryWindowSource(file, historyIndexRoot);
+      const previous = dataSource;
+      const source = historyFile === file && previous ? previous : new RpcHistoryWindowSource(file, historyIndexRoot);
+      let window: HistoryWindow;
+      try {
+        window = await source.tail(captured.head, signal, progress);
+        if (closing || file !== session?.sessionFile || captured.head.sessionId !== session?.sessionId) {
+          if (source !== previous) await source.close().catch(() => undefined);
+          return;
+        }
+      } catch (error) {
+        if (source !== previous) await source.close().catch(() => undefined);
+        throw error;
+      }
+      if (source !== previous) {
+        void previous?.close().catch(() => undefined);
+        dataSource = source;
         historyFile = file;
         olderRows.clear();
         historyImages.clear();
       }
-      const source = dataSource;
-      const window = await source.tail(captured.head, signal, progress);
-      if (closing || source !== dataSource) return;
       const trustedLeaf = captured.head.leafId === null || window.entries.at(-1)?.id === captured.head.leafId;
       if (captured.head.phase === "tree" || activeHead?.head.sessionId !== captured.head.sessionId) {
         branchRevision++;
@@ -388,6 +397,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       activeHead = captured;
       loadedWindow = window;
       if (trustedLeaf) history.replaceWindow(window.entries, captured.head.leafId, captured.cutoff, window.initialTurn, window.tools);
+      historyFailure = undefined;
       reportHistory("checkpoint");
       wake();
       const index = () => {
@@ -406,6 +416,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       // The writer route and first bounded tail must not compete with a cold disk index.
       if (attached && listeners.size) index();
       else indexAfterAttach = index;
+    }).catch(error => {
+      // The visible tail and the live suffix stay available after a failed checkpoint.
+      historyFailure = "Could not refresh the saved history. Showing the last available history.";
+      wake();
+      throw error;
     });
     savingTail = run.catch(() => undefined);
     return run;
@@ -419,29 +434,37 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       startupProgress?.(++completed);
       return value;
     }
-    const previous = session;
-    session = initial ?? await rpc("get_state") as SessionState;
-    if (previous && (previous.sessionId !== session.sessionId || previous.model?.id !== session.model?.id ||
-      previous.model?.provider !== session.model?.provider || previous.thinkingLevel !== session.thinkingLevel)) footer.resetTiming();
-    const [available] = await Promise.all([
-      metadata("get_available_thinking_levels") as Promise<{ levels: string[] }>,
-      ...(loadCatalogue ? [metadata("get_available_models").then(data => { modelList = (data as { models: Model[] }).models; }),
-        metadata("get_commands").then(data => {
-          const reported = (data as { commands: RpcCommand[] }).commands;
-          historyBridge = reported.some(item => item.name === HISTORY_COMMAND && item.source === "extension");
-          commands = reported.filter(command => command.name !== HISTORY_COMMAND);
-          writableCommand = commands.some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
-        })] : []),
-    ]);
-    composer = {
-      sessionId: session.sessionId,
-      model: session.model ? modelKey(session.model) : undefined,
-      models: modelList.slice(0, 200).map(model => ({ id: modelKey(model), name: model.name ?? model.id })),
-      thinking: session.thinkingLevel,
-      levels: available.levels,
-      attachments: writableCommand,
-    };
-    wake();
+    try {
+      const current = initial ?? await rpc("get_state") as SessionState;
+      const [available, models, catalogue] = await Promise.all([
+        metadata("get_available_thinking_levels") as Promise<{ levels: string[] }>,
+        loadCatalogue ? metadata("get_available_models") as Promise<{ models: Model[] }> : undefined,
+        loadCatalogue ? metadata("get_commands") as Promise<{ commands: RpcCommand[] }> : undefined,
+      ]);
+      const nextModels = models?.models ?? modelList;
+      const nextCommands = catalogue?.commands.filter(command => command.name !== HISTORY_COMMAND) ?? commands;
+      const attachments = nextCommands.some(item => item.name === COMPOSER_COMMAND && item.source === "extension");
+      const nextComposer = {
+        sessionId: current.sessionId,
+        model: current.model ? modelKey(current.model) : undefined,
+        models: nextModels.slice(0, 200).map(model => ({ id: modelKey(model), name: model.name ?? model.id })),
+        thinking: current.thinkingLevel,
+        levels: available.levels,
+        attachments,
+      };
+      if (session && (session.sessionId !== current.sessionId || session.model?.id !== current.model?.id ||
+        session.model?.provider !== current.model?.provider || session.thinkingLevel !== current.thinkingLevel)) footer.resetTiming();
+      session = current;
+      modelList = nextModels;
+      commands = nextCommands;
+      if (catalogue) historyBridge = catalogue.commands.some(item => item.name === HISTORY_COMMAND && item.source === "extension");
+      writableCommand = attachments;
+      composer = nextComposer;
+      composerFailure = undefined;
+    } catch (error) {
+      composerFailure = "Could not refresh the composer. Showing the last available settings.";
+      throw error;
+    } finally { wake(); }
   }
 
   function recordTiming(event: RpcEvent): void {
@@ -488,8 +511,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const keys: unknown = state.followUpKeys;
           pasteState = { attached: state.attached, staged: state.staged,
             followUpKeys: Array.isArray(keys) && keys.every(key => typeof key === "string") ? keys : undefined };
-          wake();
-        } catch { failure = "The paste extension returned invalid composer state"; wake(); }
+          attachmentFailure = undefined;
+        } catch { attachmentFailure = "Could not read the Paste Composer attachment state."; }
+        wake();
       } else if (event.method === "setStatus" && event.statusKey === COMPOSER_FOOTER_STATUS && event.statusText) {
         try { footer.configure(event.statusText); }
         catch (error) { console.error("Could not read the Paste Composer footer:", errorMessage(error)); }
@@ -518,7 +542,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const captured = settledHead;
       settledHead = undefined;
       const saved = captured && attached ? commit(captured) : Promise.resolve();
-      void saved.then(() => refreshComposer()).catch(error => { failure = errorMessage(error); })
+      // These refreshes retain their last good data and report their own warnings.
+      void saved.catch(() => {}).then(() => refreshComposer()).catch(() => {})
         .finally(() => {
           if (activityRevision === revision) busy = false;
           wake();
@@ -879,13 +904,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             const blocked = dialogs.current ? "dialog" : pasteState.staged.length ? "draft" : busy || mutation || aborting ? "busy" : undefined;
             if (blocked) throw new HandoffRefusal(blocked, "Finish the current turn, dialog, or attachments before switching.");
             if (writer !== socket || message.draft !== false) throw new HandoffRefusal("draft", "Reconnect the GUI v2 composer and send or clear its draft before switching.");
+            if (attachmentFailure) throw new HandoffRefusal("pending-work", "Pi could not verify the attachment state. Check its composer before switching.");
             shuttingDown = true;
             let reservation: string | undefined;
             try {
-              await refreshComposer();
+              // Returning needs live Pi state, not the history or composer catalogue.
+              const currentState = await rpc("get_state") as SessionState;
+              if (attachmentFailure) throw new HandoffRefusal("pending-work", "Pi could not verify the attachment state. Check its composer before switching.");
               const busyCode = dialogs.current ? "dialog" : pasteState.staged.length ? "draft"
-                : busy || session?.isStreaming || session?.isCompacting ? "busy"
-                  : session?.pendingMessageCount !== 0 ? "queued" : undefined;
+                : busy || currentState.isStreaming || currentState.isCompacting ? "busy"
+                  : currentState.pendingMessageCount !== 0 ? "queued" : undefined;
               if (busyCode) throw new HandoffRefusal(busyCode, "Pi has pending work. Wait for it before switching.");
               const beforeExpiry = performance.now() + RETURN_BUDGET_MS;
               reservation = randomUUID();
@@ -940,7 +968,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else if (op === "prompt" || op === "control" || op === "abort") {
           if (writer !== socket) throw new Error("Another view owns the composer");
           if (shuttingDown) throw new Error("Wait for the pane to finish switching.");
-          if (failure) throw new Error(failure);
+          if (failure || attachmentFailure) throw new Error(failure ?? attachmentFailure);
           if (op === "control" && (message.request as { action?: string } | null)?.action === "complete-files") {
             // Read only: keep completion usable while Pi is blocked on the answer and never send a prompt.
             const { prefix } = message.request as { prefix?: unknown };
@@ -1070,6 +1098,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   async function close(): Promise<void> {
     if (closing) return;
     closing = true;
+    readiness.abort();
     stopPreferences();
     dialogs.close();
     assets.close();
@@ -1155,13 +1184,17 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     attached = true;
     if (askCheckpointPending) scheduleAskCheckpoint();
     wake();
+    // Only confirm readiness once the published route can answer live requests.
+    await live?.ready(readiness.signal);
   } catch (error) {
+    if (closing || returnCommitted) return;
     // Capture the cause before cleanup can turn it into a child-exit error.
     const startupError = startupFault ?? (error instanceof RpcPaneStartupError ? error
       : new RpcPaneStartupError(error instanceof HistoryStalled && startupPhase === "writer" ? "writer-stalled"
         : error instanceof HistoryStalled && startupPhase === "history" ? "history-stalled"
         : error instanceof HistoryStalled && startupPhase === "controls" ? "controls-stalled"
           : startupPhase === "writer" ? "controls" : startupPhase));
+    attached = false;
     const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {

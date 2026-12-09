@@ -10,9 +10,9 @@ import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
+import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-pane-keep.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { historyMetric } from "./rpc-history-telemetry.ts";
-import { keepRecovery, socketCore, type RecoveryRecord } from "./rpc-pane-keep.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
@@ -113,7 +113,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   // Capture the fallback before committing the fence; a broken package can't take it away after exec.
   const start = stageSupervisor(plan, file, currentView);
   historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-prepared" });
-  // Core installs this command atomically with the input fence, not before.
+  // App authorizes any login prefix on the Core connection that commits the fence.
   return {
     recover: command,
     // The same command as the Core's recovery record (crash report 2.1): argv, folder and the allow-listed environment.
@@ -133,7 +133,9 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   };
 }
 
-const recoverCommand = (file: string, view: string, fallback: string) => [process.execPath, RUNTIME, "recover", file, view, fallback];
+function recoverCommand(file: string, view: string, fallback: string): string[] {
+  return [process.execPath, RUNTIME, "recover", file, view, fallback];
+}
 
 function loadPlan(file: string): Plan {
   let plan: Plan;
@@ -221,7 +223,18 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket }),
         "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2",
         "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
+    },
+    async ready(signal) {
+      // The GUI is already usable. Stop the startup watchdog even if Core is restarting.
       supervision.notify({ type: "ready" });
+      const { HC_TERMINAL_SOCKET: socket, HC_SCOPE: scope } = process.env;
+      if (!socket || !scope) return;
+      try {
+        // The worker shares the supervisor's PID. Only use this launch's ambient scope.
+        await confirmRecoveryReady(socket, plan.terminal, process.pid, scope, signal);
+      } catch {
+        throw new RpcPaneStartupError("readiness");
+      }
     },
     status(next) {
       if (next === status) return;
@@ -279,8 +292,13 @@ export async function serveStagedPane(file: string, view: string, directory: str
 
 /** After a deliberate return to the terminal the Core must reopen the plain Pi on a loss. */
 function keepPlainPi(plan: Plan, args: string[]): Promise<unknown> {
-  const env = typeof plan.env === "string" ? {} : plan.env;
-  return keepRecovery(socketCore(process.env.HC_TERMINAL_SOCKET ?? ""), plan.terminal, { command: [process.execPath, plan.entry, ...args], folder: plan.cwd, env });
+  const env = storedLaunchEnvironment(plan.env) ?? {};
+  const command = [process.execPath, plan.entry, ...args];
+  return keepPaneRecovery(plan.terminal, { command, folder: plan.cwd, env });
+}
+
+function keepPaneRecovery(terminal: string, record: RecoveryRecord): Promise<void> {
+  return keepRecovery(process.env.HC_TERMINAL_SOCKET ?? "", terminal, process.pid, record, process.env);
 }
 
 const realHost: Host = {
@@ -289,7 +307,7 @@ const realHost: Host = {
   chdir: dir => process.chdir(dir),
   labels: setLabels,
   waitForWriter,
-  keep: (terminal, record) => keepRecovery(socketCore(process.env.HC_TERMINAL_SOCKET ?? ""), terminal, record),
+  keep: keepPaneRecovery,
   serve: async (plan, file, view, recovery) => stageSupervisor(plan, file, view, recovery)(),
   reopen,
   checkEntry: entry => accessSync(entry, constants.R_OK),
@@ -330,12 +348,14 @@ function reopenTui(fallback: Fallback | undefined, reason: string, host: Host): 
 export async function recoverPane(file: string, view: string, rawFallback: string | undefined, host: Host = realHost): Promise<void> {
   const fallback = parseFallback(rawFallback);
   let plan: Plan;
+  let env: Record<string, string>;
   let restored: string[];
   let position: RecoveredLaunch["position"];
   try {
     plan = loadPlan(file);
     host.checkEntry(plan.entry);
-    const result = restoreLaunchEnvironment(host.env, storedLaunchEnvironment(plan.env));
+    env = storedLaunchEnvironment(plan.env) ?? {};
+    const result = restoreLaunchEnvironment(host.env, env);
     restored = result.restored;
     Object.assign(host.env, result.env);
     position = await savedSessionPosition(plan.sessionFile);
@@ -345,9 +365,11 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   const note = restored.length ? ` Restored launch settings: ${restored.join(", ")}.` : "";
   // First, so a loss before the reopened Pi has started still finds a command (the old Core consumed it at relaunch).
   const command = recoverCommand(file, view, rawFallback ?? "");
-  await host.keep(plan.terminal, { command, folder: plan.cwd, env: typeof plan.env === "string" ? {} : plan.env }).catch(() => { /* The record is still there on a Core that keeps it. */ });
+  await host.keep(plan.terminal, { command, folder: plan.cwd, env }).catch(() => { /* The record is still there on a Core that keeps it. */ });
   host.waitForWriter(plan);
   try {
+    // The login shell can change directories. The saved pane folder still belongs to the session.
+    host.chdir(plan.cwd);
     host.labels(plan.hc, plan.terminal, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
     // The Core's recovery command started this pane, so its Pi continues an interrupted turn.
     await host.serve(plan, file, view, { position, note: note.trim() });

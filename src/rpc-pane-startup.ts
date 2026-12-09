@@ -15,6 +15,7 @@ const messages = {
   socket: "Could not open the private GUI v2 connection.",
   route: "Could not connect the Pi RPC process to Herdr.",
   "route-timeout": "Timed out waiting for the Pi RPC controls.",
+  readiness: "Core could not confirm that GUI v2 was ready.",
 };
 
 /** Only fixed messages may reach Herdr labels. RPC errors can contain private session data. */
