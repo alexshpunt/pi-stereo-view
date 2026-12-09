@@ -20,10 +20,17 @@ import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 // @ts-expect-error The mod has no TypeScript declarations.
 import { skeletonWidth } from "../herdr/mods/stereo-view/skeleton.js";
 // GPUI and Herdr are native modules available inside the app, not in Node.
-function harness(stored?: string) {
+interface ProbeFixture {
+  checking?: boolean;
+  canStream?: boolean;
+  loadComposer: () => Promise<unknown>;
+}
+
+function harness(stored?: string, probe?: ProbeFixture) {
   let saved: string | null = stored ?? null;
   const calls: any[] = [], decoded: string[] = [];
   const runs: string[] = [];
+  const readyReplies: unknown[] = [];
   let total = 1;
   let jump: { serial: number; top: number } | undefined;
   let rows: string[] | undefined;
@@ -120,7 +127,7 @@ function harness(stored?: string) {
     },
     focus() {}, dispose() {},
   });
-  const env = { checking: () => false, exec: async (_cmd: string, args: string[]) => {
+  const env = { checking: () => probe?.checking ?? false, exec: async (_cmd: string, args: string[]) => {
     // Image cache set-up (3 arguments) and the decode of a fetched image (5 arguments) are not bridge requests.
     if (args.length === 3) return { code: 0, stdout: `owner-1-${"a".repeat(32)}\n` };
     if (args.length === 5) { decoded.push(args[3]); return { code: 0, stdout: "" }; }
@@ -138,11 +145,16 @@ function harness(stored?: string) {
       })) });
     }
     return { code: 0, stdout: JSON.stringify(data) };
-  }, panes: () => [{ pane: "m/p", tab: "tab", terminal: "m/t", view: shownView, focused: paneFocused }], props: () => paneView ? ({ pane: "m/p", terminal: "m/t", view: "gui" }) : ({ pane: "m/p", origin: "m/t" }), run(command: string) { runs.push(command); }, settings: () => ({ zoom, font: terminalFont, font_size: terminalSize }), spaces: () => [{ active: true, tabs: [{ id: "tab", active: true }] }], terminals: () => [terminal], theme: () => ({}), window: () => ({ visible: true }), parseAnsi, lineRange: () => ({ first: 0, last: 0 }) };
+  }, panes: () => [{ pane: "m/p", tab: "tab", terminal: "m/t", view: shownView, focused: paneFocused }], props: () => probe ? { rpcProbe: true } : paneView ? { pane: "m/p", terminal: "m/t", view: "gui" } : { pane: "m/p", origin: "m/t" }, run(command: string, args?: unknown) {
+    runs.push(command);
+    if (command === "pane.view_result") readyReplies.push(args);
+  }, settings: () => ({ zoom, font: terminalFont, font_size: terminalSize }), spaces: () => [{ active: true, tabs: [{ id: "tab", active: true }] }], terminals: () => [terminal], theme: () => ({}), window: () => ({ visible: true }), parseAnsi, lineRange: () => ({ first: 0, last: 0 }) };
   const source = readFileSync(new URL("../herdr/mods/stereo-view/main.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace("export default class StereoView", "return class StereoView");
   const names = { ...ui, ...env, skeletonWidth, overlaysSignature, surfaceSignature, nextCommand, composerRoute, composerAlive, composerFieldCommand, dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT, blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd, createSettingsPanel, createSearchBar, createSelection, dialogKey, createBoundedImageStore, createImageCache, IMAGE_CACHE_INIT,
-    hostApi: {}, // a host without `spawnStream`: the old pages (the tree is the default path)
+    loadRpcComposer: probe?.loadComposer,
+    // The toolbar fixtures use an older host. The probe may check for the stream API but never calls it.
+    hostApi: probe && probe.canStream !== false ? { spawnStream: () => { throw new Error("A hidden probe must not open a stream"); } } : {},
     appHome: () => "/tmp", writeFile: async () => {}, unlink: async () => {}, readFile: async () => { throw new Error("none"); },
     localStorage: { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value; } } };
   const StereoView = new Function(...Object.keys(names), source)(...Object.values(names));
@@ -157,9 +169,57 @@ function harness(stored?: string) {
     typeSurface(value: string) { inputValue = value; handlers.change?.({}, cx); },
     setPointerHandled(value: boolean) { pointerHandled = value; }, stopped: () => stopped,
     surfaceFocused: () => inputFocused, sendCommand: (command: string) => deliverCommand?.(command),
-    runs, setComposerLabel(stamp?: number) { (terminal.labels as any)["herdr.composer"] = stamp === undefined ? undefined : String(stamp); },
+    runs, readyReplies, setComposerLabel(stamp?: number) { (terminal.labels as any)["herdr.composer"] = stamp === undefined ? undefined : String(stamp); },
     setPaneView(value: boolean) { paneView = value; }, setShownView(value: string) { shownView = value; }, setPaneFocused(value: boolean) { paneFocused = value; }, focused: () => focusCount };
 }
+
+test("the hidden GUI v2 probe reports readiness only after the embedded composer loads", async () => {
+  let finish!: (value: () => void) => void;
+  const composer = new Promise<() => void>(resolve => { finish = resolve; });
+  const h = harness(undefined, { loadComposer: () => composer });
+  h.view.init({}, h.cx);
+  expect(h.runs).toEqual([]);
+
+  finish(() => { throw new Error("A hidden probe must not mount the composer"); });
+  await h.flush();
+
+  expect(h.runs).toEqual(["pane.view_result"]);
+  expect(h.readyReplies).toEqual([{ outcome: "ready", connected: true }]);
+  expect(h.view.render().nodes).toEqual([]);
+  expect(h.calls).toEqual([]);
+  expect(h.focused()).toBe(0);
+  h.view.close();
+});
+
+test("the hidden GUI v2 probe reports an unavailable embedded composer", async () => {
+  const h = harness(undefined, { loadComposer: async () => { throw new Error("Missing module"); } });
+  h.view.init({}, h.cx);
+  await h.flush();
+  expect(h.readyReplies).toEqual([{ outcome: "ready", connected: false }]);
+  expect(h.calls).toEqual([]);
+  h.view.close();
+});
+
+test("the hidden GUI v2 probe refuses a host without the relay stream API", async () => {
+  let loads = 0;
+  const h = harness(undefined, { canStream: false, loadComposer: async () => { loads++; } });
+  h.view.init({}, h.cx);
+  await h.flush();
+  expect(h.readyReplies).toEqual([{ outcome: "ready", connected: false }]);
+  expect(loads).toBe(0);
+  h.view.close();
+});
+
+test("checking the hidden probe neither loads the composer nor reports a reply", async () => {
+  let loads = 0;
+  const h = harness(undefined, { checking: true, loadComposer: async () => { loads++; } });
+  h.view.init({}, h.cx);
+  await h.flush();
+  expect(h.view.render().nodes).toEqual([]);
+  expect(h.runs).toEqual([]);
+  expect(loads).toBe(0);
+  h.view.close();
+});
 
 test("placeholder widths are stable, varied, and fit the panel", () => {
   const widths = Array.from({ length: 30 }, (_, row) => Number.parseInt(skeletonWidth(row), 10));

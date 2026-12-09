@@ -3,6 +3,7 @@
   "rpc_return_result": true,
   "rpc_return_result_version": 2,
   "rpc_return_result_versions": [2, 3],
+  "rpc_probe": 1,
   "capabilities": { "clipboard": { "write": true }, "fs": { "read": ["${pluginDir}/../../data/stereo-view"], "write": ["${pluginDir}/../../data/stereo-view"] } },
   "pane_view": {
     "id": "gui",

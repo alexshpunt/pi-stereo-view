@@ -50,14 +50,15 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   let host: TUI | undefined;
   let stagePane: typeof import("./rpc-pane-runtime.ts")["stageRpcPane"] | undefined;
   pi.events.on("herdr:prepare-rpc-pane", (value: unknown) => {
-    const request = value as { version?: number; refuse(reason: string): void; setStereo(stage: NonNullable<typeof stagePane>): void };
+    const request = value as { version?: number; probe?: boolean; refuse(reason: string): void; setStereo(stage: NonNullable<typeof stagePane>, plainRecovery: 1): void };
     if (request?.version !== 1 || !layout || !host || !stagePane) return;
+    if (request.probe) { request.setStereo(stagePane, 1); return; }
     const focused = (host as TUI & { getFocusedComponent(): import("@earendil-works/pi-tui").Component | null }).getFocusedComponent();
     if (!focused || !layout.canLeaveEditor(focused) || settingsOpen) {
       request.refuse("Close Pi’s current menu or dialog before switching.");
       return;
     }
-    request.setStereo(stagePane);
+    request.setStereo(stagePane, 1);
   });
   let timestamps: TranscriptTimestamps | undefined;
   const nested = new NestedCalls();
@@ -402,6 +403,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       overlayOptions: { visible: () => false, nonCapturing: true },
       onHandle: () => finish(),
     });
+    if (stagePane) pi.events.emit("herdr:rpc-pane-support-changed", {});
     const terminal = process.env.HC_TERMINAL_ID;
     if (terminal && process.platform !== "win32") {
       try {

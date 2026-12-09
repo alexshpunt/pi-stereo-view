@@ -184,6 +184,13 @@ function historyColumn(id) {
   };
 }
 
+/** Load the same embedded composer for the App preflight and the live preview. */
+export async function loadRpcComposer() {
+  const { createRpcComposer } = await import("./paste-composer/main.js");
+  if (typeof createRpcComposer !== "function") throw new Error("Missing Stereo RPC composer factory");
+  return createRpcComposer;
+}
+
 /** One opt-in conversation. The broker owns the only Pi process and the session file. */
 export class RpcPreviewView {
   constructor(cx, spawnStream, assets, shown) {
@@ -349,7 +356,7 @@ export class RpcPreviewView {
     this.connect();
     cx.spawn(async next => {
       try {
-        const { createRpcComposer } = await import("./paste-composer/main.js");
+        const createRpcComposer = await loadRpcComposer();
         if (this.closed) return;
         // The composer's answer mode needs the answer route (an older embedded composer has none: then answers stay in the form).
         const answer = typeof this.askForm.setEditorText === "function" ? await this.askAnswer.install({
@@ -451,18 +458,20 @@ export class RpcPreviewView {
 
   connect() {
     this.retryAt = undefined;
+    // Keep the previous rows visible, but only the new relay's snapshot makes it ready.
+    this.ready = false;
     this.connectedClient = undefined;
     this.reportConnection(false);
+    this.failure = undefined;
+    this.refreshFailure = undefined;
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
       const client = this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
-        (rows, busy, failure, composer, dialog, display, history) => {
+        (rows, busy, failure, composer, dialog, display, history, refreshFailure) => {
           if (this.client !== client) return;
-          const firstSnapshot = this.connectedClient !== client;
           this.connectedClient = client;
-          this.updateRows(rows, busy, failure, composer, dialog, display, history);
+          this.updateRows(rows, busy, failure, composer, dialog, display, history, refreshFailure);
           if (failure) this.reportConnection(false);
-          if (firstSnapshot) this.wake(false);
         }, note => {
           if (this.client !== client) return;
           this.reportConnection(false);
@@ -491,6 +500,14 @@ export class RpcPreviewView {
     } catch (error) {
       this.failure = error.message;
       this.wake();
+    }
+    // A click during the retry delay has not used a relay yet. Bind it once;
+    // a later failure on that relay still settles the click without replaying it.
+    const intent = this.pendingReturn;
+    if (intent?.awaitingRelay) {
+      intent.client = this.client;
+      intent.awaitingRelay = false;
+      this.advancePendingReturn();
     }
   }
 
@@ -537,8 +554,9 @@ export class RpcPreviewView {
       return;
     }
     const { rpcOwner: owner, rpcSession: session } = props() ?? {};
-    const intent = { mode, report, owner, session, client: this.client, attempt };
-    if (!this.returnIsWarming()) { this.sendReturn(intent); return; }
+    const awaitingRelay = !this.closed && !this.composerMissing && this.retryAt !== undefined;
+    const intent = { mode, report, owner, session, client: this.client, awaitingRelay, attempt };
+    if (!awaitingRelay && !this.returnIsWarming()) { this.sendReturn(intent); return; }
     this.pendingReturn = intent;
     this.notice = "Waiting for Pi to connect before switching…";
     this.wake();
@@ -558,7 +576,7 @@ export class RpcPreviewView {
 
   advancePendingReturn() {
     const intent = this.pendingReturn;
-    if (!intent || (intent.client === this.client && this.returnIsWarming())) return;
+    if (!intent || intent.awaitingRelay || (intent.client === this.client && this.returnIsWarming())) return;
     this.pendingReturn = undefined;
     this.sendReturn(intent);
   }
@@ -606,20 +624,21 @@ export class RpcPreviewView {
     });
   }
 
-  updateRows(rows, busy, failure, composer, dialog, display, history) {
+  updateRows(rows, busy, failure, composer, dialog, display, history, refreshFailure) {
     const displayKey = JSON.stringify(display);
     const displayChanged = this.displayKey !== displayKey;
     this.display = display;
     this.displayKey = displayKey;
     const dialogChanged = this.dialog.update(dialog);
     let changed = false;
-    const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure;
+    const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure || this.refreshFailure !== refreshFailure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
     this.composerState = composer;
     this.composer?.syncRpcDraft();
     if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.busy = busy;
     this.failure = failure;
+    this.refreshFailure = refreshFailure;
     this.ready = true;
     const historyKey = history && JSON.stringify(history);
     if (this.historyRows !== rows || this.historyKey !== historyKey) {
@@ -3015,7 +3034,7 @@ export class RpcPreviewView {
       this.wakeRow(this.detailResizeRow);
       if (!this.detailState.drag) this.detailResizeRow = undefined;
     });
-    const status = this.copyError ?? this.failure ?? this.notice ?? (!this.ready ? "Connecting to Pi…" : null);
+    const status = this.copyError ?? this.failure ?? this.notice ?? this.refreshFailure ?? (!this.ready ? "Connecting to Pi…" : null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().text_size(this.metadataSize()).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)

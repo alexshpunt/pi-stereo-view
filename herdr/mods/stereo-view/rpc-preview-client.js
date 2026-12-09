@@ -90,7 +90,8 @@ export class RpcPreviewClient {
       rows.length = packet.count;
       this.rows = rows;
       this.staged = undefined;
-      this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog, packet.display, packet.history);
+      this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog, packet.display, packet.history,
+        typeof packet.refreshFailure === "string" ? packet.refreshFailure : undefined);
     } else if (typeof packet.type === "string" && packet.type.startsWith("terminal.")) {
       // The terminal picture must never take the history connection down with it.
       try { this.onTerminal?.(packet); } catch { /* A bad terminal record is dropped. */ }
