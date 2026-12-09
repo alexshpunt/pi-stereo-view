@@ -2124,7 +2124,7 @@ export class RpcPreviewView {
       pill: ({ digits }) => this.clockInk(this.clockDigits(digits)).absolute().right_0()
         .top((firstLine - this.clockInkHeight()) / 2).text_color(t.muted)
         .when(!!layers.rest, pill => pill.bg(layers.rest)),
-    }, true, clock, firstLine);
+    }, false, clock, firstLine);
   }
 
   /** All Activity rows start with time, fold and content. Nonfoldable rows keep the fold column.

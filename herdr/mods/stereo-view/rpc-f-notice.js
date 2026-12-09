@@ -38,7 +38,7 @@ export function renderNotice(row, { t, ui, uiSize, firstLine, clock, copy }) {
 
 /** The virtual list only measures the visible rows; use the same fixed columns for its estimates. */
 export function estimateNotice(row, width, glyph, firstLine, showClock, copyHeight) {
-  const clockWidth = showClock ? activityClockSample(true).length * glyph + 2 * CLOCK_INK_PAD + ROW_GAP : 0;
+  const clockWidth = showClock ? activityClockSample(false).length * glyph + 2 * CLOCK_INK_PAD + ROW_GAP : 0;
   const bodyWidth = width - clockWidth - DOT_SIZE - 2 * DOT_INSET - ROW_GAP - (copyHeight ? copyHeight + ROW_GAP : 0);
   const cols = Math.max(1, Math.floor(bodyWidth / glyph));
   const lines = row.text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / cols)), 0);

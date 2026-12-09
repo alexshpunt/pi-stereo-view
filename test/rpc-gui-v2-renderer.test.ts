@@ -274,6 +274,23 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     } finally { close(); }
   });
 
+  test("shows notice timestamps with the same full precision as Chat messages", () => {
+    const timestamp = new Date(2026, 11, 8, 12, 34, 56).getTime();
+    const rows: HistoryRow[] = [
+      { id: "reply", kind: "assistant", text: "A reply", timestamp, turn: 1 },
+      { id: "notify:clock", kind: "extension-notice", lane: "chat", severity: "info", text: "A notice", timestamp, turn: 1 },
+    ];
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const visibleText = (node: Element): string => node.styles.get("opacity")?.[0] === 0 ? ""
+      : node.nodes.map(child => typeof child === "string" ? child : visibleText(child)).join("");
+    try {
+      syncVisible();
+      const tree = draw();
+      expect(visibleText(tree.byId("rpc-clock-reply"))).toContain("12:34:56");
+      expect(visibleText(tree.byId("rpc-extension-notice-notify:clock"))).toContain("12:34:56");
+    } finally { close(); }
+  });
+
   test("paints a notice hover surface when its Copy control is hovered", () => {
     const notice: HistoryRow = {
       id: "notify:hover", kind: "extension-notice", lane: "chat", severity: "warning", text: "A warning",
