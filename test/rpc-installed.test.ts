@@ -9,6 +9,24 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("installed GUI v2 runtime", () => {
+  it("uses the profile's managed pin when Stereo was loaded from a checkout", () => {
+    const root = mkdtempSync(join(tmpdir(), "stereo-checkout-")); roots.push(root);
+    const checkout = join(root, "checkout", "src");
+    const agent = join(root, "agent");
+    const managed = join(agent, "pierdr-packages", "pi-stereo-view");
+    const selected = join(managed, "revisions", "b".repeat(40), "src");
+    mkdirSync(checkout, { recursive: true }); mkdirSync(selected, { recursive: true });
+    writeFileSync(join(checkout, "rpc-pane-runtime.ts"), "");
+    writeFileSync(join(managed, "package.json"), JSON.stringify({ pierdrManaged: { owner: "pierdr/curated-package-v1", revision: "b".repeat(40) } }));
+    writeFileSync(join(selected, "rpc-switch-contract.json"), '{"version":1}');
+    for (const name of ["rpc-pane-runtime.ts", "rpc-pane-supervisor.mjs", "rpc-pane-writer-watchdog.mjs"]) writeFileSync(join(selected, name), "");
+    const loaded = pathToFileURL(join(checkout, "rpc-pane-runtime.ts")).href;
+    expect(installedRuntime(loaded, agent).runtime).toBe(pathToFileURL(join(selected, "rpc-pane-runtime.ts")).href);
+    expect(installedRuntime(loaded, join(root, "standalone-agent")).runtime).toBe(loaded);
+    rmSync(join(managed, "package.json"));
+    expect(() => installedRuntime(loaded, agent)).toThrow(/reload/i);
+  });
+
   it("refuses an incomplete installed snapshot with recovery guidance", () => {
     const root = mkdtempSync(join(tmpdir(), "stereo-incomplete-")); roots.push(root);
     const src = join(root, "revisions", "a".repeat(40), "src");
