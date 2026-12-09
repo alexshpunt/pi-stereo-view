@@ -121,7 +121,6 @@ const TOOL_FOLD_MINOR = 5;
 const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
-const NOTICE_ACTION_WIDTH = 30; // Notice Copy plate keeps the mockup's horizontal breathing room.
 const NESTED_HOVER_INSET = 4;
 const NESTED_ROW_BLEED = 6;
 const ACTIVITY_ROW_EXTRA_BLEED = 3; // Shared side inset for Activity bands and cards; leaves room around the clock.
@@ -893,7 +892,7 @@ export class RpcPreviewView {
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(uiSize),
-      !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : NOTICE_ACTION_WIDTH, ACTION_HEIGHT);
+      !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : ACTION_HEIGHT);
     const lines = this.messageText(row).split("\n");
     // Code units suffice for an estimate; only visible rows need exact native
     // measurements. Expanding every historical line into code points is costly.
@@ -1649,20 +1648,19 @@ export class RpcPreviewView {
     return svg(`mods/stereo-view/icons/${name}.svg`).text_color(color);
   }
 
-  actionPlate(name, t, parent, { hot, pressed, color, visible = true, toolCard = false, notice = false }) {
+  actionPlate(name, t, parent, { hot, pressed, color, visible = true, toolCard = false }) {
     const layers = rpcActionLayers(t, parent, toolCard);
     const bg = pressed ? layers.down : layers.hot;
     const ink = color ?? (hot ? rpcPlatedActionColor(t, bg, pressed, toolCard) : rpcActionColor(t));
-    return h_flex().size(ACTION_HEIGHT - 2 * NESTED_HOVER_INSET)
-      .when(notice, el => el.w(NOTICE_ACTION_WIDTH).h(ACTION_HEIGHT)).rounded(TOOL_RADIUS)
+    return h_flex().size(ACTION_HEIGHT - 2 * NESTED_HOVER_INSET).rounded(TOOL_RADIUS)
       .items_center().justify_center().when(hot, el => el.bg(bg))
       .child(this.actionIcon(name, ink).size(ICON).when(!visible && !hot, icon => icon.opacity(0)));
   }
 
-  actionWell(name, t, id, parent, color = undefined, toolCard = false, visible = true, notice = false) {
+  actionWell(name, t, id, parent, color = undefined, toolCard = false, visible = true) {
     const hot = this.turnHover.pointsAtAction(id, window.mouse_position());
     const pressed = this.pressedTarget?.id === id;
-    return this.actionPlate(name, t, parent, { hot, pressed, color, visible, toolCard, notice });
+    return this.actionPlate(name, t, parent, { hot, pressed, color, visible, toolCard });
   }
 
   pressAction(element, id, row, goTo = false) {
@@ -1704,7 +1702,7 @@ export class RpcPreviewView {
         : row.kind === "reasoning" ? "Copy thought"
           : row.kind === "user" ? "Copy user message" : "Copy Pi reply";
     const id = `rpc-copy-${row.id}`;
-    return Button.new(id).flex_none().size(ACTION_HEIGHT).when(isNotice, el => el.w(NOTICE_ACTION_WIDTH))
+    return Button.new(id).flex_none().size(ACTION_HEIGHT)
       .rounded(TOOL_RADIUS).cursor_pointer().text_color(copied ? t.accent : t.muted)
       .when(!!this.activity, button => this.pressAction(
         this.trackActivityControl(this.keyboardFocus(button, id, style => style.border_2().border_color(t.accent)), id), id, row))
@@ -1739,7 +1737,7 @@ export class RpcPreviewView {
         });
       })
       .child(this.activity
-        ? this.actionWell(copied ? "check" : "copy", t, id, parent, copied ? t.accent : undefined, false, visible, isNotice)
+        ? this.actionWell(copied ? "check" : "copy", t, id, parent, copied ? t.accent : undefined, false, visible)
         : this.actionIcon(copied ? "check" : "copy", copied ? t.accent : t.muted).size(ICON));
   }
 
