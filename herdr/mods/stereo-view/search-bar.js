@@ -73,7 +73,7 @@ export function createSearchBar(pane, actions) {
         .child(Input.new(input).flex_1().min_w(0).h(28).px(6).rounded(4)
           .border_1().border_color(theme.input).bg(theme.background).text_color(theme.foreground))
         .child(div().text_color(state.error ? theme.error ?? theme.foreground : theme.muted)
-          .child(state.error || (state.pending ? "Searching…" : count)))
+          .child(state.error || (state.pending ? (state.progress ? `Searching… ${state.progress} scanned` : "Searching…") : count)))
         .child(button("previous", "↑", actions.previous, theme))
         .child(button("next", "↓", actions.next, theme))
         .child(button("close", "×", close, theme));

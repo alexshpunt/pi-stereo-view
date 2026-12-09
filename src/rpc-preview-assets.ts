@@ -3,7 +3,7 @@ import { GuiDiagramService, diagramViewport } from "./gui-diagram-service.ts";
 import { replyImageBlocks } from "./gui-reply-images.ts";
 import { replyDiagrams } from "./gui-reply-diagrams.ts";
 import { readReplyLivePage, replyLivePages } from "./gui-live-pages.ts";
-import type { HistoryRow } from "./rpc-preview-history.ts";
+import type { ContentBlock, HistoryRow } from "./rpc-preview-history.ts";
 import { compactToolPreview, MAX_TOOL_BLOCKS } from "./rpc-tool-payload.ts";
 import { previewSpecialty, requestedTool } from "./rpc-specialty-payload.ts";
 import { resultBlockForGui } from "./rpc-tool-specialties.ts";
@@ -20,7 +20,7 @@ export class RpcPreviewAssets {
   setSession(id: string) { this.session = id; }
   close() { this.diagrams.close(); }
 
-  async request(row: HistoryRow | undefined, request: Record<string, unknown>): Promise<unknown> {
+  async request(row: HistoryRow | undefined, request: Record<string, unknown>, lazyImage?: (block: ContentBlock) => unknown): Promise<unknown> {
     if (request.op === "image" && typeof request.id === "string" && typeof request.offset === "number") {
       return this.images.chunk(request.id, request.offset, 524_288);
     }
@@ -31,17 +31,16 @@ export class RpcPreviewAssets {
       const presentation = nested && {
         unavailable: nested.unavailable, groupedResult: nested.groupedResult, argumentsTruncated: nested.argumentsTruncated,
       };
-      const specialty = previewSpecialty(tool, encoded => this.images.register(encoded));
+      const specialty = previewSpecialty(tool, encoded => this.images.register(encoded), lazyImage);
       if (specialty) return { ...specialty, ...presentation };
       const blocks = tool.result?.content;
       const content = blocks?.slice(0, MAX_TOOL_BLOCKS).map(raw => {
         const { type, text, data } = resultBlockForGui(raw);
-        return type === "image" && typeof data === "string"
-          ? { type: "image", bitmap: this.images.register(data) }
+        return type === "image" ? { type, bitmap: typeof data === "string" ? this.images.register(data) : lazyImage?.(raw) }
           : { type, text };
       });
       return { ...compactToolPreview({ args: tool.args, content, details: tool.result?.details,
-        truncated: (blocks?.length ?? 0) > MAX_TOOL_BLOCKS }), ...presentation, originalCopy: true };
+        truncated: (blocks?.length ?? 0) > MAX_TOOL_BLOCKS || blocks?.some(block => !!block.textSpan) }), ...presentation, originalCopy: true };
     }
     if (row?.kind !== "assistant") return null;
     const { text, entryId, streaming } = row;

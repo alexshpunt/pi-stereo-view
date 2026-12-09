@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
-const START_MS = 30_000;
+const START_IDLE_MS = 10_000;
 const RETURN_MS = 10_000;
 const STOP_GRACE_MS = 5_000;
 const ESCAPE_REQUEST_BYTES = 1024;
@@ -23,6 +23,14 @@ let ready = false;
 let returning = false;
 let closing = false;
 let brokerLost = false;
+let startPhase = 0;
+let startProgress = 0;
+let startLabel = "starting the GUI v2 broker";
+
+function startTimer() {
+  clearTimeout(timer);
+  timer = setTimeout(() => failed(`No progress for 10 seconds while ${startLabel}.`), START_IDLE_MS);
+}
 
 function run(program, args, timeout) {
   execFileSync(program, args, { timeout, stdio: "ignore", killSignal: "SIGKILL" });
@@ -116,6 +124,20 @@ function lostBroker(reason) {
 function handle(message) {
   if (closing) return;
   switch (message.type) {
+    case "startup-phase":
+      if (!ready && !returning && Number.isSafeInteger(message.phase) && message.phase > startPhase) {
+        startPhase = message.phase;
+        startLabel = message.label;
+        startProgress = 0;
+        startTimer();
+      }
+      break;
+    case "startup-progress":
+      if (!ready && !returning && message.phase === startPhase && Number.isSafeInteger(message.value) && message.value > startProgress) {
+        startProgress = message.value;
+        startTimer();
+      }
+      break;
     case "pi-launch":
       spawnPi(message);
       break;
@@ -192,7 +214,7 @@ try {
   worker.on("message", handle);
   worker.once("error", () => lostBroker("The GUI v2 broker stopped unexpectedly."));
   worker.once("exit", code => lostBroker(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`));
-  timer = setTimeout(() => failed("Timed out starting GUI v2."), START_MS);
+  startTimer();
 } catch {
   failed("The GUI v2 broker could not start.");
 }

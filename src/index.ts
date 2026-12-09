@@ -12,6 +12,7 @@ import { beforeFirstFrame } from "./startup.ts";
 import { observeNativeEditor } from "./native-editor.ts";
 import { NestedCalls } from "./nested-calls.ts";
 import { ProblemReporter } from "./report.ts";
+import { historyMetric } from "./rpc-history-telemetry.ts";
 // The GUI bridge loads only in a Herdr terminal (HC_TERMINAL_ID); plain Pi never reads these modules.
 import type { LivePageSession } from "./gui-live-page-session.ts";
 import type { GuiReplyInstruction } from "./gui-reply-instruction.ts";
@@ -41,6 +42,10 @@ const savedValue = (id: string, shown: string): string =>
 
 /** Split native fullscreen history without changing message content or the input dock. */
 export default async function transcript(pi: ExtensionAPI): Promise<void> {
+  if (process.env.PI_STEREO_HISTORY === "1") {
+    const { registerHistoryBridge } = await import("./rpc-history-bridge.ts");
+    registerHistoryBridge(pi);
+  }
   let layout: TranscriptLayout | undefined;
   let host: TUI | undefined;
   let stagePane: typeof import("./rpc-pane-runtime.ts")["stageRpcPane"] | undefined;
@@ -495,6 +500,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   pi.on("session_tree", (_event, ctx) => { livePageSession?.resetBranch(); layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_compact", (_event, ctx) => { layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_shutdown", async () => {
+    if (stagePane) historyMetric({ diagnostic: "stereo-history-handoff", point: "stereo-shutdown-start" });
     stopWatchingPreferences?.();
     stopWatchingPreferences = undefined;
     await guiHold?.dispose();
@@ -513,6 +519,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     timestamps = undefined;
     host = undefined;
     await writes;
+    if (stagePane) historyMetric({ diagnostic: "stereo-history-handoff", point: "stereo-shutdown-finished" });
   });
 
   const toggle = (): void => {

@@ -8,10 +8,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { MessagePort } from "node:worker_threads";
 import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
-import { preservesStartupLeaf, savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
+import { savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
 import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-pane-keep.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
+import { historyMetric } from "./rpc-history-telemetry.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
@@ -36,11 +37,13 @@ type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: R
 
 type BrokerNotice =
   | { type: "ready" }
+  | { type: "startup-phase"; phase: number; label: string }
+  | { type: "startup-progress"; phase: number; value: number }
   | { type: "returning"; args: string[]; attempt?: string }
   | { type: "exit"; mode: string; args: string[]; reason?: string }
   | { type: "failed"; reason: string };
 
-type RecoveredLaunch = { position: ReturnType<typeof savedSessionPosition>; note: string };
+type RecoveredLaunch = { position: Awaited<ReturnType<typeof savedSessionPosition>>; note: string };
 type Supervision = { directory: string; port: MessagePort; notify(message: BrokerNotice): void };
 
 /** An error whose message is safe to show: it never carries a path or an argument. */
@@ -79,6 +82,7 @@ function labels(plan: Plan, fields: Record<string, string>): void {
 }
 
 export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence" | "sessionBoundary">, agentDir: string, hc: string, currentView: string, fence: string) {
+  historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-requested" });
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal || !process.execve || !isAbsolute(input.entry) || !isAbsolute(hc)) throw new Error("GUI v2 needs a managed Linux Pi terminal.");
   for (const program of [SETPRIV, FLOCK, RUNTIME, input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
@@ -102,6 +106,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   const command = recoverCommand(file, currentView, JSON.stringify(fallback));
   // Capture the fallback before committing the fence; a broken package can't take it away after exec.
   const start = stageSupervisor(plan, file, currentView);
+  historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-prepared" });
   // App authorizes any login prefix on the Core connection that commits the fence.
   return {
     recover: command,
@@ -114,8 +119,12 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
 function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch): () => never {
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
   const source = readFileSync(SUPERVISOR, "utf8");
-  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId, recovery, attempt: recovery ? undefined : plan.attempt });
-  return () => exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
+  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
+    recovery, attempt: recovery ? undefined : plan.attempt });
+  return () => {
+    historyMetric({ diagnostic: "stereo-history-handoff", point: "supervisor-exec" });
+    return exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
+  };
 }
 
 function recoverCommand(file: string, view: string, fallback: string): string[] {
@@ -192,7 +201,9 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
   let status: string | undefined;
   await serveRpcPane([], {
     identity: plan,
-    preservesStartupLeaf: entries => preservesStartupLeaf(plan.sessionFile, boundary, plan.leafId, entries),
+    sessionBoundary: boundary,
+    startupPhase: (phase, label) => supervision.notify({ type: "startup-phase", phase, label }),
+    startupProgress: (phase, value) => supervision.notify({ type: "startup-progress", phase, value }),
     directory: supervision.directory,
     spawn: (program, args, env) => new RpcPaneProcess(supervision.port, program, args, env),
     // The shell keeps flock's descriptor when it execs Pi. PDEATHSIG
@@ -263,6 +274,7 @@ async function waitForRpcLabel(plan: Plan, pid: number): Promise<void> {
 export async function serveStagedPane(file: string, view: string, directory: string, port: MessagePort,
   recovery?: RecoveredLaunch): Promise<void> {
   const notify: Supervision["notify"] = message => port.postMessage(message);
+  historyMetric({ diagnostic: "stereo-history-handoff", point: "broker-thread" });
   try {
     const plan = { ...loadPlan(file), ...recovery?.position };
     labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "", "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
@@ -332,7 +344,7 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   let plan: Plan;
   let env: Record<string, string>;
   let restored: string[];
-  let position: ReturnType<typeof savedSessionPosition>;
+  let position: RecoveredLaunch["position"];
   try {
     plan = loadPlan(file);
     host.checkEntry(plan.entry);
@@ -340,7 +352,7 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
     const result = restoreLaunchEnvironment(host.env, env);
     restored = result.restored;
     Object.assign(host.env, result.env);
-    position = savedSessionPosition(plan.sessionFile);
+    position = await savedSessionPosition(plan.sessionFile);
   } catch (error) {
     return reopenTui(fallback, error instanceof PaneError ? error.message : "The saved GUI v2 launch could not be used.", host);
   }

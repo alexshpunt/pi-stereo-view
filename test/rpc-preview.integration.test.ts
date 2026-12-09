@@ -286,7 +286,7 @@ it("streams and reopens actual reasoning in tool order without exposing redacted
     expect(finished.map(row => row.kind)).toEqual(["user", "reasoning", "tool", "assistant"]);
     const activity = finished.filter(row => row.kind === "tool" || row.kind === "reasoning");
     expect(activity).toMatchObject([
-      { id: partial.id, kind: "reasoning", text: REASONING_SOURCE, saved: true, streaming: false,
+      { id: expect.stringMatching(/^e:.*\.0$/), kind: "reasoning", text: REASONING_SOURCE, saved: true, streaming: false,
         timestamp: partial.timestamp, usage: "Model usage: ↑35 ↓24 R0 W0 $0.00061" },
       { kind: "tool", name: "preview_inventory", status: "completed", usage: "Tool usage: ↑13 ↓5 R0 W0 $0.00042" },
     ]);
@@ -318,7 +318,10 @@ it("publishes Pi's visible custom messages in order, and reopens them without du
     client = open(owner.socket, inspectLine);
     const finished = await client.until((rows, busy) => !busy && rows.at(-1)?.saved === true && rows.at(-1)?.text === "I received the wait result.");
     expect(finished.map(row => row.text)).toEqual([...first.map(row => row.text), "I received the wait result."]);
-    expect(finished.slice(2, 4).map(row => [row.id, row.saved])).toEqual([[replica?.id, true], [wait?.id, true]]);
+    expect([replica?.id, wait?.id]).toEqual([expect.stringMatching(/^p:/), expect.stringMatching(/^p:/)]);
+    expect(finished.slice(2, 4).map(row => [row.id, row.saved])).toEqual([
+      [expect.stringMatching(/^e:/), true], [expect.stringMatching(/^e:/), true],
+    ]);
     client.send({ op: "copy", id: wait?.id, rq: 2 });
     expect(await client.result(2)).toEqual({ text: WAIT_NOTICE });
 
@@ -367,14 +370,22 @@ it("copies saved Activity from its source before any tool details are requested"
     const full = JSON.stringify({ args, content, details });
     client.send({ op: "copy-tool", id: call?.id, offset: 0, rq: 3 });
     const first = await client.result(3) as { text: string; total: number };
-    expect(first).toEqual({ text: full.slice(0, 64 * 1024), total: full.length });
-    const offset = first.text.length;
-    other.send({ op: "copy-tool", id: call?.id, offset, rq: 4 });
+    expect(first.total).toBe(full.length);
+    expect(first.text.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(first.text)).toBeLessThanOrEqual(64 * 1024);
+    expect(first.text).toBe(full.slice(0, first.text.length));
+    other.send({ op: "copy-tool", id: call?.id, offset: first.text.length, rq: 4 });
     expect(await other.result(4)).toMatchObject({ error: expect.any(String) });
-    client.send({ op: "copy-tool", id: call?.id, offset, rq: 5 });
-    const last = await client.result(5) as { text: string; total: number };
-    expect(last.total).toBe(full.length);
-    expect(first.text + last.text).toBe(full);
+    let text = first.text;
+    for (let rq = 5; text.length < first.total; rq++) {
+      client.send({ op: "copy-tool", id: call?.id, offset: text.length, rq });
+      const chunk = await client.result(rq) as { text: string; total: number };
+      expect(chunk.total).toBe(full.length);
+      expect(chunk.text.length).toBeGreaterThan(0);
+      expect(Buffer.byteLength(chunk.text)).toBeLessThanOrEqual(64 * 1024);
+      text += chunk.text;
+    }
+    expect(text).toBe(full);
   } finally { await close(); }
 });
 
@@ -567,7 +578,8 @@ it("shows a terminal reply before the session checkpoint and copies the same sou
     expect(await client.result(2)).toEqual({ text: RICH_REPLY });
 
     const final = await client.until(settled(2));
-    expect(final[1]).toMatchObject({ id: reply.id, text: RICH_REPLY, saved: true });
+    expect(reply.id).toMatch(/^p:/);
+    expect(final[1]).toMatchObject({ id: expect.stringMatching(/^e:.*\.0$/), text: RICH_REPLY, saved: true });
     client.send({ op: "copy", rq: 3, id: reply.id });
     expect(await client.result(3)).toEqual({ text: RICH_REPLY });
     client.send({ op: "reply", rq: 4, id: reply.id });
@@ -599,7 +611,7 @@ it("rejects an oversized pasted draft without sending it or disconnecting the wr
     (rows, busy, _failure, composer) => {
       state = { rows: rows as Row[], busy, writable: (composer as { writable: boolean }).writable };
     }, () => { state = undefined; });
-    await expect.poll(() => state).toMatchObject({ rows: [{ id: "m0" }], busy: false, writable: true });
+    await expect.poll(() => state).toMatchObject({ rows: [{ id: "e:seed0" }], busy: false, writable: true });
 
     // Every raw line break or quote takes two JSON code units. The draft itself is under 128 Ki.
     const pasted = ("line \"quoted\"\n").repeat(8_500);
@@ -609,14 +621,14 @@ it("rejects an oversized pasted draft without sending it or disconnecting the wr
     expect(writes).toHaveLength(1);
 
     // Copy must fail explicitly, never use the projected large-history placeholder as source.
-    const copy = await client.request("copy", { id: "m0" });
+    const copy = await client.request("copy", { id: "e:seed0" });
     expect(copy).toMatchObject({ error: expect.any(String) });
     expect(copy).not.toHaveProperty("text");
     expect(await client.request("control", { request: { action: "model", model: "rpc-preview-fixture/fixture-thinking" } }))
       .toMatchObject({ id: "fixture-thinking" });
     expect(await client.request("prompt", { message: SAVED_PROMPT })).not.toHaveProperty("error");
     await expect.poll(() => state).toMatchObject({
-      rows: [{ id: "m0" }, { kind: "user", text: SAVED_PROMPT }, { kind: "assistant", text: RICH_REPLY }],
+      rows: [{ id: "e:seed0" }, { kind: "user", text: SAVED_PROMPT }, { kind: "assistant", text: RICH_REPLY }],
       busy: false, writable: true,
     });
     expect(client.closed).not.toBe(true);

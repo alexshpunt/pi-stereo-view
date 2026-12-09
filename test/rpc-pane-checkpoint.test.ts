@@ -26,11 +26,11 @@ describe("the saved pane checkpoint", () => {
   });
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-  it("reads where the saved session ends now, after turns were added since the plan was staged", () => {
-    expect(savedSessionPosition(file)).toEqual({ leafId: anchor.id, sessionBoundary: boundary });
+  it("reads where the saved session ends now, after turns were added since the plan was staged", async () => {
+    expect(await savedSessionPosition(file)).toEqual({ leafId: anchor.id, sessionBoundary: boundary });
     const reply = { type: "message", id: "reply", parentId: anchor.id, message: { role: "assistant", content: [] } };
     appendFileSync(file, jsonl(reply));
-    const now = savedSessionPosition(file);
+    const now = await savedSessionPosition(file);
     expect(now.leafId).toBe("reply");
     expect(now.sessionBoundary.size).toBeGreaterThan(boundary.size);
     // The refreshed position is what a recovered broker compares Pi's startup against: bookkeeping appended at startup passes.
@@ -38,11 +38,17 @@ describe("the saved pane checkpoint", () => {
     expect(preservesStartupLeaf(file, now.sessionBoundary, now.leafId, { entries: [anchor, reply, { ...checkpoint, id: "startup", parentId: "reply" }] as Entry[], leafId: "startup" })).toBe(true);
   });
 
-  it("reads an empty session and refuses one that ends in a broken line", () => {
+  it("reads an empty session and refuses one that ends in a broken line", async () => {
     writeFileSync(file, jsonl(header));
-    expect(savedSessionPosition(file).leafId).toBeNull();
+    expect((await savedSessionPosition(file)).leafId).toBeNull();
     appendFileSync(file, '{"type":"message","id":"half');
-    expect(() => savedSessionPosition(file)).toThrow();
+    await expect(savedSessionPosition(file)).rejects.toThrow("does not end with an entry");
+  });
+
+  it("recovers a large final entry without treating its body as the checkpoint", async () => {
+    const large = { ...anchor, id: "large", parentId: anchor.id, message: { role: "user", content: "x".repeat(2 ** 20) } };
+    appendFileSync(file, jsonl(large) + "\n   \n");
+    expect(await savedSessionPosition(file)).toEqual({ leafId: "large", sessionBoundary: sessionBoundary(file) });
   });
 
   it("reopens the original leaf when startup did not append anything", () => {

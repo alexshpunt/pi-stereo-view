@@ -263,12 +263,13 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
       try {
         await once(socket, "connect");
         send({ op: "subscribe", writable: true });
-        await receive(packet => packet.type === "ready");
+        const initial = await receive(packet => packet.type === "ready" && Boolean(packet.history));
         send({ op: "prompt", rq: 1, message: "Refresh the preview" });
         expect((await receive(packet => packet.rq === 1)).result).toEqual({ ok: true });
         const snapshot = await receive(packet => packet.type === "ready" && !packet.busy && Boolean(packet.failure || packet.refreshFailure));
         expect(snapshot.failure).toBeUndefined();
         expect(snapshot.refreshFailure).toEqual(expect.any(String));
+        expect(snapshot.history).toEqual(initial.history);
         expect(snapshot.composer).toMatchObject({ writable: true, sessionId: route.session });
         send({ op: "handoff", rq: 2, mode: "tui", draft: false, owner: route.owner, session: route.session });
         expect((await receive(packet => packet.rq === 2)).result).toEqual({ outcome: "switching" });
