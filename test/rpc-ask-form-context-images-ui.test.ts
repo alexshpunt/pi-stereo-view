@@ -82,13 +82,14 @@ function form(withImages = true) {
 }
 
 describe("the context peek", () => {
-  test("it has an Open button and the first three lines; Open and a click on the lines toggle the context window", () => {
+  test("inline context uses Markdown; Open and a click on the preview toggle the context window", () => {
     const { draw, open, close } = form();
     const tree = draw();
     expect(ids(tree)).toContain("rpc-ask-context-open");
     expect(tree.byId("rpc-ask-context").styles.get("role")).toEqual(["group"]);
     expect(tree.byId("rpc-ask-context").styles.get("accessibility_label")).toEqual(["Question context"]);
-    expect(texts(tree.byId("rpc-ask-context"))).toContain("There are 12 trays.\nSecond line.\nThird line.");
+    const markdown = [...tree.byId("rpc-ask-context").walk()].find(node => node.kind === "TextView.markdown");
+    expect(markdown?.args[1]).toBe(QUESTION.context);
     expect(texts(tree.byId("rpc-ask-context-open"))).toEqual(["Open"]);
     tree.byId("rpc-ask-context-open").fire("on_click");
     expect(open).toHaveBeenCalledWith("context", expect.anything());
@@ -98,13 +99,13 @@ describe("the context peek", () => {
     expect(close).toHaveBeenCalled();
   });
 
-  test("a prose file shows its basename and uses monospace; the same inline prose keeps the UI font", () => {
+  test("a prose file uses monospace; inline context uses the Markdown renderer", () => {
     const { draw, store } = form();
     const rendered = (value: string) => [...draw().byId("rpc-ask-context").walk()]
       .find(node => node.nodes.includes(value));
     const firstLines = "There are 12 trays.\nSecond line.\nThird line.";
-    expect(rendered(firstLines)).toBeDefined();
-    expect(rendered(firstLines)?.styles.get("font_family") ?? [typography.ui]).toEqual([typography.ui]);
+    const markdown = [...draw().byId("rpc-ask-context").walk()].find(node => node.kind === "TextView.markdown");
+    expect(markdown?.args[1]).toBe(QUESTION.context);
     expect(rendered("brief.txt")).toBeUndefined();
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", {
       questions: [{ ...QUESTION, contextSource: { kind: "file", name: "brief.txt" } }],
