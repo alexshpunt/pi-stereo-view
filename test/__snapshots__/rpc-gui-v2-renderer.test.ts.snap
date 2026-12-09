@@ -4,7 +4,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
 "v_flex bg="#111720" text_color="#eeeeef" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -71,7 +71,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=55 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=35
@@ -255,7 +255,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
 "v_flex bg="#111720" text_color="#eeeeef" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -322,7 +322,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=64 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=44
@@ -808,7 +808,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
 "v_flex bg="#111720" text_color="#eeeeef" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -875,7 +875,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=55 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=35
@@ -1061,7 +1061,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
 "v_flex bg="#111720" text_color="#eeeeef" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -1128,7 +1128,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=64 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=44
@@ -1597,7 +1597,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
 "v_flex bg="#ffffff" text_color="#1b1b1e" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -1664,7 +1664,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=55 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=35
@@ -1848,7 +1848,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
 "v_flex bg="#ffffff" text_color="#1b1b1e" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -1915,7 +1915,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=64 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=44
@@ -2401,7 +2401,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
 "v_flex bg="#ffffff" text_color="#1b1b1e" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -2468,7 +2468,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=55 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=35
@@ -2654,7 +2654,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
 "v_flex bg="#ffffff" text_color="#1b1b1e" font_family="Segoe UI" text_size=11.846
   div id="rpc-history-area"
     div w=640
-      div id="rpc-preview-history-viewport"
+      div id="rpc-preview-history-viewport" accessibility_label="Chat history"
         v_virtual_list "rpc-preview-history" h=1200
           v_flex h=138 pl=20 pr=20 pt=20
             v_flex id="rpc-turn-part-m0" h=118
@@ -2721,7 +2721,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport"
+    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=64 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=44
