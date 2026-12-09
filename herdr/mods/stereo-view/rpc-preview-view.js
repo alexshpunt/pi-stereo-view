@@ -8,7 +8,7 @@ import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { focused, layoutOptions, props, setShared, settings, shared, theme, window as appWindow } from "herdr";
+import { checking, focused, layoutOptions, props, run, setShared, settings, shared, theme, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { isRpcPeek } from "./view-placement.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
@@ -434,14 +434,39 @@ export class RpcPreviewView {
     this.wake();
   }
 
+  reportConnection(connected) {
+    // Older Apps interpret this as an unknown command, so opt in only with the host's capability.
+    if (!!this.reportedConnection === connected || checking() || props()?.rpcViewResults !== 3) return;
+    this.reportedConnection = connected;
+    run("pane.view_result", { outcome: "ready", connected });
+  }
+
+  reportMountedConnection() {
+    // A previous connection's rows may still be on screen during reconnect.
+    this.reportConnection(this.ownsComposer() && this.connectedClient === this.client
+      && !this.failure && !!this.composer && !this.composerMissing
+      && this.width > 0 && this.height > 0);
+  }
+
   connect() {
     this.retryAt = undefined;
     // Only the current relay's ready packet may grant this view the composer.
     this.composerState = undefined;
+    this.connectedClient = undefined;
+    this.reportConnection(false);
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
-      this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine, writable: !this.historyOnly },
-        (rows, busy, failure, composer, dialog, display) => this.updateRows(rows, busy, failure, composer, dialog, display), note => {
+      const client = this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine, writable: !this.historyOnly },
+        (rows, busy, failure, composer, dialog, display) => {
+          if (this.client !== client) return;
+          const firstSnapshot = this.connectedClient !== client;
+          this.connectedClient = client;
+          this.updateRows(rows, busy, failure, composer, dialog, display);
+          if (failure) this.reportConnection(false);
+          if (firstSnapshot) this.wake(false);
+        }, note => {
+          if (this.client !== client) return;
+          this.reportConnection(false);
           this.terminals.reset();
           this.asks.reset();
           this.failure = note;
@@ -526,10 +551,14 @@ export class RpcPreviewView {
     })) (this.composer?.editInput?.() ?? this.composer?.input)?.focus();
   }
 
-  returnTo(mode, report = () => {}) {
-    if (this.peek || this.switching || this.pendingReturn) { report("refused"); return; }
+  returnTo(mode, report = () => {}, attempt = undefined) {
+    if (this.peek || this.switching || this.pendingReturn) {
+      if (attempt) report("refused", this.peek ? "unsupported-peek" : "switching");
+      else report("refused");
+      return;
+    }
     const { rpcOwner: owner, rpcSession: session } = props() ?? {};
-    const intent = { mode, report, owner, session, client: this.client };
+    const intent = { mode, report, owner, session, client: this.client, attempt };
     if (!this.returnIsWarming()) { this.sendReturn(intent); return; }
     this.pendingReturn = intent;
     this.notice = "Waiting for Pi to connect before switching…";
@@ -555,12 +584,12 @@ export class RpcPreviewView {
     this.sendReturn(intent);
   }
 
-  sendReturn({ mode, report, owner, session, client }) {
+  sendReturn({ mode, report, owner, session, client, attempt }) {
     const current = props() ?? {};
     if (current.rpcOwner !== owner || current.rpcSession !== session || this.client !== client) {
       this.notice = "Pi changed while switching. Try again from the current pane.";
       this.wake();
-      report("refused");
+      if (attempt) report("refused", "session-changed"); else report("refused");
       return;
     }
     if (this.closed || this.failure || !client || client.closed || !this.composer || this.composerMissing) {
@@ -569,10 +598,12 @@ export class RpcPreviewView {
       report("unavailable");
       return;
     }
-    if (this.composer.answerable?.() || this.composer.input.value() || this.composer.sending || this.composer.pendingCount()) {
+    const blocker = this.composer.answerable?.() ? "dialog" : this.composer.input.value() ? "draft"
+      : this.composer.sending || this.composer.pendingCount() ? "queued" : undefined;
+    if (blocker) {
       this.notice = "Finish the current editor action or send or clear the GUI v2 draft before switching.";
       this.wake();
-      report("refused");
+      if (attempt) report("refused", blocker); else report("refused");
       return;
     }
     this.switching = true;
@@ -580,13 +611,16 @@ export class RpcPreviewView {
     this.wake();
     this.cx.spawn(async () => {
       try {
-        const result = await client.request("handoff", { owner, session, mode, draft: false });
+        const result = await client.request("handoff", { owner, session, mode, draft: false, ...(attempt && { attempt }) });
         if (result?.outcome === "switching") { report("switching"); return; }
-        report(result?.error && !result.unavailable ? "refused" : "unavailable");
+        if (attempt && result?.outcome === "refused") report("refused", result.code);
+        else if (attempt && result?.outcome === "failed") report("failed");
+        else if (attempt && !result?.error) report("unknown");
+        else report(result?.error && !result.unavailable ? "refused" : "unavailable");
         this.notice = result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.";
       } catch {
-        report("unavailable");
-        this.notice = "Could not reach Pi to switch views.";
+        report(attempt ? "unknown" : "unavailable");
+        this.notice = attempt ? "The switch was not confirmed. Check the pane before retrying." : "Could not reach Pi to switch views.";
       }
       this.switching = false;
       this.wake();

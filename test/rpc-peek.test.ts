@@ -17,6 +17,7 @@ const app = vi.hoisted(() => ({
   opened: new Map<string, { props: Record<string, unknown> }>(),
   next: 0,
   save: vi.fn(),
+  run: vi.fn(),
 }));
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
 vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
@@ -28,6 +29,7 @@ vi.mock("herdr", async () => ({
   openOverlay: (spec: { props: Record<string, unknown> }) => { const id = `window-${++app.next}`; app.opened.set(id, spec); return id; },
   closeOverlay: (id: string) => { app.opened.delete(id); },
   setShared: app.save,
+  run: app.run,
   uiPixels: (n: number) => n,
 }));
 
@@ -36,11 +38,13 @@ beforeEach(() => {
   setHostTheme({ background: "#ffffff", foreground: "#111111", muted: "#666666", border: "#dddddd" }, 300);
   app.opened.clear();
   app.save.mockClear();
+  app.run.mockClear();
 });
 
 function mount(place: "tab" | "peek" | "reader", route = "ABCDEF") {
   const props = {
     view: "gui-v2", pane: place, rpcSocket: `/tmp/pi-rpc-preview-${route}/s`,
+    rpcViewResults: 3,
     ...(place === "tab" ? {} : { overlay: "terminal-peek", rpcReadOnly: place === "reader" }),
   };
   app.props = props;
@@ -104,6 +108,36 @@ test("a fresh relay cannot claim composer ownership using an earlier ready packe
     f.ready(true);
     expect(f.view.ownsComposer()).toBe(true);
   } finally { f.view.close(); }
+});
+
+test("only the current writer can confirm that a GUI v2 view mounted", () => {
+  const reader = mount("reader");
+  const writer = mount("tab");
+  const composer = { syncRpcDraft() {}, closeRpc() {} };
+  try {
+    for (const fixture of [reader, writer]) {
+      Object.assign(fixture.view, { width: 900, height: 600, composer });
+      fixture.ready(false);
+      fixture.view.reportMountedConnection();
+    }
+    reader.ready(true); // A readonly host must reject even a mislabelled packet.
+    reader.view.reportMountedConnection();
+    expect(app.run).not.toHaveBeenCalled();
+
+    writer.ready(true);
+    writer.view.reportMountedConnection();
+    expect(app.run.mock.calls).toEqual([["pane.view_result", { outcome: "ready", connected: true }]]);
+
+    writer.view.client.close();
+    writer.view.connect();
+    writer.view.reportMountedConnection();
+    expect(app.run.mock.calls).toEqual([
+      ["pane.view_result", { outcome: "ready", connected: true }],
+      ["pane.view_result", { outcome: "ready", connected: false }],
+    ]);
+  } finally {
+    try { reader.view.close(); } finally { writer.view.close(); }
+  }
 });
 
 test("a duplicate history-only peek leaves the tab as the only view that can hand off Pi", async () => {

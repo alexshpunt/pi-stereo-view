@@ -12,6 +12,7 @@ const STOP_GRACE_MS = 5_000;
 const ESCAPE_REQUEST_BYTES = 1024;
 const launch = JSON.parse(process.argv[1]);
 let args = launch.args;
+let attempt = launch.attempt;
 let worker;
 let child;
 let childClosed;
@@ -80,7 +81,7 @@ async function reopen(mode, reason = "") {
     run("/usr/bin/flock", ["-x", "-w", "15", launch.lock, "/usr/bin/true"], 16_000);
     try {
       run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=",
-        "herdr.rpc.transition=", `herdr.view=${mode}`, `herdr.rpc.error=${reason}`], 5_000);
+        "herdr.rpc.transition=", `herdr.view=${mode}`, `herdr.rpc.error=${reason}`, `herdr.rpc.attempt=${attempt ?? ""}`], 5_000);
     } catch { /* The returning Pi publishes its own labels and acknowledges the fence. */ }
     process.chdir(launch.cwd);
     /** @type {NodeJS.ProcessEnv} */
@@ -136,6 +137,7 @@ function handle(message) {
       break;
     case "returning":
       args = message.args;
+      attempt = message.attempt;
       returning = true;
       clearTimeout(timer);
       timer = setTimeout(() => failed("Timed out waiting for GUI v2 to return to Pi."), RETURN_MS);

@@ -83,6 +83,18 @@ test("a draft entered while the return waits still prevents the handoff", async 
   } finally { f.view.close(); }
 });
 
+test("a draft refusal reports its code on the same v3 attempt", async () => {
+  const f = fixture();
+  try {
+    f.view.returnTo("tui", f.report, "attempt-3");
+    f.draft("Keep this draft");
+    f.ready();
+    await f.drain();
+    expect(f.report.mock.calls).toEqual([["refused", "draft"]]);
+    expect(f.outgoing).toEqual([]);
+  } finally { f.view.close(); }
+});
+
 test("an actual relay exit settles a pending warm return as unavailable", async () => {
   const f = fixture();
   try {

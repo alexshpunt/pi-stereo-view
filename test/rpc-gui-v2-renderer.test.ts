@@ -8,7 +8,7 @@ import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-previ
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { Element, setHostTheme, setNativeSummaryFit, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { Element, rpcMountCommands, setHostTheme, setNativeSummaryFit, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 
 // Only the modules supplied by Herdr's native host are substituted.
@@ -65,10 +65,11 @@ function brokerFor(rows: HistoryRow[]) {
   const byId = new Map(rows.map(row => [row.id, row]));
   const pending: Promise<void>[] = [];
   let receive: (line: string) => void = () => { throw new Error("The renderer did not attach to the broker"); };
+  let disconnect: (info: { error: string }) => void = () => { throw new Error("The renderer did not attach to the broker"); };
   const send = (packet: object) => receive(JSON.stringify(packet));
   const stream = {
     onLine: (listener: typeof receive) => { receive = listener; },
-    onExit: () => {},
+    onExit: (listener: typeof disconnect) => { disconnect = listener; },
     kill: () => {},
     write(line: string) {
       const message = JSON.parse(line) as { op: string; rq?: number; id?: string };
@@ -85,8 +86,9 @@ function brokerFor(rows: HistoryRow[]) {
     publish() {
       send({ type: "reset" });
       send({ type: "rows", at: 0, rows: rows.map(wireRow) });
-      send({ type: "ready", count: rows.length, display });
+      send({ type: "ready", count: rows.length, display, composer: { writable: true } });
     },
+    lose: () => disconnect({ error: "fixture disconnect" }),
     async drain() {
       await Promise.all(pending.splice(0));
     },
@@ -116,8 +118,76 @@ beforeEach(() => {
 
 afterEach(() => {
   setNativeSummaryFit(false);
+  setRpcMountHost();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+function mountFixture() {
+  setHostTheme(themes.Paper, 520);
+  const links = [brokerFor([]), brokerFor([])];
+  let link = 0;
+  const view = new RpcPreviewView(viewContext(), () => links[link++]!.stream, { get: () => undefined }, () => true);
+  // App supplies the composer bundle separately from this renderer. Presence
+  // models a mounted composer; the relay and renderer here are real.
+  view.composer = { syncRpcDraft() {}, render() {}, closeRpc() {} };
+  const paint = (): Element => {
+    const tree = view.render();
+    view.reportMountedConnection(); // Same ordering as Stereo's mounted pane render.
+    return tree;
+  };
+  return {
+    paint,
+    measure: (width: number, height: number) => paint().byId("rpc-history-area").fire("on_size_change", { width, height }),
+    publish: (index = 0) => links[index]!.publish(),
+    lose: () => links[0]!.lose(),
+    reconnect: () => view.connect(),
+    close: () => { view.close(); links.forEach(broker => broker.close()); },
+  };
+}
+
+test("reports one mount proof per live snapshot and revokes it on disconnect", () => {
+  setRpcMountHost({ version: 3 });
+  const fixture = mountFixture();
+  const ready = (connected: boolean) => ({ name: "pane.view_result", args: { outcome: "ready", connected } });
+  try {
+    fixture.paint();
+    fixture.measure(640, 0);
+    fixture.publish();
+    fixture.paint();
+    expect(rpcMountCommands).toEqual([]);
+
+    fixture.measure(640, 400);
+    fixture.paint();
+    fixture.paint();
+    expect(rpcMountCommands).toEqual([ready(true)]);
+
+    fixture.lose();
+    fixture.paint();
+    expect(rpcMountCommands).toEqual([ready(true), ready(false)]);
+
+    fixture.reconnect();
+    fixture.publish(0); // A late snapshot from the previous relay is not current.
+    fixture.paint();
+    expect(rpcMountCommands).toEqual([ready(true), ready(false)]);
+    fixture.publish(1);
+    expect(rpcMountCommands).toEqual([ready(true), ready(false)]);
+    fixture.paint();
+    fixture.paint();
+    expect(rpcMountCommands).toEqual([ready(true), ready(false), ready(true)]);
+  } finally { fixture.close(); }
+});
+
+test.each([{}, { version: 3, checking: true }])("is silent on an older or checking host (%j)", options => {
+  setRpcMountHost(options);
+  const fixture = mountFixture();
+  try {
+    fixture.measure(640, 400);
+    fixture.publish();
+    fixture.paint();
+    fixture.lose();
+    expect(rpcMountCommands).toEqual([]);
+  } finally { fixture.close(); }
 });
 
 test("hands complete Activity hints to a native fitting host without measuring them in script", () => {
