@@ -13,9 +13,11 @@ from typing import Any
 
 base_path = Path(__file__).resolve().parent.parent / "lpt-2297" / "driver.py"
 spec = importlib.util.spec_from_file_location("lpt2297_driver", base_path)
-base = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+if spec is None or spec.loader is None:
+    raise RuntimeError(f"Cannot load native harness: {base_path}")
+base = importlib.util.module_from_spec(spec)
 sys.modules["lpt2297_driver"] = base
-spec.loader.exec_module(base)  # type: ignore[union-attr]
+spec.loader.exec_module(base)
 
 
 def assert_untouched(case: Any, title: str, step: int, label: str) -> None:
@@ -70,6 +72,9 @@ def baseline(theme: str, size: str) -> None:
         for label, x, y in (("composer Enter", width * 0.3, height - 45 * case.scale),
                             ("other pane click and Enter", width * 0.25, height * 0.35)):
             case.app.do("ui.pointer", action="click", x=x, y=y, settle_ms=300)
+            tree = case.app.do("ui.tree")
+            focused_nodes = [{"id": node.get("id"), "role": node.get("role")} for node in tree.get("nodes", []) if node.get("focused")]
+            print(f"[{case.name}] {label} focused nodes: {focused_nodes}", flush=True)
             case.key("enter")
             assert_untouched(case, title, 1, label)
 
@@ -81,10 +86,15 @@ def baseline(theme: str, size: str) -> None:
         case.app.window.click((x, y))
         case.key("enter")
         assert_untouched(case, title, 1, "form body click and Enter")
+        # Anchor keyboard focus to the form without changing its final step, then verify Tab really moves inside it.
+        case.click_named("Previous question")
+        case.click_named("Next question")
         case.key("tab")
-        assert_untouched(case, title, 1, "Tab into form")
+        focused = case.focused_id()
+        base.check(f"[{case.name}] Tab moves focus inside the form", focused.startswith("rpc-ask-"), {"focused": focused})
+        assert_untouched(case, title, 1, "Tab in form")
         # Explicit Enter on the focused Submit is intentional, and should trip the baseline guard exactly once.
-        trail = case.tab_to("rpc-ask-submit")
+        trail = case.tab_to("rpc-ask-submit", anchor="Previous question|Next question")
         base.check(f"[{case.name}] keyboard reaches Submit", trail[-1:] == ["rpc-ask-submit"], {"trail": trail})
         if trail[-1:] == ["rpc-ask-submit"]:
             case.key("enter")
