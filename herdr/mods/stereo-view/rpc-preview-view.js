@@ -180,6 +180,13 @@ function historyColumn(id) {
   };
 }
 
+/** Load the same embedded composer for the App preflight and the live preview. */
+export async function loadRpcComposer() {
+  const { createRpcComposer } = await import("./paste-composer/main.js");
+  if (typeof createRpcComposer !== "function") throw new Error("Missing Stereo RPC composer factory");
+  return createRpcComposer;
+}
+
 /** One opt-in conversation. The broker owns the only Pi process and the session file. */
 export class RpcPreviewView {
   constructor(cx, spawnStream, assets, shown) {
@@ -345,7 +352,7 @@ export class RpcPreviewView {
     this.connect();
     cx.spawn(async next => {
       try {
-        const { createRpcComposer } = await import("./paste-composer/main.js");
+        const createRpcComposer = await loadRpcComposer();
         if (this.closed) return;
         // The composer's answer mode needs the answer route (an older embedded composer has none: then answers stay in the form).
         const answer = typeof this.askForm.setEditorText === "function" ? await this.askAnswer.install({
