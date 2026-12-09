@@ -90,7 +90,7 @@ function labels(plan: Plan, fields: Record<string, string>): void {
 
 export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence" | "sessionBoundary">, agentDir: string, hc: string, currentView: string, fence: string) {
   historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-requested" });
-  const installed = installedRuntime(import.meta.url);
+  const installed = installedRuntime(import.meta.url, agentDir);
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal || !process.execve || !isAbsolute(input.entry) || !isAbsolute(hc)) throw new Error("GUI v2 needs a managed Linux Pi terminal.");
   for (const program of [SETPRIV, FLOCK, fileURLToPath(installed.runtime), input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
