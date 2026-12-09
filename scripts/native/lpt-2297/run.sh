@@ -130,7 +130,9 @@ printf 'import { defineConfig } from "vite";\nexport default defineConfig({ serv
 printf '# preview\n\nA small Vite app used for the ask form checks.\n' > "$work/README.md"
 if [[ -n ${HERDR_NATIVE_SESSION_FIXTURE:-} ]]; then
   [[ -f $HERDR_NATIVE_SESSION_FIXTURE ]] || fail 'The session fixture does not exist.'
-  cp -- "$HERDR_NATIVE_SESSION_FIXTURE" "$runtime/seed.jsonl"
+  # The sealed fixture's original cwd may not exist here. Change only the header in a fresh private copy.
+  node "$repo/scripts/native/lpt-2461/relocate-fixture.mjs" "$HERDR_NATIVE_SESSION_FIXTURE" "$work/seed.jsonl"
+  mv -- "$work/seed.jsonl" "$runtime/seed.jsonl"
 else
   seed 'tool read {"path":"package.json"}'
   seed 'tool read {"path":"src/App.tsx"}'
