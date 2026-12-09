@@ -73,7 +73,7 @@ disk_mb=$(df -Pm "$(dirname -- "$out")" | awk 'NR==2 {print $4}')
 ((disk_mb >= 2000)) || fail "Only ${disk_mb} MB of free space on the output volume."
 
 mkdir -- "$out" || fail 'Choose a new output directory.'
-runtime=$(mktemp -d /tmp/lpt2297.XXXXXXXX)
+runtime=$(mktemp -d "${TMPDIR:-/tmp}/lpt2297.XXXXXXXX")
 cleanup() {
   if [[ -x $runtime/bin/hc && -S $runtime/run/core.sock ]]; then "$runtime/bin/hc" server stop || true; fi
   rm -rf -- "$runtime"
