@@ -13,6 +13,7 @@ import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } 
 import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-pane-keep.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { historyMetric } from "./rpc-history-telemetry.ts";
+import { installedRuntime } from "./rpc-installed.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
@@ -89,9 +90,10 @@ function labels(plan: Plan, fields: Record<string, string>): void {
 
 export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence" | "sessionBoundary">, agentDir: string, hc: string, currentView: string, fence: string) {
   historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-requested" });
+  const installed = installedRuntime(import.meta.url);
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal || !process.execve || !isAbsolute(input.entry) || !isAbsolute(hc)) throw new Error("GUI v2 needs a managed Linux Pi terminal.");
-  for (const program of [SETPRIV, FLOCK, RUNTIME, input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
+  for (const program of [SETPRIV, FLOCK, fileURLToPath(installed.runtime), input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
   execFileSync(SETPRIV, ["--pdeathsig", "KILL", "/usr/bin/true"], { timeout: 3000, stdio: "ignore" });
   const owner = core<{ pid: number; keep: boolean; state: string; status?: { state?: string } }>(hc, ["get", terminal, "--json"]);
   if (owner.pid !== process.pid || owner.keep !== true || owner.state !== "live") throw new Error("Only the managed Pi at the root of this kept pane can switch modes.");
@@ -109,9 +111,9 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
     sessionBoundary: sessionBoundary(sessionFile) };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const fallback: Fallback = { hc, cwd: plan.cwd, entry: input.entry, args: input.args, env };
-  const command = recoverCommand(file, currentView, JSON.stringify(fallback));
-  // Capture the fallback before committing the fence; a broken package can't take it away after exec.
-  const start = stageSupervisor(plan, file, currentView);
+  const command = recoverCommand(file, currentView, JSON.stringify(fallback), fileURLToPath(installed.runtime));
+  // Capture the installed supervisor before committing the fence.
+  const start = stageSupervisor(plan, file, currentView, undefined, installed);
   historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-prepared" });
   // App authorizes any login prefix on the Core connection that commits the fence.
   return {
@@ -122,10 +124,11 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   };
 }
 
-function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch): () => never {
+function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch,
+  installed = { runtime: import.meta.url, supervisor: SUPERVISOR, watchdog: WRITER_WATCHDOG }): () => never {
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
-  const source = stagedSupervisorSource();
-  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
+  const source = [installed.watchdog, installed.supervisor].map(path => readFileSync(path, "utf8")).join("\n");
+  const launch = JSON.stringify({ runtime: installed.runtime, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
     recovery, attempt: recovery ? undefined : plan.attempt });
   return () => {
     historyMetric({ diagnostic: "stereo-history-handoff", point: "supervisor-exec" });
@@ -133,8 +136,8 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   };
 }
 
-function recoverCommand(file: string, view: string, fallback: string): string[] {
-  return [process.execPath, RUNTIME, "recover", file, view, fallback];
+function recoverCommand(file: string, view: string, fallback: string, runtime = RUNTIME): string[] {
+  return [process.execPath, runtime, "recover", file, view, fallback];
 }
 
 function loadPlan(file: string): Plan {
