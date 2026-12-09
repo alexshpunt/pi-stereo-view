@@ -67,10 +67,14 @@ def baseline(theme: str, size: str) -> None:
             return
 
         # Prove the click actually reaches the ordinary composer by typing into it; tree focus alone is not reliable here.
-        state = case.app.do("window.state")
-        width, height = state["client"]["width"], state["client"]["height"]
         before = case.probe().get("composerLength")
-        case.app.do("ui.pointer", action="click", x=width * 0.3, y=height - 110 * case.scale, settle_ms=300)
+        matches = case.app.do("ui.find", role="text_input").get("matches", [])
+        print(f"[{case.name}] text inputs: {json.dumps([{'id': n.get('id'), 'bounds': n.get('bounds')} for n in matches])}", flush=True)
+        base.check(f"[{case.name}] ordinary composer text input exists", len(matches) == 1, {"count": len(matches)})
+        if len(matches) != 1:
+            return
+        point = matches[0]["center"]
+        case.app.do("ui.pointer", action="click", x=point["x"], y=point["y"], settle_ms=300)
         case.app.do("ui.key", text="Q", settle_ms=300)
         probe = case.wait_probe(lambda p: p.get("composerLength") == before + 1, "composer marker", 10)
         base.check(f"[{case.name}] marker entered the ordinary composer", probe.get("composerFocus") is True
@@ -83,7 +87,8 @@ def baseline(theme: str, size: str) -> None:
         command = f'IFS= read -r line; [ "$line" = Q ] && touch "{marker}"; sleep 60'
         split = case.app.do("pane.split", pane=case.pane, direction="right", argv=["/bin/sh", "-c", command])
         time.sleep(2)
-        case.app.do("ui.pointer", action="click", x=width * 0.75, y=height * 0.5, settle_ms=300)
+        case.app.do("pane.focus", pane=split["pane"])
+        time.sleep(0.5)
         case.app.do("ui.key", text="Q", settle_ms=300)
         case.key("enter")
         deadline = time.monotonic() + 10
