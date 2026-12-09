@@ -1653,8 +1653,8 @@ export class RpcPreviewView {
     const layers = rpcActionLayers(t, parent, toolCard);
     const bg = pressed ? layers.down : layers.hot;
     const ink = color ?? (hot ? rpcPlatedActionColor(t, bg, pressed, toolCard) : rpcActionColor(t));
-    return h_flex().w(notice ? NOTICE_ACTION_WIDTH : ACTION_HEIGHT - 2 * NESTED_HOVER_INSET)
-      .h(notice ? ACTION_HEIGHT : ACTION_HEIGHT - 2 * NESTED_HOVER_INSET).rounded(TOOL_RADIUS)
+    return h_flex().size(ACTION_HEIGHT - 2 * NESTED_HOVER_INSET)
+      .when(notice, el => el.w(NOTICE_ACTION_WIDTH).h(ACTION_HEIGHT)).rounded(TOOL_RADIUS)
       .items_center().justify_center().when(hot, el => el.bg(bg))
       .child(this.actionIcon(name, ink).size(ICON).when(!visible && !hot, icon => icon.opacity(0)));
   }
@@ -1704,7 +1704,7 @@ export class RpcPreviewView {
         : row.kind === "reasoning" ? "Copy thought"
           : row.kind === "user" ? "Copy user message" : "Copy Pi reply";
     const id = `rpc-copy-${row.id}`;
-    return Button.new(id).flex_none().w(isNotice ? NOTICE_ACTION_WIDTH : ACTION_HEIGHT).h(ACTION_HEIGHT)
+    return Button.new(id).flex_none().size(ACTION_HEIGHT).when(isNotice, el => el.w(NOTICE_ACTION_WIDTH))
       .rounded(TOOL_RADIUS).cursor_pointer().text_color(copied ? t.accent : t.muted)
       .when(!!this.activity, button => this.pressAction(
         this.trackActivityControl(this.keyboardFocus(button, id, style => style.border_2().border_color(t.accent)), id), id, row))
