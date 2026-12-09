@@ -274,6 +274,24 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     } finally { close(); }
   });
 
+  test("paints a notice hover surface when its Copy control is hovered", () => {
+    const notice: HistoryRow = {
+      id: "notify:hover", kind: "extension-notice", lane: "chat", severity: "warning", text: "A warning",
+      timestamp: 345_000, turn: 1,
+    };
+    const user: HistoryRow = { id: "user", kind: "user", text: "Hello", turn: 1 };
+    const { draw, syncVisible, close } = renderSession(theme, width, [user, notice]);
+    const rowPlates = (tree: Element) => tree.byId("rpc-turn-part-notify:hover").nodes
+      .filter((node): node is Element => node instanceof Element && node.styles.has("bg") && node.styles.has("rounded")).length;
+    try {
+      syncVisible();
+      const resting = draw();
+      const before = rowPlates(resting);
+      resting.byId("rpc-copy-notify:hover").fire("on_hover", true);
+      expect(rowPlates(draw())).toBeGreaterThan(before);
+    } finally { close(); }
+  });
+
   test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
     const rows: HistoryRow[] = [
       { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },
