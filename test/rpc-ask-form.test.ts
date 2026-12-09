@@ -184,29 +184,22 @@ describe("the ask_user form as a dock occupant", () => {
     expect(occupant.probe().focused).toBe("rpc-ask-next");
   });
 
-  test("keyboard: Escape asks to confirm when something is chosen, a second Escape cancels", async () => {
-    const { draw, controller, calls, settle } = form();
+  test("keyboard: Escape cancels a choice-only form on the first press", async () => {
+    const { draw, calls, settle } = form();
     draw().byId("rpc-ask-option-0").fire("on_click");
     await settle();
-    draw().byId("rpc-ask-option-0").fire("on_key_down", { keystroke: "escape" }, { stop_propagation: () => {} });
-    expect(calls.filter(call => call.name === "cancel")).toHaveLength(0);
-    expect(controller.form().guard).not.toBe("");
     draw().byId("rpc-ask-option-0").fire("on_key_down", { keystroke: "escape" }, { stop_propagation: () => {} });
     await settle();
     expect(calls.filter(call => call.name === "cancel")).toHaveLength(1);
   });
 
-  test("Next leads to Review; Submit answers needs a second press, and answers once", async () => {
+  test("Next leads to Review; Submit answers sends once on the first press", async () => {
     const { draw, calls, settle, controller } = form();
     draw().byId("rpc-ask-option-0").fire("on_click");
     draw().byId("rpc-ask-continue").fire("on_click");
-    let tree = draw();
+    const tree = draw();
     const review = texts(tree.byId("rpc-ask-form"));
     expect(review).toEqual(expect.arrayContaining(["Review", "1 of 1 answered", "Print", "· Answered", "How many labels should I print?", "↳ 12 labels", "Cancel form", "Submit answers"]));
-    tree.byId("rpc-ask-submit").fire("on_click");
-    tree = draw();
-    expect(texts(tree.byId("rpc-ask-form"))).toEqual(expect.arrayContaining(["Confirm submit", "Submit again to send these answers."]));
-    expect(calls.filter(call => call.name === "submit")).toHaveLength(0);
     tree.byId("rpc-ask-submit").fire("on_click");
     await settle();
     const submits = calls.filter(call => call.name === "submit");

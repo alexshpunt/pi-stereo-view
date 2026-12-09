@@ -3,8 +3,7 @@
 // The form's context box previews the text; Open toggles this window. Markdown uses the native reply renderer's
 // virtualized scrolling view; literal files use incrementally wrapped rows. Esc returns focus to the Open button.
 //
-// An overlay is a second copy of the mod: it reads what it draws from `shown`, a module-level object that the host copy fills when it
-// opens the window and keeps current (a copy shares module state with the host, as the kit does).
+// An overlay draws the question selected by its host view, not another tab or peek.
 import { div } from "gpui-kit";
 import { Button, Scrollbar, TextView, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { settings, theme } from "herdr";
@@ -24,17 +23,12 @@ const LAYOUT_PAINT_EVERY = 8;
 const MIN_SIZE = [220, 200];
 const PREF_SIZE = [560, 460];
 
-/** What the window shows. Filled by the host copy (`showContext`), read by the overlay copy (`buildContext`). */
-export const shown = {
-  /** @type {{ flow: () => object | undefined, loader: import("./rpc-ask-context.js").ContextLoader, typography: () => object, wake: () => void } | undefined} */
-  host: undefined,
-  flowId: "",
-  questionId: "",
-  title: "Context",
-};
+// Each kit is owned by one mount, even when two views show the same session.
+const contexts = new WeakMap();
 
-function current() {
-  const { host } = shown;
+function current(windows) {
+  const shown = contexts.get(windows);
+  const host = shown?.host;
   const flow = host?.flow();
   if (!flow || flow.flowId !== shown.flowId) return undefined;
   const question = flow.questions.find(item => item.id === shown.questionId);
@@ -43,11 +37,12 @@ function current() {
 
 /** Define the kind once (the kit keeps the definition; a second call replaces it). */
 export function defineContextWindow(windows, host) {
-  shown.host = host;
+  const shown = { host, flowId: "", questionId: "", title: "Context" };
+  contexts.set(windows, shown);
   windows.define(CONTEXT_KIND, {
     title: () => shown.title,
     titleRole: "dialog",
-    titleDetail: () => current()?.question.contextSource?.name,
+    titleDetail: () => current(windows)?.question.contextSource?.name,
     min: MIN_SIZE,
     pref: PREF_SIZE,
     init: initCopy,
@@ -58,7 +53,10 @@ export function defineContextWindow(windows, host) {
 }
 
 /** Whether the context window of this question is open now. */
-export const isShown = (windows, flowId, questionId) => windows.isOpen(CONTEXT_KIND) && shown.flowId === flowId && shown.questionId === questionId;
+export function isShown(windows, flowId, questionId) {
+  const shown = contexts.get(windows);
+  return windows.isOpen(CONTEXT_KIND) && shown?.flowId === flowId && shown?.questionId === questionId;
+}
 
 /**
  * Open the window for a question, or close it when it already shows that question's context (the button that opens it closes it).
@@ -66,6 +64,7 @@ export const isShown = (windows, flowId, questionId) => windows.isOpen(CONTEXT_K
  */
 export function toggleContext(windows, flow, question, { opener } = {}) {
   if (isShown(windows, flow.flowId, question.id)) { windows.close(CONTEXT_KIND); return false; }
+  const shown = contexts.get(windows);
   shown.flowId = flow.flowId;
   shown.questionId = question.id;
   shown.title = `${question.label} · Context`;
@@ -78,7 +77,7 @@ export function toggleContext(windows, flow, question, { opener } = {}) {
 
 /** The flow ended or the question is gone: the window has nothing to show. */
 export function closeContextIfGone(windows) {
-  if (windows.isOpen(CONTEXT_KIND) && !current()) windows.close(CONTEXT_KIND, { restore: false });
+  if (windows.isOpen(CONTEXT_KIND) && !current(windows)) windows.close(CONTEXT_KIND, { restore: false });
 }
 
 /** Made when the overlay copy is made (the kit's `init` hook): native handles may not be created while drawing. */
@@ -95,7 +94,7 @@ function disposeCopy(copy) {
 /** The window's content (the kit draws the frame, the title bar and the grips around it). Runs in the overlay copy. */
 export function buildContext(copy, windows) {
   const t = theme();
-  const live = current();
+  const live = current(windows);
   if (!live) return div().size_full().p(PAD).text_color(t.muted).child("This context is no longer available.");
   const { host, flow, question } = live;
   const entry = host.loader.entry(flow, question);

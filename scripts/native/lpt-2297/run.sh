@@ -73,7 +73,7 @@ disk_mb=$(df -Pm "$(dirname -- "$out")" | awk 'NR==2 {print $4}')
 ((disk_mb >= 2000)) || fail "Only ${disk_mb} MB of free space on the output volume."
 
 mkdir -- "$out" || fail 'Choose a new output directory.'
-runtime=$(mktemp -d /tmp/lpt2297.XXXXXXXX)
+runtime=$(mktemp -d "${TMPDIR:-/tmp}/lpt2297.XXXXXXXX")
 cleanup() {
   if [[ -x $runtime/bin/hc && -S $runtime/run/core.sock ]]; then "$runtime/bin/hc" server stop || true; fi
   rm -rf -- "$runtime"
@@ -128,18 +128,26 @@ mkdir -- "$work/src"
 printf 'export function App() {\n  return <main>Preview</main>;\n}\n' > "$work/src/App.tsx"
 printf 'import { defineConfig } from "vite";\nexport default defineConfig({ server: { port: 5173 } });\n' > "$work/vite.config.ts"
 printf '# preview\n\nA small Vite app used for the ask form checks.\n' > "$work/README.md"
-seed 'tool read {"path":"package.json"}'
-seed 'tool read {"path":"src/App.tsx"}'
-seed 'tool bash {"command":"ls -la src && wc -l src/App.tsx vite.config.ts README.md"}'
-seed 'tool read {"path":"vite.config.ts"}'
-seed 'tool bash {"command":"printf \"Build: ready\\nChecks: passed\\n\""}'
-seed 'tool read {"path":"README.md"}'
-seed 'tool bash {"command":"printf \"%s\\n\" \"> preview@1.2.0 lint\" \"0 problems\""}'
-seed 'tool read {"path":"src/App.tsx","offset":1,"limit":2}'
-seed 'tool bash {"command":"printf \"%s\\n\" \"typecheck: ok\" \"tests: 12 passed\""}'
-seed 'tool read {"path":"package.json"}'
+if [[ -n ${HERDR_NATIVE_SESSION_FIXTURE:-} ]]; then
+  [[ -f $HERDR_NATIVE_SESSION_FIXTURE ]] || fail 'The session fixture does not exist.'
+  # The sealed fixture's original cwd may not exist here. Change only the header in a fresh private copy.
+  node "$repo/scripts/native/lpt-2461/relocate-fixture.mjs" "$HERDR_NATIVE_SESSION_FIXTURE" "$work/seed.jsonl"
+  mv -- "$work/seed.jsonl" "$runtime/seed.jsonl"
+else
+  seed 'tool read {"path":"package.json"}'
+  seed 'tool read {"path":"src/App.tsx"}'
+  seed 'tool bash {"command":"ls -la src && wc -l src/App.tsx vite.config.ts README.md"}'
+  seed 'tool read {"path":"vite.config.ts"}'
+  seed 'tool bash {"command":"printf \"Build: ready\\nChecks: passed\\n\""}'
+  seed 'tool read {"path":"README.md"}'
+  seed 'tool bash {"command":"printf \"%s\\n\" \"> preview@1.2.0 lint\" \"0 problems\""}'
+  seed 'tool read {"path":"src/App.tsx","offset":1,"limit":2}'
+  seed 'tool bash {"command":"printf \"%s\\n\" \"typecheck: ok\" \"tests: 12 passed\""}'
+  seed 'tool read {"path":"package.json"}'
+fi
 [[ -s $runtime/seed.jsonl ]] || fail 'Pi did not write the seed session.'
-cp -- "$runtime/seed.jsonl" "$out/seed-session.jsonl"
+# A real-session fixture can contain private history; keep its only copy in the scratch runtime.
+if [[ -z ${HERDR_NATIVE_SESSION_FIXTURE:-} ]]; then cp -- "$runtime/seed.jsonl" "$out/seed-session.jsonl"; fi
 : > "$runtime/requests.log"
 printf 'Seed session: %s records\n' "$(wc -l < "$runtime/seed.jsonl")"
 
@@ -156,7 +164,9 @@ driver=("$(wslpath -w "$driver_file")" "$(wslpath -w "$app")" "$(wslpath -w "$ou
 set +e
 if [[ -n $desktop ]]; then
   # A private Win32 desktop of this run's own: no real cursor, foreground window or clipboard is used, so no desktop lock.
-  bash "$pd_tool" run --desktop "$desktop" --owner "$owner" --ttl 90m --timeout 80m --propagate-exit \
+  join=()
+  if [[ ${PI_NATIVE_DESKTOP:-} == "$desktop" ]]; then join=(--join --keep); fi
+  bash "$pd_tool" run --desktop "$desktop" --owner "$owner" "${join[@]}" --ttl 90m --timeout 80m --propagate-exit \
     --stdout "$(wslpath -w "$out")\\driver.stdout.txt" --stderr "$(wslpath -w "$out")\\driver.stderr.txt" \
     -- "$(wslpath -w "$python")" "${driver[@]}" > "$out/desktop-run.json"
   status=$?

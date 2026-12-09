@@ -159,55 +159,63 @@ describe("answering", () => {
     return context;
   }
 
-  test("Submit asks to confirm before it sends, and answers once", async () => {
+  test("Submit sends the answers on the first press", async () => {
     const full = await toReview();
     full.controller.review("submit");
-    expect(full.controller.form().guard).toBe("review:submit");
-    expect(full.controller.form().notice).toBe("Submit again to send these answers.");
-    expect(full.named("submit")).toHaveLength(0);
-    full.controller.review("submit");
+    full.controller.review("submit"); // A repeated event while the operation is in flight must not send twice.
     await full.settle();
     const [send] = full.named("submit");
+    expect(full.named("submit")).toHaveLength(1);
     expect(send.fields.response).toEqual({ kind: "answer", answers: { color: { values: ["blue"] }, size: { values: ["m"] } } });
     expect(send.fields.opId).toMatch(/\S/);
     expect(full.controller.visible()).toBe(false);
     expect(full.controller.finished.get("f1")).toBe("answered");
   });
 
-  test("without the double press setting the first press sends", async () => {
-    const context = setup({}, { doublePressReviewShortcuts: false });
-    await toReview(context);
-    context.controller.review("submit");
+  test.each(["review", "dismiss"])("%s cancels a choice-only draft on the first press", async (action: string) => {
+    const context = setup();
+    context.controller.pick(0);
+    if (action === "review") context.controller.go(2);
+    if (action === "review") context.controller.review("cancel"); else context.controller.dismiss();
     await context.settle();
-    expect(context.named("submit")).toHaveLength(1);
+    expect(context.named("cancel")).toHaveLength(1);
+    expect(context.controller.finished.get("f1")).toBe("cancelled");
   });
 
-  test("an edit made after the confirmation prompt cancels the prompt", async () => {
-    const context = await toReview();
-    context.controller.review("submit");
+  test.each(["custom", "question", "option", "submit", "cancel"])("typed %s requires one confirmation before cancellation", async (kind: string) => {
+    for (const action of ["review", "dismiss"]) {
+      const context = setup();
+      if (kind === "submit" || kind === "cancel") {
+        context.controller.go(2);
+        context.controller.openEditor("comment", kind);
+      } else context.controller.openEditor(kind, kind === "option" ? 0 : undefined);
+      context.controller.setEditorText("typed work");
+      if (action === "review") context.controller.go(2);
+      const cancel = () => action === "review" ? context.controller.review("cancel") : context.controller.dismiss();
+      cancel();
+      expect(context.named("cancel")).toHaveLength(0);
+      expect(context.controller.form().guard).toBe(action === "review" ? "review:cancel" : "dismiss");
+      cancel();
+      await context.settle();
+      expect(context.named("cancel")).toHaveLength(1);
+    }
+  });
+
+  test("an edit after the cancellation prompt clears it", async () => {
+    const context = setup();
+    context.controller.openEditor("custom");
+    context.controller.setEditorText("typed work");
+    context.controller.go(2);
+    context.controller.review("cancel");
     context.controller.go(0);
     context.controller.go(2);
     expect(context.controller.form().guard).toBe("");
-  });
-
-  test("cancel from the dismiss button asks to confirm when answers are chosen, and sends one cancel", async () => {
-    const { controller, named, settle } = setup();
-    controller.dismiss();
-    await settle();
-    expect(named("cancel")).toHaveLength(1); // nothing chosen: no draft to lose
-    const second = setup();
-    second.controller.pick(0);
-    second.controller.dismiss();
-    expect(second.controller.form().notice).toBe("This form has a draft. Cancel again to discard it.");
-    expect(second.named("cancel")).toHaveLength(0);
-    second.controller.dismiss();
-    await second.settle();
-    expect(second.named("cancel")).toHaveLength(1);
-    expect(second.controller.finished.get("f1")).toBe("cancelled");
+    context.controller.review("cancel");
+    expect(context.named("cancel")).toHaveLength(0);
   });
 
   test("a refusal keeps the form open with Pi's reason, and the next try uses a new operation id", async () => {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     await toReview(context);
     context.replies.submit = [{ error: { code: "invalid", message: "Pick one" } }];
     context.controller.review("submit");
@@ -222,7 +230,7 @@ describe("answering", () => {
   });
 
   test("not-connected is certain: nothing was sent, the input stays and the reader may try again", async () => {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     await toReview(context);
     context.replies.submit = [{ error: { code: "not-connected", message: "x" } }];
     context.controller.review("submit");
@@ -232,7 +240,7 @@ describe("answering", () => {
   });
 
   test("a closed flow reported by the bridge ends the form without a second answer", async () => {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     await toReview(context);
     context.replies.submit = [{ error: { code: "closed", message: "closed", outcome: "answered" } }];
     context.controller.review("submit");
@@ -244,7 +252,7 @@ describe("answering", () => {
 
 describe("a lost reply", () => {
   async function lost(stateReply: (submitOpId: string) => unknown) {
-    const context = setup({}, { doublePressReviewShortcuts: false });
+    const context = setup();
     const { controller, settle } = context;
     controller.pick(0);
     controller.next();
