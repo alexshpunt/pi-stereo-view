@@ -57,6 +57,10 @@ import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
   rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
 
+// Tab window placement persists across view remounts for the App session.
+// A transient peek has its own memory and cannot overwrite the tab placement.
+const tabWindowMemory = {};
+
 const TRANSCRIPT_LIST = "rpc-preview-history";
 const ACTIVITY_LIST = "rpc-preview-activity";
 const HISTORY_PAGE_RETRY_MS = 250; // Keep loading feedback visible without polling the index at frame rate.
@@ -324,7 +328,7 @@ export class RpcPreviewView {
       form: () => this.formBox.box(),
       notify: () => this.wake(false),
       later: (ms, task) => this.cx.timer.after(ms, task),
-    });
+    }, this.peek ? undefined : tabWindowMemory);
     defineContextWindow(this.windowKit, {
       flow: () => this.askForm.flow(), loader: this.askContexts, typography: () => this.typography(), wake: () => this.wake(false),
     });

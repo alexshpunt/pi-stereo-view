@@ -197,6 +197,23 @@ test("a peek split does not become a pane preference", () => {
   } finally { f.view.close(); }
 });
 
+test("a tab remembers child window geometry after remount without sharing it with a peek", () => {
+  const first = mount("tab");
+  first.view.windowKit.define("geometry-check", { title: "Window", min: [280, 240], pref: [720, 560], build: () => new Element("div") });
+  first.view.windowKit.open("geometry-check");
+  const rect = first.view.windowKit.place("geometry-check", { x: 100, y: 120, w: 500, h: 400 });
+  first.view.close();
+  const tab = mount("tab");
+  const peek = mount("peek");
+  try {
+    for (const fixture of [tab, peek]) fixture.view.windowKit.define("geometry-check", { title: "Window", min: [280, 240], pref: [720, 560], build: () => new Element("div") });
+    expect(tab.view.windowKit.open("geometry-check")).toEqual(rect);
+    expect(peek.view.windowKit.open("geometry-check")).not.toEqual(rect);
+  } finally {
+    try { peek.view.close(); } finally { tab.view.close(); }
+  }
+});
+
 test("a closed relay cannot strand the peek's child windows or change the tab's own host", () => {
   const tab = mount("tab");
   const old = mount("peek", "JKLMNO");

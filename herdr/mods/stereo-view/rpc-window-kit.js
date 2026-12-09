@@ -106,8 +106,8 @@ export function windowKitCopy(cx, props = modProps()) {
   return overlayOwners.get(props?.overlay)?.(cx, props);
 }
 
-/** One host view owns its definitions, children and geometry, including the old copy of a resize swap. */
-export function createWindowKit(host) {
+/** One host owns its definitions and children, including the old copy of a resize swap. The caller may retain geometry across mounts. */
+export function createWindowKit(host, memory = {}) {
   const shared = {
     /** @type {{ mod: string, viewport(): { w: number, h: number }, form(): Box | null, notify(): void, later(ms: number, task: () => void): void, event?: (name: string, data: object) => void } | undefined} */
     host,
@@ -116,7 +116,7 @@ export function createWindowKit(host) {
     /** kind -> { overlay, rect, seen, swaps, closed } */
     wins: {},
     /** kind -> rect the user moved or resized (session only). */
-    memory: {},
+    memory,
     /** Kinds, last touched last. */
     order: [],
     resize: undefined,
