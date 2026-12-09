@@ -58,6 +58,16 @@ function New-Environment([string]$Case, [string]$Profile) {
     }
 }
 
+function Trace-GuestSettings([string]$Phase) {
+    $path = "$($run.runtime)/agent/settings.json"
+    $proc = Start-StandProcess (Join-Path $system 'wsl.exe') @('-d',$run.distro,'--exec','/usr/bin/sha256sum',$path) -Capture -InputPipe
+    $out = $proc.StandardOutput.ReadToEndAsync()
+    $proc.StandardInput.Close()
+    if (!$proc.WaitForExit(12000)) { $proc.Kill(); throw 'Guest settings hash timed out.' }
+    if ($proc.ExitCode -ne 0 -or $out.Result -cnotmatch '^([a-f0-9]{64})\s') { throw 'Guest settings hash failed.' }
+    Write-Host "Guest settings $Phase sha256=$($Matches[1])"
+}
+
 function Assert-Desktop {
     $desktops = (Invoke-StandPd @('list')).desktops
     $owned = @($desktops | Where-Object { $_.desktop -ceq "pd-$($run.id)" -and $_.state -ceq 'live' -and $_.pids -contains $PID })
@@ -160,15 +170,22 @@ function Capture-Activity([string]$Name, [string]$Profile, [string]$Pane, [strin
     Write-Output "Captured $Name"
 }
 
-function Await-Rpc([string]$Profile, $Session, [switch]$Activity) {
-    $null = Wait-StandFor 'the scoped Pi offers GUI v2' {
+function Await-PiOffer($Session, [string]$Phase) {
+    $last = $null
+    $null = Wait-StandFor "the scoped Pi offers GUI v2 ($Phase)" {
         $probe = (Read-Labels $Session.terminal).'herdr.pi'
-        if ($probe) {
-            $managed = $probe | ConvertFrom-Json
-            if ($managed.rpcRefusal) { throw "Scoped Pi refused GUI v2: $($managed.rpcRefusal)" }
-            $managed.inspect -eq 1 -and $managed.rpcCapable -eq 1
-        }
+        $managed = if ($probe) { $probe | ConvertFrom-Json } else { $null }
+        $summary = [ordered]@{ phase=$Phase; label=[bool]$managed; inspect=($managed.inspect -eq 1);
+            capable=($managed.rpcCapable -eq 1); refused=[bool]$managed.rpcRefusal }
+        $line = $summary | ConvertTo-Json -Compress
+        if ($line -cne $last) { Write-Host "Pi offer $line"; $last = $line }
+        if ($managed.rpcRefusal) { throw "Scoped Pi refused GUI v2: $($managed.rpcRefusal)" }
+        $managed.inspect -eq 1 -and $managed.rpcCapable -eq 1
     } 90
+}
+
+function Await-Rpc([string]$Profile, $Session, [switch]$Activity) {
+    Await-PiOffer $Session 'after-restart'
     $null = Invoke-AppDo 'pane.view' @{pane=$Session.pane; view='gui-v2'}
     $null = Wait-StandFor 'the GUI v2 relay and fixture' {
         $labels = Read-Labels $Session.terminal
@@ -199,7 +216,7 @@ function Save-Diagrams([string]$Name, $Window, $Diagram) {
 }
 
 function Capture-DiagramCases([string]$Name, [string]$Cwd, [string]$Profile) {
-    $diagram = Open-Session 'Mermaid reading column' "$Cwd/diagram" @($run.pi,'--session',"$Cwd/diagram/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture')
+    $diagram = Open-Session 'Mermaid reading column' "$Cwd/diagram" (@($script:piLaunch) + @('--session',"$Cwd/diagram/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture'))
     Await-Rpc $Profile $diagram
     $original = @{}
     foreach ($scale in $scales.Keys) {
@@ -260,11 +277,25 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
     Initialize-Stand -Id $run.id -Root $native -Exe $run.app -PdExe $run.pdExe -EnvMap (New-Environment $case $profile)
     Assert-Desktop
     try {
+        Trace-GuestSettings 'before-app'
         $null = Start-StandApp -Gate -Scale '1.0' -ReadySeconds 40
         Assert-App $Appearance
         $cwd = "$($run.runtime)/work/$Name"
-        $session = Open-Session 'Greenhouse inventory' $cwd @($run.pi,'--session',"$cwd/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture')
+        $install = Wait-StandFor 'App-managed Pi installation' {
+            $candidate = (Invoke-AppDo 'workflow.models' @{machine=''}).installation
+            if ($candidate.state -eq 'error') { throw "Pi installation failed: $($candidate.error)" }
+            if ($candidate.state -eq 'ready') { $candidate }
+        } 60
+        $script:piLaunch = @($install.launch)
+        if ($script:piLaunch.Count -ne 2 -or $script:piLaunch[1] -cne $run.pi) {
+            throw 'App did not verify the pinned Pi runtime.'
+        }
+        Write-Host 'App verified the pinned Pi runtime'
+        Trace-GuestSettings 'app-ready'
+        $session = Open-Session 'Greenhouse inventory' $cwd (@($script:piLaunch) + @('--session',"$cwd/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture'))
         $null = Wait-StandFor 'the scoped Stereo bridge' { (Read-Labels $session.terminal).'herdr.stereo.bridge' } 40
+        Await-PiOffer $session 'before-restart'
+        Trace-GuestSettings 'pi-ready'
         $null = Stop-StandApp
         $sharedPath = Join-Path $profile 'shared.json'
         $shared = Read-Json $sharedPath
@@ -274,6 +305,7 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
         $null = Start-StandApp -Gate -Scale '1.0' -ReadySeconds 40
         Assert-App $Appearance
         Await-Rpc $profile $session -Activity
+        Trace-GuestSettings 'after-restart'
 
         foreach ($scale in $scales.Keys) {
             $window = Set-FrameScale $scales[$scale]

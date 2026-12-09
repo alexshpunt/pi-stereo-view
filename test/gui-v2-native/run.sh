@@ -84,6 +84,7 @@ prepare() {
   trap cleanup EXIT
 
   mkdir -m 700 -- "$runtime"/{agent,bin,home,state,work,run} "$runtime/config"
+  ln -s -- "$pi" "$runtime/bin/pi"
   mkdir -- "$runtime/agent/extensions" "$runtime/config/herdr-core"
   cp -a -- "$orchestration" "$runtime/agent/extensions/herdr-orchestration"
   printf 'sleep_after = 0\nnotes = false\n' > "$runtime/config/herdr-core/config.toml"
