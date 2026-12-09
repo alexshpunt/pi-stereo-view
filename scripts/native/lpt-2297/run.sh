@@ -164,7 +164,9 @@ driver=("$(wslpath -w "$driver_file")" "$(wslpath -w "$app")" "$(wslpath -w "$ou
 set +e
 if [[ -n $desktop ]]; then
   # A private Win32 desktop of this run's own: no real cursor, foreground window or clipboard is used, so no desktop lock.
-  bash "$pd_tool" run --desktop "$desktop" --owner "$owner" --ttl 90m --timeout 80m --propagate-exit \
+  join=()
+  if [[ ${PI_NATIVE_DESKTOP:-} == "$desktop" ]]; then join=(--join --keep); fi
+  bash "$pd_tool" run --desktop "$desktop" --owner "$owner" "${join[@]}" --ttl 90m --timeout 80m --propagate-exit \
     --stdout "$(wslpath -w "$out")\\driver.stdout.txt" --stderr "$(wslpath -w "$out")\\driver.stderr.txt" \
     -- "$(wslpath -w "$python")" "${driver[@]}" > "$out/desktop-run.json"
   status=$?
