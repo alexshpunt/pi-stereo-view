@@ -166,9 +166,9 @@ function Await-Rpc([string]$Profile, $Session, [switch]$Activity) {
         if ($probe) {
             $managed = $probe | ConvertFrom-Json
             if ($managed.rpcRefusal) { throw "Scoped Pi refused GUI v2: $($managed.rpcRefusal)" }
-            $managed.rpcCapable -eq 1
+            $managed.inspect -eq 1 -and $managed.rpcCapable -eq 1
         }
-    } 40
+    } 90
     $null = Invoke-AppDo 'pane.view' @{pane=$Session.pane; view='gui-v2'}
     $null = Wait-StandFor 'the GUI v2 relay and fixture' {
         $labels = Read-Labels $Session.terminal
