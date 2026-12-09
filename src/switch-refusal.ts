@@ -9,6 +9,12 @@ export function runningBackground(items: Iterable<Pick<TerminalItem, "background
   return count;
 }
 
+/** A reason belongs only to the same reservation, never a delayed status from another request. */
+export function switchRefusalCode(status: string | undefined, reservation: string, running: number): string {
+  const prefix = `${reservation}:`;
+  return status?.startsWith(prefix) ? status.slice(prefix.length) : running ? "terminal-running" : "pending-work";
+}
+
 /**
  * The message for a switch that Pi's fence refused. `fence` is the status Pi answered with and `reservation` the token the
  * broker sent. A refusal while background terminals run names them and the way out; any other refusal keeps the generic text.
