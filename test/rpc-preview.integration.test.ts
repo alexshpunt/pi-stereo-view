@@ -1,6 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,9 +74,16 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
   if (options.noticeSource) {
-    await copyFile(options.noticeSource, session);
-    // The sealed source is read-only. Only the private replay copy becomes writable.
-    await chmod(session, 0o600);
+    // Rehome only the copied session header; keep the sealed source untouched and stream the long body.
+    const input = createReadStream(options.noticeSource);
+    for await (const line of createInterface({ input })) {
+      const header = JSON.parse(line);
+      input.destroy();
+      if (header.type !== "session") throw new Error("Invalid long-session fixture header");
+      await writeFile(session, JSON.stringify({ ...header, cwd }) + "\n", { mode: 0o600 });
+      await pipeline(createReadStream(options.noticeSource, { start: Buffer.byteLength(line) + 1 }), createWriteStream(session, { flags: "a" }));
+      break;
+    }
   } else if (options.regression || options.notices) {
     await writeFile(session, guiV2RegressionSession(cwd));
   } else if (options.specialties) {
