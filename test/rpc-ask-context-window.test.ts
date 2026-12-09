@@ -69,7 +69,7 @@ describe("the context window", () => {
   test("Markdown contexts use the native reply renderer rather than raw source rows", () => {
     const source = "# Heading\n\n| A | B |\n| --- | --- |\n| one | two |";
     for (const contextSource of [undefined, { kind: "file", name: "brief.md" }]) {
-      const { flow, copy } = setup(QUESTION({ context: source, contextSource }));
+      const { kit, flow, copy } = setup(QUESTION({ context: source, contextSource }));
       ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
       const view = ctxWindow.buildContext(copy(), kit);
       const markdown = [...view.walk()].find(node => node.kind === "TextView.markdown");
