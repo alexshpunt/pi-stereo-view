@@ -1,4 +1,5 @@
 import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 // @ts-expect-error The mod has no TypeScript declarations.
@@ -17,6 +18,8 @@ import { blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_
 // @ts-expect-error The mod has no TypeScript declarations.
 import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT } from "../herdr/mods/stereo-view/refresh-plan.js";
 
+// @ts-expect-error The mod has no TypeScript declarations.
+import { paintRole } from "../herdr/mods/stereo-view/rpc-typography.js";
 import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 // @ts-expect-error The mod has no TypeScript declarations.
 import { skeletonWidth } from "../herdr/mods/stereo-view/skeleton.js";
@@ -29,7 +32,6 @@ function harness(stored?: string) {
   let jump: { serial: number; top: number } | undefined;
   let rows: string[] | undefined;
   let zoom = 1;
-  let terminalFont: string | undefined = "Test Mono";
   let terminalSize: number | undefined;
   let surface: { active: boolean; frame: number; mouseFrame?: number; piWindow?: boolean; lines: string[] } = { active: false, frame: 1, mouseFrame: 1, lines: [] };
   let overlays: any[] = [];
@@ -64,6 +66,7 @@ function harness(stored?: string) {
     constructor(readonly kind: string) {
       return new Proxy(this, { get(target, prop, receiver) {
         if (prop in target) return (target as any)[prop];
+        if (prop === "when") return (condition: boolean, style: (el: Element) => Element) => condition ? style(receiver) : receiver;
         return (...args: any[]) => {
           if (prop !== "child" && prop !== "children") target.styles[String(prop)] = args;
           if (prop === "id") target.name = args[0];
@@ -127,7 +130,7 @@ function harness(stored?: string) {
     if (args.length === 5) { decoded.push(args[3]); return { code: 0, stdout: "" }; }
     const request = JSON.parse(args[3]); calls.push(request);
     if (request.op === "view" && holdViews) await holdViews;
-    const data: any = request.op === "image" ? { v: 1, total: 4, data: "AAAA" } : request.op === "overlays" ? { v: 1, revision: 1, columns: 80, rows: 24, overlays } : request.op === "overlay-key" || request.op === "overlay-mouse" || request.op === "overlay-paste" || request.op === "surface-paste" ? { v: 1, ok: true } : request.op === "surface" ? { v: 1, mouseFrame: 1, piWindow: false, ...surface } : request.op === "surface-key" || request.op === "surface-mouse" ? { v: 1, ok: true } : request.op === "state" ? state : request.op === "search" ? { v: 1, open: true, count: 1, current: 1, pending: false, top: 0 } : request.op === "action" || request.op === "setting" || request.op === "mouse" ? { v: 1, ok: true } :
+    const data: any = request.op === "image" ? { v: 1, total: 4, data: request.id === JPEG_ID ? "AQ==" : "AA==" } : request.op === "overlays" ? { v: 1, revision: 1, columns: 80, rows: 24, overlays } : request.op === "overlay-key" || request.op === "overlay-mouse" || request.op === "overlay-paste" || request.op === "surface-paste" ? { v: 1, ok: true } : request.op === "surface" ? { v: 1, mouseFrame: 1, piWindow: false, ...surface } : request.op === "surface-key" || request.op === "surface-mouse" ? { v: 1, ok: true } : request.op === "state" ? state : request.op === "search" ? { v: 1, open: true, count: 1, current: 1, pending: false, top: 0 } : request.op === "action" || request.op === "setting" || request.op === "mouse" ? { v: 1, ok: true } :
       { v: 1, frame: 1, total, top: request.following ? Math.max(0, total - request.height) : request.top, width: request.width, height: request.height, scrollShift: 0,
         images: [], jump: request.pane === "activity" ? jump : undefined, lines: request.top === 0 ? ["native rendered row"] : [],
         selection: request.top === 0 ? [{ cells: Array.from("native rendered row", (text, start) => ({ text, start, end: start + 1 })), words: [{ start: 0, end: 6 }] }] : [] };
@@ -139,11 +142,23 @@ function harness(stored?: string) {
       })) });
     }
     return { code: 0, stdout: JSON.stringify(data) };
-  }, panes: () => [{ pane: "m/p", tab: "tab", terminal: "m/t", view: shownView, focused: paneFocused }], props: () => paneView ? ({ pane: "m/p", terminal: "m/t", view: "gui" }) : ({ pane: "m/p", origin: "m/t" }), run(command: string) { runs.push(command); }, settings: () => ({ zoom, font: terminalFont, font_size: terminalSize }), spaces: () => [{ active: true, tabs: [{ id: "tab", active: true }] }], terminals: () => [terminal], theme: () => ({}), window: () => ({ visible: true }), parseAnsi, lineRange: () => ({ first: 0, last: 0 }) };
+  }, panes: () => [{ pane: "m/p", tab: "tab", terminal: "m/t", view: shownView, focused: paneFocused }], props: () => paneView ? ({ pane: "m/p", terminal: "m/t", view: "gui" }) : ({ pane: "m/p", origin: "m/t" }), run(command: string) { runs.push(command); }, settings: () => ({ zoom, font_size: terminalSize }), spaces: () => [{ active: true, tabs: [{ id: "tab", active: true }] }], terminals: () => [terminal], theme: () => ({}), window: () => ({ visible: true }), parseAnsi, lineRange: () => ({ first: 0, last: 0 }) };
+  const imageSource = readFileSync(new URL("../herdr/mods/stereo-view/publish-image.js", import.meta.url), "utf8")
+    .replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nreturn { collectImage, publishImage };";
+  const imageBindings = { createImageCache, IMAGE_CACHE_INIT, appHome: () => "/tmp",
+    exec: env.exec, writeFile: async () => {}, unlink: async () => {} };
+  const publish = new Function(...Object.keys(imageBindings), imageSource)(...Object.values(imageBindings));
   const source = readFileSync(new URL("../herdr/mods/stereo-view/main.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace("export default class StereoView", "return class StereoView");
-  const names = { ...ui, ...env, skeletonWidth, overlaysSignature, surfaceSignature, nextCommand, composerRoute, composerAlive, composerFieldCommand, dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT, blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd, createSettingsPanel, createSearchBar, createSelection, dialogKey, createBoundedImageStore, createImageCache, IMAGE_CACHE_INIT,
-    hostApi: {}, // a host without `spawnStream`: the old pages (the tree is the default path)
+  const names = { ...ui, ...env, skeletonWidth, overlaysSignature, surfaceSignature, nextCommand, composerRoute, composerAlive, composerFieldCommand, dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT, blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd, createSettingsPanel, createSearchBar, createSelection, dialogKey, createBoundedImageStore,
+    ...publish, paintRole,
+    // These are host-resolved values. This fake deliberately omits spawnStream so
+    // the toolbar tests still exercise the legacy page transport.
+    hostApi: { typography: () => ({ ...defaultTypography, zoom, roles: { ...defaultTypography.roles,
+      "legacy.stereoHistory": { ...defaultTypography.roles["legacy.stereoHistory"],
+        sizeDip: terminalSize ?? 12, lineHeightDip: terminalSize === undefined ? 17 : Math.round(terminalSize * 1.32 * 10) / 10,
+      },
+    } }) },
     appHome: () => "/tmp", writeFile: async () => {}, unlink: async () => {}, readFile: async () => { throw new Error("none"); },
     localStorage: { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value; } } };
   const StereoView = new Function(...Object.keys(names), source)(...Object.values(names));
@@ -153,7 +168,7 @@ function harness(stored?: string) {
   return { view, ui, cx, calls, decoded, state, flush, find, opened, copied, saved: () => saved, setTotal(value: number) { total = value; },
     holdViews(value?: Promise<void>) { holdViews = value; },
     setJump(value: { serial: number; top: number }) { jump = value; },
-    setRows(value: string[]) { rows = value; total = value.length; }, setZoom(value: number) { zoom = value; }, setFont(value: string | undefined) { terminalFont = value; }, setFontSize(value: number | undefined) { terminalSize = value; },
+    setRows(value: string[]) { rows = value; total = value.length; }, setZoom(value: number) { zoom = value; }, setFontSize(value: number | undefined) { terminalSize = value; },
     setSurface(value: typeof surface) { surface = value; }, setOverlays(value: any[]) { overlays = value; },
     typeSurface(value: string) { inputValue = value; handlers.change?.({}, cx); },
     setPointerHandled(value: boolean) { pointerHandled = value; }, stopped: () => stopped,
@@ -533,12 +548,12 @@ test("keeps a visible image while evicting an older offscreen image", async () =
 test("fetches an image of a tool result by its id and mime and keeps its file extension (LPT-1943)", async () => {
   const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
   const connection = { socket: "/tmp/stereo-ABC123/s" };
-  h.view.loadImage({ id: "shot", mime: "image/png" }, connection, h.cx); await h.flush();
-  h.view.loadImage({ id: "photo", mime: "image/jpeg" }, connection, h.cx); await h.flush();
+  h.view.loadImage({ id: PNG_ID, mime: "image/png" }, connection, h.cx); await h.flush();
+  h.view.loadImage({ id: JPEG_ID, mime: "image/jpeg" }, connection, h.cx); await h.flush();
   // A tree item names its image with an id and a mime only (no row or column).
-  expect(h.view.imagePaths.get("shot")).toMatch(/\/owner-1-a+\/shot\.png$/);
-  expect(h.view.imagePaths.get("photo")).toMatch(/\/photo\.jpg$/);
-  expect(h.view.imageFailures.has("shot")).toBe(false);
+  expect(h.view.imagePaths.get(PNG_ID)).toMatch(new RegExp(`/owner-1-a+/${PNG_ID}\\.png$`));
+  expect(h.view.imagePaths.get(JPEG_ID)).toMatch(new RegExp(`/${JPEG_ID}\\.jpg$`));
+  expect(h.view.imageFailures.has(PNG_ID)).toBe(false);
   expect(h.decoded).toHaveLength(2);
 });
 
@@ -1084,13 +1099,16 @@ test("forwards native document mouse events with the displayed frame", async () 
   expect(mouse[0]).toMatchObject({ pane: "chat", frame: 1, event: { x: 1, y: 0, button: "left" } });
 });
 
+const PNG_ID = createHash("sha256").update(Buffer.from([0])).digest("hex");
+const JPEG_ID = createHash("sha256").update(Buffer.from([1])).digest("hex");
+
 const BLOCK_ROWS = ["13:52:57", "Run the command", "      [Go to] [Copy]", "", "13:53:39", "fini", "                [Copy]"];
 
-test("draws history rows in the terminal's monospace font, not the UI font", async () => {
+test("draws history rows and measures cells with the resolved legacy history role", async () => {
   const h = harness(); h.view.init({}, h.cx);
   h.view.chat.items.set(0, { id: "0", lines: ["plain"] });
   const run = h.view.entry(h.view.chat, 0, {}).nodes[0];
-  expect(run.styles.font_family).toEqual(["Test Mono"]);
+  expect(run.styles.font_family).toEqual([defaultTypography.roles["legacy.stereoHistory"].family]);
   expect(run.styles.text_size, "no terminal size: the default").toEqual([12]);
   expect(h.view.entry(h.view.chat, 0, {}).styles.h, "and the default row height").toEqual([17]);
   h.setFontSize(11); h.view.render();
@@ -1100,10 +1118,7 @@ test("draws history rows in the terminal's monospace font, not the UI font", asy
   expect(sized.nodes[0].styles.line_height, "a pixel length: a bare number is a multiple of the text size").toEqual(["14.5px"]);
   h.setFontSize(undefined); h.view.render();
   const probe = h.find(h.view.render(), "stereo-cell-probe")!;
-  expect(probe.styles.font_family, "the cell probe measures the same font").toEqual(["Test Mono"]);
-  h.setFont(undefined);
-  expect(h.view.entry(h.view.chat, 0, {}).nodes[0].styles.font_family, "a layout without a terminal font").toEqual(["JetBrains Mono"]);
-  expect(h.find(h.view.render(), "stereo-cell-probe")!.styles.font_family).toEqual(["JetBrains Mono"]);
+  expect(probe.styles.font_family, "the cell probe measures the same font").toEqual(run.styles.font_family);
 });
 
 test("a block's background runs on to the row's end, and a turn's bar stays one cell", async () => {

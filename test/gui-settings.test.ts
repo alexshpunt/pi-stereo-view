@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+// @ts-expect-error The mod has no TypeScript declarations.
+import { paintRole } from "../herdr/mods/stereo-view/rpc-typography.js";
 import { DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS } from "../herdr/mods/stereo-view/rpc-turn-stripe.js";
 
 // Native GPUI modules are available only inside Herdr. The setting model is independent of them.
@@ -67,14 +70,14 @@ test("settings controls send typed changes and close without mutating preference
   const source = readFileSync(new URL("../herdr/mods/stereo-view/settings.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nreturn { createSettingsPanel };";
   const element = () => new Element();
-  const { createSettingsPanel } = new Function("div", "h_flex", "v_flex", "Input", "InputState", "DEFAULT_TURN_STRIPE_WIDTH", "TURN_STRIPE_WIDTHS", source)
-    (element, element, element, { new: element }, InputState, DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS);
+  const { createSettingsPanel } = new Function("div", "h_flex", "v_flex", "Input", "InputState", "DEFAULT_TURN_STRIPE_WIDTH", "TURN_STRIPE_WIDTHS", "paintRole", source)
+    (element, element, element, { new: element }, InputState, DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS, paintRole);
   const preferences = { showTimestamps: true, autoPaneHeaderRows: 32, turnHoverColor: "#808080", turnStripeWidth: 7 };
   const changes: any[] = [];
   let closed = 0;
   const cx = { notify() {} };
   const panel = createSettingsPanel(preferences, (key: string, value: unknown) => changes.push([key, value]), () => { closed++; });
-  const root = panel.render(preferences, {});
+  const root = panel.render(preferences, {}, defaultTypography);
   const find = (node: Element, id: string): Element | undefined => node.idValue === id ? node : node.children.flatMap(child => find(child, id) ?? [])[0];
   find(root, "stereo-setting-showTimestamps-next")!.click!({}, cx);
   expect(changes).toEqual([["showTimestamps", false]]);

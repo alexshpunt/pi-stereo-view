@@ -27,7 +27,7 @@ test("renders delivery body as selectable native Markdown with Activity prose an
   ].join("\r\n\r\n");
 
   expect(renderInertMarkdown(TextView, "delivery", source, ctx)).toBe(view);
-  expect(TextView.markdown).toHaveBeenCalledWith("delivery/" + defaultTypography.revision, source);
+  expect(TextView.markdown).toHaveBeenCalledWith("delivery", source);
   expect(view.raw_html).toHaveBeenCalledWith(false);
   expect(view.selectable).toHaveBeenCalledWith(true);
   expect(view.scrollable).toHaveBeenCalledWith(false);
@@ -47,7 +47,7 @@ test("renders delivery body as selectable native Markdown with Activity prose an
 
   const tintedParent = "#f4eff4";
   renderInertMarkdown(TextView, "delivery", source, { ...ctx, markdownParent: tintedParent });
-  expect(TextView.markdown).toHaveBeenNthCalledWith(2, "delivery/" + defaultTypography.revision, source);
+  expect(TextView.markdown).toHaveBeenNthCalledWith(2, "delivery", source);
   const tintedChip = rpcMarkdownCodeSurface(ctx.theme, tintedParent);
   expect(tintedChip).not.toBe(rpcMarkdownCodeSurface(ctx.theme, ctx.markdownParent));
   expect(view.inline_code_style).toHaveBeenLastCalledWith(tintedChip, 0.175, "#1c1c1c");

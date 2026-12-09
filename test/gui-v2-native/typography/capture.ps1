@@ -3,6 +3,7 @@ param([Parameter(Mandatory=$true)][string]$Config)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Stand.ps1')
 $run = [IO.File]::ReadAllText($Config) | ConvertFrom-Json
+$fonts = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fonts.json')) | ConvertFrom-Json
 $system = Join-Path $env:SystemRoot 'System32'
 $native = Join-Path $run.output 'native'
 $layout = 'native-gui-v2-regression'
@@ -25,13 +26,13 @@ function Configure-Home([string]$Case, [string]$Appearance) {
         throw 'Control socket path is too long; choose a shorter fresh output path.'
     }
     Write-Json (Join-Path $profile 'window.json') @{state='windowed'; bounds=@(0,0,$windowWidth,$windowHeight)}
-    Write-Json (Join-Path $profile 'settings.json') @{
+    $settings = @{
         wsl=$run.distro; core="$($run.runtime)/bin/hc"; appearance=$Appearance
         theme=@{ light='paper'; dark='ink' }; zoom=1
-        ui_font='Segoe UI'; ui_font_size=10; ui_font_size_unit='pt'
-        font='CaskaydiaCove Nerd Font'; font_size=9; terminal_line_height=1; terminal_cell_width=1; font_ligatures=$false
         layouts=@{ $layout=@{ stereo_divider='shadow' } }; default_pane_view='tui'; telemetry=$false
     }
+    foreach ($entry in $fonts.PSObject.Properties) { $settings[$entry.Name] = $entry.Value }
+    Write-Json (Join-Path $profile 'settings.json') $settings
     Write-Json (Join-Path $profile 'shared.json') @{layout=$layout; 'frame.welcomed'='skipped'}
     Write-Json (Join-Path $profile "layouts/$layout.json") @{
         id='root'; type='column'; titlebar='system'; background='canvas'; terminal_padding=@(14,12)
@@ -65,8 +66,9 @@ function Assert-Desktop {
 
 function Assert-App([string]$Appearance) {
     $status = Get-AppStatus
-    if ($status.layout -cne $layout -or !$status.test_input -or $status.zoom -ne 1 -or $status.font_size -ne 9 -or
-        [Math]::Abs([double]$status.ui_font_size - (10 * 96 / 72)) -gt 0.02 -or @($status.errors).Count -ne 0) {
+    $uiDip = if ($fonts.ui_font_size_unit -eq 'pt') { $fonts.ui_font_size * 96 / 72 } else { $fonts.ui_font_size }
+    if ($status.layout -cne $layout -or !$status.test_input -or $status.zoom -ne 1 -or $status.font_size -ne $fonts.font_size -or
+        [Math]::Abs([double]$status.ui_font_size - $uiDip) -gt 0.02 -or @($status.errors).Count -ne 0) {
         throw "Unexpected isolated App status: $($status | ConvertTo-Json -Compress)"
     }
     if ($null -ne $status.theme.dark -and $status.theme.dark -ne ($Appearance -eq 'dark')) { throw 'Unexpected App appearance.' }
@@ -158,6 +160,85 @@ function Capture-Activity([string]$Name, [string]$Profile, [string]$Pane, [strin
     Write-Output "Captured $Name"
 }
 
+function Await-Rpc([string]$Profile, $Session, [switch]$Activity) {
+    $null = Wait-StandFor 'the scoped Pi offers GUI v2' {
+        $probe = (Read-Labels $Session.terminal).'herdr.pi'
+        if ($probe) {
+            $managed = $probe | ConvertFrom-Json
+            if ($managed.rpcRefusal) { throw "Scoped Pi refused GUI v2: $($managed.rpcRefusal)" }
+            $managed.rpcCapable -eq 1
+        }
+    } 40
+    $null = Invoke-AppDo 'pane.view' @{pane=$Session.pane; view='gui-v2'}
+    $null = Wait-StandFor 'the GUI v2 relay and fixture' {
+        $labels = Read-Labels $Session.terminal
+        $labels.'herdr.view' -eq 'gui-v2' -and $labels.'herdr.rpc' -and
+            (!$Activity -or (Read-Probe $Profile $Session.pane))
+    } 40
+}
+
+function Save-Diagrams([string]$Name, $Window, $Diagram) {
+    $elements = @(
+        (Wait-UiElement @{label='Mermaid diagram'; role='image'; nth=0} 'stable' 10000).element
+        (Wait-UiElement @{label='Mermaid diagram'; role='image'; nth=1} 'stable' 10000).element
+    )
+    if ($elements[0].bounds.width / $Window.scale -le 280 -or
+        $elements[1].bounds.width / $Window.scale -gt 281 -or $elements[1].bounds.width -le 0) {
+        throw 'Expected a wide diagram and a second one constrained to 280 DIP.'
+    }
+    foreach ($node in $elements) {
+        $b = $node.bounds
+        if ($b.x -lt 0 -or $b.y -lt 0 -or $b.x + $b.width -gt $Window.client[0] -or $b.y + $b.height -gt $Window.client[1]) {
+            throw 'The diagram is outside the actual client area.'
+        }
+    }
+    $null = Assert-StandWindow $Window
+    $null = Save-StandShot $Name @{window=$Window; diagram=$elements; pane=$Diagram.pane; terminal=$Diagram.terminal}
+    Write-Host "Captured $Name"
+    $elements
+}
+
+function Capture-DiagramCases([string]$Name, [string]$Cwd, [string]$Profile) {
+    $diagram = Open-Session 'Mermaid reading column' "$Cwd/diagram" @($run.pi,'--session',"$Cwd/diagram/session.jsonl",'--no-tools','--model','rpc-preview-fixture/fixture')
+    Await-Rpc $Profile $diagram
+    $original = @{}
+    foreach ($scale in $scales.Keys) {
+        $window = Set-FrameScale $scales[$scale]
+        $original[$scale] = @(Save-Diagrams "$Name-$scale-diagram" $window $diagram)
+    }
+    if (!$run.roles) { return }
+    # This first pair checks the native consumer against A2 before the A3
+    # Settings UI exists. Apply here by writing only this disposable profile.
+    $path = Join-Path $Profile 'settings.json'
+    $saved = [IO.File]::ReadAllBytes($path)
+    $settings = Read-Json $path
+    $settings | Add-Member -NotePropertyName 'typography' -NotePropertyValue @{ chat=@{ family='Verdana'; size=16; line_height=1.65 } } -Force
+    try {
+        $null = Wait-StandFor 'diagram renderer published its initial revision' {
+            $state = Read-Probe $Profile $diagram.pane
+            $state -and $null -ne $state.typography
+        } 10
+        $initial = (Read-Probe $Profile $diagram.pane).typography
+        Write-Json $path $settings
+        $null = Wait-StandFor 'already-open Chat applied a larger font' {
+            $next = Read-Probe $Profile $diagram.pane
+            $next -and $null -ne $next.typography -and $next.typography -gt $initial
+        } 15
+        foreach ($scale in $scales.Keys) {
+            $window = Set-FrameScale $scales[$scale]
+            $null = Wait-StandFor 'larger SVG visible without remounting Chat' {
+                $first = Get-UiElement @{label='Mermaid diagram'; role='image'; nth=0}
+                if ($first -and $first.bounds.width -gt $original[$scale][0].bounds.width) { $first }
+            } 12
+            $null = Save-Diagrams "$Name-$scale-diagram-large" $window $diagram
+        }
+    } finally { [IO.File]::WriteAllBytes($path, $saved) }
+    $null = Wait-StandFor 'the fixture restored the saved Chat font' {
+        $current = Get-UiElement @{label='Mermaid diagram'; role='image'; nth=0}
+        $current -and [Math]::Abs($current.bounds.width - $original['150'][0].bounds.width) -le 1
+    } 15
+}
+
 function Capture-Grid([string]$Name, $Terminal, $Window) {
     # The fixture occupies 16 PTY rows inset from the client edge. Crop the pane interior,
     # not the system title bar, outline, scroll bar or native chrome outside those cells.
@@ -192,19 +273,7 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
 
         $null = Start-StandApp -Gate -Scale '1.0' -ReadySeconds 40
         Assert-App $Appearance
-        $null = Wait-StandFor 'the scoped Pi offers GUI v2' {
-            $probe = (Read-Labels $session.terminal).'herdr.pi'
-            if ($probe) {
-                $managed = $probe | ConvertFrom-Json
-                if ($managed.rpcRefusal) { throw "Scoped Pi refused GUI v2: $($managed.rpcRefusal)" }
-                $managed.rpcCapable -eq 1
-            }
-        } 40
-        $null = Invoke-AppDo 'pane.view' @{pane=$session.pane; view='gui-v2'}
-        $null = Wait-StandFor 'the GUI v2 relay and fixture Activity' {
-            $labels = Read-Labels $session.terminal
-            $labels.'herdr.view' -eq 'gui-v2' -and $labels.'herdr.rpc' -and (Read-Probe $profile $session.pane)
-        } 40
+        Await-Rpc $profile $session -Activity
 
         foreach ($scale in $scales.Keys) {
             $window = Set-FrameScale $scales[$scale]
@@ -232,6 +301,7 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
             Capture-Activity "$Name-$scale-expanded" $profile $session.pane $session.terminal $window $toolNames $Width
         }
         if ($Width -eq 520) {
+            Capture-DiagramCases $Name $cwd $profile
             $grid = Open-Session 'Terminal grid specimen' $cwd @('/bin/bash',"$($run.runtime)/bin/grid")
             foreach ($scale in $scales.Keys) {
                 $window = Set-FrameScale $scales[$scale]
@@ -241,8 +311,9 @@ function Run-Case([string]$Name, [string]$Appearance, [int]$Width) {
     } finally { $null = Stop-StandApp }
 }
 
-if ($run.id -cnotmatch '^lpt2401-[a-z0-9-]{1,24}$' -or $env:COMPUTERNAME -ine 'ZinPC') { throw 'Not an approved private worker run.' }
+if ($run.id -cnotmatch '^lpt2401-[a-z0-9-]{1,24}$') { throw 'Not an approved private worker run.' }
 if ((Get-FileHash -LiteralPath $run.app -Algorithm SHA256).Hash -ine $run.appSha256) { throw 'App executable does not match the run pin.' }
+if ((Split-Path -Parent $PSScriptRoot) -ine $run.output) { throw 'Driver must be staged inside its fresh output directory.' }
 $null = [IO.Directory]::CreateDirectory($native)
 foreach ($theme in @('paper','ink')) {
     $appearance = if ($theme -eq 'paper') { 'light' } else { 'dark' }
@@ -252,5 +323,5 @@ foreach ($theme in @('paper','ink')) {
 Write-Json (Join-Path $run.output 'captured.json') @{
     kind='pierdr-typography-private-v1'; appRevision=$run.appRevision; appSha256=$run.appSha256
     stereoCommit=$run.stereoCommit; pasteCommit=$run.pasteCommit; scales=@(100,150)
-    prefs=@{interface='Segoe UI 10 pt'; terminal='CaskaydiaCove Nerd Font 9 pt'; zoom=1}
+    fontSpecimenSha256=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'fonts.json') -Algorithm SHA256).Hash.ToLowerInvariant()
 }

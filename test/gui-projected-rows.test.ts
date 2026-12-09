@@ -108,7 +108,7 @@ test("uses native Markdown only when opted in and keeps the reader anchored duri
   deliver({ t: "replyMarkdown", rq: request!.rq, id: "first", markdown: "# First answer" });
   await Promise.resolve();
   const rendered = row(1);
-  expect(rendered.find(node => node.source === "# First answer")?.props.static_code).toBe(true);
+  expect(rendered.find(node => node.source === "# First answer")?.props.static_code).toBe("panel");
   const measure = rendered.find(node => typeof node.props.on_size_change === "function")?.props.on_size_change as Function;
   expect(measure).toBeTypeOf("function");
   measure({ height: 65 }, { notify() {} });

@@ -22,6 +22,23 @@ The runner opens its own App profiles, Core and Pi processes, with Model usage t
 
 The runner locates the Bash and Code mode disclosures by their Windows UI Automation bounds. It waits for the expanded details to load and for hover and scroll effects to settle before capturing. For both fold states, it samples two pixels in the original capture to wait for the caret-off phase of the focused composer. The sample never reads the reference image, and the comparison does not mask any pixels.
 
+## Private typography comparison
+
+Use `run.sh --typography` for the private Windows comparison. It uses Herdr App's `tools/stand/Stand.ps1` and test input gate, captures at 100% and 150% App render scale with unchanged App zoom, and never opens a window on the visible desktop. The runner compares neither legacy goldens nor the user's profile. Keep the output and preference specimen private.
+
+- Set `HERDR_NATIVE_APP`, `HERDR_NATIVE_APP_REVISION` and `HERDR_NATIVE_APP_SHA256` for each verified executable. Set `HERDR_NATIVE_STAND_DRIVER` and `PRIVATE_DESKTOP_SH` to the stand library and private runner, respectively.
+- Set `HERDR_NATIVE_CORE`, `HERDR_NATIVE_PI` and `HERDR_NATIVE_ORCHESTRATION` to the pinned fixture executable paths and extension source. Core and Pi use only new disposable profiles. Pass the clean Paste checkout with `--paste`. Choose the clean Stereo checkout with `HERDR_NATIVE_STEREO` if it differs from the runner's checkout.
+- Set `HERDR_NATIVE_PREFS` to a separate JSON specimen containing only `ui_font`, `ui_font_size`, `ui_font_size_unit`, `font`, `font_size`, `terminal_line_height`, `terminal_cell_width` and `font_ligatures`. Do not pass an installed settings file. Use the same specimen for both runs.
+- Choose a fresh, short Windows-mounted output path and a unique `HERDR_NATIVE_RUN_ID` starting with `lpt2401-`. Set `HERDR_NATIVE_ROLES=1` on the role-based consumer build to also capture the larger-font Mermaid example in the open pane, then restore the private preference bytes.
+
+Each run saves themed Chat and Activity frames with client bounds and accessibility anchors, a separate pair of Mermaid diagrams (reading width and 280 DIP), and terminal grid frames with stability repeats. Compare the grid crops at identical theme and scale with:
+
+```sh
+node test/gui-v2-native/typography/compare-grid.mjs "$before_run" "$after_run" "$new_receipt"
+```
+
+The check requires four exact raster matches with no fuzz or masking. A role-based test running on A2 alone is consumer evidence; it does not prove the A3 Fonts UI or authorize installation.
+
 ## Deploy to the Review stand
 
 Before every confirmed Review installation, run the native comparison for the exact Stereo View and Paste Composer revisions you plan to install. Transfer its `passed.json` to the deploy machine, then run:
