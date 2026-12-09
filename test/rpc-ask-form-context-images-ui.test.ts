@@ -9,6 +9,10 @@ import { AskFormOccupant, askFocusKeys } from "../herdr/mods/stereo-view/rpc-ask
 import { AskImages } from "../herdr/mods/stereo-view/rpc-ask-image-transport.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
+// @ts-expect-error The Herdr mod ships as JavaScript.
+import { defineContextWindow } from "../herdr/mods/stereo-view/rpc-ask-context-window.js";
+// @ts-expect-error The Herdr mod ships as JavaScript.
+import { ContextLoader } from "../herdr/mods/stereo-view/rpc-ask-context.js";
 import { Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
@@ -69,8 +73,9 @@ function form(withImages = true) {
   let shown = false;
   const windows = {
     isOpen: () => shown, open: (...args: unknown[]) => { shown = true; open(...args); }, close: (...args: unknown[]) => { shown = false; close(...args); },
-    raise: () => {}, invalidate: () => {},
+    raise: () => {}, invalidate: () => {}, define: () => {},
   };
+  defineContextWindow(windows, { flow: () => controller.flow(), loader: new ContextLoader({ call, wake }), typography: () => typography, wake });
   const occupant = new AskFormOccupant({ controller });
   const host = new DockHost();
   host.register(occupant);

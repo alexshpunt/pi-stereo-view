@@ -26,6 +26,7 @@ function setup({ listBeforePasteReply = false, failPreview = false, imageBytes =
     calls.push({ name, fields });
     if (name === "draft") return { revision: ++revision };
     if (name === "submit") return { outcome: "answered" };
+    if (name === "cancel") return { outcome: "cancelled" };
     if (name === "image-paste") {
       const image = staged(fields.imageId, { bytes: imageBytes });
       if (listBeforePasteReply) list([...(store.open()[0].images ?? []), image]);
@@ -97,7 +98,6 @@ describe("images in the form's answer", () => {
     expect(controller.images.tiles(question, own)[0].state).toBe("failed");
     controller.go(1);
     controller.review("submit");
-    controller.review("submit");
     await settle();
     expect(named("submit")[0].fields.response.answers.size.customImages).toHaveLength(1);
   });
@@ -116,6 +116,20 @@ describe("images in the form's answer", () => {
     expect(responseOf(flow, form)).toEqual({ kind: "answer", answers: { size: { customImages: [{ id: "img-1", mimeType: "image/png", staged: true }] } } });
     await settle();
     expect(named("draft").length).toBeGreaterThan(0);
+  });
+
+  test.each(["review", "dismiss"])("%s cancels an image-only draft without a text confirmation", async action => {
+    const { controller, list, named, settle } = setup();
+    controller.openEditor("custom");
+    await controller.images.paste(own);
+    controller.saveEditor();
+    list([staged("img-1")]);
+    if (action === "review") {
+      controller.go(1);
+      controller.review("cancel");
+    } else controller.dismiss();
+    await settle();
+    expect(named("cancel")).toHaveLength(1);
   });
 
   test("the draft reads back with its images, and a restarted view keeps them", () => {
@@ -147,7 +161,6 @@ describe("images in the form's answer", () => {
     expect(controller.form().notice).toMatch(/no longer holds/);
     expect(named("submit")).toEqual([]);
     list([staged("img-1")]);
-    controller.review("submit");
     controller.review("submit");
     await settle();
     expect(named("submit")).toHaveLength(1);
