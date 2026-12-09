@@ -86,6 +86,8 @@ describe("the context peek", () => {
     const { draw, open, close } = form();
     const tree = draw();
     expect(ids(tree)).toContain("rpc-ask-context-open");
+    expect(tree.byId("rpc-ask-context").styles.get("role")).toEqual(["group"]);
+    expect(tree.byId("rpc-ask-context").styles.get("accessibility_label")).toEqual(["Question context"]);
     expect(texts(tree.byId("rpc-ask-context"))).toContain("There are 12 trays.\nSecond line.\nThird line.");
     expect(texts(tree.byId("rpc-ask-context-open"))).toEqual(["Open"]);
     tree.byId("rpc-ask-context-open").fire("on_click");

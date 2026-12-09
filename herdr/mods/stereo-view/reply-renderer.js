@@ -9,7 +9,7 @@ const DIAGRAM_LABEL_INSET = 12;
 const DIAGRAM_FALLBACK_GAP = 6;
 const INLINE_CODE_PADDING_EM = 0.175; // Each side, inside the chip; the native default is 4 px.
 const BODY_WEIGHT = 400;
-function renderMarkdown(TextView, id, source, ctx, inheritSize = !!ctx.fontFamily) {
+export function renderMarkdown(TextView, id, source, ctx, inheritSize = !!ctx.fontFamily) {
   const opticalSize = ctx.unifiedTypography ? ctx.monoSize : undefined;
   const view = replyMarkdown(TextView, id, source, ctx.fontSize, ctx.fontFamily, inheritSize, opticalSize);
   if (!ctx.inlineCode || typeof view.inline_code_style !== "function") return view;

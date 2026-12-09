@@ -64,10 +64,25 @@ describe("the context window", () => {
     expect(ctxWindow.isShown(kit, "f1", "q")).toBe(false);
   });
 
+  test("Markdown contexts use the native reply renderer rather than raw source rows", () => {
+    const source = "# Heading\n\n| A | B |\n| --- | --- |\n| one | two |";
+    for (const contextSource of [undefined, { kind: "file", name: "brief.md" }]) {
+      const { flow, copy } = setup(QUESTION({ context: source, contextSource }));
+      ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+      const view = ctxWindow.buildContext(copy(), kit);
+      const markdown = [...view.walk()].find(node => node.kind === "TextView.markdown");
+      expect(markdown?.args[1]).toBe(source);
+      expect(markdown?.styles.get("scrollable")).toEqual([true]);
+    }
+  });
+
   test("a file context also identifies its basename in the floating window title", () => {
     const { flow, copy } = setup(QUESTION({ contextSource: { kind: "file", name: "brief.txt" } }));
     ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
     expect(textOf(copy().render())).toContain("Print run · Context");
+    const frame = copy().render().byId("kw-context-frame");
+    expect(frame.styles.get("role")).toEqual(["dialog"]);
+    expect(frame.styles.get("accessibility_label")).toEqual(["Print run · Context"]);
     expect(kit.shared.defs.context.titleRole).toBe("dialog");
     expect(kit.shared.defs.context.titleDetail()).toBe("brief.txt");
   });
@@ -137,7 +152,7 @@ describe("the context window", () => {
 
   test("a context longer than the window keeps says so", () => {
     const total = MAX_CONTEXT + 5000;
-    const { flow, loader, copy, flushLayout } = setup(QUESTION({ context: "x".repeat(MAX_CONTEXT), contextClipped: true, contextLength: total }));
+    const { flow, loader, copy, flushLayout } = setup(QUESTION({ context: "x".repeat(MAX_CONTEXT), contextClipped: true, contextLength: total, contextSource: { kind: "file", name: "large.txt" } }));
     const entry = loader.entry(flow, flow.questions[0]);
     expect(loader.isTruncated(entry)).toBe(true);
     ctxWindow.toggleContext(kit, flow, flow.questions[0], {});

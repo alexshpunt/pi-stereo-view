@@ -109,9 +109,11 @@ describe("the ask_user form as a dock occupant", () => {
     expect(texts(ask)).toEqual([
       "Confirm the print run", "Queue", "Print", "1 of 1",
       "How many labels should I print?",
-      "Context", "There are 12 trays on the east bench.\nPrinting can’t start until you choose a quantity.\nThird line.",
+      "Context",
       "Choose one", "Allow multiple", "12 labels", "Recommended", "24 labels", "Do not print", "Write your own", "Skip", "Next",
     ]);
+    const preview = [...ask.walk()].find(node => node.kind === "TextView.markdown");
+    expect(preview?.args[1]).toBe(PRINT.questions[0]!.context);
     expect(ids(ask)).toEqual(expect.arrayContaining(["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]));
     expect(label(tree, "rpc-ask-dismiss")).toBe("Cancel blocking form");
     // The terminals are a strip, not hidden, and the form is never taller than its room.

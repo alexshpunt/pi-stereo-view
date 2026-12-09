@@ -1,17 +1,15 @@
 // The full context of an ask_user question in a floating window (LPT-2301, slice C; window kit v1, kind `context`).
 //
-// The form's context box shows three lines; its Open button opens this window, and the same button closes it again (mockup
-// `mix-context`). The window shows the whole context, read page by page by the ContextLoader, in a virtual list of rows so a context
-// of hundreds of kilobytes scrolls without drawing more than the screen holds. The rows are laid out in the mod's monospace font at
-// the window's width (`contextRows`): line breaks, indentation and tables keep their shape. Esc closes it and the keyboard returns to
-// the Open button (the kit does both); arrows, Page Up/Down, Home and End scroll when the text has focus.
+// The form's context box previews the text; Open toggles this window. Markdown uses the native reply renderer's
+// virtualized scrolling view; literal files use incrementally wrapped rows. Esc returns focus to the Open button.
 //
 // An overlay is a second copy of the mod: it reads what it draws from `shown`, a module-level object that the host copy fills when it
 // opens the window and keeps current (a copy shares module state with the host, as the kit does).
 import { div } from "gpui-kit";
-import { Button, Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
+import { Button, Scrollbar, TextView, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { settings, theme } from "herdr";
-import { ContextRows, MAX_CONTEXT } from "./rpc-ask-context.js";
+import { ContextRows, isMarkdownContext, MAX_CONTEXT } from "./rpc-ask-context.js";
+import { renderMarkdown } from "./reply-renderer.js";
 
 export const CONTEXT_KIND = "context";
 const PAD = 12;
@@ -101,6 +99,7 @@ export function buildContext(copy, windows) {
   if (!live) return div().size_full().p(PAD).text_color(t.muted).child("This context is no longer available.");
   const { host, flow, question } = live;
   const entry = host.loader.entry(flow, question);
+  if (isMarkdownContext(question)) return markdownContext(copy, host, flow, question, entry, t);
   const { mono, monoSize, uiSize } = host.typography();
   const rowH = Math.round(monoSize * LINE_RATIO);
   const mine = copy.askContext;
@@ -143,6 +142,20 @@ export function buildContext(copy, windows) {
     .on_key_down(scroll).child(probe).child(list).child(Scrollbar.vertical("kc-rows").absolute().inset_0());
   const body = v_flex().size_full().min_h(0).child(region);
   const note = statusLine(entry, host, layout);
+  if (note) body.child(statusRow(note, t, uiSize, host, flow, question, copy));
+  return body;
+}
+
+// Native scrollable TextView virtualizes Markdown blocks and keeps selection across them.
+function markdownContext(copy, host, flow, question, entry, t) {
+  const { ui, uiSize, monoSize } = host.typography();
+  const view = renderMarkdown(TextView, `kc-markdown-${flow.flowId}-${question.id}`, entry.text, {
+    theme: t, fontFamily: ui, fontSize: uiSize, monoSize, unifiedTypography: true,
+    inlineCode: true, markdownParent: t.background,
+  }, false).scrollable(true).size_full().min_w(0);
+  const body = v_flex().size_full().min_h(0)
+    .child(div().w_full().flex_1().min_h(0).px(PAD).pt(PAD / 2).child(view));
+  const note = statusLine(entry, host, { done: true });
   if (note) body.child(statusRow(note, t, uiSize, host, flow, question, copy));
   return body;
 }
