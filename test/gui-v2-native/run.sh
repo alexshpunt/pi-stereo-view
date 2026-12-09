@@ -31,11 +31,9 @@ parse_args() {
   app_sha256=$golden_app_sha256
   if [[ $mode == typography ]]; then
     : "${HERDR_NATIVE_CORE:?Set to the pinned Linux Herdr Core executable}"
-    : "${HERDR_NATIVE_ORCHESTRATION:?Set to the isolated orchestration extension source}"
     : "${HERDR_NATIVE_PI:?Set to the offline Pi executable}"
     [[ -n "$paste" ]] || fail 'Pass the exact Paste source checkout with --paste.'
     core=$(realpath -- "$HERDR_NATIVE_CORE")
-    orchestration=$(realpath -- "$HERDR_NATIVE_ORCHESTRATION")
     pi=$(realpath -- "$HERDR_NATIVE_PI")
     : "${HERDR_NATIVE_APP_SHA256:?Set to the approved App executable SHA-256}"
     : "${HERDR_NATIVE_APP_REVISION:?Set to the App executable source commit}"
@@ -73,7 +71,8 @@ prepare() {
   done
   printf '%s  %s\n' "$app_sha256" "$app" | sha256sum --check --status || fail "Expected the pinned Herdr App $app_version binary."
   [[ -d "$stereo/node_modules" ]] || fail 'Run the locked npm install in the selected Stereo View checkout first.'
-  [[ -x "$core" && -x "$pi" && -d "$orchestration" ]] || fail 'The scoped Herdr Core and Pi runtime are missing.'
+  [[ -x "$core" && -x "$pi" ]] || fail 'The scoped Herdr Core and Pi runtime are missing.'
+  [[ $mode == typography || -d "$orchestration" ]] || fail 'The isolated orchestration extension is missing.'
   if [[ $mode != typography ]]; then
     exec 9>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/stereo-native-regression.lock"
     flock --timeout 120 9 || fail 'Another native GUI v2 regression run owns the desktop.'
@@ -86,7 +85,11 @@ prepare() {
   mkdir -m 700 -- "$runtime"/{agent,bin,home,state,work,run} "$runtime/config"
   ln -s -- "$pi" "$runtime/bin/pi"
   mkdir -- "$runtime/agent/extensions" "$runtime/config/herdr-core"
-  cp -a -- "$orchestration" "$runtime/agent/extensions/herdr-orchestration"
+  # The typography stand exercises App-managed installation. Pre-seeding this
+  # directory makes the installer correctly refuse to replace unmanaged files.
+  if [[ $mode != typography ]]; then
+    cp -a -- "$orchestration" "$runtime/agent/extensions/herdr-orchestration"
+  fi
   printf 'sleep_after = 0\nnotes = false\n' > "$runtime/config/herdr-core/config.toml"
   cat > "$runtime/bin/hc" <<EOF
 #!/bin/sh
