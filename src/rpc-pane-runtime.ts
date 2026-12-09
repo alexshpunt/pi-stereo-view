@@ -29,14 +29,14 @@ const PLAN_VERSIONS = [1, 2];
 const PLAN_VERSION = 2;
 
 type Plan = LivePane["identity"] & { version: number; entry: string; args: string[]; cwd: string; terminal: string; hc: string;
-  env: Record<string, string> | string; lock: string; fence: string; sessionBoundary?: SessionBoundary };
+  env: Record<string, string> | string; lock: string; fence: string; sessionBoundary?: SessionBoundary; attempt?: string };
 
 /** What a TUI needs to reopen the same session and folder without the plan. It travels in the recovery command itself. */
 type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: Record<string, string> };
 
 type BrokerNotice =
   | { type: "ready" }
-  | { type: "returning"; args: string[] }
+  | { type: "returning"; args: string[]; attempt?: string }
   | { type: "exit"; mode: string; args: string[]; reason?: string }
   | { type: "failed"; reason: string };
 
@@ -114,7 +114,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
 function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch): () => never {
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
   const source = readFileSync(SUPERVISOR, "utf8");
-  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId, recovery });
+  const launch = JSON.stringify({ runtime: import.meta.url, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId, recovery, attempt: recovery ? undefined : plan.attempt });
   return () => exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
 }
 
@@ -204,7 +204,8 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
     async start(socket, pid) {
       await waitForRpcLabel(plan, pid);
       labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket }),
-        "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2" });
+        "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2",
+        "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
     },
     async ready(signal) {
       // The GUI is already usable. Stop the startup watchdog even if Core is restarting.
@@ -229,10 +230,10 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       if (desired === "tui" || reason) await keepPlainPi(plan, resumeArgs).catch(() => { /* The returning Pi can re-arm recovery. */ });
       supervision.notify({ type: "exit", mode: desired, args: resumeArgs, reason });
     },
-    stop(next, selection, deadline) {
+    stop(next, selection, deadline, attempt) {
       // An expired or rejected return leaves the running writer's recovery mode alone.
       try {
-        labels(plan, { "herdr.rpc.transition": "Returning to Pi…" });
+        labels(plan, { "herdr.rpc.transition": "Returning to Pi…", "herdr.rpc.attempt": attempt ?? "", "herdr.rpc.error": "" });
         if (performance.now() >= deadline) throw new Error("The switch took too long. Try again.");
       }
       catch (error) {
@@ -242,7 +243,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       desired = next;
       // Model and reasoning can have changed while the RPC pane was active.
       resumeArgs = [...plan.args.slice(0, -4), "--model", selection.model, "--thinking", selection.thinking];
-      supervision.notify({ type: "returning", args: resumeArgs });
+      supervision.notify({ type: "returning", args: resumeArgs, attempt });
     },
   });
 }
@@ -264,7 +265,7 @@ export async function serveStagedPane(file: string, view: string, directory: str
   const notify: Supervision["notify"] = message => port.postMessage(message);
   try {
     const plan = { ...loadPlan(file), ...recovery?.position };
-    labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
+    labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "", "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
     await runBroker(plan, view, { directory, port, notify }, recovery);
   } catch (error) {
     notify({ type: "failed", reason: error instanceof PaneError || error instanceof RpcPaneStartupError ? error.message : "Pi RPC could not start." });

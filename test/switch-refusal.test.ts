@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { runningBackground, switchRefusal } from "../src/switch-refusal.ts";
+import { runningBackground, switchRefusal, switchRefusalCode } from "../src/switch-refusal.ts";
 
 const token = "0b9cd1f2-6d5c-4f43-8f5b-3b2f2a8f7a10";
 
@@ -19,6 +19,12 @@ describe("switchRefusal", () => {
     expect(switchRefusal(undefined, token, 3, "tui")).toBe("Pi has a pending turn, dialog, or extension operation.");
     expect(switchRefusal("refused:other", token, 3, "tui")).toBe("Pi has a pending turn, dialog, or extension operation.");
   });
+});
+
+test("typed refusal accepts only the matching fence reason and retains the old fallback", () => {
+  expect(switchRefusalCode(`${token}:background-wait`, token, 0)).toBe("background-wait");
+  expect(switchRefusalCode("old:background-wait", token, 0)).toBe("pending-work");
+  expect(switchRefusalCode(undefined, token, 1)).toBe("terminal-running");
 });
 
 describe("runningBackground", () => {

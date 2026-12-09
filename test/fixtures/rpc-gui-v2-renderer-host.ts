@@ -204,8 +204,18 @@ export function setHostTheme(theme: typeof appearance, width: number) {
   activityWidth = width;
 }
 
+let rpcMountHost: { version?: number; checking?: boolean } = {};
+export const rpcMountCommands: { name: string; args: unknown }[] = [];
+
+export function setRpcMountHost(options: typeof rpcMountHost = {}) {
+  rpcMountHost = options;
+  rpcMountCommands.length = 0;
+}
+
 export const host = {
-  props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s" }),
+  props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s", rpcViewResults: rpcMountHost.version }),
+  checking: () => rpcMountHost.checking === true,
+  run: (name: string, args: unknown) => { rpcMountCommands.push({ name, args }); },
   theme: () => appearance,
   settings: () => ({ zoom: 1, ui_font_family: "Segoe UI", ui_font_size: 14, font_family: "CaskaydiaCove Nerd Font", font_size: 12 }),
   layoutOptions: () => ({ stereo_divider: "shadow" }),

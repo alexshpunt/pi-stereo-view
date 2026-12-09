@@ -53,7 +53,21 @@ Use the returned `pane` ID to give the pane the same title as the tab: `herdr-ap
 
 `rpcMachine` is the App's configured name for the machine on which the broker runs. Omit it if the App and Pi run on the same Unix machine. WSL works through a Herdr Core machine with a stream-capable transport. Only the Unix account running the broker can reach its socket. Only one connected view can submit or change session state. Closing and reopening the view does not stop Pi, replay a prompt, or open a second writer. Stop the broker with Ctrl+C when finished; it closes Pi's RPC stdin and removes its socket.
 
-Use **Shift+Enter** for a line break and **Enter** to send. **Ctrl+L** opens the model picker; **Shift+Tab** opens the reasoning picker. **Esc** stops an active turn when the editor has focus and no picker is open. Drafts are stored by the App for the view and session. If the connection drops before Pi confirms delivery, check history before resending. The preview does not run Pi's terminal editor, terminal-backed completion and dialogs, terminal-only widgets, or the native queue-to-editor handoff.
+Use **Shift+Enter** for a line break. **Ctrl+L** opens the model picker; **Shift+Tab** opens the reasoning picker. Drafts are stored by the App for the view and session.
+
+| When | Action in GUI v2 | Pi RPC behavior |
+| --- | --- | --- |
+| Idle | Enter, Send, or Pi's follow-up shortcut | `prompt` starts a regular turn. |
+| Working, with a draft | Enter or the Send arrow (Steer) | `prompt` with `streamingBehavior: "steer"`, like Pi's `steer`. Pi inserts it at the next steering opportunity in the current turn. |
+| Working, with a draft | Send options → **Send after this turn**, or Pi's follow-up shortcut | `prompt` with `streamingBehavior: "followUp"`, like Pi's `follow_up`. Pi delivers it after it finishes the current turn and drains steering. |
+| Working, no draft | Stop | `abort` interrupts the active turn. |
+| Working | Esc with the editor focused and no picker open | `abort` interrupts the active turn. |
+
+Open **Send options** using the chevron or by right-clicking Send. The choice applies to that message only. The menu shows the running Pi profile's resolved `app.message.followUp` shortcut; Enter remains Steer and Shift+Enter remains a newline. **Stop** takes the Send slot while Pi works and the draft is empty.
+
+Chat shows a provisional **Sending…** bubble while waiting for Pi, then a queued bubble until delivery. Pi's queue modes (`one-at-a-time` or `all`) control delivery within each queue. The broker reads Pi's queue snapshots and attaches a receipt to the real message when it starts; it does not save another copy. The receipt is live view metadata, not part of the JSONL session. Pi 1.8 offers only `clear_queue` for both queues, not per-item cancellation or editing; GUI v2 does not clear and rebuild a live queue.
+
+A rejected send keeps the draft and displays Pi's reason until dismissed or sent again. If the connection drops before confirmation, check history before resending. The preview does not run Pi's terminal editor, terminal-backed completion and dialogs, terminal-only widgets, or the native queue-to-editor handoff.
 
 To run the offline verification, set `PI_RPC_PREVIEW_PI` to the exact Pi executable and run `npm test -- test/rpc-preview.integration.test.ts` from the checkout. The fixture sends prompts through RPC using a deterministic local provider.
 

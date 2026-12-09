@@ -352,10 +352,10 @@ export default class StereoView extends View {
         for (;;) {
           const command = await nextCommand();
           if (command === "focus" && isShown()) this.rpcPreview.takeFocus();
-          const handoff = /^rpc-return:(gui|tui)(?::([^:]+))?$/.exec(command ?? "");
+          const handoff = /^rpc-return:(gui|tui)(?::([^:]+)(?::(3))?)?$/.exec(command ?? "");
           if (handoff) this.rpcPreview.returnTo(handoff[1], handoff[2] ? (outcome, reason) => {
             run("pane.view_result", { request: handoff[2], outcome, ...(reason ? { reason } : {}) });
-          } : undefined);
+          } : undefined, handoff[3] ? handoff[2] : undefined);
         }
       });
       return;
@@ -2064,7 +2064,11 @@ export default class StereoView extends View {
     if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
     if (current?.overlay && current?.kitWindow) return this.kitCopy?.render() ?? div().size_full();
     if (current?.overlay && current?.terminalPopup) return this.terminalPopup?.renderPanel() ?? div().size_full();
-    if (this.rpcPreview) return this.rpcPreview.render();
+    if (this.rpcPreview) {
+      const frame = this.rpcPreview.render();
+      this.rpcPreview.reportMountedConnection();
+      return frame;
+    }
     this.visibleHistoryPanels = new Set();
     this.trees?.setVisibleLivePanes(this.visibleHistoryPanels);
     syncTypography();
