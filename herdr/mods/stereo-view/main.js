@@ -14,7 +14,7 @@ import { composerAlive, composerFieldCommand, composerRoute } from "./composer-r
 import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT } from "./refresh-plan.js";
 import { createBoundedImageStore } from "./image-pruner.js";
 import { collectImage, publishImage } from "./publish-image.js";
-import { RpcPreviewView } from "./rpc-preview-view.js";
+import { loadRpcComposer, RpcPreviewView } from "./rpc-preview-view.js";
 import { stereoViewShown } from "./view-placement.js";
 import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
 import { TerminalPopup } from "./rpc-terminal-popup.js";
@@ -301,6 +301,21 @@ function validState(value) {
 export default class StereoView extends View {
   /** @param {any} _props @param {any} cx */
   init(_props, cx) {
+    if (props()?.rpcProbe === true) {
+      // The App needs a verdict before replacing the TUI writer. There is no
+      // relay yet, so load the GUI dependencies without mounting a preview.
+      if (!checking()) cx.spawn(async () => {
+        let connected = false;
+        try {
+          if (typeof hostApi.spawnStream === "function") {
+            await loadRpcComposer();
+            connected = true;
+          }
+        } catch { /* The host keeps TUI and explains the failed probe. */ }
+        run("pane.view_result", { outcome: "ready", connected });
+      });
+      return;
+    }
     if (props()?.overlay && props()?.toolImageDialog) {
       if (!checking()) {
         const focus = cx.focus_handle();
@@ -2040,6 +2055,7 @@ export default class StereoView extends View {
 
   render() {
     const current = props();
+    if (current?.rpcProbe === true) return div();
     if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
     if (current?.overlay && current?.kitWindow) return this.kitCopy?.render() ?? div().size_full();
     if (current?.overlay && current?.terminalPopup) return this.terminalPopup?.renderPanel() ?? div().size_full();

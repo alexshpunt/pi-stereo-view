@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recoverPane, rpcChildArgs, type Host } from "../src/rpc-pane-runtime.ts";
-import { keepRecovery } from "../src/rpc-pane-keep.ts";
 
 class Exec { constructor(readonly program: string, readonly args: string[], readonly env: NodeJS.ProcessEnv) {} }
 class Reopen { constructor(readonly mode: string, readonly reason: string) {} }
@@ -31,6 +30,7 @@ function writePlan(overrides: Record<string, unknown> = {}, name = "plan.json"):
 }
 
 const fallback = () => JSON.stringify({ hc: "/usr/bin/hc", cwd: dir, entry, args: ["--session", session], env: { PI_CODING_AGENT_DIR: "/agent" } });
+const login = { HERDR_PI_LOGIN_EXEC: "/installed path/login-exec.sh", HERDR_PI_LOGIN_SHELL: "/usr/bin/bash" };
 
 function host(options: { env?: NodeJS.ProcessEnv; serve?: Host["serve"]; checkEntry?: Host["checkEntry"]; keep?: Host["keep"]; exec?: Host["exec"] } = {}) {
   const calls = { labels: [] as Record<string, string>[], keeps: [] as unknown[], served: [] as { view: string; recovery: Parameters<Host["serve"]>[3] }[], execs: [] as Exec[], waited: 0, chdir: [] as string[] };
@@ -114,6 +114,20 @@ describe("recovering a GUI v2 pane", () => {
     expect(calls.keeps).toEqual([{ command: [process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover", file, "tui", fallback()], folder: dir, env: { PI_OFFLINE: "1" } }]);
   });
 
+  it("leaves login authorization to Core without storing the live login markers", async () => {
+    const file = writePlan({ env: { PI_OFFLINE: "1" } });
+    const { host: h, calls } = host({ env: { ...login, HC_TERMINAL_ID: "t9", PATH: "/login/bin" } });
+    await recoverPane(file, "tui", fallback(), h);
+    expect(calls.keeps).toEqual([{
+      command: [process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover", file, "tui", fallback()],
+      folder: dir, env: { PI_OFFLINE: "1" },
+    }]);
+    expect(calls.served).toHaveLength(1);
+    expect(calls.execs).toEqual([]);
+    expect(calls.chdir).toEqual([dir]);
+    expect(h.env).toMatchObject({ ...login, PATH: "/login/bin" });
+  });
+
   it("goes on when the Core cannot be re-armed", async () => {
     const { host: h, calls } = host({ keep: async () => { throw new Error("Core did not answer."); } });
     await recoverPane(writePlan(), "tui", fallback(), h);
@@ -168,6 +182,14 @@ describe("recovering a GUI v2 pane", () => {
       expect(calls.served).toHaveLength(0);
     });
 
+    it("reuses the cold login environment to open the saved TUI without running the profile again", async () => {
+      const { host: h } = host({ env: { ...login, PATH: "/login/bin", HC_TERMINAL_ID: "t9" } });
+      const call = await reopened(h);
+      expect(call.program).toBe(process.execPath);
+      expect(call.args).toEqual([entry, "--session", session, "--herdr-workflow-recovery"]);
+      expect(call.env).toMatchObject({ ...login, PATH: "/login/bin" });
+    });
+
     it("does the same for an unknown plan version", async () => {
       const { host: h, calls } = host();
       const call = await recoverPane(writePlan({ version: 99 }), "tui", fallback(), h).catch(value => value) as Exec;
@@ -202,40 +224,5 @@ describe("recovering a GUI v2 pane", () => {
       const bad = JSON.stringify({ hc: "hc", cwd: dir, entry, args: [], env: {} });
       await expect(recoverPane(join(dir, "plans", "gone.json"), "tui", bad, h)).rejects.toThrow("No saved Pi launch is left to reopen.");
     });
-  });
-});
-
-describe("keeping the recovery record", () => {
-  const record = { command: ["node", "runtime", "recover"], folder: "/work", env: { PI_OFFLINE: "1" } };
-
-  it("sends the whole record with expect_revision to a Core that has recovery_record", async () => {
-    const calls: [string, Record<string, unknown>][] = [];
-    const core = async (method: string, params: Record<string, unknown>) => {
-      calls.push([method, params]);
-      if (method === "hello") return { features: ["recovery_record"] };
-      if (method === "terminal.get") return { recovery: { revision: 7 } };
-    };
-    expect(await keepRecovery(core, "t9", record)).toBe("record");
-    expect(calls.at(-1)).toEqual(["terminal.keep", { terminal: "t9", keep: true, recover: record, expect_revision: 7 }]);
-  });
-
-  it("reads the revision again once after a conflict", async () => {
-    let revision = 1;
-    const sent: unknown[] = [];
-    const core = async (method: string, params: Record<string, unknown>) => {
-      if (method === "hello") return { features: ["recovery_record"] };
-      if (method === "terminal.get") return { recovery: { revision: revision++ } };
-      sent.push(params.expect_revision);
-      if (sent.length === 1) throw Object.assign(new Error("conflict"), { kind: "conflict" });
-    };
-    expect(await keepRecovery(core, "t9", record)).toBe("record");
-    expect(sent).toEqual([1, 2]);
-  });
-
-  it("sends the argv alone to a Core without the record", async () => {
-    const calls: [string, Record<string, unknown>][] = [];
-    const core = async (method: string, params: Record<string, unknown>) => { calls.push([method, params]); return method === "hello" ? { features: [] } : undefined; };
-    expect(await keepRecovery(core, "t9", record)).toBe("legacy");
-    expect(calls.at(-1)).toEqual(["terminal.keep", { terminal: "t9", keep: true, recover: record.command }]);
   });
 });

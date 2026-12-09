@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
 
 const pi = process.env.PI_RPC_PIPE_TEST_PI;
 const original = process.env.PI_RPC_PIPE_TEST_SESSION;
@@ -67,7 +68,7 @@ export function serveStagedPane(_file, _view, directory, port) {
   port.postMessage({ type: "pi-launch", program: ${JSON.stringify(pi)}, args: ${JSON.stringify(cliArgs)}, env: process.env });
 }
 `);
-    const supervisor = await readFile(new URL("../src/rpc-pane-supervisor.mjs", import.meta.url), "utf8");
+    const supervisor = stagedSupervisorSource();
     const tui = join(work, "tui.mjs");
     await writeFile(tui, `process.stdout.write("returned to TUI\\n");`);
     root = spawn(process.execPath, ["--input-type=module", "--eval", supervisor, "--", JSON.stringify({

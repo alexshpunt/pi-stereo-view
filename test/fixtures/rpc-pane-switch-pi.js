@@ -1,30 +1,40 @@
-import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const { CASE_FILE, CASE_FAILURE, HC_TERMINAL_ID, PI_HERDR_RPC_OWNER } = process.env;
 const args = process.argv.slice(2);
 const sessionFile = args[args.indexOf("--session") + 1];
+const login = process.env.CASE_LOGIN_VALUE ? { login: process.env.CASE_LOGIN_VALUE, path: process.env.PATH,
+  loginExec: process.env.HERDR_PI_LOGIN_EXEC, loginShell: process.env.HERDR_PI_LOGIN_SHELL } : {};
 
 if (args[0] !== "--mode") {
   writeFileSync(CASE_FILE + ".tui.next", JSON.stringify({ args, cwd: process.cwd(), pid: process.pid,
-    terminal: HC_TERMINAL_ID, view: process.env.PI_HERDR_PANE_VIEW, fence: process.env.PI_HERDR_PANE_FENCE }));
+    terminal: HC_TERMINAL_ID, view: process.env.PI_HERDR_PANE_VIEW, fence: process.env.PI_HERDR_PANE_FENCE, ...login }));
   renameSync(CASE_FILE + ".tui.next", CASE_FILE + ".tui");
   process.stdin.resume();
 } else {
   if (CASE_FAILURE === "child") process.exit(21);
   const sessionId = JSON.parse(readFileSync(sessionFile, "utf8")).id;
   if (CASE_FAILURE !== "label") {
-    const record = JSON.parse(readFileSync(CASE_FILE));
-    record.labels["herdr.pi"] = JSON.stringify({ pid: process.pid, session: sessionId,
+    const label = JSON.stringify({ pid: process.pid, session: sessionId,
       rpcOwner: Number(PI_HERDR_RPC_OWNER), inspect: 1 });
-    record.parent = process.ppid;
-    record.recovered = args.includes("--herdr-workflow-recovery");
-    writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
-    renameSync(CASE_FILE + ".next", CASE_FILE);
+    if (process.env.PI_HERDR_TEST_HC) {
+      execFileSync(process.env.PI_HERDR_TEST_HC, ["label", HC_TERMINAL_ID, "--json", `herdr.pi=${label}`]);
+    } else {
+      const record = JSON.parse(readFileSync(CASE_FILE));
+      record.labels["herdr.pi"] = label;
+      record.parent = process.ppid;
+      record.recovered = args.includes("--herdr-workflow-recovery");
+      record.child = { cwd: process.cwd(), sessionFile, ...login };
+      writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
+      renameSync(CASE_FILE + ".next", CASE_FILE);
+    }
   }
   const lines = createInterface({ input: process.stdin });
   let reserved = false;
+  let settled = false;
   lines.on("line", line => {
     const { type, id, message } = JSON.parse(line);
     if (type === "prompt" && message.startsWith("/herdr-rpc-fence reserve ")) {
@@ -46,6 +56,23 @@ if (args[0] !== "--mode") {
       console.log(JSON.stringify({ type: "response", id, success: true, data: { disposition: "handled" } }));
       return;
     }
+    if (type === "prompt" && message === "Refresh the preview") {
+      console.log(JSON.stringify({ type: "agent_start" }));
+      if (CASE_FAILURE === "later-history") {
+        // A replaced inode makes a real bounded checkpoint read fail after the relay is ready.
+        const { dev, ino, size } = statSync(sessionFile);
+        const head = { version: 1, sequence: 2, phase: "settled", sessionId, leafId: "fixture-leaf",
+          boundary: { dev, ino: ino + 1, size } };
+        console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "stereo-history-head",
+          statusText: JSON.stringify(head) }));
+      }
+      settled = true;
+      console.log(JSON.stringify({ type: "agent_settled" }));
+    }
+    if (settled && CASE_FAILURE === "later-composer" && type === "get_available_thinking_levels") {
+      console.log(JSON.stringify({ type: "response", id, success: false, error: "Could not refresh the preview fixture." }));
+      return;
+    }
     const data = {
       get_state: { sessionFile, sessionId, model: { provider: "offline", id: reserved ? "new" : "fixture" },
         thinkingLevel: reserved ? "low" : "off", isStreaming: false, isCompacting: false, pendingMessageCount: 0 },
@@ -57,6 +84,6 @@ if (args[0] !== "--mode") {
     console.log(JSON.stringify({ type: "response", id, success: true, data }));
   });
   // An RPC Pi that never exits on EOF must not strand the pane in the return.
-  if (CASE_FAILURE.endsWith("return-timeout")) setInterval(() => {}, 1_000);
+  if (CASE_FAILURE?.endsWith("return-timeout")) setInterval(() => {}, 1_000);
   if (CASE_FAILURE === "return-crash") lines.once("close", () => process.exit(24));
 }
