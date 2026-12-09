@@ -143,7 +143,10 @@ const staged = stageRpcPane(${JSON.stringify({ entry: fixture, args, sessionFile
     leafId: null, model: "offline/fixture", thinking: "off" })}, process.cwd(), ${JSON.stringify(hc)}, ${JSON.stringify(view)}, "test-input-fence");
 const broker = ${JSON.stringify(join(dir, "scripts/serve-herdr-rpc-preview.ts"))};
 if (CASE_FAILURE === "import" || CASE_FAILURE === "legacy-import" || CASE_FAILURE === "cold-import") rmSync(broker);
-if (CASE_FAILURE === "import") rmSync(${JSON.stringify(join(dir, "src/rpc-pane-supervisor.mjs"))}, { force: true });
+if (CASE_FAILURE === "import") {
+  rmSync(${JSON.stringify(join(dir, "src/rpc-pane-supervisor.mjs"))}, { force: true });
+  rmSync(${JSON.stringify(join(dir, "src/rpc-pane-writer-watchdog.mjs"))}, { force: true });
+}
 if (CASE_FAILURE === "broker-exit") writeFileSync(broker, "export function serveRpcPane() { process.exit(23); }");
 writeFileSync(${JSON.stringify(stagedFile)}, JSON.stringify(staged.record));
 if (CASE_FAILURE === "cold-plan") rmSync(staged.recover.at(-3));

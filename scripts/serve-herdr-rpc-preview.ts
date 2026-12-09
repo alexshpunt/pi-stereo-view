@@ -19,7 +19,7 @@ import { spoolToolCopy, type HistoryCopySpool } from "../src/rpc-history-copy.ts
 import { MAX_TOOL_BLOCKS } from "../src/rpc-tool-payload.ts";
 import { MAX_HISTORY_ENTRIES, type IndexPage } from "../src/rpc-history-index.ts";
 import { historyExcerpt, MAX_HISTORY_ROWS, packHistory } from "../src/rpc-history-packets.ts";
-import { HistoryStalled, progressing, watchPiHistoryRead } from "../src/rpc-history-progress.ts";
+import { HistoryStalled, progressing } from "../src/rpc-history-progress.ts";
 import { HISTORY_METRICS, historyMetric } from "../src/rpc-history-telemetry.ts";
 import { historyMatch, searchHistoryWindow, type SearchLane } from "../src/rpc-history-search.ts";
 import { RpcHistoryWindowSource, type HistoryWindow } from "../src/rpc-history-window.ts";
@@ -131,7 +131,7 @@ export type LivePane = {
   directory?: string;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
   sessionBoundary: SessionBoundary;
-  startupPhase(phase: number, label: string): void;
+  startupPhase(phase: number, label: string, writer: boolean): void;
   startupProgress(phase: number, value: number): void;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   spawn?(program: string, args: string[], env: NodeJS.ProcessEnv): import("../src/rpc-pane-process.ts").RpcPaneProcess;
@@ -202,7 +202,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let pageReaders = 0;
   let startupPhase: "writer" | "controls" | "history" | "socket" | "route" = "writer";
   let startupProgressPhase = 0;
-  let writerInitialized: (() => void) | undefined;
   let publishTimer: ReturnType<typeof setTimeout> | undefined;
   let askCheckpointRunning = false;
   let askCheckpointPending = false;
@@ -222,7 +221,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
 
   function advanceStartup(label: string) {
     const phase = ++startupProgressPhase;
-    live?.startupPhase(phase, label);
+    live?.startupPhase(phase, label, startupPhase === "writer");
     historyMetric({ diagnostic: "stereo-history-phase", phase, label });
     return (value: number) => live?.startupProgress(phase, value);
   }
@@ -496,8 +495,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (head) {
           const captured = { head, cutoff: history.checkpointCutoff(), revision: ++headRevision };
           if (head.phase === "requested" && head.request && requestedHeads.has(head.request)) requestedHeads.set(head.request, captured);
-          else if (head.phase === "startup" && live && head.sessionId === live.identity.sessionId &&
-              head.boundary?.dev === live.sessionBoundary.dev && head.boundary.ino === live.sessionBoundary.ino) writerInitialized?.();
           else if (head.phase === "settled") settledHead = captured;
           else if (attached && (head.phase === "turn" || head.phase === "compaction" || head.phase === "tree")) {
             void commit(captured).catch(() => notice("Saved history could not be refreshed yet."));
@@ -1145,19 +1142,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   });
   try {
-    const opened = await progressing("opening the saved session in Pi RPC", async (signal, report) => {
-      const observe = () => {
-        if (pi.pid && live) watchPiHistoryRead(pi.pid, live.sessionBoundary, signal, report);
-      };
-      if (live) writerInitialized = () => {
-        writerInitialized = undefined;
-        report(live.sessionBoundary.size + 1);
-      };
-      if (pi.pid) observe();
-      else pi.once("spawn", observe);
-      try { return await rpc("get_state", {}, 0) as SessionState; }
-      finally { pi.off("spawn", observe); }
-    }, advanceStartup("opening the saved session in Pi RPC")).finally(() => { writerInitialized = undefined; });
+    const writerOpening = "opening the saved session in Pi RPC";
+    advanceStartup(writerOpening);
+    // The kept root owns the cold-writer watchdog. The standalone preview keeps its own timeout.
+    const readState = () => rpc("get_state", {}, 0) as Promise<SessionState>;
+    const opened = await (live ? readState() : progressing(writerOpening, readState));
     if (!opened?.sessionId) throw new RpcPaneStartupError("controls");
     startupPhase = "controls";
     await progressing("loading Pi RPC controls", (_signal, report) => refreshComposer(true, opened, report),
