@@ -145,6 +145,26 @@ function Scroll-Activity-Top([string]$Profile, [string]$Pane, $Window) {
     }
 }
 
+function Trace-ActivityUi([string]$Phase, [string]$Id) {
+    $sample = [ordered]@{ phase=$Phase; target=$Id }
+    try {
+        $process = Get-Process -Id $script:Stand.Process.Id -ErrorAction Stop
+        $sample.cpuSeconds = [Math]::Round($process.CPU, 2)
+        $sample.responding = $process.Responding
+    } catch { $sample.processError = $_.Exception.Message }
+    try {
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $null = Get-AppStatus
+        $sample.statusMs = $watch.ElapsedMilliseconds
+        $watch.Restart()
+        $found = Invoke-AppDo 'ui.find' @{id=$Id}
+        $sample.findMs = $watch.ElapsedMilliseconds
+        $sample.targetCount = $found.count
+        $tree = Invoke-AppDo 'ui.tree' @{}
+        $sample.visibleToolIds = @($tree.nodes | Where-Object { $_.id -match '^rpc-tool-' } | ForEach-Object { $_.id })
+    } catch { $sample.probeError = $_.Exception.Message }
+    Write-Host ('Activity UI trace ' + ($sample | ConvertTo-Json -Compress -Depth 5))
+}
 function Capture-Activity([string]$Name, [string]$Profile, [string]$Pane, [string]$Terminal, $Window, [string[]]$Open, [int]$Width) {
     $state = Wait-StandFor 'the requested disclosure state with filled payloads' {
         $value = Read-Probe $Profile $Pane
@@ -154,7 +174,12 @@ function Capture-Activity([string]$Name, [string]$Profile, [string]$Pane, [strin
     Scroll-Activity-Top $Profile $Pane $Window
     $codemode = $state.tools | Where-Object {$_.name -ceq 'codemode'}
     $selector = @{id="rpc-tool-$($codemode.id)"}
-    $center = (Wait-UiElement $selector 'stable' 8000).element.center
+    Trace-ActivityUi 'before-tool-wait' $selector.id
+    $element = Wait-StandFor 'the stable codemode tool' {
+        try { Wait-UiElement $selector 'stable' 3000 }
+        catch { Trace-ActivityUi 'tool-wait-retry' $selector.id; $null }
+    } 8
+    $center = $element.element.center
     Move-StandPointer $center.x $center.y 250
     Move-StandPointer (220 * $Window.scale) $center.y 250
     Move-StandPointer (220 * $Window.scale) ($Window.client[1] - 114 * $Window.scale) 3000
@@ -194,10 +219,16 @@ function Await-Rpc([string]$Profile, $Session, [switch]$Activity) {
     } 40
 }
 
+function Wait-StableDiagram([int]$Index) {
+    Wait-StandFor "stable Mermaid diagram $Index" {
+        try { Wait-UiElement @{label='Mermaid diagram'; role='image'; nth=$Index} 'stable' 3000 }
+        catch { $null }
+    } 10
+}
 function Save-Diagrams([string]$Name, $Window, $Diagram) {
     $elements = @(
-        (Wait-UiElement @{label='Mermaid diagram'; role='image'; nth=0} 'stable' 10000).element
-        (Wait-UiElement @{label='Mermaid diagram'; role='image'; nth=1} 'stable' 10000).element
+        (Wait-StableDiagram 0).element
+        (Wait-StableDiagram 1).element
     )
     if ($elements[0].bounds.width / $Window.scale -le 280 -or
         $elements[1].bounds.width / $Window.scale -gt 281 -or $elements[1].bounds.width -le 0) {
