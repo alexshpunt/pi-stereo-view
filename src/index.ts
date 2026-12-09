@@ -45,6 +45,8 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   if (process.env.PI_STEREO_HISTORY === "1") {
     const { registerHistoryBridge } = await import("./rpc-history-bridge.ts");
     registerHistoryBridge(pi);
+    const { registerStartupBridge } = await import("./rpc-startup-bridge.ts");
+    registerStartupBridge(pi);
   }
   let layout: TranscriptLayout | undefined;
   let host: TUI | undefined;

@@ -65,7 +65,7 @@ function view(path: string, writable = true, inspectLine?: (line: string) => voi
   };
 }
 
-async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean; regression?: boolean; queueMode?: "one-at-a-time" | "all" } = {}) {
+async function previewFixture(options: { startDelay?: number; savedText?: string; savedMessages?: object[]; model?: "fixture-thinking"; toolDetails?: boolean; specialties?: boolean; regression?: boolean; queueMode?: "one-at-a-time" | "all"; startup?: boolean } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "stereo-rpc-integration-"));
   const session = join(cwd, "session.jsonl");
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
@@ -86,13 +86,16 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
     ].map(line => JSON.stringify(line)).join("\n") + "\n");
   }
   const agentDir = join(cwd, "agent");
-  if (options.queueMode) {
+  if (options.queueMode || options.startup) {
     await mkdir(agentDir);
     await writeFile(join(agentDir, "settings.json"), JSON.stringify({
-      steeringMode: options.queueMode, followUpMode: options.queueMode,
+      ...(options.queueMode ? { steeringMode: options.queueMode, followUpMode: options.queueMode } : {}),
+      ...(options.startup ? { quietStartup: "header", extensions: ["-builtin:tool-search"] } : {}),
     }));
+    if (options.startup) await writeFile(join(agentDir, "AGENTS.md"), "# Synthetic context\n");
   }
-  const env = { ...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: agentDir,
+  const baseEnv = options.startup ? { PATH: process.env.PATH, HOME: cwd, TMPDIR: process.env.TMPDIR, LANG: "C.UTF-8" } : process.env;
+  const env = { ...baseEnv, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: agentDir,
     ...(options.regression ? { TZ: "UTC" } : {}),
     PI_RPC_PREVIEW_PI: process.env.PI_RPC_PREVIEW_PI ?? "pi", RPC_PREVIEW_FIXTURE_CHUNK_MS: "80",
     RPC_PREVIEW_FIXTURE_START_MS: String(options.startDelay ?? 0), RPC_PREVIEW_FIXTURE_TIMING_FOOTER: options.startDelay ? "1" : "0",
@@ -115,8 +118,8 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
     expect(value.piPid).toBeGreaterThan(0);
     return { child, socket: value.socket as string };
   };
-  const open = (path: string, inspectLine?: (line: string) => void) => {
-    const client = view(path, true, inspectLine);
+  const open = (path: string, inspectLine?: (line: string) => void, writable = true) => {
+    const client = view(path, writable, inspectLine);
     views.push(client);
     return client;
   };
@@ -135,6 +138,31 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
 }
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
+
+it("projects startup metadata only to the current session's writer", async () => {
+  const preview = await previewFixture({ startup: true });
+  try {
+    const { socket } = await preview.start();
+    const writer = preview.open(socket);
+    let startup: { sessionId: string; quiet?: boolean | string; configured?: unknown } | undefined;
+    await writer.until((_rows, busy, composer) => {
+      startup = (composer as { startup?: typeof startup })?.startup;
+      return !busy && !!startup?.sessionId;
+    });
+    expect(startup?.quiet).toBe("header");
+    expect(startup?.configured).toMatchObject({ entries: expect.arrayContaining(["extension: disabled tool-search"]) });
+    writer.send({ op: "startup-context", rq: 1, session: startup!.sessionId });
+    expect(await writer.result(1)).toMatchObject({ available: true, entries: [{ name: "AGENTS.md", bytes: 20 }] });
+    writer.send({ op: "startup-catalogue", rq: 2, session: "wrong-session" });
+    expect(await writer.result(2)).toMatchObject({ error: expect.any(String) });
+    const reader = preview.open(socket, undefined, false);
+    await reader.until((_rows, busy) => !busy);
+    reader.send({ op: "startup-context", rq: 3, session: startup!.sessionId });
+    expect(await reader.result(3)).toMatchObject({ error: expect.any(String) });
+  } finally {
+    await preview.close();
+  }
+});
 
 it("opens a saved session with 64 MiB of tool results before the RPC deadline", async () => {
   const timestamp = Date.now();
