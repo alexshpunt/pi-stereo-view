@@ -366,8 +366,9 @@ export class RpcPreviewHistory {
   receiveNotice(event: { id?: unknown; message?: unknown; notifyType?: unknown }) {
     const last = this.partial ?? this.live.at(-1);
     const serial = last?.serial;
-    const provisional = serial !== undefined && serial > (this.noticeHead?.cutoff ?? 0)
-      ? { position: `p:${last?.rowSerial ?? serial}`, serial } : undefined;
+    const fallbackCutoff = this.noticeHead?.cutoff ?? 0;
+    const provisional = serial !== undefined && serial > fallbackCutoff
+      ? { position: `p:${last?.rowSerial ?? serial}`, serial, fallbackCutoff } : undefined;
     return this.notices.receive(event, this.now(), this.noticeHead?.position, provisional);
   }
 

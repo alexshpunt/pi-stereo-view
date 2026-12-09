@@ -22,6 +22,7 @@ type Notice = {
   position: Position;
   fallback?: Position;
   serial?: number;
+  fallbackCutoff?: number;
   bytes: number;
 };
 
@@ -31,7 +32,7 @@ export class RpcNoticeReplay {
   private bytes = 0;
 
   receive(event: { id?: unknown; message?: unknown; notifyType?: unknown }, timestamp: number,
-    position: Position, provisional?: { position: string; serial: number }): boolean {
+    position: Position, provisional?: { position: string; serial: number; fallbackCutoff: number }): boolean {
     const { id, message, notifyType = "info" } = event;
     if (typeof id !== "string" || !EVENT_ID.test(id) || typeof message !== "string" ||
         notifyType !== "info" && notifyType !== "warning" && notifyType !== "error") return false;
@@ -42,7 +43,8 @@ export class RpcNoticeReplay {
     if (!text.trim() || bytes > MAX_NOTICE_BYTES) return false;
     this.records.set(key, {
       row: { id: key, kind: "extension-notice", lane: "chat", severity: notifyType, text, timestamp },
-      position: provisional?.position ?? position, fallback: position, serial: provisional?.serial, bytes,
+      position: provisional?.position ?? position, fallback: position, serial: provisional?.serial,
+      fallbackCutoff: provisional?.fallbackCutoff, bytes,
     });
     this.bytes += bytes;
     while (this.records.size > REPLAY_COUNT || this.bytes > REPLAY_BYTES) {
@@ -68,11 +70,18 @@ export class RpcNoticeReplay {
   }
 
   checkpoint(cutoff: number, aliases: Readonly<Record<string, string>>, partial?: string) {
+    let mapped: [number, string][] | undefined;
     for (const notice of this.records.values()) {
       if (notice.serial === undefined || notice.serial > cutoff || notice.position === partial) continue;
       const saved = typeof notice.position === "string" ? aliases[notice.position] : undefined;
       // A provisional message may not be persisted. Keep the last proven earlier position.
-      notice.position = saved ?? notice.fallback;
+      if (saved) notice.position = saved;
+      else {
+        mapped ??= Object.entries(aliases).map(([id, entry]): [number, string] => [Number(id.slice(2)), entry])
+          .sort((a, b) => b[0] - a[0]);
+        notice.position = mapped.find(([serial]) => serial > (notice.fallbackCutoff ?? 0) && serial <= notice.serial!)?.[1]
+          ?? notice.fallback;
+      }
       notice.serial = undefined;
     }
   }

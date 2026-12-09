@@ -731,7 +731,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-history-page", kind: query.kind, start: window.start, total: window.total,
         sourceCount: window.entries.length, rows: packet.rows.length, bytes: Buffer.byteLength(JSON.stringify(packet)), hasBefore: !!window.before });
       const visible = new Set(packet.rows.map(row => row.id));
-      for (const row of projected) if (visible.has(row.id)) {
+      for (const row of projected) if (row.kind !== "extension-notice" && visible.has(row.id)) {
         olderRows.delete(row.id);
         olderRows.set(row.id, row);
       }

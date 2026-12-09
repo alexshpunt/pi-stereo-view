@@ -24,7 +24,7 @@ export class RpcGuiHistory {
     for (const row of rows) {
       if (row.pendingSend) { result.push(row); continue; }
       // An ephemeral notice belongs to the current turn without creating a turn boundary.
-      if (row.kind === "extension-notice" && row.turn === sourceTurn) {
+      if (row.kind === "extension-notice") {
         result.push(row.turn === turn ? row : { ...row, turn });
         continue;
       }

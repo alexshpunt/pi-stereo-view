@@ -33,6 +33,23 @@ test("resolves a notice from a live message to the same position in a saved page
   expect(history.noticeRow("notify:one")).toMatchObject({ timestamp: 123, severity: "warning", lane: "chat" });
 });
 
+test("an unsaved boundary cannot move a notice ahead of the last matched saved message", () => {
+  const history = new RpcPreviewHistory(() => 123, true);
+  const old = entry("older", null, user("Older", 10));
+  const live = user("Before the notices", 20);
+  history.observeNoticeHead("session", old.id, 0);
+  history.replaceWindow([old], old.id, 0);
+  history.receive({ type: "message_end", message: live });
+  history.receiveNotice({ id: "one", message: "First" });
+  history.receive({ type: "message_end", message: { role: "custom", content: "Not persisted" } });
+  history.receiveNotice({ id: "two", message: "Second" });
+  const saved = entry("saved", old.id, live);
+  const cut = history.checkpointCutoff();
+  history.observeNoticeHead("session", saved.id, cut);
+  history.replaceWindow([old, saved], saved.id, cut);
+  expect(ids(history.rows())).toEqual(["e:older", "e:saved", "notify:one", "notify:two"]);
+});
+
 test("replays the bounded set by event ID, then clears it when the session changes", () => {
   const history = new RpcPreviewHistory(() => 500, true);
   history.observeNoticeHead("session", null, 0);

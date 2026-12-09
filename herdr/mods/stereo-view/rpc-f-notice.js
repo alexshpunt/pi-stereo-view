@@ -13,7 +13,7 @@ const severityLabel = { info: "Information", warning: "Warning", error: "Error" 
 
 function noticeColors(t, severity) {
   if (severity === "info") return { dot: rpcStatusColor(t, t.info ?? t.ansi4), text: t.foreground };
-  const signal = severity === "error" ? t.danger ?? t.ansi1 : t.warning ?? t.ansi3;
+  const signal = severity === "error" ? t.danger ?? t.ansi1 ?? t.blocked : t.warning ?? t.ansi3 ?? t.working;
   const ink = rpcSignalColor(t, signal);
   return { dot: ink, text: ink };
 }
