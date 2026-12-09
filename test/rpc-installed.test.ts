@@ -9,6 +9,17 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("installed GUI v2 runtime", () => {
+  it("refuses an incomplete installed snapshot with recovery guidance", () => {
+    const root = mkdtempSync(join(tmpdir(), "stereo-incomplete-")); roots.push(root);
+    const src = join(root, "revisions", "a".repeat(40), "src");
+    const installed = join(root, "revisions", "b".repeat(40), "src");
+    mkdirSync(src, { recursive: true }); mkdirSync(installed, { recursive: true });
+    writeFileSync(join(src, "rpc-pane-runtime.ts"), "");
+    writeFileSync(join(installed, "rpc-switch-contract.json"), '{"version":1}');
+    writeFileSync(join(root, "package.json"), JSON.stringify({ pierdrManaged: { owner: "pierdr/curated-package-v1", revision: "b".repeat(40) } }));
+    expect(() => installedRuntime(pathToFileURL(join(src, "rpc-pane-runtime.ts")).href)).toThrow(/reload/i);
+  });
+
   it("selects the installed pin rather than the revision loaded by the Pi", () => {
     const root = mkdtempSync(join(tmpdir(), "stereo-installed-")); roots.push(root);
     const old = "a".repeat(40), next = "b".repeat(40);
