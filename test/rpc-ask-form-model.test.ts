@@ -171,6 +171,16 @@ describe("answering", () => {
     expect(full.controller.finished.get("f1")).toBe("answered");
   });
 
+  test("an image upload blocker still prevents first-press submission", async () => {
+    const context = await toReview();
+    context.controller.images = { submitBlocker: () => "Image upload is pending" };
+    context.controller.review("submit");
+    await context.settle();
+    expect(context.named("submit")).toHaveLength(0);
+    expect(context.controller.visible()).toBe(true);
+    expect(context.controller.form().notice).toBe("Image upload is pending");
+  });
+
   test.each(["review", "dismiss"])("%s cancels a choice-only draft on the first press", async (action: string) => {
     const context = setup();
     context.controller.pick(0);
