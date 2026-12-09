@@ -227,10 +227,19 @@ function Wait-StableDiagram([int]$Index) {
     } 10
 }
 function Save-Diagrams([string]$Name, $Window, $Diagram) {
-    $elements = @(
-        (Wait-StableDiagram 0).element
-        (Wait-StableDiagram 1).element
-    )
+    try {
+        $elements = @(
+            (Wait-StableDiagram 0).element
+            (Wait-StableDiagram 1).element
+        )
+    } catch {
+        $failure = $_
+        try {
+            $tree = Invoke-AppDo 'ui.tree' @{}
+            $null = Save-StandShot "$Name-failure" @{window=$Window; nodes=$tree.nodes; pane=$Diagram.pane; terminal=$Diagram.terminal}
+        } catch { Write-Host "Diagram diagnostic failed: $($_.Exception.Message)" }
+        throw $failure
+    }
     if ($elements[0].bounds.width / $Window.scale -le 280 -or
         $elements[1].bounds.width / $Window.scale -gt 281 -or $elements[1].bounds.width -le 0) {
         throw 'Expected a wide diagram and a second one constrained to 280 DIP.'
