@@ -409,7 +409,7 @@ export class AskFormController {
     if (!form) return;
     if (form.jump) { form.jump = false; this.wake(); return; }
     if (form.editor) { this.saveEditor(); return; }
-    this.dismiss();
+    this.dismiss("Escape");
   }
 
   /** Commit and close the editor of a form: trimmed texts, and a custom answer that now has text is selected. */
@@ -525,8 +525,8 @@ export class AskFormController {
 
   // Answer and cancel ---------------------------------------------------------------------------------
 
-  /** Cancel from the question steps (the header's dismiss): with something chosen or written it asks to confirm first. */
-  dismiss() {
+  /** Cancel from the question steps, confirming first when typed text would be discarded. */
+  dismiss(control = "×") {
     const flow = this.flow();
     const form = this.form();
     if (!flow || !this.canAct(form)) return;
@@ -535,7 +535,7 @@ export class AskFormController {
     if (this.queue.isBackground(flow)) { void this.queue.putAside(); return; }
     if (this.behaviour.confirmDismissWhenDirty && hasTypedText(form) && form.guard !== "dismiss") {
       form.guard = "dismiss";
-      form.notice = "This form has a draft. Cancel again to discard it.";
+      form.notice = `Your draft answers and notes will be lost. Press ${control} again to discard.`;
       this.wake();
       return;
     }
@@ -558,7 +558,7 @@ export class AskFormController {
     const trigger = `review:${action}`;
     if (action === "cancel" && hasTypedText(form) && form.guard !== trigger) {
       form.guard = trigger;
-      form.notice = "Cancel again to discard this form.";
+      form.notice = "Your draft answers and notes will be lost. Press Confirm cancel to discard.";
       this.wake();
       return;
     }
