@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +73,8 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
   await writeFile(join(cwd, "preview.txt"), "A fixture file\n");
   if (options.noticeSource) {
     await copyFile(options.noticeSource, session);
+    // The sealed source is read-only. Only the private replay copy becomes writable.
+    await chmod(session, 0o600);
   } else if (options.regression || options.notices) {
     await writeFile(session, guiV2RegressionSession(cwd));
   } else if (options.specialties) {
