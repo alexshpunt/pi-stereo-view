@@ -64,8 +64,11 @@ def choose_and_review(case: Any) -> None:
 
 def write_question_note(case: Any) -> None:
     case.click_named("Add question note")
+    # Depending on the available editor host, the note is in the composer or in the form.
+    if not case.uia_retry("Save*", bool, 12):
+        raise RuntimeError("The question note editor did not open")
     case.type_text("Check the east bench first.")
-    case.click_named("Save the note")
+    case.click_named("Save*")
     if not case.uia_retry("Edit question note", bool, 8):
         raise RuntimeError("The typed question note was not saved")
 
@@ -86,8 +89,8 @@ def closed_once(case: Any, flow_id: str, outcome: str, label: str, results_befor
     case.settle_agent()
     if outcome == "cancelled":
         results = case.ask_results()[results_before:]
-        base.check(f"[{case.name}] {label}: no answer sent to the model", results == ["Cancelled"],
-                   {"count": len(results), "cancelled_only": results == ["Cancelled"]})
+        base.check(f"[{case.name}] {label}: no answer sent to the model", results == ["User cancelled the ask flow"],
+                   {"count": len(results), "cancelled_only": results == ["User cancelled the ask flow"]})
 
 
 def assert_confirmation(case: Any, flow_id: str, guard: str, label: str) -> None:
