@@ -90,10 +90,11 @@ def closed_once(case: Any, flow_id: str, outcome: str, label: str, results_befor
     if outcome == "cancelled":
         results = case.ask_results()[results_before:]
         result = results[0] if len(results) == 1 else ""
-        cancelled = "cancel" in result.lower() or "abort" in result.lower()
-        no_answer = "12" not in result and "Check the east bench first." not in result
-        base.check(f"[{case.name}] {label}: cancellation carries no answer", len(results) == 1 and cancelled and no_answer,
-                   {"count": len(results), "cancelled": cancelled, "no_answer": no_answer, "result": result[:300]})
+        # Pi prepends the tool name and a random id, which can itself contain an answer such as "12".
+        header, separator, body = result.partition("\n")
+        cancelled_only = bool(separator) and header.startswith("ask_user [") and body == "User cancelled the ask flow"
+        base.check(f"[{case.name}] {label}: cancellation carries no answer", len(results) == 1 and cancelled_only,
+                   {"count": len(results), "cancelled_only": cancelled_only, "result": result[:300]})
 
 
 def assert_confirmation(case: Any, flow_id: str, guard: str, label: str) -> None:
