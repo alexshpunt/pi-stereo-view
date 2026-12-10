@@ -131,7 +131,7 @@ export class RpcTurnHover {
   /** @param {HoverRow} row */
   highlightsRow(row) {
     if (this.owns("clock", row.id)) return true;
-    if (row.kind !== "assistant" && row.kind !== "user") return this.owns("header", row.id);
+    if (row.kind !== "assistant" && row.kind !== "user" && row.kind !== "extension-notice") return this.owns("header", row.id);
     // The action can still be hovered when a parent hitbox is rebuilt or
     // reports an exit. Keep painting the layers below that live control.
     return this.owns("block", row.id) || this.owners.get("action")?.row.id === row.id;

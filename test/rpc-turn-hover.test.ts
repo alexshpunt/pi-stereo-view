@@ -61,6 +61,17 @@ describe("collapsed Activity action visibility", () => {
 });
 
 describe("GUI history hover", () => {
+  test("keeps a notice row highlighted while its Copy action owns the pointer", () => {
+    const notice = { id: "notice", kind: "extension-notice", turn: 3 };
+    const hover = new RpcTurnHover();
+    hover.enter("block", notice);
+    hover.enter("action", notice, "copy-notice");
+    hover.leave("block", notice.id);
+    expect(hover.highlightsRow(notice)).toBe(true);
+    hover.leave("action", "copy-notice");
+    expect(hover.highlightsRow(notice)).toBe(false);
+  });
+
   test("keeps the reply and both panels highlighted under Go to during navigation", () => {
     const hover = new RpcTurnHover();
     hover.enter("block", reply);

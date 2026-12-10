@@ -10,6 +10,7 @@ import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
 import { Element, rpcMountCommands, setHostTheme, setNativeSummaryFit, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
+import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
 
 // Only the modules supplied by Herdr's native host are substituted.
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -254,6 +255,87 @@ const appearance = [
 ] as const;
 
 describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, width }) => {
+  test("places extension notices only in Chat with a severity label and a keyboard Copy control", () => {
+    const rows: HistoryRow[] = NOTICE_SAMPLES.map(([severity, text], index) => ({
+      id: `notify:fixture-${index}`, kind: "extension-notice", lane: "chat", severity, text, timestamp: 345_000, turn: 1,
+    }));
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const countNotices = (tree: Element) => [...tree.walk()].filter(el =>
+      String(el.identifier).startsWith("rpc-extension-notice-")).length;
+    try {
+      syncVisible();
+      const split = draw();
+      expect(countNotices(split)).toBe(NOTICE_SAMPLES.length);
+      expect(split.byId("rpc-extension-notice-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Warning: " + NOTICE_SAMPLES[1][1]]);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.get("tab_stop")).toEqual([true]);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.has("focus_visible")).toBe(true);
+      split.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show Activity"]);
+      expect(draw().byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
+      expect(draw().byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
+      expect(countNotices(draw())).toBe(NOTICE_SAMPLES.length);
+    } finally { close(); }
+  });
+
+  test("shows notice timestamps with the same full precision as Chat messages", () => {
+    const timestamp = new Date(2026, 11, 8, 12, 34, 56).getTime();
+    const rows: HistoryRow[] = [
+      { id: "reply", kind: "assistant", text: "A reply", timestamp, turn: 1 },
+      { id: "notify:clock", kind: "extension-notice", lane: "chat", severity: "info", text: "A notice", timestamp, turn: 1 },
+    ];
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const visibleText = (node: Element): string => node.styles.get("opacity")?.[0] === 0 ? ""
+      : node.nodes.map(child => typeof child === "string" ? child : visibleText(child)).join("");
+    try {
+      syncVisible();
+      const tree = draw();
+      expect(visibleText(tree.byId("rpc-clock-reply"))).toContain("12:34:56");
+      expect(visibleText(tree.byId("rpc-extension-notice-notify:clock"))).toContain("12:34:56");
+    } finally { close(); }
+  });
+
+  test("paints a notice hover surface when its Copy control is hovered", () => {
+    const notice: HistoryRow = {
+      id: "notify:hover", kind: "extension-notice", lane: "chat", severity: "warning", text: "A warning",
+      timestamp: 345_000, turn: 1,
+    };
+    const user: HistoryRow = { id: "user", kind: "user", text: "Hello", turn: 1 };
+    const { draw, syncVisible, close } = renderSession(theme, width, [user, notice]);
+    const rowPlates = (tree: Element) => tree.byId("rpc-turn-part-notify:hover").nodes
+      .filter((node): node is Element => node instanceof Element && node.styles.has("bg") && node.styles.has("rounded")).length;
+    try {
+      syncVisible();
+      const resting = draw();
+      const before = rowPlates(resting);
+      resting.byId("rpc-copy-notify:hover").fire("on_hover", true);
+      expect(rowPlates(draw())).toBeGreaterThan(before);
+    } finally { close(); }
+  });
+
+  test("uses the same hover plate for a notice and an assistant message in one turn", () => {
+    const rows: HistoryRow[] = [
+      { id: "user", kind: "user", text: "Hello", turn: 1 },
+      { id: "reply", kind: "assistant", text: "A reply", timestamp: 345_000, turn: 1 },
+      { id: "notify:hover", kind: "extension-notice", lane: "chat", severity: "warning", text: "A warning", timestamp: 345_000, turn: 1 },
+    ];
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const rowPlate = (tree: Element, id: string) => {
+      const plates = tree.byId(`rpc-turn-part-${id}`).nodes.filter((node): node is Element =>
+        node instanceof Element && node.styles.has("bg") && node.styles.has("rounded"));
+      expect(plates).toHaveLength(1);
+      return plates[0]!.styles.get("bg");
+    };
+    try {
+      syncVisible();
+      draw().byId("rpc-copy-reply").fire("on_hover", true);
+      const replyPlate = rowPlate(draw(), "reply");
+      draw().byId("rpc-copy-notify:hover").fire("on_hover", true);
+      expect(rowPlate(draw(), "notify:hover")).toEqual(replyPlate);
+    } finally { close(); }
+  });
+
   test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
     const rows: HistoryRow[] = [
       { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },

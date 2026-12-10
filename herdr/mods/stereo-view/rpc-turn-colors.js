@@ -318,6 +318,15 @@ export function rpcSignalColor(theme, signal) {
   return ink && hue ? hex(mix(ink, hue, 0.62)) : theme.muted;
 }
 
+/** Notice ink keeps the theme's severity hue without mixing it with foreground text.
+ * @param {{muted: string}} theme @param {string} [signal]
+ */
+export function rpcNoticeSignalColor(theme, signal) {
+  const muted = rgb(theme.muted);
+  const hue = signal && rgb(signal);
+  return muted && hue ? hex(mix(hue, muted, 0.2)) : theme.muted;
+}
+
 /** Keep a card distinct over the actual row beneath it, including on hover.
  * @param {NativeTheme} theme @param {string} [color] @param {string} [parent]
  */

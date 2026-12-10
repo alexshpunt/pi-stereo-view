@@ -23,6 +23,11 @@ export class RpcGuiHistory {
     const result = [];
     for (const row of rows) {
       if (row.pendingSend) { result.push(row); continue; }
+      // An ephemeral notice belongs to the current turn without creating a turn boundary.
+      if (row.kind === "extension-notice") {
+        result.push(row.turn === turn ? row : { ...row, turn });
+        continue;
+      }
       const current = typeof row.turn === "number" ? row.turn : sourceTurn;
       const advance = Math.max(0, current - sourceTurn);
       sourceTurn = current;
