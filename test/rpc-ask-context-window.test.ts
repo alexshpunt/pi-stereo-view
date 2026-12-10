@@ -76,6 +76,7 @@ describe("the context window", () => {
       const markdown = [...view.walk()].find(node => node.kind === "TextView.markdown");
       expect(markdown?.args[1]).toBe(source);
       expect(markdown?.styles.get("scrollable")).toEqual([true]);
+      expect(markdown?.styles.get("focus_ring_color")).toEqual(["#1f62d0"]);
     }
   });
 

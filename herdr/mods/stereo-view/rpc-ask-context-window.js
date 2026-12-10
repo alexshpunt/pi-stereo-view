@@ -151,7 +151,7 @@ function markdownContext(copy, host, flow, question, entry, t) {
   const view = renderMarkdown(TextView, `kc-markdown-${flow.flowId}-${question.id}`, entry.text, {
     theme: t, fontFamily: ui, fontSize: uiSize, monoSize, unifiedTypography: true,
     inlineCode: true, markdownParent: t.background,
-  }, false).scrollable(true).size_full().min_w(0).px(PAD);
+  }, false).scrollable(true).focus_ring_color(t.accent).size_full().min_w(0).px(PAD);
   // The focus ring belongs outside the existing text inset, not over glyphs.
   const body = v_flex().size_full().min_h(0)
     .child(div().w_full().flex_1().min_h(0).pt(PAD / 2).child(view));
