@@ -45,9 +45,12 @@ test("ships only public runtime files and loads the installed archive in real Pi
     expect(manifest.private).not.toBe(true);
     expect(manifest.license).toBe("MIT");
     const guiPackages = ["@xmldom/xmldom", "beautiful-mermaid", "marked", "parse5", "vega", "vega-interpreter", "vega-lite"];
+    const guiManifest = JSON.parse(await readFile(path.resolve("gui-dependencies/package.json"), "utf8"));
+    expect(Object.keys(guiManifest.dependencies).sort()).toEqual([...guiPackages].sort());
     for (const name of guiPackages) {
       await expect(access(path.join(runtime, "node_modules", name))).rejects.toMatchObject({ code: "ENOENT" });
       expect(manifest.peerDependenciesMeta[name]).toEqual({ optional: true });
+      expect(manifest.peerDependencies[name]).toBe(guiManifest.dependencies[name]);
     }
     expect(manifest.peerDependencies).toMatchObject({
       "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*",
