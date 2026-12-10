@@ -2,6 +2,11 @@ type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
 let nativeSummaryFit = false;
+let nativeTextViewMaxLines = false;
+
+export function setNativeTextViewMaxLines(supported: boolean) {
+  nativeTextViewMaxLines = supported;
+}
 
 export function setNativeSummaryFit(supported: boolean) {
   nativeSummaryFit = supported;
@@ -22,6 +27,7 @@ export class Element {
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
         if (property === "then" || property === "toJSON") return undefined;
+        if (property === "max_lines" && !nativeTextViewMaxLines) return undefined;
         return (...args: unknown[]) => {
           const last = args.at(-1);
           if (property.startsWith("on_") && typeof last === "function") {

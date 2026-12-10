@@ -212,9 +212,12 @@ export function contextPeek(ctx, question) {
     : text().when(mono, el => el.font_family(ctx.typography.mono)).whitespace_normal()
       .text_color(t.muted).child(lines.join("\n"));
   const maxHeight = ctx.lineHeight * PEEK_LINES;
-  const content = div().relative().w_full().min_w(0).max_h(maxHeight).overflow_hidden().child(preview);
-  // Pin the fade to the clamp rather than the content bottom: shorter previews remain untouched.
-  if (isMarkdownContext(question) && ctx.paintOverflowFade) {
+  const nativeClamp = isMarkdownContext(question) && typeof preview.max_lines === "function";
+  const clampedPreview = nativeClamp ? preview.max_lines(PEEK_LINES) : preview;
+  const content = div().relative().w_full().min_w(0).overflow_hidden()
+    .when(!nativeClamp, el => el.max_h(maxHeight)).child(clampedPreview);
+  // Older Apps lack whole-line clamping; retain their existing height and fade.
+  if (!nativeClamp && isMarkdownContext(question) && ctx.paintOverflowFade) {
     content.child(ctx.paintOverflowFade(t.background, false, "y").absolute().top(maxHeight - 8).left_0().w_full().h(8));
   }
   // The lines are a click target too (mockup `.peek-body`): mouse only, the Open button is the keyboard's way in.
