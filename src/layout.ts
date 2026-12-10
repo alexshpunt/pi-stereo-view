@@ -517,7 +517,7 @@ export class TranscriptLayout {
       durations: () => this.preferences.showToolDurations,
       usage: () => this.preferences.showModelUsage,
     };
-    const index = new NativeContentIndex(document, this.nested, () => this.preferences.nestedTree, metrics.usage);
+    const index = new NativeContentIndex(document, this.nested, () => this.preferences.nestedTree, metrics.usage, this.timestamps);
     this.index = index;
     // With turns off, every turn setting keeps its value but nothing marks, highlights or jumps.
     const on = (): boolean => this.preferences.turns;
@@ -548,7 +548,7 @@ export class TranscriptLayout {
     // The GUI owns separate document caches and viewport geometry. Rendering it must not change
     // terminal scroll positions or mouse hit testing.
     this.guiFactory = () => {
-      const guiIndex = new NativeContentIndex(document, this.nested, () => this.preferences.nestedTree, metrics.usage);
+      const guiIndex = new NativeContentIndex(document, this.nested, () => this.preferences.nestedTree, metrics.usage, this.timestamps);
       let guiHovered = 0;
       const guiTurns: DocumentTurns = {
         ...turns,
