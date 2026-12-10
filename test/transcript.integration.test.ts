@@ -245,6 +245,46 @@ test("refuses an unknown fullscreen layout once and leaves its native history us
   expect(screen.split("Pi's fullscreen layout is not supported.")).toHaveLength(2);
 });
 
+test.each(["dark", "light"])("resumes a synthetic Herdr delivery in Activity in the %s theme", async theme => {
+  const cwd = await mkdtemp(path.resolve("tmp/herdr-session-"));
+  directories.push(cwd);
+  const agent = await columnAgent();
+  await writeFile(path.join(agent, "settings.json"), JSON.stringify({ theme }));
+  const saved = path.join(cwd, "recorded-session.jsonl");
+  const run = async (prompt: string, resumed: boolean): Promise<string> => {
+    await new PiIntegrationTest({
+      testName: resumed ? "herdr-resumed" : "herdr-original", artifactsDir: path.resolve("tmp/test-runs"), cwd,
+      piCommand: path.resolve("test/fixtures/pi-host.sh"), isolateUserResources: false,
+      environment: { PI_CODING_AGENT_DIR: agent, PI_TRANSCRIPT_TEST_SESSION: resumed ? saved : "", TRANSCRIPT_PROBE_DELIVERY: resumed ? "1" : "0" },
+      rawMode: false, tuiSize: { cols: 120, rows: 35 },
+      extensions: [path.resolve("src/index.ts"), path.resolve("test/fixtures/native-probe.ts")], tools: [],
+      conversation: [assistantMessage([text("SYNTHETIC ANSWER")])],
+    }).run(prompt);
+    return clean(JSON.parse(await readFile(path.join(cwd, "native-snapshot.json"), "utf8")));
+  };
+  await run('<hc from="t3nh">SYNTHETIC DELIVERY\nSECOND DELIVERY LINE</hc>', false);
+  const savedSession = SessionManager.open(saved);
+  savedSession.appendCustomMessageEntry("herdr", "SYNTHETIC STOP NOTICE", false);
+  savedSession.appendCustomMessageEntry("herdr", "SYNTHETIC IDLE REMINDER", false);
+  const screen = await run("SYNTHETIC USER", true);
+  if (process.env.HERDR_EVIDENCE) console.log(screen);
+  expect(screen).not.toContain("SYNTHETIC STOP NOTICE");
+  expect(screen).not.toContain("SYNTHETIC IDLE REMINDER");
+  const rows = screen.split("\n").filter(line => line.includes("║"));
+  const activity = rows.map(line => line.split("║")[0]).join("\n");
+  const chat = rows.map(line => line.split("║").slice(1).join("║")).join("\n");
+  expect(activity).toContain("SYNTHETIC DELIVERY");
+  expect(chat).not.toContain("SYNTHETIC DELIVERY");
+  expect(chat).toContain("SYNTHETIC USER");
+  const frames: { collapsed: string[]; expanded: string[] } = JSON.parse(await readFile(path.join(cwd, "delivery-frames.json"), "utf8"));
+  expect(clean(frames.expanded)).toContain("SECOND DELIVERY LINE");
+  expect(clean(frames.expanded)).not.toEqual(clean(frames.collapsed));
+  if (process.env.HERDR_EVIDENCE) {
+    await mkdir(path.resolve("tmp/lpt-2535-evidence"), { recursive: true });
+    await writeFile(path.resolve(`tmp/lpt-2535-evidence/${theme}-terminal.json`), JSON.stringify(frames));
+  }
+});
+
 test("resumes native history and shows only the selected session branch", async () => {
   const cwd = await mkdtemp(path.resolve("tmp/session-"));
   directories.push(cwd);

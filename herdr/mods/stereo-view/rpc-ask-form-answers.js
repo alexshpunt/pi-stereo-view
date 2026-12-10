@@ -63,6 +63,13 @@ export function hasNotes(answer) {
   return Boolean(answer) && (hasText(answer.note) || Object.values(answer.optionNotes).some(hasText) || allIds(answer.images).length > 0);
 }
 
+/** Typed work needs confirmation before cancellation; choices and images alone do not. */
+export function hasTypedText(form) {
+  return hasText(form.comments.submit) || hasText(form.comments.cancel)
+    || Object.values(form.answers).some(answer => hasText(answer.customText) || hasText(answer.note)
+      || Object.values(answer.optionNotes).some(hasText));
+}
+
 /** The reader has put something into the form that a cancellation would lose. */
 export function isDirty(form) {
   return form.skipped.length > 0 || hasText(form.comments.submit) || hasText(form.comments.cancel)

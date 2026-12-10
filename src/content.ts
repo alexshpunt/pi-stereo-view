@@ -3,12 +3,13 @@ import { searchText, type SearchEntry } from "./search.ts";
 import { NestedCalls } from "./nested-calls.ts";
 import { sameValues } from "./render-cache.ts";
 import { usageLabel, type RecordedUsage, type ToolMetrics } from "./recorded-metrics.ts";
+import { displayedText, herdrDelivery, deliveryPreviewText } from "../herdr/mods/stereo-view/rpc-message-text.js";
 
 export type Pane = "activity" | "chat";
-export type ContentKind = "dialogue" | "system" | "thinking" | "tool" | "shell";
+export type ContentKind = "dialogue" | "system" | "thinking" | "tool" | "shell" | "delivery";
 
 const panes: Record<ContentKind, Pane> = {
-  dialogue: "chat", system: "chat", thinking: "activity", tool: "activity", shell: "activity",
+  dialogue: "chat", system: "chat", thinking: "activity", tool: "activity", shell: "activity", delivery: "activity",
 };
 
 interface NativeContent extends Component {
@@ -126,6 +127,8 @@ interface Classified {
   toolCallId: unknown;
   parentId: unknown;
   custom: unknown;
+  userTime?: number;
+  userText?: unknown;
   /** Assistant inputs: Pi replaces the content array whenever it rebuilds the message's blocks. */
   content?: Component[];
   contentLength?: number;
@@ -222,7 +225,8 @@ export class NativeContentIndex {
    * shows as the caller's tree. Off, the panel stays one original entry beside its owner.
    */
   constructor(private readonly source: Container, readonly nested = new NestedCalls(), readonly nestedTrees: () => boolean = () => true,
-    private readonly showUsage: () => boolean = () => false) {}
+    private readonly showUsage: () => boolean = () => false,
+    private readonly userTimes?: { prepare(components: Component[]): void; userTime(component: Component): number | undefined }) {}
 
   /**
    * Native history cannot change while Pi lays out one frame, so the panes of a pass
@@ -295,7 +299,7 @@ export class NativeContentIndex {
     let worked = false;
     for (const [position, entry] of content.entries()) {
       if (!positions.has(entry.source)) positions.set(entry.source, position);
-      if (entry.owner === entry.source && TURN_STARTS.has(nameOf(entry.source))) {
+      if (entry.kind !== "delivery" && entry.owner === entry.source && TURN_STARTS.has(nameOf(entry.source))) {
         if (turn === 0 || worked) { turn++; worked = false; }
       } else if (turn) worked = true;
       if (!turns.has(entry.source)) turns.set(entry.source, turn);
@@ -324,6 +328,7 @@ export class NativeContentIndex {
     const usage = this.showUsage();
     if (verified && verified.children === children && verified.length === children.length && verified.last === children.at(-1) &&
       verified.parts === this.source.children.length && verified.revision === this.nested.revision && verified.trees === this.nestedTrees() && verified.usage === usage) return;
+    this.userTimes?.prepare(children);
     this.verify(history, usage);
     if (pass) pass.verified = { children, length: children.length, last: children.at(-1), parts: this.source.children.length, revision: this.nested.revision, trees: this.nestedTrees(), usage };
   }
@@ -331,7 +336,9 @@ export class NativeContentIndex {
   /** Whether a classified block still has the native inputs its entries were built from. */
   private unchanged(block: Classified): boolean {
     const component = block.component as NativeAssistant & NativeContent;
-    if (component.toolCallId !== block.toolCallId || parentOf(component) !== block.parentId || component.customComponent !== block.custom) return false;
+    if (component.toolCallId !== block.toolCallId || parentOf(component) !== block.parentId || component.customComponent !== block.custom ||
+      (nameOf(component) === "UserMessageComponent" &&
+        (component.text !== block.userText || this.userTimes?.userTime(component) !== block.userTime))) return false;
     if (block.content) {
       const children = component.contentContainer?.children;
       if (component.contentIsStale === true || children !== block.content || children.length !== block.contentLength ||
@@ -430,7 +437,11 @@ export class NativeContentIndex {
     } else {
       const adapter = nativeKinds[nameOf(component)];
       const content = component as NativeContent;
-      const kind = adapter?.accepts(content) ? adapter.kind : "system";
+      block.userTime = nameOf(component) === "UserMessageComponent" ? this.userTimes?.userTime(component) : undefined;
+      block.userText = nameOf(component) === "UserMessageComponent" ? content.text : undefined;
+      const delivery = nameOf(component) === "UserMessageComponent" ?
+        herdrDelivery(displayedText({ kind: "user", text: content.text, timestamp: block.userTime })) : null;
+      const kind = delivery ? "delivery" : adapter?.accepts(content) ? adapter.kind : "system";
       const parentId = block.parentId;
       const owner = kind === "system" && typeof parentId === "string" ? this.owners.get(parentId) : undefined;
       if (owner && this.expandedPanels.get(component) !== owner) {
@@ -443,6 +454,11 @@ export class NativeContentIndex {
         const adapter = nativeKinds[nameOf(part)];
         const partKind = adapter?.accepts(part as NativeContent) ? adapter.kind : "system";
         block.entries.push(this.entry(part, partKind, [], true, owner));
+      } else if (delivery) {
+        const preview = deliveryPreviewText(delivery.body);
+        block.entries.push({ source: component, owner: component, component: new Text(delivery.body, 1, 0), kind: "delivery", spacing, compact: true,
+          tool: () => ({ name: delivery.name ? `${delivery.address} ${delivery.name}` : delivery.address, args: preview, status: "unknown" }),
+          search: () => ({ label: delivery.address, text: delivery.body }) });
       } else block.entries.push(this.entry(component, kind, spacing, true, owner));
     }
     if (old) block.entries = block.entries.map(entry => reuse(entry, old.entries));

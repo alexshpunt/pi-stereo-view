@@ -84,6 +84,20 @@ describe("GUI history projection", () => {
     expect(raw[2]).toMatchObject({ kind: "user", copyText: messages[2]?.content });
   });
 
+  it("omits hidden Herdr stop notices and idle reminders from a synthetic saved branch", () => {
+    const rpc = new RpcPreviewHistory();
+    rpc.commit({ leafId: "3", entries: [
+      { type: "message", id: "0", parentId: null, message: { role: "user", content: "Human" } },
+      { type: "custom_message", id: "1", parentId: "0", customType: "herdr", display: false, content: "SYNTHETIC STOP NOTICE" },
+      { type: "custom_message", id: "2", parentId: "1", customType: "herdr", display: false, content: "SYNTHETIC IDLE REMINDER" },
+      { type: "message", id: "3", parentId: "2", message: { role: "user", content: '<hc from="t3nh">DELIVERY</hc>' } },
+    ] });
+    const rows = new RpcGuiHistory().project(rpc.rows());
+    expect(rows.some(row => row.kind === "delivery" && row.text?.includes("DELIVERY"))).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain("SYNTHETIC STOP NOTICE");
+    expect(JSON.stringify(rows)).not.toContain("SYNTHETIC IDLE REMINDER");
+  });
+
   it("preserves RPC turn changes attributable to hidden history events", () => {
     const rows = new RpcGuiHistory().project([
       input("m0", 1), work("m1.0", 1), work("m2.0", 2), delivery("m3", 4), work("m4.0", 4), input("m5", 5),

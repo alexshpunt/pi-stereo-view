@@ -51,7 +51,11 @@ test("projected headers reserve metric rows and activate their native disclosure
   expect(selection.text()).toBe("text");
   const find = new TreeFind(view);
   find.begin(); find.setQuery("text");
-  while (find.busy) find.step(10);
+  for (let steps = 0; find.busy && steps < 100; steps++) {
+    find.step(10);
+    find.takeJump();
+  }
+  expect(find.busy).toBe(false);
   expect(find.state().count).toBe(1);
   panels.close();
 });

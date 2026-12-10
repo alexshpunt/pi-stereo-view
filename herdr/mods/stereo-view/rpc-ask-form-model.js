@@ -20,7 +20,7 @@
 //
 // Questions, answers and drafts may be private: nothing here logs or traces them.
 import {
-  blankAnswer, blankComments, cancelCommentOf, committedCount, draftOf, hasNotes, hasText, isAnswered, isDirty, isSkipped,
+  blankAnswer, blankComments, cancelCommentOf, committedCount, draftOf, hasNotes, hasText, hasTypedText, isAnswered, isDirty, isSkipped,
   readDraft, responseOf, reviewStep, stepAfter, stepsOf, TEXT_LIMIT, typeOf, DRAFT_VERSION, hasOwn,
 } from "./rpc-ask-form-answers.js";
 import { FormImages } from "./rpc-ask-form-images.js";
@@ -30,7 +30,7 @@ export { blankAnswer, cancelCommentOf, draftOf, hasNotes, hasOwn, hasText, isAns
   stepsOf, typeOf, DRAFT_VERSION, TEXT_LIMIT };
 
 /** The ask_user settings of Herdr Settings (LPT-2240), at their defaults until a later slice reads them over the bridge. */
-export const DEFAULT_BEHAVIOUR = { confirmDismissWhenDirty: true, doublePressReviewShortcuts: true };
+export const DEFAULT_BEHAVIOUR = { confirmDismissWhenDirty: true };
 /** Try a few reads while the relay reconnects, then let the reader try another check. */
 const STATE_RETRY_MS = [500, 1000, 2000, 4000];
 const MAX_FINISHED = 32;
@@ -409,7 +409,7 @@ export class AskFormController {
     if (!form) return;
     if (form.jump) { form.jump = false; this.wake(); return; }
     if (form.editor) { this.saveEditor(); return; }
-    this.dismiss();
+    this.dismiss("Escape");
   }
 
   /** Commit and close the editor of a form: trimmed texts, and a custom answer that now has text is selected. */
@@ -525,24 +525,24 @@ export class AskFormController {
 
   // Answer and cancel ---------------------------------------------------------------------------------
 
-  /** Cancel from the question steps (the header's dismiss): with something chosen or written it asks to confirm first. */
-  dismiss() {
+  /** Cancel from the question steps, confirming first when typed text would be discarded. */
+  dismiss(control = "×") {
     const flow = this.flow();
     const form = this.form();
     if (!flow || !this.canAct(form)) return;
     this.#leave(form);
     // A queued form is not cancelled by the header's button or Escape: they put the whole queue aside, drafts kept.
     if (this.queue.isBackground(flow)) { void this.queue.putAside(); return; }
-    if (this.behaviour.confirmDismissWhenDirty && isDirty(form) && form.guard !== "dismiss") {
+    if (this.behaviour.confirmDismissWhenDirty && hasTypedText(form) && form.guard !== "dismiss") {
       form.guard = "dismiss";
-      form.notice = "This form has a draft. Cancel again to discard it.";
+      form.notice = `Your draft answers and notes will be lost. Press ${control} again to discard.`;
       this.wake();
       return;
     }
     void this.#send(form, "cancel");
   }
 
-  /** The Review buttons. The first press asks to confirm (doublePressReviewShortcuts), the second one sends. */
+  /** Submit immediately; confirm cancellation only when it would discard typed text. */
   review(action) {
     const flow = this.flow();
     const form = this.form();
@@ -556,9 +556,9 @@ export class AskFormController {
       return;
     }
     const trigger = `review:${action}`;
-    if (this.behaviour.doublePressReviewShortcuts && form.guard !== trigger) {
+    if (action === "cancel" && hasTypedText(form) && form.guard !== trigger) {
       form.guard = trigger;
-      form.notice = action === "submit" ? "Submit again to send these answers." : "Cancel again to discard this form.";
+      form.notice = "Your draft answers and notes will be lost. Press Confirm cancel to discard.";
       this.wake();
       return;
     }

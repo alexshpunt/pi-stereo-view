@@ -58,7 +58,7 @@ export class AskAnswerBridge {
   /**
    * @param {{
    *   controller: import("./rpc-ask-form-model.js").AskFormController,
-   *   windows: typeof import("./rpc-window-kit.js"),
+   *   windows: ReturnType<typeof import("./rpc-window-kit.js").createWindowKit>,
    *   preferWindow?: () => boolean,
    *   windowOpener?: () => { focus(): void } | undefined,
    *   images?: { allowed(target: object): boolean, list(flow: object, form: object, target: object): Array<{ id: string, mime: string, bytes: number, name?: string }>,

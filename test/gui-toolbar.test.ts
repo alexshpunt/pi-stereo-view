@@ -20,6 +20,8 @@ import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SET
 
 // @ts-expect-error The mod has no TypeScript declarations.
 import { paintRole } from "../herdr/mods/stereo-view/rpc-typography.js";
+// @ts-expect-error The mod has no TypeScript declarations.
+import { stereoViewShown } from "../herdr/mods/stereo-view/view-placement.js";
 import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 // @ts-expect-error The mod has no TypeScript declarations.
 import { skeletonWidth } from "../herdr/mods/stereo-view/skeleton.js";
@@ -161,7 +163,7 @@ function harness(stored?: string, probe?: ProbeFixture) {
   const source = readFileSync(new URL("../herdr/mods/stereo-view/main.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace("export default class StereoView", "return class StereoView");
   const names = { ...ui, ...env, skeletonWidth, overlaysSignature, surfaceSignature, nextCommand, composerRoute, composerAlive, composerFieldCommand, dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT, blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd, createSettingsPanel, createSearchBar, createSelection, dialogKey, createBoundedImageStore,
-    ...publish, paintRole, loadRpcComposer: probe?.loadComposer,
+    ...publish, paintRole, stereoViewShown, loadRpcComposer: probe?.loadComposer,
     hostApi: { ...(probe && probe.canStream !== false ? { spawnStream: () => { throw new Error("A hidden probe must not open a stream"); } } : {}),
       typography: () => ({ ...defaultTypography, zoom, roles: { ...defaultTypography.roles,
         "legacy.stereoHistory": { ...defaultTypography.roles["legacy.stereoHistory"],
