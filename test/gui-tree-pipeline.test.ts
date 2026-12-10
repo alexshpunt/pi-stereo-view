@@ -207,7 +207,7 @@ describe("images", () => {
     layout.rebuild(100);
     expect(imageRows({ w: 800, h: 400 }, 100)).toBe(Math.ceil(80 * 0.5 / 2) + 1);
     layout.measure(0);
-    expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100));
+    expect(layout.heights[0]).toBe(1 + 2 + imageRows({ w: 800, h: 400 }, 100));
   });
   it("gives an image a box of whole rows that keeps its shape at the real cell size, whatever the aspect ratio", () => {
     const ratio = 0.41; // a cell 9 px wide in a 22 px row
@@ -236,24 +236,24 @@ describe("images", () => {
     ready.add("i");
     layout.rebuild(100);
     layout.measure(0);
-    expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100, 0.5));
+    expect(layout.heights[0]).toBe(1 + 2 + imageRows({ w: 800, h: 400 }, 100, 0.5));
     layout.setCellRatio(0.41);
-    expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100, 0.41));
+    expect(layout.heights[0]).toBe(1 + 2 + imageRows({ w: 800, h: 400 }, 100, 0.41));
     expect(layout.totalRows).toBe(layout.heights[0]);
   });
   it("reserves one line, not the image's height, for a bitmap that is not there yet or cannot be loaded", () => {
     const { layout, ready } = imageLayout();
     expect(layout.heights[0]).toBeLessThan(imageRows({ w: 800, h: 400 }, 100));
     layout.measure(0);
-    expect(layout.heights[0]).toBe(2 + 2 + 1);
+    expect(layout.heights[0]).toBe(1 + 2 + 1);
     ready.add("i");
     // The bitmap arrived: the item takes the image's rows, and the sum of heights follows.
     expect(layout.imageChanged("i")).toBe(imageRows({ w: 800, h: 400 }, 100) - 1);
-    expect(layout.heights[0]).toBe(2 + 2 + imageRows({ w: 800, h: 400 }, 100));
+    expect(layout.heights[0]).toBe(1 + 2 + imageRows({ w: 800, h: 400 }, 100));
     expect(layout.totalRows).toBe(layout.heights[0]);
     ready.delete("i");
     layout.imageChanged("i");
-    expect(layout.heights[0]).toBe(2 + 2 + 1);
+    expect(layout.heights[0]).toBe(1 + 2 + 1);
     expect(layout.imageChanged("other")).toBe(0);
   });
   it("re-heights an unmeasured (estimated) item when its image arrives", () => {
@@ -303,7 +303,7 @@ describe("tree pipeline", () => {
     expect(sent.some(id => ids.includes(id))).toBe(false);
   });
 
-  it("sends exact heights that equal what the GUI measures itself", async () => {
+  it("measures loaded bodies locally rather than accepting Pi's generic heights", async () => {
     const many = Array.from({ length: 40 }, (_, i) => i % 3 === 0
       ? new BashExecutionComponent(`cmd ${i} ${"word ".repeat(i)}`, Array.from({ length: i % 17 }, (_, n) => `line ${n} ${"é ".repeat(n * 5)}`))
       : new UserMessageComponent(`message ${i}\n${"lorem ipsum ".repeat(i * 3)}\n\n中文 text`));
@@ -314,7 +314,8 @@ describe("tree pipeline", () => {
     withPi.changed({ kind: "snapshot", at: 0, removed: 0, inserted: many.length, last: true });
     withPi.setCols(37); // sends the width; the fake stream answers at once
     expect(withPi.awaitingPi).toBe(0);
-    expect(withPi.layout.unmeasured).toBe(0); // nothing is left to estimate or measure
+    expect(withPi.layout.unmeasured).toBe(many.length); // loaded bodies use GUI wrapping and chrome
+    for (let i = 0; i < withPi.layout.count; i++) withPi.layout.measure(i);
     const local = new TreeLayout(client.model);
     local.cols = 37;
     local.rebuild(37);
@@ -323,7 +324,12 @@ describe("tree pipeline", () => {
     // A new width is asked for again, and a stale answer for the old width is ignored.
     withPi.setCols(20);
     expect(withPi.layout.cols).toBe(20);
-    expect(withPi.layout.unmeasured).toBe(0);
+    expect(withPi.layout.unmeasured).toBe(many.length);
+    expect(withPi.applyHeights({ cols: 37, ids: [client.model.items[0].id], h: [999], last: true })).toBe(false);
+    for (let i = 0; i < withPi.layout.count; i++) withPi.layout.measure(i);
+    local.rebuild(20);
+    for (let i = 0; i < local.count; i++) local.measure(i);
+    expect(Array.from(withPi.layout.heights)).toEqual(Array.from(local.heights));
   });
 
   it("changes the width without walking the items: heights stay until measured here or sent by Pi", () => {
@@ -345,13 +351,13 @@ describe("tree pipeline", () => {
     const same = before.filter((height, i) => i !== anchor && height === view.layout.heights[i]).length;
     expect(same).toBe(before.length - 1);
     expect(view.layout.version).toBe(version + (view.layout.heights[anchor] === before[anchor] ? 0 : 1));
-    // ...the item at the top is exact at the new width at once, the rest are measured when they come on screen.
+    // ...visible items are measured on the next frame, not during the resize.
+    expect(view.layout.unmeasured).toBe(view.layout.count);
+    const frame = view.frame();
     const local = new TreeLayout(client.model);
     local.rebuild(40);
     local.measure(anchor);
     expect(view.layout.heights[anchor]).toBe(local.heights[anchor]);
-    expect(view.layout.unmeasured).toBe(view.layout.count - 1);
-    const frame = view.frame();
     for (const entry of frame.window) expect(view.layout.measured[entry.index]).toBe(1);
   });
 

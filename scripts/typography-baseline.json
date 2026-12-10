@@ -44,7 +44,6 @@
   ["herdr/mods/stereo-view/rpc-terminal-popup.js","line-height","renderPanel","line_height(`${lineHeight}px`)","1.5"],
   ["herdr/mods/stereo-view/rpc-terminal-popup.js","line-height","renderPanel","line_height(`${lineHeight}px`)","1.5"],
   ["herdr/mods/stereo-view/rpc-terminal-popup.js","line-height","renderPanel","line_height(`${lineHeight}px`)","1.5"],
-  ["herdr/mods/stereo-view/rpc-window-kit.js","font-weight","render","font_weight(dialog ? 600 : 400)","600, 400"],
   ["herdr/mods/stereo-view/settings.js","font-size","createSettingsPanel > render","text_size(15)","15"],
   ["herdr/mods/stereo-view/settings.js","font-weight","createSettingsPanel > render","font_semibold()",""],
   ["herdr/mods/stereo-view/settings.js","font-weight","createSettingsPanel > render","font_semibold()",""],

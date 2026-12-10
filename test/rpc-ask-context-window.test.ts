@@ -8,6 +8,7 @@ vi.mock("herdr", () => ({
   closeOverlay: (id: number) => { app.closed.push(id); },
   props: () => undefined,
   settings: () => ({ zoom: 1 }),
+  typography: () => ({ weights: { body: 400, label: 600 } }),
   theme: () => ({ background: "#ffffff", foreground: "#111111", muted: "#777777", border: "#dddddd", accent: "#1f62d0", hover: "#0000000c" }),
   uiPixels: (n: number) => n,
 }));

@@ -304,7 +304,11 @@ describe("cost per frame", () => {
     ui.selection.start(ui.selection.pointAt(10, 3)!);
     ui.selection.extend(ui.selection.pointAt(view.layout.totalRows - 5, 3)!);
     ui.find.begin(); ui.find.setQuery("needle");
-    while (ui.find.busy) ui.find.step(4);
+    for (let steps = 0; ui.find.busy && steps < 10000; steps++) {
+      ui.find.step(4);
+      ui.find.takeJump();
+    }
+    expect(ui.find.busy).toBe(false);
     expect(ui.find.search.hits).toHaveLength(5000);
     const frame = () => {
       const started = performance.now();
