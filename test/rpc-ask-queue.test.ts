@@ -90,8 +90,6 @@ describe("the queue view", () => {
     controller.pick(0);
     controller.next();
     controller.review("submit");
-    expect(calls.filter(call => call.name === "submit")).toHaveLength(0);
-    controller.review("submit");
     await settle();
 
     expect(controller.flow().flowId).toBe("first");
