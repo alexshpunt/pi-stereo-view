@@ -285,6 +285,49 @@ test.each(["dark", "light"])("resumes a synthetic Herdr delivery in Activity in 
   }
 });
 
+test("routes synthetic extension messages and ordinary near-misses live and after resume", async () => {
+  const cwd = await mkdtemp(path.resolve("tmp/custom-session-"));
+  directories.push(cwd);
+  const agent = await columnAgent();
+  const saved = path.join(cwd, "recorded-session.jsonl");
+  const run = async (resumed: boolean): Promise<string> => {
+    await new PiIntegrationTest({
+      testName: resumed ? "custom-resumed" : "custom-live", artifactsDir: path.resolve("tmp/test-runs"), cwd,
+      piCommand: path.resolve("test/fixtures/pi-host.sh"), isolateUserResources: false,
+      environment: { PI_CODING_AGENT_DIR: agent, PI_TRANSCRIPT_TEST_SESSION: resumed ? saved : "",
+        TRANSCRIPT_SYNTHETIC_MESSAGES: resumed ? "0" : "1" },
+      rawMode: false, tuiSize: { cols: 120, rows: 45 },
+      extensions: [path.resolve("src/index.ts"), path.resolve("test/fixtures/native-probe.ts"),
+        path.resolve("test/fixtures/synthetic-custom-messages.ts")], tools: [],
+      conversation: [assistantMessage([text("SYNTHETIC ANSWER")])],
+    }).run(resumed ? "RESUME USER" : '<hc from="invalid">NEAR MISS USER</hc>');
+    return clean(JSON.parse(await readFile(path.join(cwd, "native-snapshot.json"), "utf8")));
+  };
+  const assertRouting = (screen: string): void => {
+    const rows = screen.split("\n").filter(line => line.includes("║"));
+    const activity = rows.map(line => line.split("║")[0]).join("\n");
+    const chat = rows.map(line => line.split("║").slice(1).join("║")).join("\n");
+    for (const marker of ["SYNTHETIC FINDING", "SYNTHETIC CONTINUATION"]) {
+      expect(activity).toContain(marker);
+      expect(chat).not.toContain(marker);
+    }
+    for (const marker of ["SYNTHETIC STOP NOTICE", "SYNTHETIC IDLE REMINDER", "SYNTHETIC CONTEXT REMINDER"]) {
+      expect(screen).not.toContain(marker);
+    }
+    expect(chat).toContain("NEAR MISS USER");
+    expect(activity).not.toContain("NEAR MISS USER");
+  };
+  assertRouting(await run(false));
+  const entries = SessionManager.open(saved).getEntries();
+  for (const [customType, content, display] of [["throughput-finding", "SYNTHETIC FINDING", true],
+    ["pi-reload-self-continuation", "SYNTHETIC CONTINUATION", true], ["herdr", "SYNTHETIC STOP NOTICE", false],
+    ["herdr", "SYNTHETIC IDLE REMINDER", false], ["herdr", "SYNTHETIC CONTEXT REMINDER", false]] as const) {
+    expect(entries.some(entry => entry.type === "custom_message" && entry.customType === customType &&
+      entry.content === content && entry.display === display)).toBe(true);
+  }
+  assertRouting(await run(true));
+});
+
 test("resumes native history and shows only the selected session branch", async () => {
   const cwd = await mkdtemp(path.resolve("tmp/session-"));
   directories.push(cwd);

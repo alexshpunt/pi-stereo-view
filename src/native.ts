@@ -727,7 +727,7 @@ export class NativeDocument extends Container {
     else this.streamer?.clear();
     this.updateGroups(display.group);
     const searched = this.searchAnchor ? this.index.entries(this.pane).find(entry => entry.source === this.searchAnchor!.entry.source) : undefined;
-    this.searchTool = searched?.owner;
+    this.searchTool = searched?.kind === "delivery" ? searched.source : searched?.owner;
     const entries = this.index.entries(this.pane);
     const trees = this.treesFor(entries);
     const view = locateMatch || this.measureAll ? undefined : this.viewport?.();
@@ -791,7 +791,7 @@ export class NativeDocument extends Container {
       let nativeBody = true;
       let bodyDepth = 0;
       let separate = visibleBlock;
-      const group = this.groups.get(entry.owner);
+      const group = entry.kind === "delivery" ? undefined : this.groups.get(entry.owner);
       const grouped = group !== undefined && group.calls.length > 1;
       if (rowed || grouped) {
         bodyDepth = (grouped ? 1 : 0) + (rowed ? 1 : 0);
@@ -806,7 +806,7 @@ export class NativeDocument extends Container {
           toolRun = true;
           visibleBlock = true;
         }
-        nativeBody = members && (!rowed || this.toolOpen(entry.owner));
+        nativeBody = members && (!rowed || this.toolOpen(entry.kind === "delivery" ? entry.source : entry.owner));
         // A body directly under its call's row or its group's header needs no separator.
         separate = !rowed && !head && visibleBlock;
       }
@@ -816,7 +816,7 @@ export class NativeDocument extends Container {
       if (nativeBody && tree) {
         // Native blocks bring their own separator; a tree needs one to stand apart from the block above.
         if (separate) { const gap = new Spacer(1); result.push(gap); project("gap", gap); treeOffset = 1; }
-        const panels = entries.filter(panel => panel.owner === component && panel.source !== component);
+        const panels = entries.filter(panel => panel.owner === component && panel.source !== component && panel.kind !== "delivery");
         tree.setBodies(this.treeBody(entry), panels.map(panel => this.treeBody(panel)), this.searchAnchor?.entry.source, !rowed ? entry.tool?.() : undefined);
         result.push(tree);
         project("tree", tree, bodyDepth);
@@ -912,7 +912,7 @@ export class NativeDocument extends Container {
     };
     for (let index = 0; index < entries.length; index++) {
       const entry = entries[index];
-      if (entry.owner !== entry.source && trees.has(entry.owner)) continue;
+      if (entry.kind !== "delivery" && entry.owner !== entry.source && trees.has(entry.owner)) continue;
       const component = entry.source;
       const rowed = entry.kind === "delivery" || (display.compact && entry.kind === "tool" && !this.live(entry.owner));
       const tree = trees.get(component);

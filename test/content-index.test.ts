@@ -76,6 +76,19 @@ test("Herdr deliveries stay in the current turn and leave ordinary or malformed 
   expect(index.turn(invalid[0])).toBe(index.turn(user) + 1);
 });
 
+test("visible extension messages are Activity work in the current turn; hidden messages stay hidden", () => {
+  const user = new UserMessageComponent("a user message", 0, 0);
+  const visible = new CustomMessageComponent("first line\nsecond line", { customType: "throughput-finding", display: true, content: "first line\nsecond line" });
+  const hidden = new CustomMessageComponent("hidden context", { customType: "context-warning", display: false, content: "hidden context" });
+  const nearMiss = new UserMessageComponent("Context is 95% full; approximately 5% remains.", 0, 0);
+  const { index } = setup(user, visible, hidden, nearMiss);
+  expect(index.entries("activity").find(entry => entry.source === visible)?.tool?.()).toMatchObject({ name: "throughput-finding", args: "first line second line" });
+  expect(index.entries().some(entry => entry.source === hidden)).toBe(false);
+  expect(index.entries("chat").map(entry => entry.source)).toContain(nearMiss);
+  expect(index.entries("chat").map(entry => entry.source)).not.toContain(visible);
+  expect(index.turn(visible)).toBe(index.turn(user));
+});
+
 test("chrono deliveries use the associated message time and reclassify if it becomes known", () => {
   const delivery = new UserMessageComponent('[2026-12-10T08:03:09.822Z]\n<hc from="t3nh">body</hc>', 0, 0);
   const source = new Container();
@@ -307,7 +320,7 @@ test("search and copy retain visible custom message content as well as its messa
 });
 
 class CustomMessageComponent extends Text {
-  constructor(text: string, readonly message: { details: { parentToolCallId: string } }) { super(text, 0, 0); }
+  constructor(text: string, readonly message: { details?: { parentToolCallId: string }; customType?: string; display?: boolean; content?: string }) { super(text, 0, 0); }
 }
 
 test("late custom messages use the same execution grouping as custom entries", () => {
@@ -318,6 +331,24 @@ test("late custom messages use the same execution grouping as custom entries", (
   const { history, index } = setup(first, second, output);
   expect(index.entries("activity").map(entry => entry.source)).toEqual([first, output, second]);
   expect(history.children).toEqual([first, second, output]);
+});
+
+test("visible custom output retains its execution owner and becomes its own activity row", () => {
+  const parent = new ToolExecutionComponent("TOOL", 0, 0);
+  const output = new CustomMessageComponent("completed output", {
+    customType: "worker-result", display: true, content: "completed output", details: { parentToolCallId: parent.toolCallId },
+  });
+  const firstUser = new UserMessageComponent("first", 0, 0);
+  const secondUser = new UserMessageComponent("second", 0, 0);
+  const { index } = setup(firstUser, parent, secondUser, output);
+  const entry = index.entries("activity").find(item => item.source === output)!;
+  expect(entry.owner).toBe(parent);
+  expect(entry.kind).toBe("delivery");
+  expect(entry.tool?.().name).toBe("worker-result");
+  expect(index.turn(output)).toBe(index.turn(secondUser));
+  expect(index.copy(entry, 80)).toContain("completed output");
+  const parentEntry = index.entries("activity").find(item => item.source === parent)!;
+  expect(index.copy(parentEntry, 80)).not.toContain("completed output");
 });
 
 test("custom output follows a known execution owner, while an unowned custom entry stays in Conversation", () => {

@@ -776,7 +776,7 @@ export class RpcPreviewView {
     return chat || activity;
   }
 
-  /** Keep completed questions and session notices readable when Activity is hidden. */
+  /** Keep completed questions readable when Activity is hidden. */
   syncChatRows() { return this.paintHistoryRows(this.chat); }
 
   historyLane(column, source) {
@@ -787,7 +787,7 @@ export class RpcPreviewView {
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
       if (!this.activity) return row.kind !== "reasoning" && !row.pendingSend;
       if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
-      if (row.kind === "delivery") return hidden && !!row.delivery.title;
+      if (row.kind === "delivery") return false;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
     });
@@ -1898,12 +1898,12 @@ export class RpcPreviewView {
         .text_size(this.metadataSize()).child(leading)
         .child(this.deliveryLabel(title, div().flex_none().font_semibold().text_color(t.foreground)
           .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate())).tooltip(tooltip))
-        .when(!!caption, el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
+        .when(!!caption && (open || !compact || !delivery.title || delivery.herdr), el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
           .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
         .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface)));
-    const actions = this.activityActions(row, t, surface, open);
+    const actions = this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr);
     if (actions) header.child(actions);
     this.watchTurnPointer(header, row, "header");
     card.child(header);
