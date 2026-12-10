@@ -1,6 +1,7 @@
 interface PreviewRow {
   id: string;
   kind: string;
+  severity?: import("../../../src/rpc-f-notices.ts").NoticeSeverity;
   text?: string;
   streaming?: boolean;
   saved?: boolean;
