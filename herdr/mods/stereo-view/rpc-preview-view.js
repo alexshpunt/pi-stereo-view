@@ -33,6 +33,7 @@ import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
+import { estimateNotice, renderNotice } from "./rpc-f-notice.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { createReplyRenderer, renderInertMarkdown } from "./reply-renderer.js";
 import { ReplyDiagrams } from "./reply-diagrams.js";
@@ -775,17 +776,18 @@ export class RpcPreviewView {
     return chat || activity;
   }
 
-  /** Keep completed questions and session notices readable when Activity is hidden. */
+  /** Keep completed questions readable when Activity is hidden. */
   syncChatRows() { return this.paintHistoryRows(this.chat); }
 
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
     const hidden = this.activity && !this.splitLayout().open;
     const lane = projected.filter(row => {
+      if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
       if (!this.activity) return row.kind !== "reasoning" && !row.pendingSend;
       if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
-      if (row.kind === "delivery") return hidden && !!row.delivery.title;
+      if (row.kind === "delivery") return false;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
     });
@@ -921,6 +923,8 @@ export class RpcPreviewView {
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
+    if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(uiSize),
+      !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : ACTION_HEIGHT);
     const lines = this.messageText(row).split("\n");
     // Code units suffice for an estimate; only visible rows need exact native
     // measurements. Expanding every historical line into code points is costly.
@@ -1389,6 +1393,8 @@ export class RpcPreviewView {
           if (this.canGoTo(row, "button")) controlIds.add(`rpc-jump-${row.id}`);
           if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
           if (this.terminalLink(row)) controlIds.add(`rpc-terminal-${row.id}`);
+        } else if (row.kind === "extension-notice" && this.display?.showCopyButtons !== false) {
+          controlIds.add(`rpc-copy-${row.id}`);
         } else if (this.activity && row.kind === "tool" && row.askStatus) {
           controlIds.add(`rpc-disclosure-${row.id}`);
           if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
@@ -1483,7 +1489,8 @@ export class RpcPreviewView {
   visibleUsage(row) { return this.display?.showModelUsage === false ? undefined : row.usage; }
 
   canGoTo(row, trigger) {
-    if (!this.activity || this.display?.turns === false || (trigger === "clock" && !this.visibleClock(row))) return false;
+    if (row.kind === "extension-notice" || !this.activity || this.display?.turns === false ||
+        (trigger === "clock" && !this.visibleClock(row))) return false;
     const mode = this.display?.goTo ?? "both";
     if (mode !== trigger && mode !== "both") return false;
     const opposite = row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" ? this.chat : this.activity;
@@ -1599,7 +1606,7 @@ export class RpcPreviewView {
     }
     for (const [id, handle] of this.activityControlFocus) {
       const rowId = id.slice(id.indexOf("-", 4) + 1);
-      if (this.activity.index.has(rowId)) continue;
+      if (this.activity?.index.has(rowId) || this.chat.index.has(rowId)) continue;
       handle.release();
       this.activityControlFocus.delete(id);
     }
@@ -1720,7 +1727,9 @@ export class RpcPreviewView {
 
   copyButton(row, t, parent, visible = true) {
     const copied = this.copies.get(row.id);
-    const label = row.kind === "delivery" ? (row.delivery.title && !row.delivery.herdr ? "Copy session notice" : "Copy Herdr message")
+    const isNotice = row.kind === "extension-notice";
+    const label = isNotice ? "Copy notice"
+      : row.kind === "delivery" ? (row.delivery.title && !row.delivery.herdr ? "Copy session notice" : "Copy Herdr message")
       : row.kind === "tool" ? "Copy original tool payload"
         : row.kind === "reasoning" ? "Copy thought"
           : row.kind === "user" ? "Copy user message" : "Copy Pi reply";
@@ -1889,12 +1898,12 @@ export class RpcPreviewView {
         .text_size(this.metadataSize()).child(leading)
         .child(this.deliveryLabel(title, div().flex_none().font_semibold().text_color(t.foreground)
           .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate())).tooltip(tooltip))
-        .when(!!caption, el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
+        .when(!!caption && (open || !compact || !delivery.title || delivery.herdr), el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
           .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
         .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface)));
-    const actions = this.activityActions(row, t, surface, open);
+    const actions = this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr);
     if (actions) header.child(actions);
     this.watchTurnPointer(header, row, "header");
     card.child(header);
@@ -2134,6 +2143,20 @@ export class RpcPreviewView {
       pill: (visible, right) => this.clockPill(row, clock, t, this.activityClockLabel(visible), action, surface)
         .absolute().right(right).top_0(),
     }, false, row ? clock : "", this.clockInkHeight() + 2 * CLOCK_OUTSET);
+  }
+
+  noticeLineHeight(uiSize) { return Math.ceil(uiSize * NATIVE_LINE_RATIO); }
+
+  noticeClock(row, clock, t, fill, firstLine) {
+    const layers = rpcClockLayers(t, this.turnColors(row, t), fill, this.rowIsHighlighted(row));
+    return renderActivityClock({
+      sizingInk: sample => this.clockInk(this.clockDigits(sample)).opacity(0),
+      slot: (height, sizingInk, overlay) => h_flex().flex_none().relative().h(height).items_center()
+        .text_size(this.metadataSize()).child(sizingInk).child(overlay),
+      pill: ({ digits }) => this.clockInk(this.clockDigits(digits)).absolute().right_0()
+        .top((firstLine - this.clockInkHeight()) / 2).text_color(t.muted)
+        .when(!!layers.rest, pill => pill.bg(layers.rest)),
+    }, false, clock, firstLine);
   }
 
   /** All Activity rows start with time, fold and content. Nonfoldable rows keep the fold column.
@@ -2450,10 +2473,10 @@ export class RpcPreviewView {
     const colors = this.turnColors(row, t);
     const onMessage = (row.kind === "user" && !row.pendingSend) || row.kind === "assistant";
     let fill = colors.fill;
-    if (onMessage) {
+    if (onMessage || row.kind === "extension-notice") {
       if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
       else if (this.turnHover.highlightsRow(row) && this.display?.turns && this.display.turnHover && row.turn) {
-        fill = row.kind === "assistant" ? rpcReplySurface(t, fill) : rpcRowSurface(t, fill);
+        fill = row.kind === "user" ? rpcRowSurface(t, fill) : rpcReplySurface(t, fill);
       }
     }
     const ctx = { theme: t, scale: zoom, fontSize: uiSize, fontFamily: ui,
@@ -2466,8 +2489,8 @@ export class RpcPreviewView {
     // Width is part of the measurement key, not of the retained text view's identity.
     const content = v_flex().id(`rpc-row-size-${row.id}/${width}`).w_full().flex_none().gap(PART_GAP)
       .on_size_change(size => this.measure(column, row, size.height / zoom));
-    const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" || row.kind === "send-receipt"
-      ? 0 : this.messageHeaderHeight(row);
+    const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" ||
+      row.kind === "send-receipt" || row.kind === "extension-notice" ? 0 : this.messageHeaderHeight(row);
     if (headerHeight) content.child(this.messageHeader(row, t, fill));
     // Expanded Activity cards belong to the resting turn. An unrelated hover
     // can tint the turn behind them without re-tinting the cards themselves.
@@ -2609,6 +2632,14 @@ export class RpcPreviewView {
       content.child(card);
     } else if (row.kind === "reasoning") {
       content.child(this.reasoningCard(column, row, t, fill, restingTint));
+    } else if (row.kind === "extension-notice") {
+      const firstLine = this.noticeLineHeight(uiSize);
+      const clock = this.visibleClock(row);
+      const copy = this.display?.showCopyButtons === false ? null
+        : this.copyButton(row, t, fill, this.activityControlsVisible(row));
+      const notice = renderNotice(row, { t, ui, uiSize, firstLine, copy,
+        clock: clock ? this.noticeClock(row, clock, t, fill, firstLine) : null });
+      content.child(this.watchTurnPointer(notice, row, "header"));
     } else if (row.kind === "assistant") {
       const data = this.replies.get(row.id)?.data;
       const reply = typeof data?.markdown === "string" && (data.markdown === row.text || !row.streaming) ? data : { markdown: row.text };
@@ -2914,7 +2945,7 @@ export class RpcPreviewView {
         previousTurn, rows[index + 1]?.turn, turnHot(turn),
         stripe && this.turnGap(column, index) > 0 && turnHot(previousTurn),
         this.rowIsLanding(row), this.turnHover.highlightsRow(row), clock, header, action,
-        activity && this.activityControlsVisible(row), this.copies.has(id),
+        (activity || row.kind === "extension-notice") && this.activityControlsVisible(row), this.copies.has(id),
         this.pressedTarget?.rowId === id ? this.pressedTarget.id : null,
         [id, `rpc-clock-${id}`, `rpc-copy-${id}`, `rpc-jump-${id}`].indexOf(focusedByPointer),
         this.clockFocus.has(id),

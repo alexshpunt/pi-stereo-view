@@ -45,7 +45,14 @@ test("ships only public runtime files and loads the installed archive in real Pi
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
     expect(manifest.private).not.toBe(true);
     expect(manifest.license).toBe("MIT");
-    await Promise.all(Object.keys(manifest.dependencies).map(name => access(path.join(runtime, "node_modules", name))));
+    const guiPackages = ["@xmldom/xmldom", "beautiful-mermaid", "marked", "parse5", "vega", "vega-interpreter", "vega-lite"];
+    const guiManifest = JSON.parse(await readFile(path.resolve("gui-dependencies/package.json"), "utf8"));
+    expect(Object.keys(guiManifest.dependencies).sort()).toEqual([...guiPackages].sort());
+    for (const name of guiPackages) {
+      await expect(access(path.join(runtime, "node_modules", name))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(manifest.peerDependenciesMeta[name]).toEqual({ optional: true });
+      expect(manifest.peerDependencies[name]).toBe(guiManifest.dependencies[name]);
+    }
     expect(manifest.peerDependencies).toMatchObject({
       "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*",
     });
@@ -76,6 +83,11 @@ test("ships only public runtime files and loads the installed archive in real Pi
     }
     expect(lines.join("\n")).not.toContain("pi-stereo-view split is unavailable");
     expect(lines.slice(-5).some(line => line.includes("─".repeat(120)))).toBe(true);
+
+    // Standalone npm users opt in by installing the peers beside the package.
+    const guiSpecs = guiPackages.map(name => `${name}@${guiManifest.dependencies[name]}`);
+    await exec("npm", ["install", "--prefix", runtime, "--no-save", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund", ...guiSpecs]);
+    await exec(process.execPath, ["--input-type=module", "-e", `for (const name of ${JSON.stringify(guiPackages)}) await import(name)`], { cwd: installed });
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

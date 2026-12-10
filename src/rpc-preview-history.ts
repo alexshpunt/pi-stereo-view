@@ -9,6 +9,7 @@ import { TOOL_START_ENTRY } from "./tool-start-entry.ts";
 import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnState } from "./transcript-turn.ts";
 import type { ToolLink } from "./rpc-history-index.ts";
 import type { HistorySpan } from "./rpc-history-jsonl.ts";
+import { RpcNoticeReplay, type ExtensionNoticeRow } from "./rpc-f-notices.ts";
 
 export type ContentBlock = {
   type: string;
@@ -74,7 +75,7 @@ export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text:
   pendingSend?: PendingSend; sendReceipt?: SendReceipt };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
-export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow) & { turn?: number; textSpans?: HistorySpan[] };
+export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & { turn?: number; textSpans?: HistorySpan[] };
 
 type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work"; sendReceipt?: SendReceipt };
 type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
@@ -322,6 +323,10 @@ export class RpcPreviewHistory {
   private executions = new Map<string, Execution>();
   private nested = new LiveNested();
   private savedRows: HistoryRow[] = [];
+  private savedPositions: string[] = [];
+  private savedRoot = false;
+  private noticeHead?: { session: string; position: string | null; cutoff: number };
+  private readonly notices = new RpcNoticeReplay();
   private savedReceipts = new Map<string, SendReceipt>();
   private askCompletions = savedAskCompletions([]);
   private savedMessageCount = 0;
@@ -351,8 +356,27 @@ export class RpcPreviewHistory {
     return saved ? saved + (dot < 0 ? "" : id.slice(dot)) : id;
   }
 
-  projectWindow(branch: readonly Entry[], initialTurn?: TranscriptTurnState, links?: readonly ToolLink[]) {
-    return projectHistoryWindow(branch, initialTurn, links, this.savedReceipts);
+  observeNoticeHead(session: string, leaf: string | null, cutoff: number) {
+    if (this.noticeHead && this.noticeHead.session !== session) this.notices.clear();
+    const position = leaf === null ? null : `e:${leaf}`;
+    if (!this.noticeHead) this.notices.firstHead(position);
+    this.noticeHead = { session, position, cutoff };
+  }
+
+  receiveNotice(event: { id?: unknown; message?: unknown; notifyType?: unknown }) {
+    const last = this.partial ?? this.live.at(-1);
+    const serial = last?.serial;
+    const fallbackCutoff = this.noticeHead?.cutoff ?? 0;
+    const provisional = serial !== undefined && serial > fallbackCutoff
+      ? { position: `p:${last?.rowSerial ?? serial}`, serial, fallbackCutoff } : undefined;
+    return this.notices.receive(event, this.now(), this.noticeHead?.position, provisional);
+  }
+
+  noticeRow(id: string) { return this.notices.get(id); }
+
+  projectWindow(branch: readonly Entry[], initialTurn?: TranscriptTurnState, links?: readonly ToolLink[], startsAtRoot = false) {
+    return this.notices.merge(projectHistoryWindow(branch, initialTurn, links, this.savedReceipts),
+      branch.map(entry => `e:${entry.id}`), startsAtRoot, initialTurn?.turn);
   }
 
   private rememberReceipt(id: string, receipt: SendReceipt) {
@@ -398,6 +422,10 @@ export class RpcPreviewHistory {
     this.savedCardCount = saved.cardCount;
     this.savedCallIds = saved.callIds;
     this.savedRows = linkSavedTools(saved.rows, links);
+    this.savedPositions = branch.map(entry => `e:${entry.id}`);
+    this.savedRoot = leafId === null || branch[0]?.parentId === null;
+    // The same checkpoint may be loaded twice (verified tail, then indexed tail).
+    this.notices.checkpoint(cutoff, this.aliases, this.partial && `p:${this.partial.serial}`);
     this.savedTurn = saved.turn;
     this.live = this.live.filter(message => (message.serial ?? 0) > cutoff);
     if (!this.live.length && !this.partial) {
@@ -515,10 +543,13 @@ export class RpcPreviewHistory {
 
   rows(): HistoryRow[] {
     const liveMessages = this.partial ? [...this.live, this.partial] : this.live;
-    const rows = [...this.savedRows, ...project(liveMessages, this.executions, {
+    const liveRows = project(liveMessages, this.executions, {
       start: this.savedMessageCount, cardStart: this.savedCardCount, savedCallIds: this.savedCallIds,
       initialTurn: this.savedTurn, nested: this.nested.treesByRoot, stableIds: this.stableIds,
-    }).rows];
+    }).rows;
+    const rows = this.notices.merge([...this.savedRows, ...liveRows],
+      [...this.savedPositions, ...liveMessages.map(message => `p:${message.rowSerial ?? message.serial}`)],
+      this.savedRoot);
     // The saved and the live part are projected apart: a call id that shows up in both belongs to no row.
     const seen = new Map<string, ToolRow>();
     const shared = new Set<string>();

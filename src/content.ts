@@ -14,7 +14,7 @@ const panes: Record<ContentKind, Pane> = {
 
 interface NativeContent extends Component {
   text?: string;
-  message?: { content?: unknown; summary?: string; details?: { parentToolCallId?: unknown } };
+  message?: { content?: unknown; summary?: string; customType?: unknown; display?: unknown; details?: { parentToolCallId?: unknown } };
   entry?: { data?: { parentToolCallId?: unknown } };
   toolCallId?: string;
   toolName?: string;
@@ -129,6 +129,7 @@ interface Classified {
   custom: unknown;
   userTime?: number;
   userText?: unknown;
+  customMessage?: { display: unknown; type: unknown; content: unknown };
   /** Assistant inputs: Pi replaces the content array whenever it rebuilds the message's blocks. */
   content?: Component[];
   contentLength?: number;
@@ -314,7 +315,7 @@ export class NativeContentIndex {
     const current = this.content.find(candidate => candidate.source === entry.source && candidate.component === entry.component);
     if (!current) return undefined;
     const group = current.kind === "tool" && current.owner === current.source
-      ? this.content.filter(candidate => candidate === current || candidate.owner === current.source)
+      ? this.content.filter(candidate => candidate === current || (candidate.owner === current.source && candidate.kind !== "delivery"))
       : [current];
     return group.map(candidate => stripTerminalSequences(candidate.search(width).text)).filter(Boolean).join("\n\n");
   }
@@ -339,6 +340,8 @@ export class NativeContentIndex {
     if (component.toolCallId !== block.toolCallId || parentOf(component) !== block.parentId || component.customComponent !== block.custom ||
       (nameOf(component) === "UserMessageComponent" &&
         (component.text !== block.userText || this.userTimes?.userTime(component) !== block.userTime))) return false;
+    if (block.customMessage && (component.message?.display !== block.customMessage.display ||
+      component.message?.customType !== block.customMessage.type || component.message?.content !== block.customMessage.content)) return false;
     if (block.content) {
       const children = component.contentContainer?.children;
       if (component.contentIsStale === true || children !== block.content || children.length !== block.contentLength ||
@@ -347,7 +350,7 @@ export class NativeContentIndex {
     if (block.parent) {
       const owner = this.owners.get(block.parent.id);
       if (owner !== block.parent.owner) return false;
-      const parts = owner?.toolCallId ? this.panelParts(component, owner.toolCallId) : undefined;
+      const parts = owner?.toolCallId && block.customMessage?.display !== true ? this.panelParts(component, owner.toolCallId) : undefined;
       if (parts ? !sameValues(block.parent.parts, parts) : block.parent.parts) return false;
     }
     return true;
@@ -407,12 +410,12 @@ export class NativeContentIndex {
     // Project late execution output beside its owner, never reorder native history.
     const linked = new Map<Component, ContentEntry[]>();
     for (const entry of entries) {
-      if (entry.owner === entry.source) continue;
+      if (entry.owner === entry.source || entry.kind === "delivery") continue;
       const group = linked.get(entry.owner) ?? [];
       group.push(entry);
       linked.set(entry.owner, group);
     }
-    const content = linked.size ? entries.flatMap(entry => entry.owner === entry.source
+    const content = linked.size ? entries.flatMap(entry => entry.kind === "delivery" ? [entry] : entry.owner === entry.source
       ? [entry, ...(linked.get(entry.source) ?? [])] : []) : entries;
     if (sameValues(this.content, content)) return;
     this.content = content;
@@ -441,15 +444,19 @@ export class NativeContentIndex {
       block.userText = nameOf(component) === "UserMessageComponent" ? content.text : undefined;
       const delivery = nameOf(component) === "UserMessageComponent" ?
         herdrDelivery(displayedText({ kind: "user", text: content.text, timestamp: block.userTime })) : null;
-      const kind = delivery ? "delivery" : adapter?.accepts(content) ? adapter.kind : "system";
+      const custom = nameOf(component) === "CustomMessageComponent" ? content.message : undefined;
+      if (custom) block.customMessage = { display: custom.display, type: custom.customType, content: custom.content };
+      if (custom?.display === false) return block;
+      const visibleCustom = custom?.display === true && typeof custom.customType === "string" ? custom : undefined;
+      const kind = delivery || visibleCustom ? "delivery" : adapter?.accepts(content) ? adapter.kind : "system";
       const parentId = block.parentId;
-      const owner = kind === "system" && typeof parentId === "string" ? this.owners.get(parentId) : undefined;
+      const owner = (kind === "system" || visibleCustom) && typeof parentId === "string" ? this.owners.get(parentId) : undefined;
       if (owner && this.expandedPanels.get(component) !== owner) {
         content.setExpanded?.(true);
         this.expandedPanels.set(component, owner);
       } else if (!owner) this.expandedPanels.delete(component);
-      const parts = owner ? this.panelParts(content, owner.toolCallId!) : undefined;
-      if (kind === "system" && typeof parentId === "string") block.parent = { id: parentId, owner, parts };
+      const parts = owner && !visibleCustom ? this.panelParts(content, owner.toolCallId!) : undefined;
+      if ((kind === "system" || visibleCustom) && typeof parentId === "string") block.parent = { id: parentId, owner, parts };
       if (parts) for (const part of parts) {
         const adapter = nativeKinds[nameOf(part)];
         const partKind = adapter?.accepts(part as NativeContent) ? adapter.kind : "system";
@@ -459,9 +466,15 @@ export class NativeContentIndex {
         block.entries.push({ source: component, owner: component, component: new Text(delivery.body, 1, 0), kind: "delivery", spacing, compact: true,
           tool: () => ({ name: delivery.name ? `${delivery.address} ${delivery.name}` : delivery.address, args: preview, status: "unknown" }),
           search: () => ({ label: delivery.address, text: delivery.body }) });
+      } else if (visibleCustom) {
+        const body = contentText(visibleCustom.content);
+        const label = visibleCustom.customType as string;
+        block.entries.push({ source: component, owner: owner ?? component, component, kind: "delivery", spacing, compact: true,
+          tool: () => ({ name: label, args: deliveryPreviewText(body), status: "unknown" }),
+          search: () => ({ label, text: body }) });
       } else block.entries.push(this.entry(component, kind, spacing, true, owner));
     }
-    if (old) block.entries = block.entries.map(entry => reuse(entry, old.entries));
+    if (old && !block.customMessage) block.entries = block.entries.map(entry => reuse(entry, old.entries));
     return block;
   }
 

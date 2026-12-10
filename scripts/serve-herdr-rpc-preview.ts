@@ -69,12 +69,15 @@ type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
   title?: string; caption?: string; herdr?: true;
+  lane?: "chat"; severity?: import("../src/rpc-f-notices.ts").NoticeSeverity;
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; receiptClock?: string;
   /** Pi's id of a tool call and the saved endings of the background terminals it started (terminal rows, LPT-2256). */
   callId?: string; terminals?: TerminalEnd[];
 } & Partial<ToolCallHeader>;
 
 function summarize(row: HistoryRow, version: number): WireRow {
+  if (row.kind === "extension-notice") return { id: row.id, kind: row.kind, lane: row.lane,
+    severity: row.severity, text: row.text, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), turn: row.turn };
   if (row.kind === "tool") {
     const owner = timestampLabel(row.ownerTimestamp);
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
@@ -104,6 +107,9 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
       JSON.stringify(a.terminals) === JSON.stringify(b.terminals) &&
       a.result?.content === b.result?.content && a.result?.details === b.result?.details &&
       a.result?.structuredContent === b.result?.structuredContent && a.durationMs === b.durationMs && a.nested === b.nested;
+  }
+  if (a.kind === "extension-notice" && b.kind === "extension-notice") {
+    return a.severity === b.severity && a.text === b.text && a.timestamp === b.timestamp;
   }
   if (a.kind === "reasoning" && b.kind === "reasoning") {
     return a.text === b.text && a.streaming === b.streaming &&
@@ -480,7 +486,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }
 
   receiveLines(pi.stdout, MAX_PI_LINE, line => {
-    let event: RpcEvent & RpcResponse & { id?: string; method?: string; statusKey?: string; statusText?: string; message?: RpcEvent["message"]; steering?: unknown; followUp?: unknown };
+    let event: RpcEvent & RpcResponse & { id?: string; method?: string; statusKey?: string; statusText?: string; notifyType?: unknown; steering?: unknown; followUp?: unknown };
     try { event = JSON.parse(line); }
     catch {
       if (!attached) startupFault ??= new RpcPaneStartupError("malformed");
@@ -494,9 +500,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         const head = event.statusText && parseHistoryHead(event.statusText);
         if (head) {
           const captured = { head, cutoff: history.checkpointCutoff(), revision: ++headRevision };
-          if (head.phase === "requested" && head.request && requestedHeads.has(head.request)) requestedHeads.set(head.request, captured);
-          else if (head.phase === "settled") settledHead = captured;
-          else if (attached && (head.phase === "turn" || head.phase === "compaction" || head.phase === "tree")) {
+          if (head.phase === "requested" && head.request && requestedHeads.has(head.request)) {
+            requestedHeads.set(head.request, captured);
+            if (head.sessionId === session?.sessionId) history.observeNoticeHead(head.sessionId, head.leafId, captured.cutoff);
+          } else if (head.phase === "settled") {
+            settledHead = captured;
+            if (head.sessionId === session?.sessionId) history.observeNoticeHead(head.sessionId, head.leafId, captured.cutoff);
+          } else if (attached && (head.phase === "turn" || head.phase === "compaction" || head.phase === "tree")) {
+            if (head.sessionId === session?.sessionId) history.observeNoticeHead(head.sessionId, head.leafId, captured.cutoff);
             void commit(captured).catch(() => notice("Saved history could not be refreshed yet."));
           }
         }
@@ -523,8 +534,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         wake();
       } else if (dialogs.add(event as Record<string, unknown>)) {
         acknowledgeDialog?.();
-      } else if (event.method === "notify" && typeof event.message === "string") {
-        notice(event.message);
+      } else if (event.method === "notify") {
+        if (history.receiveNotice(event)) wake();
       }
     } else if (event.type === "response" && event.id) {
       pending.get(event.id)?.(event);
@@ -632,6 +643,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }
 
   function lookupRow(id: string) {
+    if (id.startsWith("notify:")) return history.noticeRow(id);
     const saved = history.savedRowId(id);
     return byId.get(saved) ?? olderRows.get(saved);
   }
@@ -734,13 +746,13 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       const window = await progressing("reading a history page", (watch, report) =>
         source.page(captured.head, query, AbortSignal.any([signal, watch]), report));
       if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
-      const projected = history.projectWindow(window.entries, window.initialTurn, window.tools);
+      const projected = history.projectWindow(window.entries, window.initialTurn, window.tools, window.start === 0);
       const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
       const packet = packHistory(windowInfo(window, captured), projected.map(row => summarize(row, 1)), bias, 128);
       if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-history-page", kind: query.kind, start: window.start, total: window.total,
         sourceCount: window.entries.length, rows: packet.rows.length, bytes: Buffer.byteLength(JSON.stringify(packet)), hasBefore: !!window.before });
       const visible = new Set(packet.rows.map(row => row.id));
-      for (const row of projected) if (visible.has(row.id)) {
+      for (const row of projected) if (row.kind !== "extension-notice" && visible.has(row.id)) {
         olderRows.delete(row.id);
         olderRows.set(row.id, row);
       }

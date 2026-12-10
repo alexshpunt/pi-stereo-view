@@ -79,6 +79,16 @@ pi --tui-mode fullscreen
 
 The package includes an experimental Herdr mod in `herdr/mods/stereo-view`. Copy that folder into the Herdr app's `mods` directory. In Herdr versions with pane views, switch the running Pi terminal pane to GUI to see Stereo View, or back to TUI to see Pi's terminal. Older versions can open **Stereo View** as an app tab and use **Terminal** to return. The two native panels scroll independently. The normal terminal view remains unchanged without Herdr.
 
+The GUI bridge needs extra packages that a terminal-only install does not download. Pierdr installs its locked GUI graph automatically. For a standalone Herdr setup using a personal npm install, install the GUI peers alongside Stereo View in Pi's npm directory:
+
+```sh
+npm install --prefix ~/.pi/agent/npm --no-save --omit=dev --legacy-peer-deps \
+  @xmldom/xmldom@0.9.12 beautiful-mermaid@1.1.3 marked@18.0.11 parse5@7.3.0 \
+  vega@6.4.0 vega-interpreter@2.3.2 vega-lite@6.5.0
+```
+
+For a project-local npm install, use `.pi/npm` as the prefix. For a git or local checkout, run `npm ci` in the checkout to install its development dependencies, including the GUI packages. Reinstall the matching GUI packages after updating Stereo View; its `peerDependencies` lists the required versions.
+
 The mod renders Pi's native history, including colors and images, and forwards supported history controls to the live components. The panels support selection, copying, search and independent scrolling. It fetches visible pages rather than eagerly drawing the full history, including within long entries. The bridge requires a Unix socket and Node on the terminal's machine; native Windows Pi is not supported. Automatic app-tab opening is disabled because the running App cannot yet report whether pane views are supported. See the [mod README](herdr/mods/stereo-view/README.md) for the protocol and other limits.
 
 **Advanced rendering** under **Stereo View settings → Blocks** is off by default. Turn it on to show agent replies as proportional Markdown with tables, links, images and highlighted code in the Herdr GUI. The existing message actions and history scrollbar still work. Your messages, Activity and the TUI do not change. Find temporarily uses the terminal rendering so it can highlight and navigate matches.
