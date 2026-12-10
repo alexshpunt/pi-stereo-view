@@ -268,6 +268,8 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(countNotices(split)).toBe(NOTICE_SAMPLES.length);
       expect(split.byId("rpc-extension-notice-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Warning: " + NOTICE_SAMPLES[1][1]]);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.get("tab_stop")).toEqual([true]);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
+      expect(split.byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.has("focus_visible")).toBe(true);
       split.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
       expect(countNotices(draw())).toBe(NOTICE_SAMPLES.length);

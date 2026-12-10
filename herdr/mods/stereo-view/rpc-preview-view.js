@@ -1740,7 +1740,7 @@ export class RpcPreviewView {
         this.trackActivityControl(this.keyboardFocus(button, id, style => style.border_2().border_color(t.accent)), id), id, row))
       .when(!this.activity, button => button.hover(el => el.bg(t.hover).text_color(t.foreground)))
       .accessibility_label(copied ? "Copied" : label)
-      .when(!this.activity || isNotice, button => button.tooltip(copied ? "Copied" : isNotice ? label : "Copy message"))
+      .when(!this.activity, button => button.tooltip(copied ? "Copied" : "Copy message"))
       .when(!this.activity, button => button.focus(el => el.border_2().border_color(t.accent).text_color(t.foreground)))
       .on_click((_event, cx) => {
         if (this.activity) cx.stop_propagation();
