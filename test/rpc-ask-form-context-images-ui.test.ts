@@ -13,7 +13,7 @@ import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { defineContextWindow } from "../herdr/mods/stereo-view/rpc-ask-context-window.js";
 // @ts-expect-error The Herdr mod ships as JavaScript.
 import { ContextLoader } from "../herdr/mods/stereo-view/rpc-ask-context.js";
-import { Element, setHostTheme, setNativeTextViewMaxLines, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { Element, setHostTheme, setNativeTextViewMaxLines, setOldTextViewBridge, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 // Slice C in the form: the context peek's Open button, the editor's image chips and Attach button, the chips on Review.
@@ -39,7 +39,7 @@ const QUESTION = {
 const PRINT = bridge.flow("f1", { title: "Confirm", questions: [QUESTION] });
 
 beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); });
-afterEach(() => { setNativeTextViewMaxLines(false); vi.unstubAllGlobals(); });
+afterEach(() => { setNativeTextViewMaxLines(false); setOldTextViewBridge(false); vi.unstubAllGlobals(); });
 
 const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
 const ids = (tree: Element) => [...tree.walk()].map(node => node.identifier).filter(Boolean);
@@ -115,6 +115,7 @@ describe("the context peek", () => {
   });
 
   test("older Apps keep the height-clamped Markdown preview and fade", () => {
+    setOldTextViewBridge(true);
     const { draw, ctx } = form();
     const fade = vi.fn(() => new Element("preview-fade"));
     Object.assign(ctx, { paintOverflowFade: fade });

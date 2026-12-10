@@ -212,7 +212,7 @@ export function contextPeek(ctx, question) {
     : text().when(mono, el => el.font_family(ctx.typography.mono)).whitespace_normal()
       .text_color(t.muted).child(lines.join("\n"));
   const maxHeight = ctx.lineHeight * PEEK_LINES;
-  const nativeClamp = isMarkdownContext(question) && typeof preview.max_lines === "function";
+  const nativeClamp = isMarkdownContext(question) && "max_lines" in preview;
   const clampedPreview = nativeClamp ? preview.max_lines(PEEK_LINES) : preview;
   const content = div().relative().w_full().min_w(0).overflow_hidden()
     .when(!nativeClamp, el => el.max_h(maxHeight)).child(clampedPreview);

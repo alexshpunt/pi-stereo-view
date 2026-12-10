@@ -98,7 +98,10 @@ export function buildContext(copy, windows) {
   if (!live) return div().size_full().p(PAD).text_color(t.muted).child("This context is no longer available.");
   const { host, flow, question } = live;
   const entry = host.loader.entry(flow, question);
-  if (isMarkdownContext(question)) return markdownContext(copy, host, flow, question, entry, t);
+  if (isMarkdownContext(question)) {
+    const markdown = markdownContext(copy, host, flow, question, entry, t);
+    if (markdown) return markdown;
+  }
   const { mono, monoSize, uiSize } = host.typography();
   const rowH = Math.round(monoSize * LINE_RATIO);
   const mine = copy.askContext;
@@ -151,7 +154,11 @@ function markdownContext(copy, host, flow, question, entry, t) {
   const view = renderMarkdown(TextView, `kc-markdown-${flow.flowId}-${question.id}`, entry.text, {
     theme: t, fontFamily: ui, fontSize: uiSize, monoSize, unifiedTypography: true,
     inlineCode: true, markdownParent: t.background,
-  }, false).scrollable(true).focus_ring_color(t.accent).size_full().min_w(0).px(PAD);
+  }, false);
+  // Older Apps lack the selectable TextView scroll bridge. Keep their existing
+  // virtual rows until the focus-ring override, shipped with that bridge, exists.
+  if (!("scrollable" in view) || !("focus_ring_color" in view)) return undefined;
+  view.scrollable(true).focus_ring_color(t.accent).size_full().min_w(0).px(PAD);
   // The focus ring belongs outside the existing text inset, not over glyphs.
   const body = v_flex().size_full().min_h(0)
     .child(div().w_full().flex_1().min_h(0).pt(PAD / 2).child(view));

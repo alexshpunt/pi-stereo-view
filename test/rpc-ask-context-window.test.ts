@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { setOldTextViewBridge } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 
 const app = vi.hoisted(() => ({ opened: [] as any[], closed: [] as number[], next: 1 }));
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -24,7 +25,7 @@ const lines = (count: number) => Array.from({ length: count }, (_, index) => `li
 const QUESTION = (extra = {}) => ({ id: "q", label: "Print run", prompt: "Confirm?", type: "single", options: [], context: lines(3), ...extra });
 const FLOW = (question: any, flowId = "f1") => ({ flowId, questions: [question] });
 let currentKit: ReturnType<typeof createWindowKit>;
-afterEach(() => currentKit?.dispose());
+afterEach(() => { currentKit?.dispose(); setOldTextViewBridge(false); });
 
 function setup(question: any, call: (name: string, fields: any) => Promise<any> = async () => null) {
   app.opened.length = 0; app.closed.length = 0; app.next = 1;
@@ -78,6 +79,19 @@ describe("the context window", () => {
       expect(markdown?.styles.get("scrollable")).toEqual([true]);
       expect(markdown?.styles.get("focus_ring_color")).toEqual(["#1f62d0"]);
     }
+  });
+
+  test("older Apps open Markdown context with the original scrollable rows", () => {
+    setOldTextViewBridge(true);
+    const source = "# Heading\n\n" + lines(100);
+    const { kit, flow, copy, flushLayout } = setup(QUESTION({ context: source }));
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    const window = copy();
+    ctxWindow.buildContext(window, kit);
+    flushLayout();
+    const view = ctxWindow.buildContext(window, kit);
+    expect([...view.walk()].some(node => node.kind === "v_virtual_list")).toBe(true);
+    expect(textOf(view)).toContain("line 99 of the context");
   });
 
   test("a file context also identifies its basename in the floating window title", () => {
