@@ -8,12 +8,13 @@ import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { checking, focused, layoutOptions, props, run, setShared, settings, shared, theme } from "herdr";
+import { checking, focused, layoutOptions, props, run, setShared, settings, shared, theme, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
+import { isRpcPeek } from "./view-placement.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
 import { TerminalDock } from "./rpc-terminal-dock.js";
-import { openTerminalPopup, registerTerminalPopupHost } from "./rpc-terminal-popup-host.js";
+import { createTerminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { AskStore } from "./rpc-ask-store.js";
 import { AskFormController } from "./rpc-ask-form-model.js";
 import { AskImages } from "./rpc-ask-image-transport.js";
@@ -26,7 +27,7 @@ import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
 import { AskAnswerBridge } from "./rpc-ask-answer.js";
 import { answerImagesOf } from "./rpc-ask-answer-images.js";
-import * as windowKit from "./rpc-window-kit.js";
+import { createWindowKit, FormBox } from "./rpc-window-kit.js";
 import { OVERLAY_CHAT_MAX_WIDTH, OVERLAY_INSET } from "./rpc-ask-page.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
@@ -57,6 +58,10 @@ import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
   rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
+
+// Tab window placement persists across view remounts for the App session.
+// A transient peek has its own memory and cannot overwrite the tab placement.
+const tabWindowMemory = {};
 
 const TRANSCRIPT_LIST = "rpc-preview-history";
 const ACTIVITY_LIST = "rpc-preview-activity";
@@ -200,10 +205,13 @@ export class RpcPreviewView {
     this.assets = assets;
     this.shown = shown;
     this.chat = historyColumn(TRANSCRIPT_LIST);
-    this.activity = props()?.view === "gui-v2" ? historyColumn(ACTIVITY_LIST) : null;
-    this.splitPane = props()?.pane;
-    // Herdr's localStorage is keyed by all instance props, including the RPC
-    // route. Keep the split keyed only by pane so a rebuilt view can restore it.
+    const placement = props();
+    this.activity = placement?.view === "gui-v2" ? historyColumn(ACTIVITY_LIST) : null;
+    this.peek = isRpcPeek(placement);
+    this.historyOnly = this.peek && placement.rpcReadOnly === true;
+    this.splitPane = this.peek ? undefined : placement?.pane;
+    // A rebuilt tab restores the split by pane, independent of the RPC route.
+    // Peek ids identify a mount, not a pane preference.
     this.splitStorage = { getItem: shared, setItem: setShared };
     this.startup = this.activity ? new RpcStartupView(cx, this.splitPane, () => this.wake(),
       session => this.client?.request("startup-catalogue", { session }) ?? Promise.resolve({ error: "Pi is disconnected." }),
@@ -262,7 +270,7 @@ export class RpcPreviewView {
       this.clearNotice();
       const result = await this.client?.request("dialog", { id, answer });
       if (!result || result.error) throw new Error(result?.error ?? "Pi did not confirm the answer.");
-    }, () => this.shown() && focused()?.pane === props()?.pane, () => this.composer?.input.focus());
+    }, () => this.canFocusDialog(), () => this.composer?.input.focus());
     this.renderReply = createReplyRenderer({ div, h_flex, v_flex, TextView }, { liveBrowser: () => this.browser });
     // The pinned dock below Activity: the host stacks occupants, the terminals occupant reads the store the hub feeds.
     this.terminals = new TerminalStore({
@@ -276,7 +284,7 @@ export class RpcPreviewView {
     });
     // The full context of a question (read in pages) and the images of an answer (staged in the extension), slice C of the ask form.
     const askCall = (call, fields) => this.client?.ask(call, fields) ?? Promise.resolve(null);
-    this.askContexts = new ContextLoader({ call: askCall, wake: () => windowKit.invalidate() });
+    this.askContexts = new ContextLoader({ call: askCall, wake: () => this.windowKit.invalidate() });
     this.askImages = new AskImages({
       call: askCall, wake: () => this.wake(false), publish: publishImage, collect: collectImage,
       after: (ms, task) => this.cx.timer.after(ms, task),
@@ -288,7 +296,7 @@ export class RpcPreviewView {
       after: (ms, task) => this.cx.timer.after(ms, task),
       images: this.askImages,
       contexts: this.askContexts,
-      writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
+      writable: () => !this.switching && this.ownsComposer(),
       // Only older embedded composers need the in-form editor. Do not fork field state or focus when answer mode is available.
       editorHost: {
         create: ({ text }) => {
@@ -318,23 +326,22 @@ export class RpcPreviewView {
     });
     this.dockHost.register(this.terminalDock);
     // Floating windows (window kit v1): this view is the host that places them; the occupant that owns a kind defines it.
-    this.formBox = new windowKit.FormBox();
-    this.windowHost = {
+    this.formBox = new FormBox();
+    this.windowKit = createWindowKit({
       mod: "stereo-view",
       viewport: () => { const size = window.viewport_size(); return { w: size.width, h: size.height }; },
       form: () => this.formBox.box(),
       notify: () => this.wake(false),
       later: (ms, task) => this.cx.timer.after(ms, task),
-    };
-    windowKit.registerHost(this.windowHost);
-    defineContextWindow(windowKit, {
+    }, this.peek ? undefined : tabWindowMemory);
+    defineContextWindow(this.windowKit, {
       flow: () => this.askForm.flow(), loader: this.askContexts, typography: () => this.typography(), wake: () => this.wake(false),
     });
     // Answers and notes are written in the message composer or, enlarged, in the floating answer window (LPT-2302).
     this.askAnswer = new AskAnswerBridge({
-      controller: this.askForm, windows: windowKit, wake: () => this.wake(false),
+      controller: this.askForm, windows: this.windowKit, wake: () => this.wake(false),
       // While the sheet covers the message box, a note opens straight in a window beside it.
-      preferWindow: () => windowKit.isOpen("sheet"),
+      preferWindow: () => this.windowKit.isOpen("sheet"),
       windowOpener: () => this.sheetAnswerOpener(),
       images: answerImagesOf(() => this.askForm.images),
       renderImages: (t, tiles, remove) => this.askOccupant.renderAnswerImages(this.dockContext(this.dockPlacement(), t), tiles, remove),
@@ -346,7 +353,7 @@ export class RpcPreviewView {
     this.dockHost.register(this.askOccupant);
     // The put-aside queue’s "Resume questions" strip (LPT-2300).
     this.dockHost.register(new AskResumeStrip({ controller: this.askForm }));
-    this.unregisterPopupHost = registerTerminalPopupHost({
+    this.terminalPopupHost = createTerminalPopupHost({
       store: this.terminals,
       // The popup outlives a reconnect of the hub socket: it asks the current client every time.
       client: () => ({ terminal: (call, fields) => this.client?.terminal(call, fields) ?? Promise.resolve(null) }),
@@ -358,7 +365,7 @@ export class RpcPreviewView {
     this.dockWasShown = false;
     this.dockSecond = 0;
     this.connect();
-    cx.spawn(async next => {
+    if (!this.historyOnly) cx.spawn(async next => {
       try {
         const createRpcComposer = await loadRpcComposer();
         if (this.closed) return;
@@ -374,7 +381,7 @@ export class RpcPreviewView {
             const flow = this.askForm.flow();
             return !!flow && !flow.background;
           },
-          writable: () => !this.switching && this.composerState?.writable === true && !this.client?.closed,
+          writable: () => !this.switching && this.ownsComposer(),
           draftKey: id => `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${id}`,
           width: MAX_TRANSCRIPT_WIDTH,
           viewportWidth: () => this.bodyWidth(this.activity && !this.composer?.answering?.() ? this.chat : undefined),
@@ -420,7 +427,7 @@ export class RpcPreviewView {
     if (history && !this.activity) this.generation++;
     this.cx.notify();
     // What a floating window shows (the sheet) comes from this view's state: redraw the open ones with it.
-    if (windowKit.openKinds().length) windowKit.invalidate();
+    this.windowKit.invalidate();
   }
 
   wakeRich() {
@@ -455,22 +462,23 @@ export class RpcPreviewView {
 
   reportMountedConnection() {
     // A previous connection's rows may still be on screen during reconnect.
-    this.reportConnection(!!this.client && this.connectedClient === this.client && !this.client.closed
-      && !this.closed && !this.failure && !!this.composer && !this.composerMissing
+    this.reportConnection(this.ownsComposer() && this.connectedClient === this.client
+      && !this.failure && !!this.composer && !this.composerMissing
       && this.width > 0 && this.height > 0);
   }
 
   connect() {
     this.retryAt = undefined;
-    // Keep the previous rows visible, but only the new relay's snapshot makes it ready.
+    // Keep previous rows visible without granting ownership to a stale relay.
     this.ready = false;
+    this.composerState = undefined;
     this.connectedClient = undefined;
     this.reportConnection(false);
     this.failure = undefined;
     this.refreshFailure = undefined;
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
     try {
-      const client = this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine },
+      const client = this.client = new RpcPreviewClient(this.spawnStream, this.cx, { socket, machine, writable: !this.historyOnly },
         (rows, busy, failure, composer, dialog, display, history, refreshFailure) => {
           if (this.client !== client) return;
           this.connectedClient = client;
@@ -516,25 +524,35 @@ export class RpcPreviewView {
   }
 
   close() {
+    if (this.closed) return;
+    this.closed = true;
     this.pendingReturn = undefined;
+    // The host may have disposed the relay before it calls this hook.
+    try { this.client?.close(); }
+    finally { this.disposeView(); }
+  }
+
+  disposeView() {
     this.dialog.close();
     this.askAnswer.close();
     this.composer?.closeRpc();
     this.askForm.close();
     this.askImages.close();
     this.askContexts.close();
-    this.closed = true;
-    this.client?.close();
-    this.historySearch?.bar.dispose();
-    this.historySearch = undefined;
-    this.livePages?.hide(true);
+    try {
+      const search = this.historySearch;
+      this.historySearch = undefined;
+      try { search?.bar.dispose(); }
+      finally { this.livePages?.hide(true); }
+    } finally {
+      try { this.terminalPopupHost.dispose(); }
+      finally { this.windowKit.dispose(); }
+    }
     for (const column of this.columns) column.scroll.release();
     for (const handle of this.clockFocus.values()) handle.release();
     this.clockFocus.clear();
     for (const handle of this.activityControlFocus.values()) handle.release();
     this.activityControlFocus.clear();
-    this.unregisterPopupHost?.();
-    windowKit.unregisterHost(this.windowHost);
     for (const handle of this.dockItemFocus.values()) handle.release();
     this.dockItemFocus.clear();
     for (const handle of this.dockFocus.values()) handle.release();
@@ -545,7 +563,20 @@ export class RpcPreviewView {
     this.toolImageFocus.clear();
   }
 
+  ownsComposer() {
+    return !this.closed && !this.historyOnly && !!this.client && !this.client.closed && this.composerState?.writable === true;
+  }
+
+  canFocusDialog() {
+    if (!this.shown() || this.historyOnly) return false;
+    const modal = appWindow()?.modal_overlay;
+    return this.peek
+      ? this.ownsComposer() && modal === props()?.overlay
+      : !modal && focused()?.pane === props()?.pane;
+  }
+
   takeFocus() {
+    if (this.peek && !this.canFocusDialog()) return;
     if (this.dialog.dialog) (this.dialog.field ?? this.dialog.focus).focus();
     else if (!this.toolImageFocus.restore(id => {
       const column = this.activity ?? this.chat;
@@ -554,8 +585,9 @@ export class RpcPreviewView {
   }
 
   returnTo(mode, report = () => {}, attempt = undefined) {
-    if (this.switching || this.pendingReturn) {
-      if (attempt) report("refused", "switching"); else report("refused");
+    if (this.peek || this.switching || this.pendingReturn) {
+      if (attempt) report("refused", this.peek ? "unsupported-peek" : "switching");
+      else report("refused");
       return;
     }
     const { rpcOwner: owner, rpcSession: session } = props() ?? {};
@@ -634,7 +666,7 @@ export class RpcPreviewView {
     const displayChanged = this.displayKey !== displayKey;
     this.display = display;
     this.displayKey = displayKey;
-    const dialogChanged = this.dialog.update(dialog);
+    const dialogChanged = this.dialog.update(this.historyOnly ? undefined : dialog);
     let changed = false;
     const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure || this.refreshFailure !== refreshFailure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
@@ -1141,7 +1173,7 @@ export class RpcPreviewView {
   openTerminal(id, opener) {
     if (this.closed) return;
     this.popupRestore = undefined;
-    openTerminalPopup(id, opener);
+    this.terminalPopupHost.open(id, opener);
   }
 
   /**
@@ -1272,11 +1304,11 @@ export class RpcPreviewView {
 
   /** The ask store changed: close a context window whose question is gone, and read a failed context again once Pi is back. */
   askContextChanged() {
-    closeContextIfGone(windowKit);
+    closeContextIfGone(this.windowKit);
     const flow = this.askForm?.flow();
     if (!flow || this.askForm.stale) return;
     for (const question of flow.questions) {
-      if (contextShown(windowKit, flow.flowId, question.id) && this.askContexts.entry(flow, question).state === "error") this.askContexts.retry(flow, question);
+      if (contextShown(this.windowKit, flow.flowId, question.id) && this.askContexts.entry(flow, question).state === "error") this.askContexts.retry(flow, question);
     }
   }
 
@@ -1294,7 +1326,7 @@ export class RpcPreviewView {
       t, typography: this.typography(), placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
       wake: () => this.wake(false),
       // The floating-window kit (window kit v1) and the tracker an occupant reports its rectangle to (windows open beside it).
-      windows: windowKit, formBox: this.formBox,
+      windows: this.windowKit, formBox: this.formBox,
       // The pane the dock sits in (the form's handle and its limits), and the room of a form drawn over the whole pane.
       paneHeight: placement === "chat" ? this.height + this.dockMeasuredChat : this.height,
       overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
@@ -2980,7 +3012,7 @@ export class RpcPreviewView {
       if (!this.activity && jump) area.child(this.jumpControl(column, t, jump));
     } else if (!rows.length) {
       const empty = this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
-        : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : "No messages yet. Type below to start.";
+        : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.";
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
     }
     return area;
@@ -3044,7 +3076,9 @@ export class RpcPreviewView {
         }
         this.wake();
       });
-    const footer = (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.activity ? this.typography() : undefined) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(this.metadataSize())
+    const historyOnly = this.historyOnly ? div().id("rpc-peek-history-only").px(INSET).py(PART_GAP).truncate()
+      .text_size(this.metadataSize()).text_color(t.muted).child("History only · The tab can send messages.") : null;
+    const footer = historyOnly ?? (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.activity ? this.typography() : undefined) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).text_size(this.metadataSize())
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     let chatDock = null;
     let footerRow = footer;
@@ -3055,7 +3089,7 @@ export class RpcPreviewView {
       const { chatWidth } = split;
       // The ordinary draft and the send menu belong to Chat. Keep global Pi
       // dialogs and the Ask answer editor in their existing full-width lane.
-      if (split.open && footer && !this.dialog.dialog && this.composer && !this.composer.answering?.()) {
+      if (split.open && footer && !this.dialog.dialog && (this.historyOnly || (this.composer && !this.composer.answering?.()))) {
         footerRow = h_flex().flex_none().w_full().items_stretch()
           .child(div().w(chatWidth).min_w(0).flex_none().child(footer))
           .child(div().w(DIVIDER_WIDTH).flex_none().child(this.dividerPaint(t, false)))

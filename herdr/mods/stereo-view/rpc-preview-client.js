@@ -15,9 +15,10 @@ socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
 
 /** A view owns only its relay, never the Pi process or the session file. */
 export class RpcPreviewClient {
-  constructor(spawnStream, cx, { socket, machine }, changed, lost, notice, terminal, askRecords) {
+  constructor(spawnStream, cx, { socket, machine, writable = true }, changed, lost, notice, terminal, askRecords) {
     if (!SOCKET.test(socket)) throw new Error("Invalid preview socket");
     this.cx = cx;
+    this.writable = writable;
     this.changed = changed;
     this.lost = lost;
     this.notice = notice;
@@ -43,7 +44,7 @@ export class RpcPreviewClient {
   }
 
   subscribe() {
-    this.stream.write(JSON.stringify({ op: "subscribe", writable: true }));
+    this.stream.write(JSON.stringify({ op: "subscribe", writable: this.writable }));
     if (this.onTerminal) this.subscribeTerminals();
     if (this.onAsk) this.subscribeAsk();
   }

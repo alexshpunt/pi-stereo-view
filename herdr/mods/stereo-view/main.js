@@ -15,10 +15,11 @@ import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SET
 import { createBoundedImageStore } from "./image-pruner.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { loadRpcComposer, RpcPreviewView } from "./rpc-preview-view.js";
+import { stereoViewShown } from "./view-placement.js";
 import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
 import { TerminalPopup } from "./rpc-terminal-popup.js";
-import { terminalPopupClosed, terminalPopupHost } from "./rpc-terminal-popup-host.js";
-import { KitCopy } from "./rpc-window-kit.js";
+import { terminalPopupHost } from "./rpc-terminal-popup-host.js";
+import { windowKitCopy } from "./rpc-window-kit.js";
 import * as hostApi from "herdr";
 import { createTreePanels } from "./tree-panel.js";
 import { replaySpawn } from "./replay-stream.js";
@@ -173,14 +174,8 @@ c.setTimeout(3000,fail);c.on('error',fail);c.on('connect',()=>c.write(request+'\
 c.on('data',b=>{result+=b;if(Buffer.byteLength(result)>4194304)return fail();let i=result.indexOf('\\n');if(i>=0&&!done){done=true;process.stdout.write(result.slice(0,i));c.end();}});
 c.on('end',()=>{if(!done)fail()});`;
 
-// A mod pane can remain alive after its tab is hidden or a sibling is zoomed.
 function isShown() {
-  if (!window()?.visible) return false;
-  const ownPane = panes().find(p => p.pane === props()?.pane);
-  if (!ownPane || (["gui", "gui-v2"].includes(props()?.view) && ownPane.view !== props()?.view)) return false;
-  const space = spaces().find(s => s.active);
-  const tab = space?.tabs.find(t => t.id === ownPane.tab && t.active);
-  return !!tab && (!tab.zoomed || ownPane.zoomed);
+  return stereoViewShown(window(), props(), panes, spaces);
 }
 
 /** Whether the copy's data is worth keeping current: shown, or in a tab on screen whose pane is in TUI mode right now. */
@@ -333,16 +328,16 @@ export default class StereoView extends View {
     }
     if (props()?.overlay && props()?.kitWindow) {
       // A floating window of the window kit (LPT-2299): an overlay copy of the mod that draws one window of the host view.
-      this.kitCopy = new KitCopy(cx, props());
+      this.kitCopy = windowKitCopy(cx, props());
       return;
     }
     if (props()?.overlay && props()?.terminalPopup) {
       // The terminal popup (LPT-2254): an overlay copy of the mod, fed by the chat view that opened it.
-      const { id, opener } = props().terminalPopup;
-      const host = terminalPopupHost();
-      if (!host) { hostApi.closeOverlay(props().overlay); return; }
-      this.terminalPopup = new TerminalPopup({ cx, id, overlay: props().overlay, store: host.store, client: host.client(),
-        typography: host.typography, onClosed: () => { terminalPopupClosed(); host.restoreFocus(opener); } });
+      const { overlay, terminalPopup: { id } } = props();
+      const host = terminalPopupHost(overlay);
+      if (!host) { hostApi.closeOverlay(overlay); return; }
+      this.terminalPopup = new TerminalPopup({ cx, id, overlay, store: host.store, client: host.client(),
+        typography: host.typography, onClosed: host.closed });
       if (!checking()) this.terminalPopup.start(cx);
       return;
     }

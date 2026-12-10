@@ -16,6 +16,8 @@ import { blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_
 // @ts-expect-error The mod has no TypeScript declarations.
 import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT } from "../herdr/mods/stereo-view/refresh-plan.js";
 
+// @ts-expect-error The mod has no TypeScript declarations.
+import { stereoViewShown } from "../herdr/mods/stereo-view/view-placement.js";
 import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 // @ts-expect-error The mod has no TypeScript declarations.
 import { skeletonWidth } from "../herdr/mods/stereo-view/skeleton.js";
@@ -149,9 +151,13 @@ function harness(stored?: string, probe?: ProbeFixture) {
     runs.push(command);
     if (command === "pane.view_result") readyReplies.push(args);
   }, settings: () => ({ zoom, font: terminalFont, font_size: terminalSize }), spaces: () => [{ active: true, tabs: [{ id: "tab", active: true }] }], terminals: () => [terminal], theme: () => ({}), window: () => ({ visible: true }), parseAnsi, lineRange: () => ({ first: 0, last: 0 }) };
+  const imageSource = readFileSync(new URL("../herdr/mods/stereo-view/publish-image.js", import.meta.url), "utf8")
+    .replace(/^import .*;\n/gm, "").replaceAll("export async function", "async function");
+  const { collectImage, publishImage } = new Function("writeFile", "unlink", "appHome", "exec", "createImageCache", "IMAGE_CACHE_INIT",
+    `${imageSource}\nreturn { collectImage, publishImage };`)(async () => {}, async () => {}, () => "/tmp", env.exec, createImageCache, IMAGE_CACHE_INIT);
   const source = readFileSync(new URL("../herdr/mods/stereo-view/main.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace("export default class StereoView", "return class StereoView");
-  const names = { ...ui, ...env, skeletonWidth, overlaysSignature, surfaceSignature, nextCommand, composerRoute, composerAlive, composerFieldCommand, dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT, blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd, createSettingsPanel, createSearchBar, createSelection, dialogKey, createBoundedImageStore, createImageCache, IMAGE_CACHE_INIT,
+  const names = { ...ui, ...env, collectImage, publishImage, stereoViewShown, skeletonWidth, overlaysSignature, surfaceSignature, nextCommand, composerRoute, composerAlive, composerFieldCommand, dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT, blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd, createSettingsPanel, createSearchBar, createSelection, dialogKey, createBoundedImageStore, createImageCache, IMAGE_CACHE_INIT,
     loadRpcComposer: probe?.loadComposer,
     // The toolbar fixtures use an older host. The probe may check for the stream API but never calls it.
     hostApi: probe && probe.canStream !== false ? { spawnStream: () => { throw new Error("A hidden probe must not open a stream"); } } : {},
@@ -592,12 +598,13 @@ test("keeps a visible image while evicting an older offscreen image", async () =
 test("fetches an image of a tool result by its id and mime and keeps its file extension (LPT-1943)", async () => {
   const h = harness(); h.setPaneView(true); h.view.init({}, h.cx); await h.flush();
   const connection = { socket: "/tmp/stereo-ABC123/s" };
-  h.view.loadImage({ id: "shot", mime: "image/png" }, connection, h.cx); await h.flush();
-  h.view.loadImage({ id: "photo", mime: "image/jpeg" }, connection, h.cx); await h.flush();
+  const shot = "a".repeat(64), photo = "b".repeat(64);
+  h.view.loadImage({ id: shot, mime: "image/png" }, connection, h.cx); await h.flush();
+  h.view.loadImage({ id: photo, mime: "image/jpeg" }, connection, h.cx); await h.flush();
   // A tree item names its image with an id and a mime only (no row or column).
-  expect(h.view.imagePaths.get("shot")).toMatch(/\/owner-1-a+\/shot\.png$/);
-  expect(h.view.imagePaths.get("photo")).toMatch(/\/photo\.jpg$/);
-  expect(h.view.imageFailures.has("shot")).toBe(false);
+  expect(h.view.imagePaths.get(shot)).toMatch(/\/owner-1-a+\/a+\.png$/);
+  expect(h.view.imagePaths.get(photo)).toMatch(/\/b+\.jpg$/);
+  expect(h.view.imageFailures.has(shot)).toBe(false);
   expect(h.decoded).toHaveLength(2);
 });
 

@@ -28,9 +28,11 @@ When Advanced rendering is on and the compatible Windows GUI pane is showing, St
 
 GUI v2 is an opt-in tab. It shows the current Pi branch in order, from saved messages through the streamed turn. User messages are plain text. Replies use the rich renderer above without a separate setting. Each message's Copy button copies its source, including line breaks; tool calls open their structured arguments and result separately. The existing GUI and TUI still open the same way.
 
+On App versions that support GUI v2 in sidebar helper peeks, the peek shows the same history as the tab. Only one view can write to a session. An existing GUI v2 tab wins even when hidden, so its peek is history-only. If no tab copy exists, the peek can write. Opening a tab for the same session closes a writable peek before the tab connects. Closing a peek never stops Pi. Open an unavailable helper as a tab to recover it.
+
 Chat shows user messages and replies. Activity shows tools, model thoughts, and text deliveries from Herdr as Message rows. Turn colors and clock actions link the two columns. Chat uses Herdr's UI font at the sidebar's text size; fixed-width text uses the App's code font, optically matched to the UI text when the host exposes font metrics.
 
-The divider stops at 360 device-independent pixels (DIP) on the Chat side. Drag past the 280 DIP Activity minimum or click the arrow at the top of the divider to hide Activity. Click the arrow at the top right of Chat to restore Activity to its last width. Each pane remembers its own width and open state.
+The divider stops at 360 device-independent pixels (DIP) on the Chat side. Drag past the 280 DIP Activity minimum or click the arrow at the top of the divider to hide Activity. Click the arrow at the top right of Chat to restore Activity to its last width. Each tab pane remembers its own width and open state. A peek keeps its split only while open.
 
 Activity keeps the `HH:MM:SS` time column at every width when timestamps are on. Approximate tool start times are marked with `~`. Hover, focus and disclosure do not move the clock or fold icon. Collapsed thoughts give the title priority; when usage is recorded, the price takes precedence over token counts in the remaining space.
 

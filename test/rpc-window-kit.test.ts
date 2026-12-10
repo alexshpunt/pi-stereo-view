@@ -7,6 +7,7 @@ const app = vi.hoisted(() => ({
   closed: [] as number[],
   next: 1,
   viewport: { width: 1280, height: 800 },
+  weights: { body: 400, label: 600 },
 }));
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -16,16 +17,18 @@ vi.mock("herdr", () => ({
   closeOverlay: (id: number) => { app.closed.push(id); },
   props: () => undefined,
   settings: () => ({ zoom: 1 }),
+  typography: () => ({ weights: app.weights }),
   theme: () => ({ background: "#ffffff", foreground: "#111111", muted: "#777777", border: "#dddddd", accent: "#1f62d0", hover: "#0000000c" }),
   uiPixels: (n: number) => n,
 }));
 
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
-import * as kit from "../herdr/mods/stereo-view/rpc-window-kit.js";
+import { createWindowKit, FormBox, MARGIN, TICK_MS, windowKitCopy } from "../herdr/mods/stereo-view/rpc-window-kit.js";
 
 const FORM = { l: 760, t: 440, r: 1272, b: 740 };
 let later: Array<{ ms: number; task: () => void }>;
 let notified: number;
+let kit: ReturnType<typeof createWindowKit>;
 const runLater = (ms: number) => { const due = later.filter(item => item.ms <= ms); later = later.filter(item => item.ms > ms); for (const item of due) item.task(); };
 
 function host(form: typeof FORM | null = FORM) {
@@ -36,8 +39,8 @@ function host(form: typeof FORM | null = FORM) {
     notify: () => { notified++; },
     later: (ms: number, task: () => void) => { later.push({ ms, task }); },
   };
-  kit.registerHost(value);
-  return value;
+  kit = createWindowKit(value);
+  return kit;
 }
 
 function define(kind = "answer", extra: Record<string, unknown> = {}) {
@@ -45,14 +48,14 @@ function define(kind = "answer", extra: Record<string, unknown> = {}) {
 }
 
 const lastSpec = () => app.opened.at(-1)!.spec;
-const rectOfSpec = (spec: any) => ({ x: spec.at.x + kit.MARGIN, y: spec.at.y + kit.MARGIN, w: spec.width - 2 * kit.MARGIN, h: spec.height - 2 * kit.MARGIN });
+const rectOfSpec = (spec: any) => ({ x: spec.at.x + MARGIN, y: spec.at.y + MARGIN, w: spec.width - 2 * MARGIN, h: spec.height - 2 * MARGIN });
 
 beforeEach(() => {
-  kit.resetForTests();
   app.opened.length = 0; app.closed.length = 0; app.next = 1; app.viewport = { width: 1280, height: 800 };
+  app.weights = { body: 400, label: 600 };
   later = []; notified = 0;
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { kit?.dispose(); vi.restoreAllMocks(); });
 
 describe("window kit v1: opening and placing", () => {
   test("a window is one non-modal overlay of the mod, frame none, with its kind in the props", () => {
@@ -143,9 +146,11 @@ describe("window kit v1: opening and placing", () => {
   });
 
   test("opening an undefined kind or without a host fails loudly", () => {
-    expect(() => kit.open("answer")).toThrow(/no host/);
     host();
     expect(() => kit.open("answer")).toThrow(/no definition/);
+    define();
+    kit.dispose();
+    expect(() => kit.open("answer")).toThrow(/no host/);
   });
 });
 
@@ -226,7 +231,7 @@ describe("window kit v1: shrinking the app window and focus return", () => {
     // The geometry tick may already be due when the window closes, before the dock has redrawn.
     kit.tick();
     expect(opener.focus).not.toHaveBeenCalled();
-    runLater(kit.TICK_MS);
+    runLater(TICK_MS);
     expect(opener.focus).toHaveBeenCalledTimes(1);
     kit.tick();
     expect(opener.focus).toHaveBeenCalledTimes(1);
@@ -242,16 +247,16 @@ describe("window kit v1: shrinking the app window and focus return", () => {
     kit.open("answer");
     kit.close("answer");
     kit.open("context");
-    runLater(kit.TICK_MS);
+    runLater(TICK_MS);
     expect(opener.focus).not.toHaveBeenCalled();
   });
 
   test("the kit ticks by itself while a window is open and stops when none is", () => {
     host(); define();
     kit.open("answer");
-    expect(later.some(item => item.ms === kit.TICK_MS)).toBe(true);
+    expect(later.some(item => item.ms === TICK_MS)).toBe(true);
     kit.close("answer", { restore: false });
-    runLater(kit.TICK_MS);
+    runLater(TICK_MS);
     expect(kit.shared.ticking).toBe(false);
   });
 });
@@ -270,7 +275,7 @@ describe("window kit v1: the window copy", () => {
     host(); define(kind, spec);
     kit.open(kind, options);
     const win = kit.shared.wins[kind];
-    return { cx, copy: new kit.KitCopy(cx, { kitWindow: kind, overlay: win.overlay }) };
+    return { cx, copy: windowKitCopy(cx, { kitWindow: kind, overlay: win.overlay }) };
   }
 
   test("a window has a title bar, a body, a close button and eight resize grips with their cursors", () => {
@@ -294,7 +299,7 @@ describe("window kit v1: the window copy", () => {
     const { copy: first, cx } = copy("context", { init, dispose });
     expect(init).toHaveBeenNthCalledWith(1, first);
     kit.place("context", { x: 8, y: 8, w: 340, h: 300 });
-    const replacement = new kit.KitCopy(cx, { kitWindow: "context", overlay: kit.shared.wins.context.overlay });
+    const replacement = windowKitCopy(cx, { kitWindow: "context", overlay: kit.shared.wins.context.overlay });
     expect(init).toHaveBeenNthCalledWith(2, replacement);
     first.dispose();
     expect(dispose).toHaveBeenCalledExactlyOnceWith(first);
@@ -326,6 +331,10 @@ describe("window kit v1: the window copy", () => {
     const heading = mainTitle(dialog, "Print · Context");
     expect(heading.styles.get("font_weight")).toEqual([600]);
     expect(heading.styles.get("text_color")).toEqual(["#111111"]);
+
+    app.weights = { body: 350, label: 650 };
+    expect(mainTitle(sheet, "Window host check").styles.get("font_weight")).toEqual([350]);
+    expect(mainTitle(dialog, "Print · Context").styles.get("font_weight")).toEqual([650]);
   });
 
   test("a dialog opens with keyboard focus on Close, and Home restores focus to the drag title", () => {
@@ -343,7 +352,7 @@ describe("window kit v1: the window copy", () => {
     expect(kit.rectOf("context")).toEqual(start);
     c.title.focus();
     title.fire("on_key_down", { key: "home" }, { stop_propagation() {} });
-    const replacement = new kit.KitCopy(cx, { kitWindow: "context", overlay: kit.shared.wins.context.overlay });
+    const replacement = windowKitCopy(cx, { kitWindow: "context", overlay: kit.shared.wins.context.overlay });
     expect(replacement.title.is_focused()).toBe(true);
     expect(replacement.closeButton.is_focused()).toBe(false);
   });
@@ -360,7 +369,7 @@ describe("window kit v1: the window copy", () => {
     const cx = { notify: vi.fn(), focus_handle: () => { const h = { focus: vi.fn(), release: vi.fn() }; handles.push(h); return h; }, timer: { after: (_ms: number, task: () => void) => task() } };
     host(); define("sheet", { controls: () => [own], background: () => "#123456" });
     kit.open("sheet");
-    const tree = new kit.KitCopy(cx, { kitWindow: "sheet", overlay: kit.shared.wins.sheet.overlay }).render() as Element;
+    const tree = windowKitCopy(cx, { kitWindow: "sheet", overlay: kit.shared.wins.sheet.overlay }).render() as Element;
     expect([...tree.walk()].map(node => node.identifier)).toContain("own-control");
     expect(() => tree.byId("kw-sheet-close")).toThrow();
     expect([...tree.walk()].some(node => node.styles.get("bg")?.[0] === "#123456")).toBe(true);
@@ -394,19 +403,20 @@ describe("window kit v1: the window copy", () => {
     const { copy: c, cx } = copy();
     const title = (c.render() as Element).byId("kw-answer-title");
     title.fire("on_key_down", { key: "home" }, { stop_propagation() {} });
-    const replacement = new kit.KitCopy(cx, { kitWindow: "answer", overlay: kit.shared.wins.answer.overlay });
+    const replacement = windowKitCopy(cx, { kitWindow: "answer", overlay: kit.shared.wins.answer.overlay });
     expect(replacement.title.is_focused()).toBe(true);
     (replacement.render() as Element).byId("kw-answer-title").fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
     expect(kit.isOpen("answer")).toBe(false);
   });
 
   test("Escape closes from anywhere in the window, but only for the current copy", () => {
-    const { copy: c } = copy();
-    const root = c.render() as Element;
-    const stale = new kit.KitCopy({ notify() {}, focus_handle: () => ({ focus() {}, release() {} }), timer: { after() {} } }, { kitWindow: "answer", overlay: 999 });
-    (stale.render() as Element).fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
+    const { copy: old, cx } = copy();
+    const stale = old.render() as Element;
+    kit.place("answer", { x: 100, y: 120, w: 500, h: 400 });
+    stale.fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
     expect(kit.isOpen("answer")).toBe(true);
-    root.fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
+    const current = windowKitCopy(cx, { ...lastSpec().props, overlay: app.opened.at(-1)!.id });
+    (current.render() as Element).fire("on_key_down", { key: "escape" }, { stop_propagation() {} });
     expect(kit.isOpen("answer")).toBe(false);
   });
 
@@ -414,8 +424,8 @@ describe("window kit v1: the window copy", () => {
     const { copy: c } = copy();
     const root = () => c.render() as Element;
     const rect = kit.shared.wins.answer.rect;
-    const at = (x: number, y: number) => ({ position: { x: x - kit.MARGIN + 10, y: y - kit.MARGIN + 10 }, local_position: { x: 10, y: 10 }, pressed_button: "left",
-      bounds: { width: rect.w + 2 * kit.MARGIN, height: rect.h + 2 * kit.MARGIN } });
+    const at = (x: number, y: number) => ({ position: { x: x - MARGIN + 10, y: y - MARGIN + 10 }, local_position: { x: 10, y: 10 }, pressed_button: "left",
+      bounds: { width: rect.w + 2 * MARGIN, height: rect.h + 2 * MARGIN } });
     root().fire("on_window_mouse_move", at(200, 150));
     root().fire("on_window_mouse_up", {});
     expect(kit.shared.memory.answer).toMatchObject({ x: 200, y: 150 });
@@ -429,7 +439,7 @@ describe("window kit v1: the window copy", () => {
     const { cx } = copy();
     const start = kit.place("answer", { x: 100, y: 100, w: 400, h: 300 });
     // Every swap makes a new overlay, and with it a new copy of the mod: the root of the current one takes the pointer.
-    const root = () => new kit.KitCopy(cx, { kitWindow: "answer", overlay: kit.shared.wins.answer.overlay }).render() as Element;
+    const root = () => windowKitCopy(cx, { kitWindow: "answer", overlay: kit.shared.wins.answer.overlay }).render() as Element;
     root().byId("kw-answer-se").fire("on_mouse_down", { position: { x: 500, y: 400 } }, { stop_propagation: vi.fn() });
     expect(kit.shared.resize).toMatchObject({ kind: "answer", dir: "se" });
     vi.spyOn(performance, "now").mockReturnValue(10_000);
@@ -470,7 +480,7 @@ describe("window kit v1: privacy", () => {
 
 describe("window kit v1: the form box", () => {
   test("it learns its size from layout and its origin from the pointer", () => {
-    const box = new kit.FormBox();
+    const box = new FormBox();
     expect(box.box()).toBeNull();
     const el = box.track(new Element("div")) as Element;
     el.fire("on_size_change", { width: 500, height: 300 });

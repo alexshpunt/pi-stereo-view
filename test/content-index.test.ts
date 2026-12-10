@@ -56,6 +56,56 @@ function setup(...children: Component[]): { history: Container; index: NativeCon
 }
 const visible = (component: Container | Text): string => component.render(80).map(stripTerminalSequences).join("\n");
 
+class UserMessageComponent extends Text {}
+
+test("Herdr deliveries stay in the current turn and leave ordinary or malformed messages in chat", () => {
+  const user = new UserMessageComponent("ordinary user", 0, 0);
+  const envelopes = [
+    '<hc from="t3nh">first body</hc>',
+    '<hc from="workstation/t2xh 1">second body</hc>',
+    '<hc from="t3nh" reach="hc send t3nh when done or stuck">third body</hc>',
+    '[2026-12-10T08:03:09.822Z]\n<hc from="t3nh">fourth body</hc>',
+  ].map(text => new UserMessageComponent(text, 0, 0));
+  const invalid = ['<hc from="t3nh">unfinished', '<hc from="t3nh">body</hc> extra', '<hc from="bad">body</hc>']
+    .map(text => new UserMessageComponent(text, 0, 0));
+  const { index } = setup(user, ...envelopes, ...invalid);
+  expect(index.entries("activity").map(entry => entry.source)).toEqual(envelopes);
+  expect(index.entries("chat").filter(entry => entry.source === user || invalid.includes(entry.source as UserMessageComponent)).map(entry => entry.source)).toEqual([user, ...invalid]);
+  for (const delivery of envelopes) expect(index.turn(delivery)).toBe(index.turn(user));
+  // Like GUI v2, a delivery belongs to the current turn but counts as work before the next user.
+  expect(index.turn(invalid[0])).toBe(index.turn(user) + 1);
+});
+
+test("chrono deliveries use the associated message time and reclassify if it becomes known", () => {
+  const delivery = new UserMessageComponent('[2026-12-10T08:03:09.822Z]\n<hc from="t3nh">body</hc>', 0, 0);
+  const source = new Container();
+  source.addChild(new Container()); source.addChild(new Container());
+  const history = new Container(); history.addChild(delivery); source.addChild(history);
+  let time: number | undefined;
+  const index = new NativeContentIndex(source, undefined, undefined, undefined, {
+    prepare() {}, userTime() { return time; },
+  });
+  expect(index.entries("activity").map(entry => entry.source)).toContain(delivery);
+  time = Date.parse("2026-12-10T08:03:10.822Z");
+  expect(index.entries("chat").map(entry => entry.source)).toContain(delivery);
+  expect(index.entries("activity").map(entry => entry.source)).not.toContain(delivery);
+  time = Date.parse("2026-12-10T08:03:09.822Z");
+  expect(index.entries("activity").map(entry => entry.source)).toContain(delivery);
+});
+
+test("reclassifies an edited native user message and refreshes its delivery body", () => {
+  const user = new UserMessageComponent("ordinary", 0, 0);
+  const { index } = setup(user);
+  expect(index.entries("chat").map(entry => entry.source)).toContain(user);
+  user.setText('<hc from="t3nh">first</hc>');
+  expect(index.entries("activity").find(entry => entry.source === user)?.tool?.().args).toBe("first");
+  user.setText('<hc from="t3nh">updated</hc>');
+  expect(index.entries("activity").find(entry => entry.source === user)?.tool?.().args).toBe("updated");
+  user.setText("ordinary again");
+  expect(index.entries("activity").map(entry => entry.source)).not.toContain(user);
+  expect(index.entries("chat").map(entry => entry.source)).toContain(user);
+});
+
 test("only positive execution identities go to Activity; wording and status updates do not classify content", () => {
   const spacing = new Spacer(1);
   const unknown = new Text("thinking tool error warning", 0, 0);
