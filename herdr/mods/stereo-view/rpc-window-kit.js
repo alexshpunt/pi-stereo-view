@@ -14,7 +14,7 @@
 // Nothing here knows the form, its drafts or its texts; `snapshot()` carries rectangles, kinds and counts only.
 import { div, svg } from "gpui-kit";
 import { Button, v_flex, h_flex } from "gpui-base";
-import { closeOverlay, openOverlay, props as modProps, settings, theme, uiPixels } from "herdr";
+import { closeOverlay, openOverlay, props as modProps, settings, theme, typography, uiPixels } from "herdr";
 import { RESIZE_CURSOR, RESIZE_DIRS, autoRect, clampRect, inside, intersects, keyRect, overhang, resizeRect } from "./rpc-window-geometry.js";
 import { guiTypography } from "./rpc-typography.js";
 
@@ -490,7 +490,7 @@ export function createWindowKit(host, memory = {}) {
       const words = h_flex().flex_1().min_w(0).gap(8).items_center()
         .when(Number.isFinite(fonts.uiSize), el => el.text_size(fonts.uiSize))
         .when(Boolean(fonts.ui), el => el.font_family(fonts.ui))
-        .child(div().min_w(0).truncate().font_weight(dialog ? 600 : 400).text_color(dialog ? t.foreground : t.muted)
+        .child(div().min_w(0).truncate().font_weight(dialog ? typography().weights.label : typography().weights.body).text_color(dialog ? t.foreground : t.muted)
           .when(Boolean(detail), el => el.max_w("68%")).child(title));
       if (detail) words.child(div().flex_1().min_w(0).truncate().text_color(t.muted)
         .when(Boolean(fonts.mono), el => el.font_family(fonts.mono)).child(detail));

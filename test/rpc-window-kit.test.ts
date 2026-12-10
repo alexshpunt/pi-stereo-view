@@ -7,6 +7,7 @@ const app = vi.hoisted(() => ({
   closed: [] as number[],
   next: 1,
   viewport: { width: 1280, height: 800 },
+  weights: { body: 400, label: 600 },
 }));
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -16,6 +17,7 @@ vi.mock("herdr", () => ({
   closeOverlay: (id: number) => { app.closed.push(id); },
   props: () => undefined,
   settings: () => ({ zoom: 1 }),
+  typography: () => ({ weights: app.weights }),
   theme: () => ({ background: "#ffffff", foreground: "#111111", muted: "#777777", border: "#dddddd", accent: "#1f62d0", hover: "#0000000c" }),
   uiPixels: (n: number) => n,
 }));
@@ -50,6 +52,7 @@ const rectOfSpec = (spec: any) => ({ x: spec.at.x + MARGIN, y: spec.at.y + MARGI
 
 beforeEach(() => {
   app.opened.length = 0; app.closed.length = 0; app.next = 1; app.viewport = { width: 1280, height: 800 };
+  app.weights = { body: 400, label: 600 };
   later = []; notified = 0;
 });
 afterEach(() => { kit?.dispose(); vi.restoreAllMocks(); });
@@ -328,6 +331,10 @@ describe("window kit v1: the window copy", () => {
     const heading = mainTitle(dialog, "Print · Context");
     expect(heading.styles.get("font_weight")).toEqual([600]);
     expect(heading.styles.get("text_color")).toEqual(["#111111"]);
+
+    app.weights = { body: 350, label: 650 };
+    expect(mainTitle(sheet, "Window host check").styles.get("font_weight")).toEqual([350]);
+    expect(mainTitle(dialog, "Print · Context").styles.get("font_weight")).toEqual([650]);
   });
 
   test("a dialog opens with keyboard focus on Close, and Home restores focus to the drag title", () => {
