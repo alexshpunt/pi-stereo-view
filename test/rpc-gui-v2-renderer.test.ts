@@ -369,7 +369,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(contents()).not.toContain("Note · Keep both entrances clear.");
     } finally { close(); }
   });
-  test("opens saved Herdr notices in Activity and in chronological Chat-only history", () => {
+  test("keeps saved custom notices in Activity when the Activity lane is hidden", () => {
     const timestamp = Date.parse("2026-12-08T12:02:43.261Z");
     const body = "`herdr:t6` stopped (idle).\n\nreply: WAIT_CHILD_DONE";
     const rows: HistoryRow[] = [
@@ -400,12 +400,45 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(activity().byId("rpc-copy-s0").styles.get("accessibility_label")).toEqual(["Copy Herdr message"]);
 
       toggleActivity();
-      expect(bodyView(chat())).toHaveLength(1);
-      const combined = JSON.stringify(chat().snapshot());
-      expect(combined.indexOf("Run the check.")).toBeLessThan(combined.indexOf("Herdr agents stopped"));
-      expect(combined.indexOf("Herdr agents stopped")).toBeLessThan(combined.indexOf("I have the result."));
-      open(chat(), "rpc-delivery-s0");
       expect(bodyView(chat())).toHaveLength(0);
+      expect(JSON.stringify(chat().snapshot())).not.toContain("Herdr agents stopped");
+      toggleActivity();
+      expect(bodyView(activity())).toHaveLength(1);
+      open(activity(), "rpc-delivery-s0");
+      expect(bodyView(activity())).toHaveLength(0);
+    } finally { close(); }
+  });
+  test("shows a custom message source and preview in Activity and expands its full text", () => {
+    const source = "pi-reload-self-continuation";
+    const body = "Continue the previous work.\n\nFull continuation details.";
+    const rows: HistoryRow[] = [
+      { id: "human", kind: "user", text: body, turn: 1 },
+      { id: "custom", kind: "session-card", title: "Message", caption: source, text: body, turn: 1 },
+    ];
+    const { draw, syncVisible, close } = renderSession(theme, width, rows);
+    const lane = (name: string) => [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === name)!;
+    const bodyViews = () => [...lane("rpc-preview-activity").walk()].filter(node => node.kind === "TextView.markdown" &&
+      typeof node.args[0] === "string" && node.args[0].startsWith("rpc-delivery-custom/"));
+    try {
+      syncVisible();
+      const activity = lane("rpc-preview-activity");
+      const chat = lane("rpc-preview-history");
+      expect(JSON.stringify(activity.snapshot())).toContain(source);
+      expect(JSON.stringify(activity.snapshot())).toContain("Continue the previous work.");
+      expect(JSON.stringify(chat.snapshot())).toContain("Continue the previous work.");
+      expect(JSON.stringify(chat.snapshot())).not.toContain(source);
+      const header = activity.byId("rpc-delivery-custom");
+      const visibleText = (node: Element) => [...node.walk()].flatMap(element => element.nodes.filter((child): child is string => typeof child === "string"));
+      expect(visibleText(header).some(text => text.startsWith("Continue the previous work."))).toBe(true);
+      expect(visibleText(header).includes(source)).toBe(width === 520);
+      if (width === 280) {
+        expect([...activity.walk()].some(node => node.styles.has("absolute") &&
+          [...node.walk()].some(child => child.identifier === "rpc-copy-custom"))).toBe(true);
+      }
+      expect(bodyViews()).toHaveLength(0);
+      open(activity, "rpc-delivery-custom");
+      expect(visibleText(lane("rpc-preview-activity").byId("rpc-delivery-custom"))).toContain(source);
+      expect(bodyViews()[0]?.args[1]).toBe(body);
     } finally { close(); }
   });
   test("renders the saved conversation with Activity collapsed", () => {

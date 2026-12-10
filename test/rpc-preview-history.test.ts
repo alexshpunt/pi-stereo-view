@@ -178,7 +178,7 @@ describe("RPC session cards", () => {
       ["user", 1], ["session-card", 1], ["assistant", 1], ["session-card", 1], ["assistant", 1], ["session-card", 1], ["user", 2],
     ]);
     expect(live[3]).toMatchObject({ title: "Herdr agents stopped", caption: "herdr:t6, herdr:t7", text: wait.content[0]?.text });
-    expect(live[5]).toMatchObject({ title: "workspace-notice", text: "Workspace changed." });
+    expect(live[5]).toMatchObject({ title: "Message", caption: "workspace-notice", text: "Workspace changed." });
     history.commit({ entries: branch, leafId: "e6" });
     const replay = history.rows();
     expect(replay.map(row => [row.id, row.kind, row.turn])).toEqual(live.map(row => [row.id, row.kind, row.turn]));
@@ -188,6 +188,36 @@ describe("RPC session cards", () => {
     const reopened = new RpcPreviewHistory();
     reopened.commit({ entries: [seed, ...branch], leafId: "e6" });
     expect(reopened.rows()).toEqual(replay);
+  });
+});
+describe("visible custom messages", () => {
+  it("keeps reload continuations and other visible custom messages as work through live delivery and resume", () => {
+    const body = "Please continue the previous work.\n\nFull continuation details.";
+    const reload = { role: "custom", customType: "pi-reload-self-continuation", display: true, content: body };
+    const other = { role: "custom", customType: "other-extension", display: true, content: [t(body)] };
+    const hidden = { ...reload, display: false, content: "hidden payload" };
+    const user = { role: "user", content: body };
+    const history = new RpcPreviewHistory();
+    for (const message of [user, reload, other, hidden]) history.receive({ type: "message_end", message });
+    const live = history.rows();
+    expect(live.map(row => row.kind)).toEqual(["user", "session-card", "session-card"]);
+    expect(live[0]).toMatchObject({ text: body });
+    expect(live[1]).toMatchObject({ title: "Message", caption: reload.customType, text: body });
+    expect(live[2]).toMatchObject({ title: "Message", caption: other.customType, text: body });
+    const entries = [
+      { id: "user", parentId: null, type: "message", message: user },
+      { id: "reload", parentId: "user", type: "custom_message", customType: reload.customType, display: true, content: body },
+      { id: "other", parentId: "reload", type: "custom_message", customType: other.customType, display: true, content: other.content },
+      { id: "hidden", parentId: "other", type: "custom_message", customType: hidden.customType, display: false, content: hidden.content },
+    ];
+    history.commit({ entries, leafId: "hidden" });
+    expect(history.rows().map(({ kind }) => kind)).toEqual(live.map(({ kind }) => kind));
+    expect(history.rows()[0]).toMatchObject({ text: body });
+    expect(history.rows()[1]).toMatchObject({ title: "Message", caption: reload.customType, text: body });
+    expect(history.rows()[2]).toMatchObject({ title: "Message", caption: other.customType, text: body });
+    const reopened = new RpcPreviewHistory();
+    reopened.commit({ entries, leafId: "hidden" });
+    expect(reopened.rows()).toEqual(history.rows());
   });
 });
 describe("RPC tool activity", () => {

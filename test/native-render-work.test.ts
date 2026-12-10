@@ -40,6 +40,63 @@ test.each(["dark", "light"])("Herdr delivery opens in Activity in the %s theme",
   expect(expanded).toContain("second line");
 });
 
+class CustomMessageComponent extends Text {
+  readonly message: { customType: string; display: boolean; content: string; details?: { parentToolCallId: string } };
+  constructor(parentToolCallId?: string) {
+    super("first line\nsecond line", 0, 0);
+    this.message = { customType: "throughput-finding", display: true, content: "first line\nsecond line",
+      details: parentToolCallId ? { parentToolCallId } : undefined };
+  }
+}
+
+test.each(["dark", "light"])("extension messages open in Activity in the %s theme", name => {
+  initTheme(name, false);
+  const user = new UserMessageComponent("My request", 0, 0);
+  const message = new CustomMessageComponent();
+  const history = new Container();
+  history.addChild(user); history.addChild(message);
+  const source = new Container();
+  source.addChild(new Container()); source.addChild(new Container()); source.addChild(history);
+  const timestamps = new TranscriptTimestamps({ buildContextEntries: () => [], getBranch: () => [] } as unknown as ExtensionContext["sessionManager"]);
+  const chat = new NativeDocument(source, "chat", timestamps, () => theme, () => 0, () => false);
+  const activity = new NativeDocument(source, "activity", timestamps, () => theme, () => 0, () => false);
+  const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+  expect(plain(chat.render(60))).toContain("My request");
+  expect(plain(chat.render(60))).not.toContain("first line");
+  const collapsed = plain(activity.render(60));
+  expect(collapsed).toContain("throughput-finding");
+  expect(collapsed).toContain("first line second line");
+  const row = activity.projection().find(node => node.source === message && node.kind === "tool")?.component;
+  expect(row).toBeInstanceOf(CompactTool);
+  (row as CompactTool).activate();
+  activity.beginFrame();
+  const expanded = plain(activity.render(60));
+  expect(expanded.split("\n").some(line => line.includes("first line") && !line.includes("second line"))).toBe(true);
+  expect(expanded).toContain("second line");
+});
+
+class ToolExecutionComponent extends Text {
+  toolName = "write";
+  toolCallId = "owner";
+  args = {};
+  result = { content: [] };
+}
+
+test("a linked extension message has its own independent expandable row", () => {
+  initTheme("dark", false);
+  const parent = new ToolExecutionComponent("parent", 0, 0);
+  const message = new CustomMessageComponent(parent.toolCallId);
+  const history = new Container(); history.addChild(parent); history.addChild(message);
+  const source = new Container(); source.addChild(new Container()); source.addChild(new Container()); source.addChild(history);
+  const timestamps = new TranscriptTimestamps({ buildContextEntries: () => [], getBranch: () => [] } as unknown as ExtensionContext["sessionManager"]);
+  const activity = new NativeDocument(source, "activity", timestamps, () => theme, () => 0, () => false);
+  const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+  expect(plain(activity.render(60))).toContain("first line second line");
+  const row = activity.projection().find(node => node.source === message && node.kind === "tool")?.component as CompactTool;
+  row.activate(); activity.beginFrame();
+  expect(plain(activity.render(60)).split("\n").some(line => line.includes("first line") && !line.includes("second line"))).toBe(true);
+});
+
 test("renders a native block once for repeated layout measurements but refreshes the next frame", () => {
   const user = new UserMessageComponent("FIRST", 0, 0);
   const history = new Container();
