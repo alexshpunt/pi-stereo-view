@@ -107,13 +107,13 @@ describe("the context peek", () => {
       .find(node => node.nodes.includes(value));
     const firstLines = "There are 12 trays.\nSecond line.\nThird line.";
     expect(rendered(firstLines)).toBeDefined();
-    expect(rendered(firstLines)?.styles.get("font_family") ?? [typography.ui]).toEqual([typography.ui]);
+    expect(rendered(firstLines)?.styles.get("font_family")).toEqual([typography.roles["composer.body"].family]);
     expect(rendered("brief.txt")).toBeUndefined();
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", {
       questions: [{ ...QUESTION, contextSource: { kind: "file", name: "brief.txt" } }],
     })));
-    expect(rendered("brief.txt")?.styles.get("font_family")).toEqual([typography.mono]);
-    expect(rendered(firstLines)?.styles.get("font_family")).toEqual([typography.mono]);
+    expect(rendered("brief.txt")?.styles.get("font_family")).toEqual([typography.roles["code.inline"].family]);
+    expect(rendered(firstLines)?.styles.get("font_family")).toEqual([typography.roles["code.block"].family]);
     expect(texts(draw().byId("rpc-ask-context-open"))).toEqual(["Open"]);
   });
 

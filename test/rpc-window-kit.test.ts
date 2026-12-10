@@ -12,15 +12,18 @@ const app = vi.hoisted(() => ({
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
 vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
-vi.mock("herdr", () => ({
+vi.mock("herdr", async () => {
+  const { defaultTypography } = await import("./fixtures/rpc-gui-v2-renderer-host.ts");
+  return ({
   openOverlay: (spec: any) => { const id = app.next++; app.opened.push({ id, spec }); return id; },
   closeOverlay: (id: number) => { app.closed.push(id); },
   props: () => undefined,
   settings: () => ({ zoom: 1 }),
-  typography: () => ({ weights: app.weights }),
+  typography: () => ({ ...defaultTypography, weights: app.weights }),
   theme: () => ({ background: "#ffffff", foreground: "#111111", muted: "#777777", border: "#dddddd", accent: "#1f62d0", hover: "#0000000c" }),
   uiPixels: (n: number) => n,
-}));
+  });
+});
 
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { createWindowKit, FormBox, MARGIN, TICK_MS, windowKitCopy } from "../herdr/mods/stereo-view/rpc-window-kit.js";
