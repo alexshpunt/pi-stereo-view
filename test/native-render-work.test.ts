@@ -3,6 +3,9 @@ import { Container, Text } from "@earendil-works/pi-tui";
 import { expect, test } from "vitest";
 import { NativeDocument } from "../src/native.ts";
 import { TranscriptTimestamps } from "../src/timestamps.ts";
+import { initTheme, theme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { CompactTool } from "../src/compact-tools.ts";
 
 class UserMessageComponent extends Text {
   renders = 0;
@@ -10,6 +13,32 @@ class UserMessageComponent extends Text {
 }
 
 const colors = { fg: (_name: string, value: string) => value } as Theme;
+test.each(["dark", "light"])("Herdr delivery opens in Activity in the %s theme", name => {
+  initTheme(name, false);
+  const user = new UserMessageComponent("My request", 0, 0);
+  const delivery = new UserMessageComponent('<hc from="t3nh">first line\nsecond line</hc>', 0, 0);
+  const history = new Container();
+  history.addChild(user); history.addChild(delivery);
+  const source = new Container();
+  source.addChild(new Container()); source.addChild(new Container()); source.addChild(history);
+  const timestamps = new TranscriptTimestamps({ buildContextEntries: () => [], getBranch: () => [] } as unknown as ExtensionContext["sessionManager"]);
+  const chat = new NativeDocument(source, "chat", timestamps, () => theme, () => 0, () => false);
+  const activity = new NativeDocument(source, "activity", timestamps, () => theme, () => 0, () => false);
+  const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+  expect(plain(chat.render(60))).toContain("My request");
+  expect(plain(chat.render(60))).not.toContain("first line");
+  const collapsed = plain(activity.render(60));
+  expect(collapsed).toContain("t3nh");
+  expect(collapsed).toContain("first line second line");
+  const row = activity.projection().find(node => node.source === delivery && node.kind === "tool")?.component;
+  expect(row).toBeInstanceOf(CompactTool);
+  (row as CompactTool).activate();
+  activity.beginFrame();
+  const expanded = plain(activity.render(60));
+  if (process.env.HERDR_EVIDENCE) console.log(JSON.stringify({ theme: name, chat: plain(chat.render(60)), collapsed, expanded }, null, 2));
+  expect(expanded.split("\n").some(line => line.includes("first line") && !line.includes("second line"))).toBe(true);
+  expect(expanded).toContain("second line");
+});
 
 test("renders a native block once for repeated layout measurements but refreshes the next frame", () => {
   const user = new UserMessageComponent("FIRST", 0, 0);
@@ -24,15 +53,15 @@ test("renders a native block once for repeated layout measurements but refreshes
     buildContextEntries: () => { indexes++; return []; }, getBranch: () => [],
   } as unknown as ExtensionContext["sessionManager"]);
   const document = new NativeDocument(source, "chat", timestamps, () => colors, () => 0, () => false);
-  document.beginFrame();
   timestamps.beginFrame();
+  document.beginFrame();
   const first = document.render(30);
   expect(document.render(30)).toBe(first);
   expect(user.renders).toBe(1);
   expect(indexes).toBe(1);
   user.setText("SECOND");
-  document.beginFrame();
   timestamps.beginFrame();
+  document.beginFrame();
   expect(document.render(30).join("\n")).toContain("SECOND");
   expect(user.renders).toBe(2);
   expect(indexes).toBe(2);

@@ -233,7 +233,7 @@ export class NativeDocument extends Container {
     private readonly showTimestamps: () => boolean,
     private readonly interact: () => void = () => {},
     private readonly invalidatesSource = true,
-    private readonly index = new NativeContentIndex(source),
+    private readonly index = new NativeContentIndex(source, undefined, undefined, undefined, timestamps),
     private readonly copy?: (text: string | undefined) => void,
     private readonly showCopy: () => boolean = () => true,
     private readonly toolDisplay: () => ToolDisplay = () => FULL_TOOLS,
@@ -914,7 +914,7 @@ export class NativeDocument extends Container {
       const entry = entries[index];
       if (entry.owner !== entry.source && trees.has(entry.owner)) continue;
       const component = entry.source;
-      const rowed = display.compact && entry.kind === "tool" && !this.live(entry.owner);
+      const rowed = entry.kind === "delivery" || (display.compact && entry.kind === "tool" && !this.live(entry.owner));
       const tree = trees.get(component);
       const turn = turns?.get(component) ?? 0;
       // A rule marks where a new turn starts in this panel, below other content.
