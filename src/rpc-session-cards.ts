@@ -34,5 +34,5 @@ export function sessionCard(message: Message, hasTool: (id: string) => boolean):
     const agents = Array.isArray(details?.agents) ? details.agents.slice(0, 20).map(label).filter(Boolean).join(", ") : undefined;
     return { text, title, caption: agents || undefined, herdr: true };
   }
-  return { text, title: label(message.customType) ?? "Session notice" };
+  return { text, title: "Message", caption: label(message.customType) };
 }
