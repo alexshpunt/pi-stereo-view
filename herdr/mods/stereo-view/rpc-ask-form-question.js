@@ -211,7 +211,12 @@ export function contextPeek(ctx, question) {
     }, false)
     : text().when(mono, el => el.font_family(ctx.typography.mono)).whitespace_normal()
       .text_color(t.muted).child(lines.join("\n"));
-  const content = div().w_full().min_w(0).max_h(ctx.lineHeight * PEEK_LINES).overflow_hidden().child(preview);
+  const maxHeight = ctx.lineHeight * PEEK_LINES;
+  const content = div().relative().w_full().min_w(0).max_h(maxHeight).overflow_hidden().child(preview);
+  // Pin the fade to the clamp rather than the content bottom: shorter previews remain untouched.
+  if (isMarkdownContext(question) && ctx.paintOverflowFade) {
+    content.child(ctx.paintOverflowFade(t.background, false, "y").absolute().top(maxHeight - 8).left_0().w_full().h(8));
+  }
   // The lines are a click target too (mockup `.peek-body`): mouse only, the Open button is the keyboard's way in.
   const body = v_flex().id(id("body")).w_full().min_w(0).px(8).pt(6).pb(8).when(Boolean(windows) && ctx.active, el => el.cursor_pointer()
     .hover(style => style.bg(t.hover)).on_click(toggle)).child(content);
