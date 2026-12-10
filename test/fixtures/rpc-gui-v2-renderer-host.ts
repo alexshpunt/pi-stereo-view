@@ -213,6 +213,7 @@ export function setRpcMountHost(options: typeof rpcMountHost = {}) {
 }
 
 export const host = {
+  typography: () => ({ weights: { body: 400, label: 600 } }),
   props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s", rpcViewResults: rpcMountHost.version }),
   checking: () => rpcMountHost.checking === true,
   run: (name: string, args: unknown) => { rpcMountCommands.push({ name, args }); },

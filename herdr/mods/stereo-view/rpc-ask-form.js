@@ -721,10 +721,9 @@ export class AskFormOccupant {
     // While a note or custom answer is open, its in-panel Save is the primary action.
     if (onReview) {
       const cancel = form.guard === "review:cancel" ? "Confirm cancel" : "Cancel form";
-      const submit = form.guard === "review:submit" ? "Confirm submit" : "Submit answers";
       actions.child(ctx.button("rpc-ask-cancel", cancel, () => controller.review("cancel"), { danger: true }))
         .child(div().flex_1())
-        .child(ctx.button("rpc-ask-submit", submit, () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
+        .child(ctx.button("rpc-ask-submit", "Submit answers", () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
     } else {
       if (lead) actions.child(text().flex_none().px(4).text_color(t.muted).child(lead));
       actions.child(div().flex_1())

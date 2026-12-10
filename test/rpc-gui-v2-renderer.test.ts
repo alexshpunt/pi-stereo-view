@@ -87,7 +87,7 @@ function brokerFor(rows: HistoryRow[]) {
     publish() {
       send({ type: "reset" });
       send({ type: "rows", at: 0, rows: rows.map(wireRow) });
-      send({ type: "ready", count: rows.length, display });
+      send({ type: "ready", count: rows.length, display, composer: { writable: true } });
     },
     lose: () => disconnect({ error: "fixture disconnect" }),
     async drain() {

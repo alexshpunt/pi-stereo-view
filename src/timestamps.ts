@@ -55,6 +55,7 @@ const CHECK_SWEEP = 64;
 /** Correlate only the active history, using order/identity rather than text keys. */
 export class TranscriptTimestamps {
   private orderedLabels = new WeakMap<Component, string>();
+  private orderedTimes = new WeakMap<Component, number>();
   private messageTimes = new WeakMap<object, unknown>();
   private starts = new Map<string, number>();
   private owners = new Map<string, unknown>();
@@ -142,6 +143,7 @@ export class TranscriptTimestamps {
     this.liveCalls.clear();
     this.liveUsers.clear();
     this.orderedLabels = new WeakMap();
+    this.orderedTimes = new WeakMap();
     this.messageTimes = new WeakMap();
     this.branch = undefined;
     this.starts = new Map();
@@ -193,8 +195,13 @@ export class TranscriptTimestamps {
       position += slots.length;
     }
     this.orderedLabels = new WeakMap();
+    this.orderedTimes = new WeakMap();
     if (matched && position === nativeUsers.length) {
-      for (const { component, time } of associations) this.orderedLabels.set(component, timestampLabel(time));
+      for (const { component, time } of associations) {
+        this.orderedLabels.set(component, timestampLabel(time));
+        const value = validTime(time);
+        if (value !== undefined) this.orderedTimes.set(component, value);
+      }
     }
     const nativeBash = components.filter(component => component.constructor.name === "BashExecutionComponent");
     if (nativeBash.length === bash.length && nativeBash.every((component, index) =>
@@ -236,6 +243,9 @@ export class TranscriptTimestamps {
       throw new Error("Pi's message timestamp metadata is not supported");
     }
   }
+
+  /** The timestamp of an associated user message, for matching chrono prefixes. */
+  userTime(component: Component): number | undefined { return this.orderedTimes.get(component); }
 
   /** Resolve original time or an explicit unknown/legacy approximation. */
   label(component: Component): string {

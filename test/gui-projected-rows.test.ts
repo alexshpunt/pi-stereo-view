@@ -50,7 +50,11 @@ test("projected headers reserve metric rows and activate their native disclosure
   expect(selection.text()).toBe("text");
   const find = new TreeFind(view);
   find.begin(); find.setQuery("text");
-  while (find.busy) find.step(10);
+  for (let steps = 0; find.busy && steps < 100; steps++) {
+    find.step(10);
+    find.takeJump();
+  }
+  expect(find.busy).toBe(false);
   expect(find.state().count).toBe(1);
   panels.close();
 });
@@ -107,7 +111,7 @@ test("uses native Markdown only when opted in and keeps the reader anchored duri
   deliver({ t: "replyMarkdown", rq: request!.rq, id: "first", markdown: "# First answer" });
   await Promise.resolve();
   const rendered = row(1);
-  expect(rendered.find(node => node.source === "# First answer")?.props.static_code).toBe(true);
+  expect(rendered.find(node => node.source === "# First answer")?.props.static_code).toBe("panel");
   const measure = rendered.find(node => typeof node.props.on_size_change === "function")?.props.on_size_change as Function;
   expect(measure).toBeTypeOf("function");
   measure({ height: 65 }, { notify() {} });
