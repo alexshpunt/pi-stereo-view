@@ -9,7 +9,7 @@ import { DockHost } from "../herdr/mods/stereo-view/rpc-dock-host.js";
 import { AskFormUi, clampHeight, heightLimits, keyHeight } from "../herdr/mods/stereo-view/rpc-ask-form-ui.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
-import { defaultTypography, Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -30,8 +30,8 @@ const TWO = bridge.flow("f1", {
   ],
 });
 
-beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); });
-afterEach(() => { vi.unstubAllGlobals(); });
+beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); setHostTypography({ ...defaultTypography, zoom: 1 }); });
+afterEach(() => { setHostTypography(); vi.unstubAllGlobals(); });
 
 const ids = (tree: Element) => [...tree.walk()].map(node => node.identifier).filter(Boolean);
 const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
@@ -317,6 +317,25 @@ test("the pending queue remains reachable when a background form is maximized", 
   frame.byId("rpc-ask-queue").fire("on_click");
   const list = overlay()[0].byId("rpc-ask-queue-list");
   expect(ids(list)).toEqual(expect.arrayContaining(["rpc-ask-queue-row-b1", "rpc-ask-queue-row-b2"]));
+});
+
+test("review controls retain vertical padding with larger type and the count uses the meta role", () => {
+  const { dock, overlay, controller } = setup();
+  dock().byId("rpc-ask-max").fire("on_click");
+  controller.go(2);
+  const review = overlay()[0];
+  const body = typography.roles["composer.body"];
+  const meta = typography.roles["composer.meta"];
+  const section = typography.roles["composer.section"];
+  const height = (id: string) => review.byId(id).styles.get("h")?.[0];
+  expect(height("rpc-ask-submit")).toBeGreaterThanOrEqual(Math.ceil(section.lineHeightDip) + 12);
+  for (const id of ["rpc-ask-cancel", "rpc-ask-comment-submit", "rpc-ask-comment-cancel"]) {
+    expect(height(id)).toBeGreaterThanOrEqual(Math.ceil(body.lineHeightDip) + 12);
+  }
+  expect(height("rpc-ask-queue")).toBeGreaterThanOrEqual(Math.ceil(body.lineHeightDip) + 8);
+  expect(review.byId("rpc-ask-restore").styles.get("size")?.[0]).toBeGreaterThanOrEqual(Math.ceil(body.lineHeightDip) + 12);
+  const count = [...review.walk()].find(node => node.nodes.includes("0 of 2 answered"));
+  expect(count?.styles.get("text_size")).toEqual([meta.sizeDip]);
 });
 
 test("entering and leaving maximized Review keep keyboard focus inside the form", () => {

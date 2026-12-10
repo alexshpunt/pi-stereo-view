@@ -19,6 +19,11 @@ export function paintRole(element, role) {
   return role.lineHeightDip === null ? styled : styled.line_height(`${role.lineHeightDip}px`);
 }
 
+/** Preserve vertical padding when a control's text grows, without shrinking the existing minimum target. */
+export function roleControlHeight(role, minimum, padding) {
+  return Math.max(minimum, Math.ceil(role.lineHeightDip) + 2 * padding);
+}
+
 // A1 hosts have resolved roles but not A2's per-part TextView API yet.
 export function textTypography(view, roles) {
   if (typeof view.typography === "function") return view.typography(roles);

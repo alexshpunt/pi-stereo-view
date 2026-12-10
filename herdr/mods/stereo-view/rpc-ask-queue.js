@@ -7,9 +7,10 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-terminal-dock.js";
+import { roleControlHeight } from "./rpc-typography.js";
 
 export const PILL_HEIGHT = 24;
-const PILL_PAD = { x: 6, y: 1 };
+const PILL_PAD = { x: 6, y: 4 };
 const LIST_MAX_HEIGHT = 126;
 const LIST_MARGIN = { x: 8, y: 4 };
 const LIST_PAD = 4;
@@ -42,7 +43,7 @@ export function queueParts({ controller, ctx, text, flow, narrow, iconButton }) 
   const pill = where => {
     if ((where === "trail") !== narrow) return null;
     const id = "rpc-ask-queue";
-    return focusRing(ctx.track(Button.new(id).h(PILL_HEIGHT).flex_none().px(PILL_PAD.x).py(PILL_PAD.y).rounded(6).items_center()
+    return focusRing(ctx.track(Button.new(id).h(roleControlHeight(ctx.typography.roles["composer.body"], PILL_HEIGHT, PILL_PAD.y)).flex_none().px(PILL_PAD.x).py(PILL_PAD.y).rounded(6).items_center()
       .justify_center().cursor_pointer().tab_stop(true).bg(textTint(t, 0.06)).hover(style => style.bg(textTint(t, 0.12))), id), ctx.ring)
       .on_key_down(ctx.keys())
       .accessibility_label(`Pending forms${count ? `, ${pendingQuestionsLabel(count)}` : ""}, ${queue.listOpen ? "expanded" : "collapsed"}`)

@@ -12,7 +12,7 @@ import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { renderPage } from "../herdr/mods/stereo-view/rpc-ask-page.js";
 import { defaults } from "../src/preferences.ts";
-import { defaultTypography, Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as frozen from "./fixtures/terminal-bridge-v1/records.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
@@ -34,8 +34,8 @@ const PRINT = bridge.flow("f1", {
   }],
 });
 
-beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); });
-afterEach(() => { vi.unstubAllGlobals(); });
+beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); setHostTypography({ ...defaultTypography, zoom: 1 }); });
+afterEach(() => { setHostTypography(); vi.unstubAllGlobals(); });
 
 const texts = (tree: Element) => [...tree.walk()]
   .filter(node => !String(node.identifier ?? "").startsWith("rpc-ask-crumb-measure-"))

@@ -6,12 +6,13 @@ import { Button, h_flex } from "gpui-base";
 import { askPalette } from "./rpc-ask-form.js";
 import { pendingQuestionsLabel } from "./rpc-ask-queue.js";
 import { focusRing } from "./rpc-terminal-dock.js";
-import { paintRole } from "./rpc-typography.js";
+import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 
 export const ASK_RESUME_ID = "ask-queue";
 const RADIUS = 10;
 const CONTROL = 28;
+const CONTROL_PAD_Y = 6;
 const ICON = 14;
 const PAD = { x: 8, y: 4 };
 
@@ -42,7 +43,7 @@ export class AskResumeStrip {
     const id = "rpc-ask-resume";
     this.handle = base.focusHandle?.(id);
     const enabled = queue.canSend();
-    let button = Button.new(id).h(CONTROL).flex_none().px(8).rounded(6).items_center().justify_center().border_1().border_color(palette.line).bg(plate)
+    let button = Button.new(id).h(roleControlHeight(typography.roles["composer.body"], CONTROL, CONTROL_PAD_Y)).flex_none().px(8).rounded(6).items_center().justify_center().border_1().border_color(palette.line).bg(plate)
       .tab_stop(true);
     if (this.handle) button = button.track_focus(this.handle).tab_stop(true);
     if (enabled) button = button.cursor_pointer().hover(style => style.bg(t.hover));

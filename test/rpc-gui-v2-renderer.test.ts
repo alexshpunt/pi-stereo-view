@@ -426,7 +426,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     const { draw, syncVisible, close } = renderSession(theme, width, rows);
     const lane = (name: string) => [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === name)!;
     const bodyViews = () => [...lane("rpc-preview-activity").walk()].filter(node => node.kind === "TextView.markdown" &&
-      typeof node.args[0] === "string" && node.args[0].startsWith("rpc-delivery-custom/"));
+      typeof node.args[0] === "string" && node.args[0] === "rpc-delivery-custom");
     try {
       syncVisible();
       const activity = lane("rpc-preview-activity");

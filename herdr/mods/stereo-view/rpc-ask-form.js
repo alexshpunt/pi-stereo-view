@@ -16,7 +16,7 @@
 import { div } from "gpui-kit";
 import { Button, Scrollbar, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
-import { paintRole } from "./rpc-typography.js";
+import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
@@ -31,6 +31,7 @@ export const ASK_FORM_ID = "ask";
 // Mockup styles.css (`.ask`, `.mix-head`, `.ask-body`, `.ask-foot`, `.choice`, `.context.peek`); px there, DIP here.
 const RADIUS = 12;
 const CONTROL = 28;
+const CONTROL_PAD_Y = 6;
 const SMALL_CONTROL = 24;
 const ICON = 14;
 const HEAD_PAD = { left: 12, right: 6, top: 4, bottom: 2 };
@@ -266,7 +267,7 @@ export class AskFormOccupant {
       .child(this.crumb(question ? question.label : "Review", form, ctx, onReview))
       .child(h_flex().flex_none().items_center()
         .child(ctx.iconButton("rpc-ask-previous", "ask-up", "Previous question", () => controller.back(), { width: SMALL_CONTROL }))
-        .child(text().flex_none().whitespace_nowrap().px(compact ? 0 : 2).text_color(t.muted).child(counter))
+        .child(paintRole(text().flex_none().whitespace_nowrap().px(compact ? 0 : 2), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(counter))
         .child(ctx.iconButton("rpc-ask-next", "ask-down", "Next question", () => controller.next(), { width: SMALL_CONTROL })));
     const titlePill = queue.pill("title");
     const trailPill = queue.pill("trail");
@@ -417,7 +418,7 @@ export class AskFormOccupant {
     /** An icon button: a tab stop with a tooltip, and a small dot when `dot` says there is something behind it. */
     ctx.iconButton = (id, name, label, onClick, { width = CONTROL, dot = false, color = palette.icon, always = false, key = keys() } = {}) => {
       const button = focusRing(
-        track(Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
+        track(Button.new(id).size(roleControlHeight(ctx.typography.roles["composer.body"], width, CONTROL_PAD_Y)).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
           .relative().hover(style => style.bg(t.hover)), id), ctx.ring)
         .on_key_down(key)
         .accessibility_label(label)
@@ -429,7 +430,8 @@ export class AskFormOccupant {
     };
     /** A text button of the footer and the editor. `primary` is F's green, `danger` the cancel color, `quiet` the muted one. */
     ctx.button = (id, label, onClick, { primary = false, danger = false, quiet = false, enabled = active, height = CONTROL, hold = false, key = keys() } = {}) => {
-      let el = track(Button.new(id).h(height).flex_none().px(quiet ? 6 : 8).rounded(6).items_center().justify_center().tab_stop(true), id);
+      const role = ctx.typography.roles[primary || hold ? "composer.section" : "composer.body"];
+      let el = track(Button.new(id).h(roleControlHeight(role, height, CONTROL_PAD_Y)).flex_none().px(quiet ? 6 : 8).rounded(6).items_center().justify_center().tab_stop(true), id);
       if (enabled) el = el.cursor_pointer().hover(style => style.bg(primary ? palette.solidHover : t.hover));
       el = focusRing(el, ctx.ring).on_key_down(key).accessibility_label(enabled ? label : `${label}, unavailable`)
         .on_click(() => { if (enabled) onClick(); });
@@ -467,7 +469,7 @@ export class AskFormOccupant {
     const caption = text().min_w(0).text_color(t.foreground).child(label);
     if (onReview) caption.flex_none().whitespace_nowrap();
     else caption.truncate().id(`rpc-ask-crumb-text-${step}`).on_size_change(measure("allocated"));
-    const button = ctx.track(Button.new("rpc-ask-jump").h(SMALL_CONTROL).min_w(0).pl(6).pr(compact ? 2 : 4).ml(-6).rounded(6).items_center().gap(2)
+    const button = ctx.track(Button.new("rpc-ask-jump").h(roleControlHeight(ctx.typography.roles["composer.body"], SMALL_CONTROL, CONTROL_PAD_Y)).min_w(0).pl(6).pr(compact ? 2 : 4).ml(-6).rounded(6).items_center().gap(2)
       .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)).when(form.jump, el => el.bg(t.hover)), "rpc-ask-jump");
     const slot = h_flex().flex_1().min_w(0).items_center().relative()
       .child(focusRing(button, ctx.ring).on_key_down(form.jump ? this.jumpKeys(ctx, step) : ctx.keys())
@@ -726,7 +728,7 @@ export class AskFormOccupant {
         .child(div().flex_1())
         .child(ctx.button("rpc-ask-submit", "Submit answers", () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
     } else {
-      if (lead) actions.child(text().flex_none().px(4).text_color(t.muted).child(lead));
+      if (lead) actions.child(paintRole(text().flex_none().px(4), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(lead));
       actions.child(div().flex_1())
         .when(!ctx.page, el => el.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()))))
         .child(ctx.button("rpc-ask-continue", "Next", () => ctx.stepTo(() => controller.next()), { primary: !form.editor }));
