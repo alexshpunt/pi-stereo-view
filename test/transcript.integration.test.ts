@@ -314,8 +314,8 @@ test("routes synthetic extension messages and ordinary near-misses live and afte
     for (const marker of ["SYNTHETIC STOP NOTICE", "SYNTHETIC IDLE REMINDER", "SYNTHETIC CONTEXT REMINDER"]) {
       expect(screen).not.toContain(marker);
     }
-    expect(chat).toContain("NEAR MISS USER");
-    expect(activity).not.toContain("NEAR MISS USER");
+    expect(chat).toMatch(/NEAR MISS\s+USER/);
+    expect(activity).not.toMatch(/NEAR MISS\s+USER/);
   };
   assertRouting(await run(false));
   const entries = SessionManager.open(saved).getEntries();
