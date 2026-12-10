@@ -8,7 +8,7 @@ import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-previ
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { defaultTypography, Element, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 
 // Only the modules supplied by Herdr's native host are substituted.
@@ -119,6 +119,7 @@ beforeEach(() => {
 afterEach(() => {
   setHostTypography();
   setNativeSummaryFit(false);
+  setTextViewTypography(true);
   setRpcMountHost();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -367,6 +368,31 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     } finally { close(); }
   });
 });
+test("renders chat and expanded Activity with a pre-A2 TextView host", async () => {
+  setTextViewTypography(false);
+  const { rows, draw, drain, close } = renderSession("Paper", 520);
+  try {
+    const collapsed = draw();
+    const tools = rows.filter(row => row.kind === "tool" && ["bash", "codemode"].includes(row.name));
+    const disclosures = [...collapsed.walk()]
+      .map(node => node.identifier)
+      .filter((id): id is string => typeof id === "string" && /^rpc-(?:tool-m|fold-reasoning-|delivery-)/.test(id));
+    expect(disclosures).toHaveLength(9);
+    for (const id of disclosures) {
+      open(collapsed, id);
+      await drain();
+    }
+    const expanded = draw();
+    expect(tools).toHaveLength(2);
+    const text = [...expanded.walk()].filter(node => node.kind.startsWith("TextView."));
+    expect(text.length).toBeGreaterThan(0);
+    expect(text.every(node => !node.styles.has("typography"))).toBe(true);
+    expect(text.some(node => node.styles.has("font_family") && node.styles.has("text_size"))).toBe(true);
+    expect([...expanded.walk()].some(node => node.kind === "AnsiRows")).toBe(true);
+    for (const row of tools) expect(expanded.byId(`rpc-tool-${row.id}`).styles.get("accessibility_label")?.[0]).toContain("Collapse");
+  } finally { close(); }
+});
+
 test("applies a typography revision without replacing history or accepting stale sizes", () => {
   const { view, draw, close } = renderSession("Paper", 520);
   try {

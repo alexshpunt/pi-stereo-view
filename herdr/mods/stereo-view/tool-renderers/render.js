@@ -1,4 +1,4 @@
-import { markdownTypography, paintRole } from "../rpc-typography.js";
+import { markdownTypography, paintRole, textTypography } from "../rpc-typography.js";
 import { replyMarkdown } from "../rich-replies.js";
 import { collectToolCopy } from "./copy.js";
 import { terminalRows } from "./terminal.js";
@@ -156,8 +156,8 @@ function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoS
     .when(!!tooltip, el => el.tooltip(tooltip));
   // One native inline flow uses the same alphabetic baseline for both fonts.
   if (ctx.type) {
-    return line.child(view.w_full().min_w(0).scrollable(false).selectable(false)
-      .typography({ ...markdownTypography(ctx.type, "activity"), body: ctx.metaRole })
+    return line.child(textTypography(view.w_full().min_w(0).scrollable(false).selectable(false),
+      { ...markdownTypography(ctx.type, "activity"), body: ctx.metaRole })
       .text_color(color).inline_code_style("#00000000", 0, theme.foreground));
   }
   if (typeof view.inline_code_style === "function") {
@@ -195,7 +195,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   const selected = doc => doc.selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
   const codeView = (id, source) => {
     const view = TextView.markdown(id, source).raw_html(false).static_code(true).text_color(t.foreground);
-    return selected(roles ? view.typography({ ...roles, body: codeRole }) : view.font_family(monoFamily).text_size(monoSize));
+    return selected(roles ? textTypography(view, { ...roles, body: codeRole }) : view.font_family(monoFamily).text_size(monoSize));
   };
   const label = text => (metaRole ? paintRole(div(), metaRole) : div().text_size(fontSize))
     .px(PANEL_INSET).text_color(colors.metadata).child(text);
@@ -214,7 +214,8 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   }
 
   function ansi(rows, foreground, lineHeight, intrinsic = false) {
-    const font = codeRole ? { role: codeRole, boldWeight: ctx.boldWeight } : { fontFamily: monoFamily, fontSize: monoSize, lineHeight };
+    const font = { fontFamily: monoFamily, fontSize: monoSize, lineHeight,
+      ...(codeRole ? { role: codeRole, boldWeight: ctx.boldWeight } : {}) };
     const options = { foreground, inverseBackground: colors.panel, ...font, clipRows: intrinsic,
       palette: Array.from({ length: 16 }, (_, i) => t["ansi" + i] ?? foreground),
     };
@@ -312,12 +313,12 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
     let view;
     if (markdown) {
       view = roles
-        ? selected(TextView.markdown(document, inertMarkdown(value)).raw_html(false).typography(roles).static_code("panel"))
+        ? selected(textTypography(TextView.markdown(document, inertMarkdown(value)).raw_html(false), roles).static_code("panel"))
         : replyMarkdown(TextView, document, inertMarkdown(value), fontSize, fontFamily);
       view.cursor_text().on_link_click((_url, click) => click.stop_propagation());
     } else {
       view = selected(TextView.html(document, plainHtml(text))).text_color(t.foreground);
-      if (roles) view.typography(roles); else view.font_family(fontFamily).text_size(fontSize);
+      if (roles) textTypography(view, roles); else view.font_family(fontFamily).text_size(fontSize);
     }
     const { box, height } = measuredDocument(gpui, document, ctx, text, block.kind, documentWidth, estimatedRows * lineHeight, view);
     return panel(box, { contentWidth: documentWidth, contentHeight: height, lineHeight,
@@ -357,7 +358,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
       const view = TextView.html(document, plainHtml(lines.join("\n")))
         .selectable(true).scrollable(false).cursor_text().w_auto().whitespace_nowrap()
         .text_color(t.foreground);
-      if (codeRole) view.typography({ body: codeRole }); else view.font_family(monoFamily).text_size(monoSize);
+      if (codeRole) textTypography(view, { body: codeRole }); else view.font_family(monoFamily).text_size(monoSize);
       return parts.child(panel(view, {
         intrinsic: true, contentWidth: pixelWidth(lines), contentHeight: lines.length * lineHeight, lineHeight,
       }));

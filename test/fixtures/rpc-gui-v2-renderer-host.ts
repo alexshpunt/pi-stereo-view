@@ -8,6 +8,8 @@ type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
 let nativeSummaryFit = false;
+let textViewTypography = true;
+export function setTextViewTypography(supported: boolean) { textViewTypography = supported; }
 
 export function setNativeSummaryFit(supported: boolean) {
   nativeSummaryFit = supported;
@@ -28,6 +30,7 @@ export class Element {
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
         if (property === "then" || property === "toJSON") return undefined;
+        if (!textViewTypography && node.kind.startsWith("TextView.") && property === "typography") return undefined;
         return (...args: unknown[]) => {
           const last = args.at(-1);
           if (property.startsWith("on_") && typeof last === "function") {
@@ -109,6 +112,11 @@ export class Element {
     const args = this.args.map((arg, index) => {
       if (this.kind === "AnsiRows" && index === 1) {
         const { clipRows: _, ...appearance } = arg as Record<string, unknown>;
+        // A2 uses role in preference to the compatibility font fields.
+        if (appearance.role) {
+          const { fontFamily: _family, fontSize: _size, lineHeight: _line, ...roleAppearance } = appearance;
+          return format(roleAppearance);
+        }
         return format(appearance);
       }
       return format(arg);
@@ -184,7 +192,13 @@ export const base = {
     return plain;
   } },
   TextView: { html: element("TextView.html"), markdown: element("TextView.markdown") },
-  AnsiRows: element("AnsiRows"),
+  AnsiRows(lines: unknown, options: { fontFamily?: string; fontSize?: number; lineHeight?: number }) {
+    if (!textViewTypography && (typeof options.fontFamily !== "string" ||
+      typeof options.fontSize !== "number" || typeof options.lineHeight !== "number")) {
+      throw new Error("The pre-A2 AnsiRows host requires explicit font metrics");
+    }
+    return new Element("AnsiRows", [lines, options]);
+  },
   VirtualListScrollHandle: { new: scrollHandle },
   v_virtual_list(id: string, count: number, _sizes: ArrayLike<number>, _key: (index: number) => string,
     render: (range: { start: number; end: number }) => Element[],

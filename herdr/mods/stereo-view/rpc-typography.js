@@ -18,3 +18,10 @@ export function paintRole(element, role) {
   if (role.lineHeight !== null) return styled.line_height(role.lineHeight);
   return role.lineHeightDip === null ? styled : styled.line_height(`${role.lineHeightDip}px`);
 }
+
+// A1 hosts have resolved roles but not A2's per-part TextView API yet.
+export function textTypography(view, roles) {
+  if (typeof view.typography === "function") return view.typography(roles);
+  const styled = paintRole(view, roles.body);
+  return typeof styled.unified_typography === "function" ? styled.unified_typography(true) : styled;
+}

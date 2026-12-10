@@ -1,4 +1,4 @@
-import { markdownTypography } from "./rpc-typography.js";
+import { markdownTypography, textTypography } from "./rpc-typography.js";
 import { plainHtml } from "./rpc-preview-tools.js";
 
 const glyph = /(?:&(?:#x[\da-f]+|#\d+|[a-z][\da-z]+);|\p{Regional_Indicator}{1,2}|[^\p{M}\u200D])(?:[\p{M}\p{Emoji_Modifier}]*)(?:\u200D[^\p{M}\u200D][\p{M}\p{Emoji_Modifier}]*)*|./giu;
@@ -98,8 +98,8 @@ export function thoughtMarkdown(TextView, id, source, { type, width, color, html
   // document too large to send twice, gets the escaped literal text instead.
   const roles = markdownTypography(type, "activity");
   const columns = Math.max(5, Math.floor(width / (roles.body.sizeDip * 0.85)));
-  return TextView.html(id, softWrapThoughtHtml(html ?? plainHtml(source.trim()), columns))
-    .typography(roles).static_code(true)
+  return textTypography(TextView.html(id, softWrapThoughtHtml(html ?? plainHtml(source.trim()), columns)), roles)
+    .static_code(true)
     .inline_code_style(codeSurface ?? "#00000000", codeSurface ? 0.175 : 0, codeColor ?? color)
     .selectable(false).scrollable(false).italic().text_color(color)
     .w_full().min_w(0).flex_none();

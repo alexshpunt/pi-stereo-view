@@ -307,7 +307,8 @@ export class TerminalPopup {
     const toneColor = state.tone === "muted" ? t.muted : rpcSignalColor(t, tone);
     const ansi = {
       foreground: t.foreground, palette: Array.from({ length: 16 }, (_, i) => t[`ansi${i}`] ?? t.foreground),
-      inverseBackground: t.background, role: code, boldWeight: weights.label,
+      inverseBackground: t.background, fontFamily: code.family, fontSize: code.sizeDip, lineHeight: code.lineHeightDip,
+      role: code, boldWeight: weights.label,
     };
     const icon = (name, color) => svg(`mods/stereo-view/icons/${name}.svg`).size(ICON).flex_none().text_color(color);
     const button = ({ id, label, iconName, handle, click, disabled = false, danger = false, solid = false }) => {

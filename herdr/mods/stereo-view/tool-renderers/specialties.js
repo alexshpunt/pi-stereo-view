@@ -1,5 +1,5 @@
 import { stringWidth } from "../wrap.js";
-import { markdownTypography, paintRole } from "../rpc-typography.js";
+import { markdownTypography, paintRole, textTypography } from "../rpc-typography.js";
 import { boundedViewport } from "./bounded-viewport.js";
 import { SCROLL_PLATE_PAD } from "./scroll-layout.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
@@ -99,7 +99,7 @@ function codeViewport(gpui, id, row, source, state, ctx) {
   const contentWidth = Math.ceil(layout.columns * mono * MONO_ADVANCE) + 2;
   // Keep selection and highlighting native; the viewport hides the fence header.
   const view = gpui.TextView.markdown(id + "/code", layout.fence).raw_html(false);
-  const text = (role ? view.typography({ ...markdownTypography(ctx.type, "activity"), body: role }).static_code(true, mono)
+  const text = (role ? textTypography(view, { ...markdownTypography(ctx.type, "activity"), body: role }).static_code(true, mono)
     : view.static_code(true, mono).font_family(fontFamily).text_size(mono)).text_color(ctx.theme.foreground)
     .selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
   // Measure the native fence after shaping. Shifting it up hides the fence

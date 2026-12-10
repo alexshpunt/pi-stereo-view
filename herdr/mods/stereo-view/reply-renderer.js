@@ -1,7 +1,7 @@
 import { replyMarkdown, replyParts } from "./rich-replies.js";
 import { diagramBox, diagramColors } from "./reply-diagrams.js";
 import { REPLY_PART_GAP, liveSourceMarkdown } from "./reply-live-pages.js";
-import { markdownTypography } from "./rpc-typography.js";
+import { markdownTypography, textTypography } from "./rpc-typography.js";
 import { rpcMarkdownCodeSurface } from "./rpc-turn-colors.js";
 
 // Diagram placeholders align with the native code panel insets.
@@ -11,8 +11,8 @@ const DIAGRAM_FALLBACK_GAP = 6;
 const INLINE_CODE_PADDING_EM = 0.175; // Each side, inside the chip; the native default is 4 px.
 function renderMarkdown(TextView, id, source, ctx, inheritSize = !!ctx.fontFamily) {
   if (!ctx.type) return replyMarkdown(TextView, id, source, ctx.fontSize, ctx.fontFamily, inheritSize);
-  const view = TextView.markdown(id, source).raw_html(false)
-    .typography(markdownTypography(ctx.type, ctx.markdownCategory)).static_code("panel")
+  const view = textTypography(TextView.markdown(id, source).raw_html(false), markdownTypography(ctx.type, ctx.markdownCategory))
+    .static_code("panel")
     .selectable(true).scrollable(false).w_full();
   if (!ctx.inlineCode) return view;
   const { foreground, raised, surface } = ctx.theme;

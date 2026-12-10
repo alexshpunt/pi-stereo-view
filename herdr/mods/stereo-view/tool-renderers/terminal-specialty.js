@@ -1,4 +1,4 @@
-import { paintRole } from "../rpc-typography.js";
+import { paintRole, textTypography } from "../rpc-typography.js";
 import { stringWidth } from "../wrap.js";
 import { fitWorkingDirectory } from "./working-directory.js";
 import { boundedViewport } from "./bounded-viewport.js";
@@ -74,7 +74,7 @@ function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false)
   const content = AnsiRows
     ? v_flex().children(group.batches.map(lines => AnsiRows(lines, opts)))
     : TextView.html(name + "/text", ctx.plainHtml(group.plain.join("\n")))
-      .selectable(true).scrollable(false).when(true, el => role ? el.typography({ body: role })
+      .selectable(true).scrollable(false).when(true, el => role ? textTypography(el, { body: role })
         : el.font_family(opts.fontFamily).text_size(fontSize).line_height(lineHeight + "px")).text_color(foreground);
   const contentHeight = Math.max(lineHeight, group.plain.length * lineHeight);
   const size = {
@@ -112,8 +112,8 @@ export function shellPanel(gpui, row, data, ctx) {
   }
   const { surface: plate, foreground, palette, hover, pressed, accent, danger } =
     terminalColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
-  const font = ctx.type ? { role: ctx.codeRole, boldWeight: ctx.boldWeight }
-    : { fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight };
+  const font = { fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight,
+    ...(ctx.type ? { role: ctx.codeRole, boldWeight: ctx.boldWeight } : {}) };
   const opts = { foreground, inverseBackground: plate, palette, ...font, clipRows: true };
   const theme = { ...ctx.theme, background: plate, surface: plate, foreground, hover, accent, danger };
   const terminalCopy = { theme, surface: plate, pressed };

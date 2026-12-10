@@ -41,7 +41,7 @@ import { collectImage, publishImage } from "./publish-image.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-text.js";
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
-import { paintRole } from "./rpc-typography.js";
+import { paintRole, textTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
 import { thoughtMarkdown, thoughtPreviewParts } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
@@ -2654,7 +2654,7 @@ export class RpcPreviewView {
     } else {
       const key = `rpc-${row.id}`;
       const view = TextView.html(key, plainHtml(this.messageText(row))).selectable(true).scrollable(false);
-      const text = this.activity ? view.typography({ body: this.bodyRole(column) }) : this.paintBody(view, column);
+      const text = this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column);
       if (row.kind === "user") {
         const raised = t.raised ?? t.surface;
         const pending = row.pendingSend;
