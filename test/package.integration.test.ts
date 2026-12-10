@@ -82,6 +82,11 @@ test("ships only public runtime files and loads the installed archive in real Pi
     }
     expect(lines.join("\n")).not.toContain("pi-stereo-view split is unavailable");
     expect(lines.slice(-5).some(line => line.includes("─".repeat(120)))).toBe(true);
+
+    // Standalone npm users opt in by installing the peers beside the package.
+    const guiSpecs = guiPackages.map(name => `${name}@${guiManifest.dependencies[name]}`);
+    await exec("npm", ["install", "--prefix", runtime, "--no-save", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund", ...guiSpecs]);
+    await exec(process.execPath, ["--input-type=module", "-e", `for (const name of ${JSON.stringify(guiPackages)}) await import(name)`], { cwd: installed });
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
