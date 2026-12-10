@@ -103,7 +103,9 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
   const view = new RpcPreviewView(viewContext(), () => broker.stream, cachedImages, () => true);
   const draw = (): Element => view.render();
-  draw().byId("rpc-history-area").fire("on_size_change", { width: chatWidth + dividerWidth + activityWidth, height: viewHeight });
+  const tree = draw();
+  const zoom = view.type.zoom;
+  tree.byId("rpc-history-area").fire("on_size_change", { width: (chatWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
   broker.publish();
   return { rows, view, draw, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
