@@ -7,16 +7,11 @@ const HEAD_BYTES = 16 * 1024;
 const STARTUP_RECORD_BYTES = 64 * 1024;
 /** What Pi may append to a saved session while it starts, without changing its history: Herdr extensions' plain custom entries. */
 const STARTUP_ENTRY_TYPES: readonly string[] = ["custom"];
-const EMPTY_SESSION_ENTRY_TYPES: readonly string[] = [...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info"];
-
 /**
- * The entry types a startup suffix may hold above `baseLeaf`. A session without entries (a headless pane's new
- * session, LPT-2655) also gets the model, reasoning level and name Pi saves at once, because its file already exists;
- * a session with history keeps refusing them, as they would mean another model was selected than the one staged.
+ * A headless pane (LPT-2655) has no staged model or reasoning level, so the ones Pi saves when it starts, and the name
+ * `--name` gives, do not contradict anything. A terminal switch stages them and still refuses these entries.
  */
-export function startupEntryTypes(baseLeaf: string | null): readonly string[] {
-  return baseLeaf === null ? EMPTY_SESSION_ENTRY_TYPES : STARTUP_ENTRY_TYPES;
-}
+const HEADLESS_SETUP_ENTRY_TYPES: readonly string[] = [...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info"];
 const PHASES = ["startup", "requested", "turn", "settled", "compaction", "tree"] as const;
 
 type StartupProof = { baseLeaf: string | null; count: number; digest: string };
@@ -51,7 +46,9 @@ export function parseHistoryHead(text: string): HistoryHead | null {
 }
 
 /** Digest the bytes Pi would persist, newest first. Startup-only custom data never enters the wire packet. */
-export function startupHistoryProof(baseLeaf: string | null, leafId: string | null, lookup: (id: string) => LinkedEntry | undefined): StartupProof | null {
+export function startupHistoryProof(baseLeaf: string | null, leafId: string | null, lookup: (id: string) => LinkedEntry | undefined,
+  headless = false): StartupProof | null {
+  const allowed = headless ? HEADLESS_SETUP_ENTRY_TYPES : STARTUP_ENTRY_TYPES;
   const hash = createHash("sha256");
   let count = 0;
   let id = leafId;
@@ -63,7 +60,7 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
     // Without a base leaf the suffix runs down to the first entry, whose parent is null.
     if (!id) return null;
     const entry = lookup(id);
-    if (!entry || entry.id !== id || !startupEntryTypes(baseLeaf).includes(entry.type)) return null;
+    if (!entry || entry.id !== id || !allowed.includes(entry.type)) return null;
     try {
       let budget = STARTUP_RECORD_BYTES;
       const line = JSON.stringify(entry, (key, value: unknown) => {

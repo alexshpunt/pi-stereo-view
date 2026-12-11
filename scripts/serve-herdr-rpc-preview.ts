@@ -379,7 +379,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     contextSnapshot = undefined;
     requestedHeads.set(id, undefined);
     try {
-      const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: id, baseLeaf })}` });
+      const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: id, baseLeaf, ...(live?.headless ? { headless: true } : {}) })}` });
       const captured = requestedHeads.get(id);
       if ((result as { disposition?: string })?.disposition !== "handled" || captured?.head.sessionId !== session?.sessionId) {
         throw new RpcPaneStartupError("history-bridge");
