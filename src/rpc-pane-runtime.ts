@@ -202,6 +202,10 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       return nextResolve(specifier, context);
     },
   });
+  const { VERSION: piVersion, parseArgs } = await import("@earendil-works/pi-coding-agent");
+  // Use the launched Pi's own parser: a literal --verbose may be another flag's value.
+  let verboseStartup: boolean | undefined;
+  try { verboseStartup = parseArgs(plan.args).verbose === true; } catch { /* Leave the launch override unknown. */ }
   const { serveRpcPane } = await import("../scripts/serve-herdr-rpc-preview.ts").catch(() => {
     throw new PaneError("The GUI v2 broker could not load.");
   });
@@ -211,6 +215,8 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
   await serveRpcPane([], {
     identity: plan,
     sessionBoundary: boundary,
+    piVersion,
+    verboseStartup,
     startupPhase: (phase, label, writer) => supervision.notify({ type: "startup-phase", phase, label, writer }),
     startupProgress: (phase, value) => supervision.notify({ type: "startup-progress", phase, value }),
     directory: supervision.directory,

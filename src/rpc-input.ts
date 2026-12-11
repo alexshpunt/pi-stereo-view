@@ -1,6 +1,6 @@
 export const COMPOSER_COMMAND = "paste-composer-control";
 
-export type RpcCommand = { name: string; source: string };
+export type RpcCommand = { name: string; source: string; description?: string };
 type Input =
   | { type: "prompt"; fields: { message: string }; command?: true }
   | { type: "compact"; fields: { customInstructions?: string } }
