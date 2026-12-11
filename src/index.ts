@@ -1,6 +1,6 @@
 import path from "node:path";
 import { copyToClipboard, getAgentDir, getSettingsListTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, Box, Container, isKeyRelease, matchesKey, rgbColor, SettingsList, Text, type OverlayHandle, type SettingItem, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { backgroundAnsi, Box, Container, isKeyRelease, matchesKey, rgbColor, SettingsList, type OverlayHandle, type SettingItem, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { SteadySettings } from "./steady-settings.ts";
 import { HexInput } from "./hex-input.ts";
 import { SettingInput, type SettingInputTheme } from "./setting-input.ts";
@@ -401,20 +401,20 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       ctx.ui.notify(preferenceWarning, "warning");
       preferenceWarning = undefined;
     }
-    let finish: () => void = () => {};
-    await ctx.ui.custom<void>((tui, _theme, _keys, done) => {
-      if (early) host = tui;
-      else createLayout(tui, ctx.ui, ctx.sessionManager);
-      finish = done;
-      ensureLayout();
-      // Pi starts its terminal before session_start, also after an early layout mount.
-      layout?.markTerminalStarted();
-      return new Text("", 0, 0);
-    }, {
-      overlay: true,
-      overlayOptions: { visible: () => false, nonCapturing: true },
-      onHandle: () => finish(),
-    });
+    // A widget factory exposes the TUI without opening a modal prompt.
+    const hostWidget = "pi-stereo-view:host";
+    try {
+      ctx.ui.setWidget(hostWidget, (tui) => {
+        if (early) host = tui;
+        else createLayout(tui, ctx.ui, ctx.sessionManager);
+        ensureLayout();
+        // Pi starts its terminal before session_start, also after an early layout mount.
+        layout?.markTerminalStarted();
+        return { render: () => [], invalidate: () => {} };
+      });
+    } finally {
+      ctx.ui.setWidget(hostWidget, undefined);
+    }
     if (stagePane) pi.events.emit("herdr:rpc-pane-support-changed", {});
     const terminal = process.env.HC_TERMINAL_ID;
     if (terminal && process.platform !== "win32") {
