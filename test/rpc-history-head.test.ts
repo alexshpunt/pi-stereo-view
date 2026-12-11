@@ -35,6 +35,25 @@ it("proves exact saved custom startup appends with a metadata-only packet", asyn
   expect(await verifyStartupHistory(file, base, root.id, head)).toBe(false);
 });
 
+it("accepts the model, reasoning level and name Pi saves at start only for a session without entries", async () => {
+  await writeFile(file, jsonl(header));
+  const base = sessionBoundary(file);
+  const model = { type: "model_change", id: "model", parentId: null, modelId: "fixture" };
+  const thinking = { type: "thinking_level_change", id: "think", parentId: "model", thinkingLevel: "off" };
+  const name = { type: "session_info", id: "name", parentId: "think", name: "helper" };
+  await writeFile(file, jsonl(header, model, thinking, name));
+  const entries: Record<string, typeof model | typeof thinking | typeof name> = { model, think: thinking, name };
+  const head = {
+    version: 1, sequence: 1, phase: "requested", sessionId: "session", leafId: name.id, boundary: sessionBoundary(file),
+    proof: startupHistoryProof(null, name.id, id => entries[id]),
+  } as const;
+  expect(head.proof?.count).toBe(3);
+  expect(await verifyStartupHistory(file, base, null, head)).toBe(true);
+  // A message is never startup bookkeeping, and a session with history refuses these types.
+  expect(startupHistoryProof(null, root.id, () => ({ ...root, id: "root" }))).toBeNull();
+  expect(startupHistoryProof(root.id, model.id, () => ({ ...model, parentId: root.id }))).toBeNull();
+});
+
 it("rejects an unpublished head, noncustom append, trailing bytes, unknown ancestor and a cycle", async () => {
   await writeFile(file, jsonl(header, root));
   const boundary = sessionBoundary(file);

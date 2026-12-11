@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { HistorySnapshot, type SessionBoundary } from "./rpc-history-jsonl.ts";
 import { readHistoryIdentity } from "./rpc-history-record.ts";
+import { startupEntryTypes } from "./rpc-history-head.ts";
 import type { Entries } from "./rpc-preview-history.ts";
 
 export type { SessionBoundary } from "./rpc-history-jsonl.ts";
@@ -46,7 +47,7 @@ export function preservesStartupLeaf(file: string, boundary: SessionBoundary, or
 
   let parent = originalLeaf;
   for (const entry of suffix) {
-    if (entry.type !== "custom" || !entry.id || known.has(entry.id) || entry.parentId !== parent) return false;
+    if (!startupEntryTypes(originalLeaf).includes(entry.type) || !entry.id || known.has(entry.id) || entry.parentId !== parent) return false;
     known.add(entry.id);
     parent = entry.id;
   }

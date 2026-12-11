@@ -5,6 +5,18 @@ export const HISTORY_STATUS = "stereo-history-head";
 export const HISTORY_COMMAND = "herdr-stereo-history-checkpoint";
 const HEAD_BYTES = 16 * 1024;
 const STARTUP_RECORD_BYTES = 64 * 1024;
+/** What Pi may append to a saved session while it starts, without changing its history: Herdr extensions' plain custom entries. */
+const STARTUP_ENTRY_TYPES: readonly string[] = ["custom"];
+const EMPTY_SESSION_ENTRY_TYPES: readonly string[] = [...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info"];
+
+/**
+ * The entry types a startup suffix may hold above `baseLeaf`. A session without entries (a headless pane's new
+ * session, LPT-2655) also gets the model, reasoning level and name Pi saves at once, because its file already exists;
+ * a session with history keeps refusing them, as they would mean another model was selected than the one staged.
+ */
+export function startupEntryTypes(baseLeaf: string | null): readonly string[] {
+  return baseLeaf === null ? EMPTY_SESSION_ENTRY_TYPES : STARTUP_ENTRY_TYPES;
+}
 const PHASES = ["startup", "requested", "turn", "settled", "compaction", "tree"] as const;
 
 type StartupProof = { baseLeaf: string | null; count: number; digest: string };
@@ -48,9 +60,10 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
   let interval = 1;
   let steps = 0;
   while (id !== baseLeaf) {
-    if (!id || !baseLeaf) return null;
+    // Without a base leaf the suffix runs down to the first entry, whose parent is null.
+    if (!id) return null;
     const entry = lookup(id);
-    if (!entry || entry.id !== id || entry.type !== "custom") return null;
+    if (!entry || entry.id !== id || !startupEntryTypes(baseLeaf).includes(entry.type)) return null;
     try {
       let budget = STARTUP_RECORD_BYTES;
       const line = JSON.stringify(entry, (key, value: unknown) => {

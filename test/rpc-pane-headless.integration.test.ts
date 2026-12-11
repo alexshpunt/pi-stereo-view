@@ -80,6 +80,8 @@ console.log(JSON.stringify(record));
   core = createServer(connection => {
     let input = "";
     connection.setEncoding("utf8");
+    // A pane that is killed or ends drops its connection.
+    connection.on("error", () => {});
     connection.on("data", chunk => {
       input += chunk;
       const end = input.indexOf("\n");
