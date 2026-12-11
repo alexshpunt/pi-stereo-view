@@ -33,6 +33,8 @@ import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
+import { RpcStartupView } from "./rpc-startup-view.js";
+import { startupAtBeginning } from "./rpc-startup-model.js";
 import { estimateNotice, renderNotice } from "./rpc-f-notice.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { createReplyRenderer, renderInertMarkdown } from "./reply-renderer.js";
@@ -212,6 +214,16 @@ export class RpcPreviewView {
     // A rebuilt tab restores the split by pane, independent of the RPC route.
     // Peek ids identify a mount, not a pane preference.
     this.splitStorage = { getItem: shared, setItem: setShared };
+    this.startup = this.activity ? new RpcStartupView(cx, this.splitPane, () => this.wake(),
+      session => this.client?.request("startup-catalogue", { session }) ?? Promise.resolve({ error: "Pi is disconnected." }),
+      session => this.client?.request("startup-context", { session }) ?? Promise.resolve({ error: "Pi is disconnected." }),
+      () => {
+        // Opening a startup section grows above the history. Like a fold toggle,
+        // keep its control in place instead of following the tail during reflow.
+        this.chat.anchor = undefined;
+        this.chat.follow = false;
+        this.chat.pendingScroll = true;
+      }) : undefined;
     this.splitState = readRpcSplitState(this.splitStorage, this.splitPane);
     this.splitToggleFocus = this.activity ? cx.focus_handle() : undefined;
     if (this.activity) cx.bind_keys([
@@ -554,6 +566,7 @@ export class RpcPreviewView {
     for (const handle of this.dockFocus.values()) handle.release();
     this.dockFocus.clear();
     this.splitToggleFocus?.release();
+    this.startup?.close();
     this.toolScrolls.clear();
     this.toolImageFocus.clear();
   }
@@ -666,6 +679,7 @@ export class RpcPreviewView {
     const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure || this.refreshFailure !== refreshFailure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
     this.composerState = composer;
+    this.startup?.sync(history?.sessionId, composer?.startup, composer?.model, this.splitStorage);
     this.composer?.syncRpcDraft();
     if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.busy = busy;
@@ -693,6 +707,7 @@ export class RpcPreviewView {
       changed = this.syncHistoryColumns();
       for (const column of this.visibleColumns()) this.observeHistory("ready", column);
     }
+    if (composerChanged && this.activity) changed = this.syncChatRows() || changed;
     if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
     this.advancePendingReturn();
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
@@ -804,7 +819,10 @@ export class RpcPreviewView {
     const { lane, projected } = this.historyLane(column, column.page?.rows ?? this.historyRows);
     column.historyProjection = projected;
     const [older, newer] = historyGaps(this.historyViewport(column));
-    return this.updateColumn(column, [older, ...lane, newer].filter(Boolean));
+    const source = column.page ?? this.historyWindow;
+    const startup = column === this.chat && this.startup && startupAtBeginning(source) && source.sessionId === this.startup.sessionId
+      ? { id: "rpc-startup-entry", kind: "startup", empty: lane.length === 0 && !newer } : null;
+    return this.updateColumn(column, [startup, older, ...lane, newer].filter(Boolean));
   }
 
   loadHistoryWindow(column, query, after, { supersede = false, retried = false } = {}) {
@@ -919,6 +937,7 @@ export class RpcPreviewView {
 
   estimate(row, column, { width, uiSize, toolHeight, headerHeight }) {
     if (row.kind === "history-gap") return row.height;
+    if (row.kind === "startup") return 240;
     if (row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     const line = Math.ceil(uiSize * (this.activity ? NATIVE_LINE_RATIO : LEGACY_LINE_RATIO));
@@ -2466,6 +2485,13 @@ export class RpcPreviewView {
 
   row(column, row, t) {
     if (row.kind === "history-gap") return div().w_full().h(row.height).bg(t.background);
+    if (row.kind === "startup") {
+      const zoom = settings().zoom || 1;
+      return h_flex().w_full().min_w(0).justify_center().px(INSET)
+        .child(div().w_full().min_w(0).max_w(MAX_TRANSCRIPT_WIDTH + (this.activity ? 2 * BLOCK_INSET : 0))
+          .on_size_change(size => this.measure(column, row, size.height / zoom))
+          .child(this.startup.render(t, this.metadataSize(), this.splitStorage, row.empty)));
+    }
     const zoom = settings().zoom || 1;
     const width = this.bodyWidth(column);
     const { ui, uiSize, mono, monoSize } = this.typography();
@@ -2926,6 +2952,7 @@ export class RpcPreviewView {
       const row = rows[index];
       const { id, turn } = row;
       if (row.kind === "history-gap") { keys.push(`${contextKey}:gap:${id}:${sizes[index]}`); continue; }
+      if (row.kind === "startup") { keys.push(`${contextKey}:startup:${this.startup.revision}:${row.empty}:${sizes[index]}`); continue; }
       const previousTurn = rows[index - 1]?.turn;
       const open = (activity || row.kind === "tool") && this.activityExpanded(row);
       const expandedTool = open && row.kind === "tool";

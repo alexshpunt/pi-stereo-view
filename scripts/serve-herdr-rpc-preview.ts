@@ -12,6 +12,9 @@ import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-l
 import { loadPreferences, watchPreferences } from "../src/preferences.ts";
 import { receiveLines } from "../src/rpc-jsonl.ts";
 import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory, type HistoryHead } from "../src/rpc-history-head.ts";
+import { STARTUP_STATUS, parseStartupState, type StartupState } from "../src/rpc-startup-state.ts";
+import { STARTUP_CONTEXT_STATUS, parseStartupContext, type StartupContext } from "../src/rpc-startup-context.ts";
+import { startupCatalogue } from "../src/rpc-startup-catalogue.ts";
 import { HistorySnapshot, type SessionBoundary } from "../src/rpc-history-jsonl.ts";
 import { readExactHistoryRecord } from "../src/rpc-history-record.ts";
 import { RpcHistoryImages, type HistoryBitmap } from "../src/rpc-history-images.ts";
@@ -137,6 +140,8 @@ export type LivePane = {
   directory?: string;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
   sessionBoundary: SessionBoundary;
+  piVersion?: string;
+  verboseStartup?: boolean;
   startupPhase(phase: number, label: string, writer: boolean): void;
   startupProgress(phase: number, value: number): void;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
@@ -177,6 +182,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let writableCommand = false;
   let historyBridge = false;
   let commands: RpcCommand[] = [];
+  let catalogueSessionId: string | undefined;
   let directBash = false;
   let acknowledgeDialog: (() => void) | undefined;
   const dialogs = new RpcDialogs(wake);
@@ -184,6 +190,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let aborting = false;
   let modelList: Model[] = [];
   let session: SessionState | undefined;
+  let startup: StartupState | undefined;
   let composer: Record<string, unknown> = {};
   const footer = new RpcPreviewFooter();
   const sendQueue = new RpcPreviewSendQueue();
@@ -195,6 +202,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let startupFault: RpcPaneStartupError | undefined;
   type CapturedHead = { head: HistoryHead; cutoff: number; revision: number };
   const requestedHeads = new Map<string, CapturedHead | undefined>();
+  const requestedContexts = new Map<string, StartupContext>();
+  let contextSnapshot: { generation: number; data: StartupContext } | undefined;
+  let contextRequestGeneration = 0;
   let headRevision = 0;
   let branchRevision = 0;
   let settledHead: CapturedHead | undefined;
@@ -295,6 +305,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           history: activeHead && loadedWindow ? { ...windowInfo(loadedWindow, activeHead), aliases: history.aliases } : undefined,
           dialog: writer === socket ? dialogs.current : undefined,
           composer: { ...composer, ...pasteState, ...footer.snapshot(), busy,
+            ...(startup && startup.sessionId === session?.sessionId
+              ? { startup: { ...startup, ...(live?.piVersion ? { piVersion: live.piVersion } : {}),
+                ...(live?.verboseStartup !== undefined ? { verbose: live.verboseStartup } : {}) } } : {}),
             ...(busy && writable && askHub.answerWaitId && !shuttingDown && !dialogs.current ? { canDeferAnswerWait: true } : {}),
             workingMessage: busy ? describeWork(snapshot) : undefined,
             writable } };
@@ -357,6 +370,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   async function requestHistoryHead(baseLeaf?: string | null): Promise<CapturedHead> {
     if (!historyBridge) throw new RpcPaneStartupError("history-bridge");
     const id = randomUUID();
+    const contextRequest = ++contextRequestGeneration;
+    contextSnapshot = undefined;
     requestedHeads.set(id, undefined);
     try {
       const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: id, baseLeaf })}` });
@@ -365,8 +380,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         throw new RpcPaneStartupError("history-bridge");
       }
       if (!captured) throw new RpcPaneStartupError("history-bridge");
+      const context = requestedContexts.get(id);
+      if (contextRequest === contextRequestGeneration && context?.sessionId === captured.head.sessionId) {
+        contextSnapshot = { generation: captured.revision, data: context };
+      }
       return captured;
-    } finally { requestedHeads.delete(id); }
+    } finally { requestedHeads.delete(id); requestedContexts.delete(id); }
   }
 
   function commit(captured: CapturedHead, signal?: AbortSignal, progress?: (n: number) => void): Promise<void> {
@@ -463,6 +482,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       session = current;
       modelList = nextModels;
       commands = nextCommands;
+      if (catalogue) catalogueSessionId = current.sessionId;
       if (catalogue) historyBridge = catalogue.commands.some(item => item.name === HISTORY_COMMAND && item.source === "extension");
       writableCommand = attachments;
       composer = nextComposer;
@@ -496,7 +516,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
     recordTiming(event);
     if (event.type === "extension_ui_request") {
-      if (event.method === "setStatus" && event.statusKey === HISTORY_STATUS) {
+      if (event.method === "setStatus" && event.statusKey === STARTUP_STATUS) {
+        startup = event.statusText ? parseStartupState(event.statusText) ?? undefined : undefined;
+        wake();
+      } else if (event.method === "setStatus" && event.statusKey === STARTUP_CONTEXT_STATUS) {
+        const context = event.statusText && parseStartupContext(event.statusText);
+        if (context && requestedHeads.has(context.request) && context.sessionId === session?.sessionId) {
+          requestedContexts.set(context.request, context);
+        }
+      } else if (event.method === "setStatus" && event.statusKey === HISTORY_STATUS) {
         const head = event.statusText && parseHistoryHead(event.statusText);
         if (head) {
           const captured = { head, cutoff: history.checkpointCutoff(), revision: ++headRevision };
@@ -893,14 +921,27 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (op === "ask-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
         ? message.attempt : undefined;
       void (async () => {
         let result: unknown;
-        if (op === "handoff" || op === "herdr-stop") {
+        if (op === "startup-context") {
+          if (writer !== socket || !session || message.session !== session.sessionId || shuttingDown || failure) {
+            throw new Error("Startup context is unavailable for this session.");
+          }
+          const captured = contextSnapshot?.data;
+          result = !busy && !mutation && captured?.sessionId === session.sessionId && captured.available
+            ? { available: true, complete: captured.complete, entries: captured.entries, checkpoint: contextSnapshot!.generation }
+            : { available: false };
+        } else if (op === "startup-catalogue") {
+          if (writer !== socket || !session || message.session !== session.sessionId || catalogueSessionId !== session.sessionId) {
+            throw new Error("Startup commands are unavailable for this session.");
+          }
+          result = startupCatalogue(commands);
+        } else if (op === "handoff" || op === "herdr-stop") {
           if (attempt && shuttingDown) throw new HandoffRefusal("switching", "Pi is already switching views.");
           if (!live || attached === false || shuttingDown || failure) {
             send(socket, { type: "response", rq, result: { error: "The Pi GUI v2 process is unavailable.", unavailable: true } });

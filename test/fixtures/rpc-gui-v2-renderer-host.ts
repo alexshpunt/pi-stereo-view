@@ -2,8 +2,14 @@ type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
 let nativeSummaryFit = false;
+let scrollChange = false;
 let nativeTextViewMaxLines = false;
 let oldTextViewBridge = false;
+
+export function setScrollChange(supported: boolean, nestedReveal = supported) {
+  scrollChange = supported;
+  base.supports_nested_scroll_reveal = nestedReveal;
+}
 
 export function setOldTextViewBridge(old: boolean) {
   oldTextViewBridge = old;
@@ -34,7 +40,7 @@ export class Element {
       },
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
-        if (property === "then" || property === "toJSON") return undefined;
+        if (property === "then" || property === "toJSON" || (property === "on_scroll_change" && !scrollChange)) return undefined;
         if (node.kind.startsWith("TextView.") && oldTextViewBridge && ["focus_ring_color", "max_lines"].includes(property)) {
           return () => { throw new Error(`unknown element method ${property}`); };
         }
@@ -186,6 +192,7 @@ function scrollHandle() {
 }
 
 export const base = {
+  supports_nested_scroll_reveal: false,
   h_flex,
   v_flex,
   Button: { new: element("Button") },
