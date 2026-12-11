@@ -376,6 +376,16 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     if (ctx.mode !== "tui") return;
     if (process.platform === "linux" && process.env.HC_TERMINAL_ID) {
       stagePane = await import("./rpc-pane-runtime.ts").then(module => module.stageRpcPane).catch(() => undefined);
+      if (stagePane) {
+        const { fileURLToPath } = await import("node:url");
+        const { publishTerminalLabel } = await import("./gui-hold.ts");
+        const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+        const revision = path.basename(path.dirname(root)) === "revisions" ? path.basename(root) : "unmanaged";
+        await publishTerminalLabel(process.env.HC_TERMINAL_ID, "herdr.stereo.switch",
+          JSON.stringify({ pid: process.pid, contract: 1, revision })).catch(() => {
+          ctx.ui.notify("Could not publish GUI v2 switch support.", "warning");
+        });
+      }
     }
     const early = event.reason === "startup" && earlySession === ctx.sessionManager.getSessionId() && layout !== undefined;
     earlySession = undefined;
@@ -500,6 +510,10 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   pi.on("session_tree", (_event, ctx) => { livePageSession?.resetBranch(); layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_compact", (_event, ctx) => { layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_shutdown", async () => {
+    if (stagePane && process.env.HC_TERMINAL_ID) {
+      const { publishTerminalLabel } = await import("./gui-hold.ts");
+      await publishTerminalLabel(process.env.HC_TERMINAL_ID, "herdr.stereo.switch", "").catch(() => undefined);
+    }
     if (stagePane) historyMetric({ diagnostic: "stereo-history-handoff", point: "stereo-shutdown-start" });
     stopWatchingPreferences?.();
     stopWatchingPreferences = undefined;
