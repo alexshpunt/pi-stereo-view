@@ -106,6 +106,12 @@ export class ContextLoader {
   }
 }
 
+// Inline context is prose supplied by the agent; file extensions distinguish Markdown from literal files.
+export function isMarkdownContext(question) {
+  const source = question.contextSource;
+  return !source || /\.(?:md|markdown|mdown|mkd)$/i.test(source.name ?? "");
+}
+
 // Layout -------------------------------------------------------------------------------------------------------------------------
 
 /**

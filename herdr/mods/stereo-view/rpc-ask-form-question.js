@@ -7,10 +7,11 @@
 // text into the message composer; it replaces `editorBox` and nothing else, because the controller already keeps the text
 // as one target of the form's draft.
 import { div } from "gpui-kit";
-import { Button, Textarea, h_flex, v_flex } from "gpui-base";
+import { Button, Textarea, TextView, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { hasText, typeOf } from "./rpc-ask-form-model.js";
-import { looksLikeFile, peekLines } from "./rpc-ask-context.js";
+import { isMarkdownContext, looksLikeFile, peekLines } from "./rpc-ask-context.js";
+import { renderMarkdown } from "./reply-renderer.js";
 import { isShown, toggleContext } from "./rpc-ask-context-window.js";
 import { attachedText, imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
@@ -203,15 +204,28 @@ export function contextPeek(ctx, question) {
   // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
   const mono = source?.kind === "file" || looksLikeFile(question.context ?? "");
-  const content = div().w_full().min_w(0).max_h(ctx.lineHeight * PEEK_LINES).overflow_hidden()
-    .child(text().when(mono, el => el.font_family(ctx.typography.mono)).when(!mono, el => el.whitespace_normal())
-      .text_color(t.muted).child(lines.join("\n")));
+  const preview = isMarkdownContext(question)
+    ? renderMarkdown(TextView, `${id("markdown")}-${question.id}`, question.context ?? "", {
+      theme: t, fontFamily: ctx.typography.ui, fontSize: ctx.typography.uiSize, monoSize: ctx.typography.monoSize,
+      unifiedTypography: true, inlineCode: true, markdownParent: t.background,
+    }, false)
+    : text().when(mono, el => el.font_family(ctx.typography.mono)).whitespace_normal()
+      .text_color(t.muted).child(lines.join("\n"));
+  const maxHeight = ctx.lineHeight * PEEK_LINES;
+  const nativeClamp = isMarkdownContext(question) && "max_lines" in preview;
+  const clampedPreview = nativeClamp ? preview.max_lines(PEEK_LINES) : preview;
+  const content = div().relative().w_full().min_w(0).overflow_hidden()
+    .when(!nativeClamp, el => el.max_h(maxHeight)).child(clampedPreview);
+  // Older Apps lack whole-line clamping; retain their existing height and fade.
+  if (!nativeClamp && isMarkdownContext(question) && ctx.paintOverflowFade) {
+    content.child(ctx.paintOverflowFade(t.background, false, "y").absolute().top(maxHeight - 8).left_0().w_full().h(8));
+  }
   // The lines are a click target too (mockup `.peek-body`): mouse only, the Open button is the keyboard's way in.
   const body = v_flex().id(id("body")).w_full().min_w(0).px(8).pt(6).pb(8).when(Boolean(windows) && ctx.active, el => el.cursor_pointer()
     .hover(style => style.bg(t.hover)).on_click(toggle)).child(content);
   // The mockup's `.peek` wrapper (padding 4px 8px) insets the bordered box, so the context text starts 17 px right of the prompt.
   const box = v_flex().id(qi < 0 ? "rpc-ask-context" : id("peek")).w_full().min_w(0).rounded(8).border_1().border_color(ctx.palette.line).overflow_hidden()
-    .bg(t.background).accessibility_label("Question context")
+    .bg(t.background).role("group").accessibility_label("Question context")
     .child(head).child(divider).child(body);
   return v_flex().w_full().min_w(0).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
 }

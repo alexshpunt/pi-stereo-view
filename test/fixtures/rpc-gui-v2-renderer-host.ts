@@ -2,6 +2,16 @@ type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
 let nativeSummaryFit = false;
+let nativeTextViewMaxLines = false;
+let oldTextViewBridge = false;
+
+export function setOldTextViewBridge(old: boolean) {
+  oldTextViewBridge = old;
+}
+
+export function setNativeTextViewMaxLines(supported: boolean) {
+  nativeTextViewMaxLines = supported;
+}
 
 export function setNativeSummaryFit(supported: boolean) {
   nativeSummaryFit = supported;
@@ -17,11 +27,18 @@ export class Element {
   constructor(readonly kind: string, readonly args: unknown[] = []) {
     return new Proxy(this, {
       has(node, property) {
+        if (property === "max_lines") return nativeTextViewMaxLines && !oldTextViewBridge;
+        if (property === "focus_ring_color") return !oldTextViewBridge;
+        if (property === "scrollable") return true;
         return (nativeSummaryFit && property === "text_ellipsis_fit") || Reflect.has(node, property);
       },
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
         if (property === "then" || property === "toJSON") return undefined;
+        if (node.kind.startsWith("TextView.") && oldTextViewBridge && ["focus_ring_color", "max_lines"].includes(property)) {
+          return () => { throw new Error(`unknown element method ${property}`); };
+        }
+        if (property === "max_lines" && (!nativeTextViewMaxLines || oldTextViewBridge)) return undefined;
         return (...args: unknown[]) => {
           const last = args.at(-1);
           if (property.startsWith("on_") && typeof last === "function") {
