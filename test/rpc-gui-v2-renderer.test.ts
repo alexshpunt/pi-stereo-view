@@ -8,7 +8,7 @@ import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-previ
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { Element, rpcMountCommands, setHostTheme, setNativeSummaryFit, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
 
@@ -103,9 +103,11 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
   const view = new RpcPreviewView(viewContext(), () => broker.stream, cachedImages, () => true);
   const draw = (): Element => view.render();
-  draw().byId("rpc-history-area").fire("on_size_change", { width: chatWidth + dividerWidth + activityWidth, height: viewHeight });
+  const tree = draw();
+  const zoom = view.type.zoom;
+  tree.byId("rpc-history-area").fire("on_size_change", { width: (chatWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
   broker.publish();
-  return { rows, draw, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
+  return { rows, view, draw, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
 
 function open(tree: Element, id: string) {
@@ -118,7 +120,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setHostTypography();
   setNativeSummaryFit(false);
+  setTextViewTypography(true);
   setRpcMountHost();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -147,6 +151,18 @@ function mountFixture() {
   };
 }
 
+test("renders startup and saved messages together in Chat", () => {
+  const fixture = renderSession("Paper", 520);
+  try {
+    fixture.view.historyWindow = { start: 0, before: null, sessionId: "fixture-session" };
+    fixture.view.startup.sessionId = "fixture-session";
+    fixture.view.startup.open = false;
+    fixture.view.paintHistoryRows(fixture.view.chat);
+    const tree = fixture.draw();
+    expect(tree.byId("rpc-startup-show")).toBeDefined();
+    expect([...tree.walk()].some(node => node.kind === "TextView.markdown")).toBe(true);
+  } finally { fixture.close(); }
+});
 test("reports one mount proof per live snapshot and revokes it on disconnect", () => {
   setRpcMountHost({ version: 3 });
   const fixture = mountFixture();
@@ -203,7 +219,7 @@ test("hands complete Activity hints to a native fitting host without measuring t
     for (const label of labels) {
       expect(label.nodes).toEqual([expect.any(String)]);
       expect(hints).toContain(label.nodes[0]);
-      expect(label.styles.get("text_ellipsis_fit")).toEqual([2]);
+      expect(label.styles.get("text_ellipsis_fit")).toEqual([2 / defaultTypography.zoom]);
       expect(label.handlers.has("on_size_change")).toBe(false);
     }
     expect(nodes.some(node => String(node.identifier).startsWith("rpc-summary-"))).toBe(false);
@@ -266,6 +282,12 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       syncVisible();
       const split = draw();
       expect(countNotices(split)).toBe(NOTICE_SAMPLES.length);
+      const noticeText = (tree: Element) => [...tree.walk()].find(el => el.kind === "TextView.html" && el.args[0] === "rpc-notice-text-notify:fixture-1")!;
+      expect(noticeText(split).styles.get("typography")?.[0]).toMatchObject({ body: defaultTypography.roles["chat.body"] });
+      const body = { ...defaultTypography.roles["chat.body"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
+      setHostTypography({ ...defaultTypography, revision: defaultTypography.revision + 1,
+        roles: { ...defaultTypography.roles, "chat.body": body } });
+      expect(noticeText(draw()).styles.get("typography")?.[0]).toMatchObject({ body });
       expect(split.byId("rpc-extension-notice-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Warning: " + NOTICE_SAMPLES[1][1]]);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.get("tab_stop")).toEqual([true]);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
@@ -381,7 +403,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     const { draw, syncVisible, close } = renderSession(theme, width, rows);
     const lane = (name: string) => [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === name)!;
     const bodyView = (root: Element) => [...root.walk()].filter(node => node.kind === "TextView.markdown" &&
-      typeof node.args[0] === "string" && node.args[0].startsWith("rpc-delivery-s0/"));
+      typeof node.args[0] === "string" && node.args[0] === "rpc-delivery-s0");
     const toggleActivity = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
     try {
       syncVisible();
@@ -418,7 +440,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     const { draw, syncVisible, close } = renderSession(theme, width, rows);
     const lane = (name: string) => [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === name)!;
     const bodyViews = () => [...lane("rpc-preview-activity").walk()].filter(node => node.kind === "TextView.markdown" &&
-      typeof node.args[0] === "string" && node.args[0].startsWith("rpc-delivery-custom/"));
+      typeof node.args[0] === "string" && node.args[0] === "rpc-delivery-custom");
     try {
       syncVisible();
       const activity = lane("rpc-preview-activity");
@@ -480,4 +502,64 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(snapshot).toMatchSnapshot();
     } finally { close(); }
   });
+});
+test("renders chat and expanded Activity with a pre-A2 TextView host", async () => {
+  setTextViewTypography(false);
+  const { rows, draw, drain, close } = renderSession("Paper", 520);
+  try {
+    const collapsed = draw();
+    const tools = rows.filter(row => row.kind === "tool" && ["bash", "codemode"].includes(row.name));
+    const disclosures = [...collapsed.walk()]
+      .map(node => node.identifier)
+      .filter((id): id is string => typeof id === "string" && /^rpc-(?:tool-m|fold-reasoning-|delivery-)/.test(id));
+    expect(disclosures).toHaveLength(9);
+    for (const id of disclosures) {
+      open(collapsed, id);
+      await drain();
+    }
+    const expanded = draw();
+    expect(tools).toHaveLength(2);
+    const text = [...expanded.walk()].filter(node => node.kind.startsWith("TextView."));
+    expect(text.length).toBeGreaterThan(0);
+    expect(text.every(node => !node.styles.has("typography"))).toBe(true);
+    expect(text.some(node => node.styles.has("font_family") && node.styles.has("text_size"))).toBe(true);
+    expect([...expanded.walk()].some(node => node.kind === "AnsiRows")).toBe(true);
+    for (const row of tools) expect(expanded.byId(`rpc-tool-${row.id}`).styles.get("accessibility_label")?.[0]).toContain("Collapse");
+  } finally { close(); }
+});
+
+test("applies a typography revision without replacing history or accepting stale sizes", () => {
+  const { view, draw, close } = renderSession("Paper", 520);
+  try {
+    const initial = draw();
+    const chat = view.chat;
+    const entries = chat.rows;
+    const first = entries[0];
+    const anchorIndex = 1;
+    const oldMeasurement = [...initial.walk()].find(el => String(el.identifier).startsWith(`rpc-row-size-${first.id}/`))!;
+    const start = chat.starts[anchorIndex];
+    let offset = start + 7;
+    chat.follow = false;
+    chat.scroll.offset = () => ({ x: 0, y: offset });
+    chat.scroll.scroll_to_offset = (y: number) => { offset = y; };
+    const role = { ...defaultTypography.roles["chat.body"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
+    setHostTypography({ ...defaultTypography, revision: defaultTypography.revision + 1,
+      roles: { ...defaultTypography.roles, "chat.body": role } });
+    const updated = draw();
+    expect(view.chat.rows).toBe(entries);
+    expect(chat.starts[anchorIndex]).not.toBe(start);
+    expect(offset).toBe(chat.starts[anchorIndex] + 7);
+    const before = chat.measured[0];
+    oldMeasurement.fire("on_size_change", { height: 9000 });
+    expect(chat.measured[0]).toBe(before);
+    const freshMeasurement = [...updated.walk()].find(el => String(el.identifier).startsWith(`rpc-row-size-${first.id}/`))!;
+    const measured = Math.ceil(before) + 50;
+    freshMeasurement.fire("on_size_change", { height: measured * defaultTypography.zoom });
+    expect(chat.measured[0]).toBe(measured);
+    expect(offset).toBe(chat.starts[anchorIndex] + 7);
+    const reply = (root: Element) => [...root.walk()].find(el => el.kind === "TextView.markdown" &&
+      String(el.args[0]).startsWith("stereo-rich-reply-"))!;
+    expect(reply(updated).args[0]).toBe(reply(initial).args[0]);
+    expect(reply(updated).styles.get("typography")?.[0]).toMatchObject({ body: role });
+  } finally { close(); }
 });

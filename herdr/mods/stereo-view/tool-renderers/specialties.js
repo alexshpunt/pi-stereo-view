@@ -1,4 +1,5 @@
 import { stringWidth } from "../wrap.js";
+import { markdownTypography, paintRole, textTypography } from "../rpc-typography.js";
 import { boundedViewport } from "./bounded-viewport.js";
 import { SCROLL_PLATE_PAD } from "./scroll-layout.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
@@ -69,8 +70,8 @@ function prepareSource(source) {
 
 function note(gpui, ctx, value, tint) {
   const colors = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
-  return gpui.div().w_full().min_w(0).whitespace_normal().font_family(ctx.fontFamily)
-    .text_size(ctx.fontSize).text_color(tint ?? colors.metadata).child(value);
+  return gpui.div().w_full().min_w(0).whitespace_normal().when(true, el => ctx.metaRole
+    ? paintRole(el, ctx.metaRole) : el.font_family(ctx.fontFamily).text_size(ctx.fontSize)).text_color(tint ?? colors.metadata).child(value);
 }
 
 function toggle(folds, key, open, ctx) {
@@ -80,24 +81,26 @@ function toggle(folds, key, open, ctx) {
 }
 
 function codeViewport(gpui, id, row, source, state, ctx) {
-  const lineHeight = Math.ceil((ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize) * LINE_RATIO);
-  const mono = lineHeight / FENCE_LINE_RATIO;
+  const role = ctx.type && ctx.codeRole;
+  const lineHeight = role?.lineHeightDip ?? Math.ceil((ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize) * LINE_RATIO);
+  const mono = role?.sizeDip ?? lineHeight / FENCE_LINE_RATIO;
+  const revision = ctx.type?.revision;
   const panel = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface).panel;
   const fontFamily = ctx.monoFamily ?? ctx.fontFamily;
   const scale = ctx.scale ?? 1;
   let layout = state.sourceLayout;
   if (layout?.source !== source) state.sourceLayout = layout = prepareSource(source);
   let slot = layout.measurement;
-  if (!slot || slot.fontFamily !== fontFamily || slot.lineHeight !== lineHeight || slot.scale !== scale) {
+  if (!slot || slot.fontFamily !== fontFamily || slot.lineHeight !== lineHeight || slot.scale !== scale || slot.revision !== revision) {
     // The host deduplicates size events by element ID and bounds. A fresh
     // observer identity ensures unchanged bounds are reported after invalidation.
-    slot = layout.measurement = { fontFamily, lineHeight, scale, id: ++sourceProbeId };
+    slot = layout.measurement = { fontFamily, lineHeight, scale, revision, id: ++sourceProbeId };
   }
   const contentWidth = Math.ceil(layout.columns * mono * MONO_ADVANCE) + 2;
-  // A static fence keeps highlighting and selection native. Compensate for
-  // its fixed line-height ratio and remove the native header inset and border.
-  const text = gpui.TextView.markdown(id + "/code", layout.fence).raw_html(false).static_code(true, mono)
-    .font_family(fontFamily).text_size(mono).text_color(ctx.theme.foreground)
+  // Keep selection and highlighting native; the viewport hides the fence header.
+  const view = gpui.TextView.markdown(id + "/code", layout.fence).raw_html(false);
+  const text = (role ? textTypography(view, { ...markdownTypography(ctx.type, "activity"), body: role }).static_code(true, mono)
+    : view.static_code(true, mono).font_family(fontFamily).text_size(mono)).text_color(ctx.theme.foreground)
     .selectable(true).scrollable(false).cursor_text().w_full().min_w(0);
   // Measure the native fence after shaping. Shifting it up hides the fence
   // chrome but a negative margin alone leaves that height in scroll extent.

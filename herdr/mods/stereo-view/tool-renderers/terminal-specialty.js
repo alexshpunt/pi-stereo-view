@@ -1,3 +1,4 @@
+import { paintRole, textTypography } from "../rpc-typography.js";
 import { stringWidth } from "../wrap.js";
 import { fitWorkingDirectory } from "./working-directory.js";
 import { boundedViewport } from "./bounded-viewport.js";
@@ -58,21 +59,23 @@ function cwdRow(gpui, id, term, copy, ctx, mono) {
   const value = prefix + fitWorkingDirectory(path, target, cells);
   const { metadata } = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   return h_flex().w_full().min_w(0).pl(PANEL_INSET).pr(end).gap(4).items_center()
-    .h(Math.max(ACTION_SIZE, Math.ceil(mono * LINE_RATIO)))
-    .child(div().id(id + "/cwd").flex_1().min_w(0).truncate().text_size(mono)
-      .font_family(ctx.monoFamily ?? ctx.fontFamily).text_color(metadata).accessibility_label(full)
+    .h(Math.max(ACTION_SIZE, (ctx.type ? ctx.codeRole.lineHeightDip : Math.ceil(mono * LINE_RATIO))))
+    .child(div().id(id + "/cwd").flex_1().min_w(0).truncate().when(true, el => ctx.type
+      ? paintRole(el, ctx.codeRole) : el.font_family(ctx.monoFamily ?? ctx.fontFamily).text_size(mono)).text_color(metadata).accessibility_label(full)
       .when(full !== value, el => el.tooltip(full)).child(value))
     .when(!!copy, el => el.child(copy));
 }
 
 function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false) {
   const { div, v_flex, AnsiRows, TextView } = gpui;
-  const { inverseBackground: plate, fontSize, lineHeight, foreground } = opts;
+  const { inverseBackground: plate, role, foreground } = opts;
+  const fontSize = role?.sizeDip ?? opts.fontSize;
+  const lineHeight = role?.lineHeightDip ?? opts.lineHeight;
   const content = AnsiRows
     ? v_flex().children(group.batches.map(lines => AnsiRows(lines, opts)))
     : TextView.html(name + "/text", ctx.plainHtml(group.plain.join("\n")))
-      .selectable(true).scrollable(false).font_family(opts.fontFamily).text_size(fontSize)
-      .line_height(lineHeight + "px").text_color(foreground);
+      .selectable(true).scrollable(false).when(true, el => role ? textTypography(el, { body: role })
+        : el.font_family(opts.fontFamily).text_size(fontSize).line_height(lineHeight + "px")).text_color(foreground);
   const contentHeight = Math.max(lineHeight, group.plain.length * lineHeight);
   const size = {
     width: Math.max(1, ctx.width - 2 * PANEL_INSET), trailing: copy ? ctx.copyEnd + ACTION_SIZE - PANEL_INSET : 0,
@@ -98,7 +101,7 @@ export function shellPanel(gpui, row, data, ctx) {
   const term = data.terminal;
   const id = "rpc-terminal-" + row.id;
   const mono = ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize;
-  const lineHeight = Math.ceil(mono * LINE_RATIO);
+  const lineHeight = (ctx.type ? ctx.codeRole.lineHeightDip : Math.ceil(mono * LINE_RATIO));
   let slot = terminalText.get(term);
   if (!slot) {
     const output = term.error && term.error !== term.output
@@ -109,8 +112,9 @@ export function shellPanel(gpui, row, data, ctx) {
   }
   const { surface: plate, foreground, palette, hover, pressed, accent, danger } =
     terminalColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
-  const opts = { foreground, inverseBackground: plate, palette,
-    fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight, clipRows: true };
+  const font = { fontFamily: ctx.monoFamily ?? ctx.fontFamily, fontSize: mono, lineHeight,
+    ...(ctx.type ? { role: ctx.codeRole, boldWeight: ctx.boldWeight } : {}) };
+  const opts = { foreground, inverseBackground: plate, palette, ...font, clipRows: true };
   const theme = { ...ctx.theme, background: plate, surface: plate, foreground, hover, accent, danger };
   const terminalCopy = { theme, surface: plate, pressed };
   const copy = (field, label, appearance) => {
@@ -137,8 +141,8 @@ export function shellPanel(gpui, row, data, ctx) {
   }));
   if (data.details != null) body.child(paintResultDetailsSection(gpui, row, ctx,
     { kind: "json", text: JSON.stringify(data.details, null, 2) }));
-  if (term.truncated) body.child(div().w_full().min_w(0).whitespace_normal().font_family(ctx.fontFamily)
-    .text_size(ctx.fontSize).text_color(detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface).metadata)
+  if (term.truncated) body.child(div().w_full().min_w(0).whitespace_normal().when(true, el => ctx.metaRole
+    ? paintRole(el, ctx.metaRole) : el.font_family(ctx.fontFamily).text_size(ctx.fontSize)).text_color(detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface).metadata)
     .child("Some output was omitted from the preview."));
   return body;
 }

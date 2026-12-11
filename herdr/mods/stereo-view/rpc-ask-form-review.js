@@ -2,6 +2,7 @@
 // (Answered, Unanswered or Skipped), what was chosen, the notes on the question and on options that were not chosen, and
 // the two independent notes of the Review actions ("Note with answers", "Note if cancelled"). Only the chosen action's note
 // is sent: the submit note with the answer, the cancel note with the cancellation (see rpc-ask-form-answers.js).
+import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-terminal-dock.js";
@@ -10,6 +11,7 @@ import { imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
 const SMALL_CONTROL = 24;
 const CONTROL = 28;
+const CONTROL_PAD_Y = 6;
 const ICON = 14;
 const CUSTOM_INDENT = 14;
 const COMMENT_LABELS = { submit: "Note with answers", cancel: "Note if cancelled" };
@@ -26,7 +28,7 @@ export function reviewBody(ctx) {
     const state = questionState(form, question);
     const chosen = (answer?.values ?? []).map(value => question.options.find(option => option.value === value)?.label ?? value);
     // A skipped question is not a place to go back to: its heading is plain text.
-    const label = text().font_semibold().text_color(t.foreground).child(question.label);
+    const label = paintRole(div(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(question.label);
     let heading;
     if (skipped) heading = h_flex().min_h(SMALL_CONTROL).px(4).items_center().gap(4).child(label).child(text().text_color(t.muted).child("· Skipped"));
     else {
@@ -64,7 +66,7 @@ export function reviewBody(ctx) {
   for (const action of ["submit", "cancel"]) {
     const saved = form.comments[action];
     const id = `rpc-ask-comment-${action}`;
-    const button = focusRing(ctx.track(Button.new(id).h(CONTROL).px(8).rounded(6).items_center().gap(4).border_1()
+    const button = focusRing(ctx.track(Button.new(id).h(roleControlHeight(ctx.typography.roles["composer.body"], CONTROL, CONTROL_PAD_Y)).px(8).rounded(6).items_center().gap(4).border_1()
       .border_color(hasText(saved) ? palette.line : "#00000000").cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)), id), ctx.ring)
       .on_key_down(ctx.keys(undefined, action))
       .accessibility_label(`${hasText(saved) ? "Edit" : "Add"} ${COMMENT_LABELS[action].toLowerCase()}`)

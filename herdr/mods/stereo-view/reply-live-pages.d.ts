@@ -32,8 +32,8 @@ interface LiveRow {
 }
 export class ReplyLivePages {
   constructor(client: Pick<TreeClient, "replyLivePage">, browser: LiveBrowser, notify: () => void);
-  prepare(id: string, reply: ReplyMarkdownData, parts: readonly RichReplyPart[], header: number, gap?: number): LiveRow | null;
-  measure(row: LiveRow, index: number, height: number): void;
+  prepare(id: string, reply: ReplyMarkdownData, parts: readonly RichReplyPart[], header: number, gap?: number, geometry?: string): LiveRow | null;
+  measure(row: LiveRow, index: number, height: number, serial?: number): void;
   hide(clear?: boolean): boolean;
   update(offset: number, viewport: number, placement: (id: string, reply: ReplyMarkdownData) => { top: number; streaming: boolean } | null,
     adjustAnchor?: (id: string, delta: number) => void): boolean;

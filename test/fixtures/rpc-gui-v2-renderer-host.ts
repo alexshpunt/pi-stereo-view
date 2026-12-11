@@ -1,23 +1,24 @@
+import { readFileSync } from "node:fs";
+
+export const defaultTypography = JSON.parse(readFileSync(new URL("./herdr-typography.json", import.meta.url), "utf8")).snapshot;
+let appliedTypography = defaultTypography;
+export function setHostTypography(next = defaultTypography) { appliedTypography = next; }
+
 type Handler = (...args: unknown[]) => unknown;
 type Child = Element | string;
 
 let nativeSummaryFit = false;
+let textViewTypography = true;
 let scrollChange = false;
 let nativeTextViewMaxLines = false;
 let oldTextViewBridge = false;
-
+export function setTextViewTypography(supported: boolean) { textViewTypography = supported; }
 export function setScrollChange(supported: boolean, nestedReveal = supported) {
   scrollChange = supported;
   base.supports_nested_scroll_reveal = nestedReveal;
 }
-
-export function setOldTextViewBridge(old: boolean) {
-  oldTextViewBridge = old;
-}
-
-export function setNativeTextViewMaxLines(supported: boolean) {
-  nativeTextViewMaxLines = supported;
-}
+export function setOldTextViewBridge(old: boolean) { oldTextViewBridge = old; }
+export function setNativeTextViewMaxLines(supported: boolean) { nativeTextViewMaxLines = supported; }
 
 export function setNativeSummaryFit(supported: boolean) {
   nativeSummaryFit = supported;
@@ -41,6 +42,7 @@ export class Element {
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
         if (property === "then" || property === "toJSON" || (property === "on_scroll_change" && !scrollChange)) return undefined;
+        if (!textViewTypography && node.kind.startsWith("TextView.") && property === "typography") return undefined;
         if (node.kind.startsWith("TextView.") && oldTextViewBridge && ["focus_ring_color", "max_lines"].includes(property)) {
           return () => { throw new Error(`unknown element method ${property}`); };
         }
@@ -126,6 +128,11 @@ export class Element {
     const args = this.args.map((arg, index) => {
       if (this.kind === "AnsiRows" && index === 1) {
         const { clipRows: _, ...appearance } = arg as Record<string, unknown>;
+        // A2 uses role in preference to the compatibility font fields.
+        if (appearance.role) {
+          const { fontFamily: _family, fontSize: _size, lineHeight: _line, ...roleAppearance } = appearance;
+          return format(roleAppearance);
+        }
         return format(appearance);
       }
       return format(arg);
@@ -142,7 +149,7 @@ export class Element {
 // wrappers. Native screenshots cover the resulting geometry and font metrics.
 const snapshotStyles = new Set([
   "id", "accessibility_label", "tooltip", "bg", "text_color", "border_color", "shadow", "rounded", "rounded_full",
-  "font_family", "font_weight", "font_semibold", "font_bold", "italic", "text_size", "line_height", "tabular_numbers",
+  "font_family", "font_weight", "font_semibold", "font_bold", "italic", "text_size", "line_height", "tabular_numbers", "typography",
   "w", "h", "size", "max_w", "gap", "px", "py", "pl", "pr", "pt", "pb", "ml", "mr", "mt", "mb", "left", "right", "top",
   "opacity", "active", "hover", "focus", "focus_visible", "tab_stop", "disabled", "overflow_x_scroll", "overflow_y_scroll",
   "selectable", "scrollable", "line_clamp", "truncate",
@@ -202,7 +209,13 @@ export const base = {
     return plain;
   } },
   TextView: { html: element("TextView.html"), markdown: element("TextView.markdown") },
-  AnsiRows: element("AnsiRows"),
+  AnsiRows(lines: unknown, options: { fontFamily?: string; fontSize?: number; lineHeight?: number }) {
+    if (!textViewTypography && (typeof options.fontFamily !== "string" ||
+      typeof options.fontSize !== "number" || typeof options.lineHeight !== "number")) {
+      throw new Error("The pre-A2 AnsiRows host requires explicit font metrics");
+    }
+    return new Element("AnsiRows", [lines, options]);
+  },
   VirtualListScrollHandle: { new: scrollHandle },
   v_virtual_list(id: string, count: number, _sizes: ArrayLike<number>, _key: (index: number) => string,
     render: (range: { start: number; end: number }) => Element[],
@@ -237,11 +250,11 @@ export function setRpcMountHost(options: typeof rpcMountHost = {}) {
 }
 
 export const host = {
-  typography: () => ({ weights: { body: 400, label: 600 } }),
   props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s", rpcViewResults: rpcMountHost.version }),
   checking: () => rpcMountHost.checking === true,
   run: (name: string, args: unknown) => { rpcMountCommands.push({ name, args }); },
   theme: () => appearance,
+  typography: () => appliedTypography,
   settings: () => ({ zoom: 1, ui_font_family: "Segoe UI", ui_font_size: 14, font_family: "CaskaydiaCove Nerd Font", font_size: 12 }),
   layoutOptions: () => ({ stereo_divider: "shadow" }),
   shared: () => JSON.stringify({ open: true, lastActivityWidth: activityWidth }),

@@ -1,3 +1,4 @@
+import { markdownTypography, textTypography } from "./rpc-typography.js";
 import { plainHtml } from "./rpc-preview-tools.js";
 
 const glyph = /(?:&(?:#x[\da-f]+|#\d+|[a-z][\da-z]+);|\p{Regional_Indicator}{1,2}|[^\p{M}\u200D])(?:[\p{M}\p{Emoji_Modifier}]*)(?:\u200D[^\p{M}\u200D][\p{M}\p{Emoji_Modifier}]*)*|./giu;
@@ -91,36 +92,15 @@ export function thoughtPreviewParts(source, html) {
   return { title: compactThoughtText("", title[1]), tail: spaceBeforeTail ? " " + tail : tail };
 }
 
-/** @typedef {ReturnType<typeof import("gpui-base").TextView.html>} ThoughtView */
-/**
- * @typedef {Omit<ThoughtView, "unified_typography" | "static_code" | "inline_code_style"> & {
- *   unified_typography?(enabled: boolean): OpticalThoughtView,
- *   static_code(enabled: boolean, fontSize?: number): OpticalThoughtView,
- *   inline_code_style?(background: string, paddingEm: number, foreground: string, fontSize?: number): OpticalThoughtView,
- * }} OpticalThoughtView
- */
-
-/**
- * @param {typeof import("gpui-base").TextView} TextView
- * @param {string} id
- * @param {string} source
- * @param {{ui: string, uiSize: number, monoSize: number, line: number, width: number, color: `#${string}`, html?: string, codeSurface?: string, codeColor?: `#${string}`}} options
- */
-export function thoughtMarkdown(TextView, id, source, { ui, uiSize, monoSize, line, width, color, html, codeSurface, codeColor }) {
+/** Expanded thoughts use the same Activity and Code roles as their containing disclosure. */
+export function thoughtMarkdown(TextView, id, source, { type, width, color, html, codeSurface, codeColor }) {
   // The broker removed links, images and raw HTML. An old broker, or a
   // document too large to send twice, gets the escaped literal text instead.
-  const columns = Math.max(5, Math.floor(width / (uiSize * 0.85)));
-  const key = `${id}/${ui}/${uiSize}/${monoSize}/${line}/${columns}`;
-  const native = TextView.html(key, softWrapThoughtHtml(html ?? plainHtml(source.trim()), columns));
-  const optical = /** @type {OpticalThoughtView} */ (native);
-  const modern = typeof optical.unified_typography === "function"
-    ? optical.unified_typography(true).static_code(true, monoSize)
-    : undefined;
-  const document = modern
-    ? modern.inline_code_style?.(codeSurface ?? "#00000000", codeSurface ? 0.175 : 0, codeColor ?? color, monoSize) ?? modern
-    : native.static_code(true);
-
-  return document.selectable(false).scrollable(false)
-    .font_family(ui).text_size(uiSize).line_height(`${line}px`).italic().text_color(color)
+  const roles = markdownTypography(type, "activity");
+  const columns = Math.max(5, Math.floor(width / (roles.body.sizeDip * 0.85)));
+  return textTypography(TextView.html(id, softWrapThoughtHtml(html ?? plainHtml(source.trim()), columns)), roles)
+    .static_code(true)
+    .inline_code_style(codeSurface ?? "#00000000", codeSurface ? 0.175 : 0, codeColor ?? color)
+    .selectable(false).scrollable(false).italic().text_color(color)
     .w_full().min_w(0).flex_none();
 }

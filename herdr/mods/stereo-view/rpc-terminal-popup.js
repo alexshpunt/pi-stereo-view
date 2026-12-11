@@ -5,6 +5,7 @@
 // state of the transcript and forwards keys. Transcript rows are AnsiRows inside a v_virtual_list driven by a
 // VirtualListScrollHandle (LPT-2252 spike: follow detection by the gap to the bottom, anchoring when older pages are
 // prepended, width from a hidden probe row). Nothing here logs terminal text, commands or input.
+import { paintRole } from "./rpc-typography.js";
 import { div, svg } from "gpui-kit";
 import { AnsiRows, Button, Input, InputState, Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { closeOverlay, theme } from "herdr";
@@ -27,7 +28,6 @@ const TICK_MS = 100;
 const LOAD_OLDER_ROWS = 12; // Ask for the previous page when the viewport is this close to the top.
 const PROBE_CHARS = 40;
 const SCROLLBAR = 14;
-const LINE_RATIO = 1.5;
 const FOLLOW_SLACK = 8; // px: a layout change (a focus border) moves the bottom a little; a wheel notch is ~57 px.
 const MAX_ROWS_CHARS = 2_000_000;
 const KEY_ACTIONS = { d: "ask-stop", i: "focus-input", y: "confirm-stop", n: "cancel-stop" };
@@ -37,7 +37,7 @@ let keysBound = false;
 export class TerminalPopup {
   /**
    * @param {{ cx: any, id: string, overlay: string, store: import("./rpc-terminal-store.js").TerminalStore, client: any,
-   *   typography: () => { ui: string, mono: string, uiSize: number, monoSize: number }, onClosed?: () => void }} options
+   *   typography: () => object, onClosed?: () => void }} options
    */
   constructor({ cx, id, overlay, store, client, typography, onClosed }) {
     this.cx = cx;
@@ -63,7 +63,7 @@ export class TerminalPopup {
     this.cellW = undefined;
     this.regionW = 640;
     this.cols = 80;
-    this.rowH = 18;
+    this.rowH = typography().roles["code.block"].lineHeightDip;
     this.dirty = true;
     this.inputFocused = false;
     this.input.on("submit", () => this.send());
@@ -285,10 +285,16 @@ export class TerminalPopup {
     const t = theme();
     const view = this.model.view();
     const { state, item } = view;
-    const { mono, ui, uiSize, monoSize } = this.typography();
-    const lineHeight = Math.round(monoSize * LINE_RATIO);
-    this.rowH = lineHeight;
-    this.cols = Math.max(10, Math.floor((this.regionW - 2 * PAD - SCROLLBAR) / (this.cellW ?? monoSize * 0.6)));
+    const { roles, weights, revision, zoom } = this.typography();
+    const code = roles["code.block"], title = roles["activity.section"], meta = roles["activity.meta"], control = roles["settings.control"];
+    const buttonHeight = Math.max(BUTTON_H, Math.ceil(Math.max(title.lineHeightDip, control.lineHeightDip, code.lineHeightDip)));
+    if (this.fontRevision !== revision) {
+      this.handle.scroll_to_offset(this.handle.offset().y * code.lineHeightDip / this.rowH);
+      this.fontRevision = revision;
+      this.cellW = undefined;
+    }
+    this.rowH = code.lineHeightDip;
+    this.cols = Math.max(10, Math.floor((this.regionW - 2 * PAD - SCROLLBAR) / (this.cellW ?? code.sizeDip * zoom * 0.6)));
     const rowCount = this.transcript.rowCount(this.cols);
     if (this.cols !== this.lastCols) {
       this.lastCols = this.cols;
@@ -301,14 +307,15 @@ export class TerminalPopup {
     const toneColor = state.tone === "muted" ? t.muted : rpcSignalColor(t, tone);
     const ansi = {
       foreground: t.foreground, palette: Array.from({ length: 16 }, (_, i) => t[`ansi${i}`] ?? t.foreground),
-      inverseBackground: t.background, fontFamily: mono, fontSize: monoSize, lineHeight,
+      inverseBackground: t.background, fontFamily: code.family, fontSize: code.sizeDip, lineHeight: code.lineHeightDip,
+      role: code, boldWeight: weights.label,
     };
     const icon = (name, color) => svg(`mods/stereo-view/icons/${name}.svg`).size(ICON).flex_none().text_color(color);
     const button = ({ id, label, iconName, handle, click, disabled = false, danger = false, solid = false }) => {
       // The destructive action is the theme's own danger color, as the mockup's `--bad`; the signal mix would pull it back to the ink.
       const ink = disabled ? t.dim ?? t.muted : danger ? t.danger ?? t.ansi1 ?? t.error ?? t.foreground : t.foreground;
-      const b = Button.new(`tp-${id}`).h(BUTTON_H).flex_none().px(10).rounded(6).gap(6).cursor_pointer()
-        .text_size(uiSize).font_family(ui).text_color(ink).disabled(disabled).tab_stop(!disabled)
+      const b = Button.new(`tp-${id}`).h(buttonHeight).flex_none().px(10).rounded(6).gap(6).cursor_pointer()
+        .when(true, el => paintRole(el, control)).text_color(ink).disabled(disabled).tab_stop(!disabled)
         .when(solid, el => el.bg(layers.hot))
         .hover(el => el.bg(layers.hot)).focus(el => el.border_2().border_color(t.accent))
         .on_click(() => click());
@@ -325,8 +332,9 @@ export class TerminalPopup {
         out.push(div().h(this.rowH).w_full().flex_none().overflow_hidden().px(PAD).child(AnsiRows([this.transcript.rowAt(i, this.cols)], ansi)));
       }
       return out;
-    }, { content_key: `${this.transcript.revision}:${this.cols}:${this.rowH}:${rowCount}` }).track_scroll(this.handle).size_full();
-    const probe = div().id("tp-probe").absolute().top(-200).left(0).flex_none().on_size_change(size => {
+    }, { content_key: `${this.transcript.revision}:${this.cols}:${revision}:${rowCount}` }).track_scroll(this.handle).size_full();
+    const probe = div().id(`tp-probe/${revision}`).absolute().top(-200).left(0).flex_none().on_size_change(size => {
+      if (this.fontRevision !== revision) return;
       const cell = size.width / PROBE_CHARS;
       if (cell > 1 && (!this.cellW || Math.abs(this.cellW - cell) > 0.01)) { this.cellW = cell; this.dirty = true; this.#repin(); }
     }).child(AnsiRows(["0".repeat(PROBE_CHARS)], ansi));
@@ -340,25 +348,25 @@ export class TerminalPopup {
       })
       .on_scroll_wheel(() => { this.settle = 0; })
       .child(probe)
-      .child(empty ? div().px(PAD).py(6).font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`).text_color(t.dim ?? t.muted)
+      .child(empty ? paintRole(div().px(PAD).py(6), code).text_color(t.dim ?? t.muted)
         .child(this.loaded ? (this.loadError || (this.model.expired ? "The output of this terminal is no longer kept." : "Waiting for output…")) : "Loading…") : list)
       .child(Scrollbar.vertical("tp-rows").absolute().inset_0());
 
     // As the mockup: the shell is the title, the terminal's name follows it quietly, the status sits beside them.
     const named = item && item.name;
-    const bar = h_flex().items_center().gap(8).h(BUTTON_H).flex_none()
+    const bar = h_flex().items_center().gap(8).h(buttonHeight).flex_none()
       .child(icon("terminal", t.muted))
-      .child(h_flex().min_w(0).items_center().gap(6).text_size(uiSize).font_family(ui)
-        .child(div().flex_none().text_color(t.foreground).child(item ? item.shell : "Terminal"))
+      .child(paintRole(h_flex().min_w(0).items_center().gap(6), meta)
+        .child(paintRole(div().flex_none(), title).text_color(t.foreground).child(item ? item.shell : "Terminal"))
         .when(!!named, el => el.child(div().min_w(0).truncate().text_color(t.muted).child(terminalLabel(item)))))
-      .child(h_flex().flex_none().items_center().gap(5).text_size(uiSize).font_family(ui).text_color(toneColor)
+      .child(paintRole(h_flex().flex_none().items_center().gap(5), meta).text_color(toneColor)
         .child(div().flex_none().size(6).rounded_full().bg(toneColor)).child(state.label))
       .child(div().flex_1())
       .child(button({ id: "close", iconName: "rpc-close", label: "", handle: this.focus.close, click: () => this.close() }).w(BUTTON_H).px(0).justify_center()
         .accessibility_label("Close terminal"));
-    const cwd = div().flex_none().truncate().font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`).text_color(t.muted)
+    const cwd = paintRole(div().flex_none().truncate(), code).text_color(t.muted)
       .child(`cwd: ${item?.cwd ?? ""}`);
-    const prompt = h_flex().flex_none().w_full().px(PAD).py(6).font_family(mono).text_size(monoSize).line_height(`${lineHeight}px`)
+    const prompt = paintRole(h_flex().flex_none().w_full().px(PAD).py(6), code)
       .border_b_1().border_color(divider)
       .child(div().flex_none().text_color(rpcSignalColor(t, t.ansi6 ?? t.accent)).child(`${item ? promptGlyph(item.shell, item.family) : "$"} `))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(item?.command ?? ""));
@@ -372,27 +380,27 @@ export class TerminalPopup {
           click: () => this.copy(this.cx), disabled: view.copyBusy }))
         .child(button({ id: "stop", label: "Stop", iconName: "stop", handle: this.focus.stop, click: () => this.action("ask-stop"),
           disabled: !state.canStop || view.confirming })));
-    const confirm = view.confirming ? h_flex().flex_none().items_center().gap(GAP).child(div().flex_1().text_size(uiSize).font_family(ui).text_color(t.foreground).child("Stop this terminal?"))
+    const confirm = view.confirming ? h_flex().flex_none().items_center().gap(GAP).child(paintRole(div().flex_1(), meta).text_color(t.foreground).child("Stop this terminal?"))
       .child(button({ id: "cancel-stop", label: "Cancel", handle: this.focus.cancelStop, click: () => this.action("cancel-stop") }))
       .child(button({ id: "confirm-stop", label: "Stop terminal", handle: this.focus.confirmStop, click: () => this.action("confirm-stop"), danger: true, solid: true })) : undefined;
     const canInput = state.canInput;
-    const input = Input.new(this.input).size_full().font_family(mono).text_size(monoSize);
+    const input = paintRole(Input.new(this.input).size_full(), code);
     if (typeof input.disabled === "function") input.disabled(!canInput);
     this.input.set_placeholder?.(view.placeholder);
     const inputRow = h_flex().flex_none().items_center().gap(4)
-      .child(div().flex_1().min_w(0).h(BUTTON_H).rounded(6).bg(canInput ? t.surface ?? t.background : plate).border_2()
+      .child(div().flex_1().min_w(0).h(buttonHeight).rounded(6).bg(canInput ? t.surface ?? t.background : plate).border_2()
         .border_color(this.inputFocused && canInput ? t.accent : divider).px(6).child(input))
       .child(button({ id: "send", label: "Send", handle: this.focus.send, click: () => this.send(), disabled: !canInput, solid: true }));
 
     const panel = v_flex().id("terminal-popup").key_context(CONTEXT).track_focus(this.focus.root).size_full()
-      .p(PAD).gap(GAP).text_size(uiSize).font_family(ui).text_color(t.foreground)
+      .p(PAD).gap(GAP).when(true, el => paintRole(el, meta)).text_color(t.foreground)
       .on_key_down((event, cx) => this.#key(event, cx))
       .child(bar).child(cwd).child(body).child(actions);
     if (this.focusWanted) this.focusReady = true;
     for (const [, action] of KEYS) panel.on_action(`${CONTEXT}:${action}`, (_e, cx) => this.action(action, cx));
     if (confirm) panel.child(confirm);
     panel.child(inputRow);
-    if (view.notice) panel.child(div().flex_none().text_size(uiSize).text_color(rpcSignalColor(t, t.danger ?? t.ansi1)).child(view.notice));
+    if (view.notice) panel.child(paintRole(div().flex_none(), meta).text_color(rpcSignalColor(t, t.danger ?? t.ansi1)).child(view.notice));
     return panel;
   }
 

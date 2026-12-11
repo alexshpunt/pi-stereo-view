@@ -15,7 +15,10 @@ const packageRoot = dirname(dirname(svgRenderer));
 const installation = dirname(packageRoot);
 const dependencyRoot = basename(installation) === "node_modules" ? installation : packageRoot;
 
-export interface DiagramTheme { background: string; foreground: string; muted: string; border: string; accent: string; category: string[] }
+export interface DiagramColors { background: string; foreground: string; muted: string; border: string; accent: string; category: string[] }
+interface DiagramRole { family: string; sizeDip: number; weight: number }
+export interface DiagramFonts { label: DiagramRole; title: DiagramRole; legacy: boolean }
+export interface DiagramTheme extends DiagramColors { fonts: DiagramFonts }
 interface DiagramViewport { width: number; theme: DiagramTheme }
 export type DiagramAsset = ReturnType<GuiImages["registerDiagram"]>;
 export type DiagramResult = { asset: DiagramAsset } | { error: string } | { busy: true };
@@ -25,10 +28,21 @@ export function diagramViewport(width: unknown, colors: unknown): DiagramViewpor
   if (typeof width !== "number" || !Number.isSafeInteger(width) || width < 1 || width > DIAGRAM_MAX_SIDE ||
       !colors || typeof colors !== "object") return;
   const input = colors as Partial<DiagramTheme>;
+  const role = (value: unknown): DiagramRole | undefined => {
+    if (!value || typeof value !== "object") return;
+    const { family, sizeDip, weight } = value as Partial<DiagramRole>;
+    if (typeof family !== "string" || !family.trim() || family.length > 256 || /[\u0000-\u001f<>"&]/u.test(family) ||
+        typeof sizeDip !== "number" || !Number.isFinite(sizeDip) || sizeDip < 1 || sizeDip > 200 ||
+        typeof weight !== "number" || !Number.isInteger(weight) || weight < 1 || weight > 1000) return;
+    return { family, sizeDip, weight };
+  };
+  const label = role(input.fonts?.label), title = role(input.fonts?.title);
+  const legacy = input.fonts?.legacy;
+  if (!label || !title || typeof legacy !== "boolean") return;
   const category = input.category;
   const isHex = (value: unknown): value is string => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
   if (!Array.isArray(category) || !category.length || category.length > 7 || !category.every(isHex)) return;
-  const theme = { category: category.map(color => color.toLowerCase()) } as DiagramTheme;
+  const theme = { category: category.map(color => color.toLowerCase()), fonts: { label, title, legacy } } as DiagramTheme;
   for (const role of ["background", "foreground", "muted", "border", "accent"] as const) {
     const color = input[role];
     if (!isHex(color)) return;

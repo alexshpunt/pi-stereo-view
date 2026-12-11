@@ -7,7 +7,7 @@ import { AskFormController } from "../herdr/mods/stereo-view/rpc-ask-form-model.
 import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
 // @ts-expect-error The same untyped native mod also renders the sheet and maximized page.
 import { renderPage } from "../herdr/mods/stereo-view/rpc-ask-page.js";
-import { Element, setHostTheme, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, setHostTheme, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -17,7 +17,7 @@ vi.mock("herdr", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.
 const paper = { background: "#ffffff", surface: "#ffffff", foreground: "#1b1b1e", raised: "#f6f6f6",
   muted: "#69696a", dim: "#7f7f81", hover: "#0000000c", border: "#00000017", accent: "#1f62d0",
   selection: "#cfdcf5", working: "#9a6700", blocked: "#c93c2c", done: "#2f6fe4" };
-const typography = { ui: "Segoe UI", mono: "Caskaydia", uiSize: 13, monoSize: 12 };
+const typography = defaultTypography;
 const FLOW = bridge.flow("f1", {
   title: "Confirm the print run",
   questions: [{ id: "print", label: "Print", prompt: "How many labels should I print?", type: "single",

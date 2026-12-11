@@ -16,6 +16,7 @@
 import { div } from "gpui-kit";
 import { Button, Scrollbar, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
+import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
@@ -30,6 +31,7 @@ export const ASK_FORM_ID = "ask";
 // Mockup styles.css (`.ask`, `.mix-head`, `.ask-body`, `.ask-foot`, `.choice`, `.context.peek`); px there, DIP here.
 const RADIUS = 12;
 const CONTROL = 28;
+const CONTROL_PAD_Y = 6;
 const SMALL_CONTROL = 24;
 const ICON = 14;
 const HEAD_PAD = { left: 12, right: 6, top: 4, bottom: 2 };
@@ -40,7 +42,6 @@ const narrow = ctx => Number.isFinite(ctx.width) && ctx.width <= NARROW_WIDTH;
 const TRAIL_HEIGHT = 30;
 const BODY_PAD = { x: 12, top: 8, bottom: 12 };
 const FOOT_PAD = { left: 12, right: 8, top: 4, bottom: 8 };
-const LINE_RATIO = 1.43;
 /** Variant F's natural height caps, before fitting the form into the measured dock room. */
 const FOREGROUND_HEIGHT = 650;
 const FOREGROUND_INSET = 200;
@@ -95,7 +96,6 @@ export function askFocusKeys(flow) {
     ...Array.from({ length: flow.questions.length + 1 }, (_, index) => `rpc-ask-jump-${index}`)];
 }
 
-const line = size => Math.round(size * LINE_RATIO);
 
 export class AskFormOccupant {
   /**
@@ -232,12 +232,13 @@ export class AskFormOccupant {
     // A step change redraws the body, and the control that had focus (Next, a Review row) may be gone: keyboard focus then stays
     // on the header's Next question arrow, which every step has, so Tab keeps walking from inside the form.
     const stepTo = change => { change(); focus("rpc-ask-next"); };
-    const size = typography.uiSize;
+    const bodyRole = typography.roles["composer.body"];
+    const size = bodyRole.sizeDip;
     const compact = narrow(base);
     const ctx = { ...base, compact, palette, ring: { accent: palette.focus }, track, stepTo, focus, controller, flow, form, size,
       active: controller.canAct(form), formHeight: this.formHeight };
-    ctx.text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
-    ctx.lineHeight = line(size);
+    ctx.text = (el = div()) => paintRole(el, bodyRole);
+    ctx.lineHeight = bodyRole.lineHeightDip;
     const { text } = ctx;
     const stale = controller.stale;
     const active = ctx.active;
@@ -254,7 +255,7 @@ export class AskFormOccupant {
     ctx.keys = keys;
     this.setupButtons(ctx);
     // Line 1: the form name and the dismiss button. Line 2: where you are (question first, counter and arrows last).
-    const title = text().flex_1().min_w(0).truncate().text_color(t.foreground).child(flow.title ?? "Questions")
+    const title = paintRole(div().flex_1().min_w(0).truncate(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(flow.title ?? "Questions")
       .when((flow.title ?? "").length > LONG_LABEL * 2, el => el.tooltip(flow.title));
     // The pending pill, queue list and background form's put-aside action (LPT-2300).
     const queue = queueParts({ controller, ctx, text, flow, narrow: compact, iconButton: ctx.iconButton });
@@ -266,7 +267,7 @@ export class AskFormOccupant {
       .child(this.crumb(question ? question.label : "Review", form, ctx, onReview))
       .child(h_flex().flex_none().items_center()
         .child(ctx.iconButton("rpc-ask-previous", "ask-up", "Previous question", () => controller.back(), { width: SMALL_CONTROL }))
-        .child(text().flex_none().whitespace_nowrap().px(compact ? 0 : 2).text_color(t.muted).child(counter))
+        .child(paintRole(text().flex_none().whitespace_nowrap().px(compact ? 0 : 2), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(counter))
         .child(ctx.iconButton("rpc-ask-next", "ask-down", "Next question", () => controller.next(), { width: SMALL_CONTROL })));
     const titlePill = queue.pill("title");
     const trailPill = queue.pill("trail");
@@ -400,10 +401,10 @@ export class AskFormOccupant {
     if (!form) return null;
     const { t, typography } = base;
     const palette = askPalette(t);
-    const size = typography.uiSize;
+    const bodyRole = typography.roles["composer.body"];
     // These controls belong to the composer or its overlay, not the dock's keyboard walk.
     const ctx = { ...base, form, palette, ring: { accent: palette.focus }, active: this.controller.canAct(form),
-      track: el => el, keys: () => () => {}, text: () => div().text_size(size).line_height(`${line(size)}px`) };
+      track: el => el, keys: () => () => {}, text: (el = div()) => paintRole(el, bodyRole) };
     this.setupButtons(ctx);
     return imageStrip(ctx, tiles, {
       onPreview: (tile, title) => previewTile(ctx, tile, title),
@@ -417,7 +418,7 @@ export class AskFormOccupant {
     /** An icon button: a tab stop with a tooltip, and a small dot when `dot` says there is something behind it. */
     ctx.iconButton = (id, name, label, onClick, { width = CONTROL, dot = false, color = palette.icon, always = false, key = keys() } = {}) => {
       const button = focusRing(
-        track(Button.new(id).size(width).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
+        track(Button.new(id).size(roleControlHeight(ctx.typography.roles["composer.body"], width, CONTROL_PAD_Y)).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
           .relative().hover(style => style.bg(t.hover)), id), ctx.ring)
         .on_key_down(key)
         .accessibility_label(label)
@@ -429,14 +430,15 @@ export class AskFormOccupant {
     };
     /** A text button of the footer and the editor. `primary` is F's green, `danger` the cancel color, `quiet` the muted one. */
     ctx.button = (id, label, onClick, { primary = false, danger = false, quiet = false, enabled = active, height = CONTROL, hold = false, key = keys() } = {}) => {
-      let el = track(Button.new(id).h(height).flex_none().px(quiet ? 6 : 8).rounded(6).items_center().justify_center().tab_stop(true), id);
+      const role = ctx.typography.roles[primary || hold ? "composer.section" : "composer.body"];
+      let el = track(Button.new(id).h(roleControlHeight(role, height, CONTROL_PAD_Y)).flex_none().px(quiet ? 6 : 8).rounded(6).items_center().justify_center().tab_stop(true), id);
       if (enabled) el = el.cursor_pointer().hover(style => style.bg(primary ? palette.solidHover : t.hover));
       el = focusRing(el, ctx.ring).on_key_down(key).accessibility_label(enabled ? label : `${label}, unavailable`)
         .on_click(() => { if (enabled) onClick(); });
       // The primary action is F's green: dark green with white text in Paper, mint with dark text in Ink.
       if (primary) el = el.bg(enabled ? palette.solid : t.hover);
       const color = primary ? (enabled ? palette.solidText : t.dim ?? t.muted) : danger ? palette.danger : quiet ? t.muted : t.foreground;
-      return el.child(text().whitespace_nowrap().text_color(color).when(primary || hold, node => node.font_semibold()).child(label));
+      return el.child(text().whitespace_nowrap().text_color(color).when(primary || hold, node => paintRole(node, ctx.typography.roles["composer.section"])).child(label));
     };
   }
 
@@ -467,7 +469,7 @@ export class AskFormOccupant {
     const caption = text().min_w(0).text_color(t.foreground).child(label);
     if (onReview) caption.flex_none().whitespace_nowrap();
     else caption.truncate().id(`rpc-ask-crumb-text-${step}`).on_size_change(measure("allocated"));
-    const button = ctx.track(Button.new("rpc-ask-jump").h(SMALL_CONTROL).min_w(0).pl(6).pr(compact ? 2 : 4).ml(-6).rounded(6).items_center().gap(2)
+    const button = ctx.track(Button.new("rpc-ask-jump").h(roleControlHeight(ctx.typography.roles["composer.body"], SMALL_CONTROL, CONTROL_PAD_Y)).min_w(0).pl(6).pr(compact ? 2 : 4).ml(-6).rounded(6).items_center().gap(2)
       .cursor_pointer().tab_stop(true).hover(style => style.bg(t.hover)).when(form.jump, el => el.bg(t.hover)), "rpc-ask-jump");
     const slot = h_flex().flex_1().min_w(0).items_center().relative()
       .child(focusRing(button, ctx.ring).on_key_down(form.jump ? this.jumpKeys(ctx, step) : ctx.keys())
@@ -674,15 +676,16 @@ export class AskFormOccupant {
       });
     };
     const ctx = { ...base, width: width ?? base.width, palette, ring: { accent: palette.focus }, track, stepTo, page: true, escape };
-    const size = typography.uiSize;
-    const text = (el = div()) => el.text_size(size).line_height(`${line(size)}px`);
+    const bodyRole = typography.roles["composer.body"];
+    const size = bodyRole.sizeDip;
+    const text = (el = div()) => paintRole(el, bodyRole);
     const flow = controller.flow();
     const form = controller.form();
     const active = controller.canAct(form);
     const onReview = form.step === reviewStep(flow);
     const question = onReview ? undefined : flow.questions[form.step];
     Object.assign(ctx, {
-      controller, flow, form, active, size, text, lineHeight: line(size), focus: id => { if (id) base.focusHandle?.(id)?.focus(); },
+      controller, flow, form, active, size, text, lineHeight: bodyRole.lineHeightDip, focus: id => { if (id) base.focusHandle?.(id)?.focus(); },
       advanceFocus: () => (controller.form()?.step === reviewStep(flow) && this.size() === "max" ? "rpc-ask-restore" : "rpc-ask-continue"),
     });
     ctx.keys = this.keyHandler(question, ctx);
@@ -702,7 +705,7 @@ export class AskFormOccupant {
   pagePrompt(question, index, current, ctx, text, opts) {
     return h_flex().w_full().min_w(0).items_start().gap(8)
       .child(text().flex_none().min_w(16).pt(4).text_color(current ? ctx.palette.accent : ctx.t.muted)
-        .when(current, el => el.font_semibold()).child(String(index + 1)))
+        .when(current, el => paintRole(el, ctx.typography.roles["composer.section"])).child(String(index + 1)))
       .child(v_flex().flex_1().min_w(0).child(promptRow(ctx, question, opts)));
   }
 
@@ -725,7 +728,7 @@ export class AskFormOccupant {
         .child(div().flex_1())
         .child(ctx.button("rpc-ask-submit", "Submit answers", () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
     } else {
-      if (lead) actions.child(text().flex_none().px(4).text_color(t.muted).child(lead));
+      if (lead) actions.child(paintRole(text().flex_none().px(4), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(lead));
       actions.child(div().flex_1())
         .when(!ctx.page, el => el.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()))))
         .child(ctx.button("rpc-ask-continue", "Next", () => ctx.stepTo(() => controller.next()), { primary: !form.editor }));

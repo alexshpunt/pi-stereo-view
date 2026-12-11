@@ -15,6 +15,7 @@ import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SET
 import { createBoundedImageStore } from "./image-pruner.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { loadRpcComposer, RpcPreviewView } from "./rpc-preview-view.js";
+import { paintRole } from "./rpc-typography.js";
 import { stereoViewShown } from "./view-placement.js";
 import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
 import { TerminalPopup } from "./rpc-terminal-popup.js";
@@ -27,11 +28,10 @@ import { blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_
 
 const LABEL = "herdr.stereo.bridge";
 
-const DEFAULT_LINE_HEIGHT = 17; // Used until the terminal's text size is known.
-const LINE_HEIGHT_RATIO = 1.32; // Row height per point of terminal text, matching the terminal's own rows.
 const PANE_HEADER_DOT = 6; // Diameter of the active pane marker.
 const PANE_HEADER_GAP = 6; // Space between the marker and the pane title.
-let LINE_HEIGHT = DEFAULT_LINE_HEIGHT; // Set by syncTypography from the terminal's text size and line height.
+let legacyType; // The App refreshes mounted copies together when typography changes.
+let rowPitch;
 const PAGE = 256;
 /** How many times a GUI that has just appeared hands the keyboard to the composer, and for how long it tries (LPT-1930). */
 const KEYBOARD_TRIES = 3;
@@ -82,51 +82,24 @@ const BLOCK_BUTTON = 24; // Edge of a block button's hit area (WCAG 2.5.8).
 const BLOCK_BUTTON_RADIUS = 4; // Corner radius of a block button.
 const BLOCK_BUTTONS_GAP = 2; // Space between a block's two buttons and to the panel's edge.
 const COPIED_MS = 1500; // How long Copy shows its check mark.
-const FALLBACK_FONT = "JetBrains Mono"; // Ships with Herdr; used when the layout names no terminal font.
-const UI_TEXT_SIZE = 12; // Text size of the toolbar and headings.
-const DEFAULT_FONT_SIZE = 12; // Terminal text size when the settings hold none.
-const MIN_FONT_SIZE = 9; // Smallest text that still fits a row.
-const MAX_FONT_SIZE = 14; // Largest text a row can hold.
 /** @typedef {{id:number, frame:number, mouseFrame:number, focused:boolean, row:number, col:number, width:number, height:number, lines:string[]}} OverlayLayer */
 /** @typedef {{revision:number, columns:number, rows:number, overlays:OverlayLayer[]}} OverlayPage */
 // GPUI snaps each virtual row to a whole window pixel before scrolling.
 function rowHeight() {
-  const zoom = settings().zoom;
-  const scale = typeof zoom === "number" && zoom > 0 ? zoom : 1;
-  return Math.round(LINE_HEIGHT * scale) / scale;
+  return Math.round(rowPitch * legacyType.zoom) / legacyType.zoom;
 }
+
 /** Use the list's measured item height: desktop DPI changes pixel snapping. */
 function panelRowHeight(state) {
   const height = state.handle.content_size().height;
   const measured = state.total > 0 ? height / state.total : 0;
-  return Number.isFinite(measured) && measured >= LINE_HEIGHT * 0.9 && measured <= LINE_HEIGHT * 1.1
+  return Number.isFinite(measured) && measured >= rowPitch * 0.9 && measured <= rowPitch * 1.1
     ? measured : rowHeight();
 }
 
-/**
- * History rows are terminal cells: only the terminal's own monospace font keeps every row `columns` cells wide, so
- * its padding fills the panel and a wrapped line ends where Pi wrapped it. `settings().font` is that font.
- */
-function historyFont() {
-  const font = settings().font;
-  return typeof font === "string" && font ? font : FALLBACK_FONT;
-}
-
-/** The terminal's text size, held to what a row's height takes. */
-function historyFontSize() {
-  const size = settings().font_size;
-  return typeof size === "number" && Number.isFinite(size) ? Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, size)) : DEFAULT_FONT_SIZE;
-}
-
-/**
- * Rows are as tall as the terminal's own: a taller row spreads the same text over fewer lines than the terminal view
- * shows. Without a terminal text size the fixed default stands.
- */
 function syncTypography() {
-  const { font_size: size, terminal_line_height: spacing } = settings();
-  if (typeof size !== "number" || !Number.isFinite(size)) { LINE_HEIGHT = DEFAULT_LINE_HEIGHT; return; }
-  const factor = typeof spacing === "number" && Number.isFinite(spacing) ? Math.max(0.8, Math.min(2, spacing)) : 1;
-  LINE_HEIGHT = Math.round(historyFontSize() * LINE_HEIGHT_RATIO * factor * 10) / 10;
+  legacyType = hostApi.typography();
+  rowPitch = legacyType.roles["legacy.stereoHistory"].lineHeightDip;
 }
 
 /** The controls Pi draws under a block, when this raw row is that footer. @param {string} line */
@@ -1408,10 +1381,10 @@ export default class StereoView extends View {
   ansiRun(t, run, grow = false, inheritFont = false) {
     const { fg, bg } = this.runColors(t, run);
     let el = div().whitespace_nowrap().text_color(fg);
-    if (!inheritFont) el = el.font_family(historyFont()).text_size(historyFontSize()).line_height(`${LINE_HEIGHT}px`);
+    if (!inheritFont) el = el.when(true, node => paintRole(node, legacyType.roles["legacy.stereoHistory"]));
     el = grow ? el.flex_grow(1).flex_shrink(0) : el.flex_none();
     if (bg) el = el.bg(bg);
-    if (run.bold) el = el.font_semibold();
+    if (run.bold) el = el.font_weight(legacyType.weights.label);
     if (run.italic) el = el.italic();
     if (run.underline) el = el.underline();
     if (run.dim) el = el.opacity(0.65);
@@ -1492,10 +1465,10 @@ export default class StereoView extends View {
    */
   entry(state, index, t) {
     const item = state.items.get(index);
-    if (!item) return h_flex().h(LINE_HEIGHT).flex_none().items_center().px(ROW_GUTTER).overflow_hidden()
-      .child(div().id("stereo-loading-row").w(skeletonWidth(index)).h(Math.round(LINE_HEIGHT * SKELETON_HEIGHT_RATIO)).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY));
+    if (!item) return h_flex().h(rowPitch).flex_none().items_center().px(ROW_GUTTER).overflow_hidden()
+      .child(div().id("stereo-loading-row").w(skeletonWidth(index)).h(Math.round(rowPitch * SKELETON_HEIGHT_RATIO)).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY));
     const line = item.lines[0] ?? "";
-    const row = h_flex().relative().w_full().pl(ROW_GUTTER).pr(ROW_GUTTER).h(LINE_HEIGHT).flex_none().whitespace_nowrap().overflow_hidden();
+    const row = h_flex().relative().w_full().pl(ROW_GUTTER).pr(ROW_GUTTER).h(rowPitch).flex_none().whitespace_nowrap().overflow_hidden();
     let runs = selectedRuns(parseAnsi(line), state.selectionRows.get(index), state.selection.columns(index));
     if (item.footer) runs = [leadingMarker(runs)].filter(run => run !== undefined);
     const grow = padsToEnd(runs[runs.length - 1]) && this.runColors(t, runs[runs.length - 1]).bg !== undefined && !runs[runs.length - 1].selected;
@@ -1504,8 +1477,8 @@ export default class StereoView extends View {
       const path = this.imagePaths.get(placement.id);
       if (path && index >= placement.row && index < placement.row + placement.rows) {
         row.child(image(path).absolute().left(8 + placement.column * this.cellWidth)
-          .top(-(index - placement.row) * LINE_HEIGHT).w(placement.columns * this.cellWidth)
-          .h(placement.rows * LINE_HEIGHT));
+          .top(-(index - placement.row) * rowPitch).w(placement.columns * this.cellWidth)
+          .h(placement.rows * rowPitch));
       } else if (!path && index === placement.row) {
         row.child(div().text_color(t.muted).child(this.imageFailures.has(placement.id) ? "[Image unavailable]" : "[Loading image…]"));
       }
@@ -1663,7 +1636,7 @@ export default class StereoView extends View {
     if (this.drag) return Math.max(40, Math.min(total - reserve, this.drag.size));
     const prefs = this.viewState?.preferences;
     const value = rows
-      ? (prefs?.chatHeight == null ? Math.min(total / 2, Math.max(LINE_HEIGHT * 3, (this.chat.total ?? 1) * LINE_HEIGHT + 28)) : prefs.chatHeight * LINE_HEIGHT)
+      ? (prefs?.chatHeight == null ? Math.min(total / 2, Math.max(rowPitch * 3, (this.chat.total ?? 1) * rowPitch + 28)) : prefs.chatHeight * rowPitch)
       : (prefs?.chatWidth == null ? Math.max(MIN_COLUMN_CELLS * this.cellWidth + ROW_CHROME, total * 0.2) : prefs.chatWidth * this.cellWidth + 16);
     return Math.max(40, Math.min(total - reserve, value));
   }
@@ -1694,7 +1667,7 @@ export default class StereoView extends View {
         if (!this.drag) return;
         const rows = this.drag.rows, extent = this.chatExtent();
         this.drag = undefined;
-        const value = rows ? Math.max(1, Math.min(240, Math.round(extent / LINE_HEIGHT)))
+        const value = rows ? Math.max(1, Math.min(240, Math.round(extent / rowPitch)))
           : Math.max(24, Math.min(240, Math.round((extent - 16) / this.cellWidth)));
         this.sendSetting(rows ? "chatHeight" : "chatWidth", value, cx);
         cx.notify();
@@ -1707,7 +1680,7 @@ export default class StereoView extends View {
     const hovered = this.hoveredBlock(state);
     // LPT-1943: with the element tree on, the list is drawn from the local tree (no per-scroll request to Pi).
     const treeRows = this.trees ? this.trees.list(name, state, {
-      theme: t, lineHeight: LINE_HEIGHT, font: historyFont(), fontSize: historyFontSize(), gutter: ROW_GUTTER,
+      theme: t, type: legacyType, lineHeight: rowPitch, font: legacyType.roles["legacy.stereoHistory"].family, fontSize: legacyType.roles["legacy.stereoHistory"].sizeDip, gutter: ROW_GUTTER,
       preferences: this.viewState?.preferences ?? {}, scale: settings().zoom || 1,
       notify: () => this.viewCx?.notify(), svg, scrollbarLane: SCROLLBAR_LANE + 2, cellWidth: this.cellWidth,
       schedule: (/** @type {number} */ delay, /** @type {() => void} */ wake) => this.viewCx?.timer.after(delay, wake),
@@ -1724,15 +1697,15 @@ export default class StereoView extends View {
       drawDiagram: (/** @type {string} */ path, /** @type {number} */ width, /** @type {number} */ height, /** @type {string} */ label) =>
         div().w(width).h(height).flex_none().role("image").accessibility_label(label).child(image(path).size_full()),
       // Pi's own rows (items without a native component, such as notices) keep their colours.
-      ansiRow: (/** @type {string} */ line) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
-      styledRow: (/** @type {any[]} */ runs) => h_flex().h(LINE_HEIGHT).flex_none().whitespace_nowrap()
-        .font_family(historyFont()).text_size(historyFontSize()).line_height(`${LINE_HEIGHT}px`)
+      ansiRow: (/** @type {string} */ line) => h_flex().h(rowPitch).flex_none().whitespace_nowrap().children(parseAnsi(line).map(run => this.ansiRun(t, run))),
+      styledRow: (/** @type {any[]} */ runs) => h_flex().h(rowPitch).flex_none().whitespace_nowrap()
+        .when(true, node => paintRole(node, legacyType.roles["legacy.stereoHistory"]))
         .children(runs.map(run => this.ansiRun(t, run, false, true))),
       // Inline images occupy exactly the cell rectangle reported by Pi.
       inlineImage: (/** @type {{ id: string, mime: string }} */ im, /** @type {number} */ cols, /** @type {number} */ rows) => {
         const path = this.imagePaths.get(im.id);
         const connection = bridge(); if (!path && connection && this.viewCx) this.loadImage({ id: im.id, mime: im.mime }, connection, this.viewCx);
-        const width = cols * this.cellWidth, height = rows * LINE_HEIGHT;
+        const width = cols * this.cellWidth, height = rows * rowPitch;
         return path ? image(path).w(width).h(height) : div().w(width).h(height).bg(t.raised ?? t.background);
       },
       // Reply images share the bounded bitmap cache but reserve their measured box from the start.
@@ -1740,7 +1713,7 @@ export default class StereoView extends View {
         const path = this.imagePaths.get(im.id);
         const connection = bridge();
         if (!path && connection && this.viewCx) this.loadImage(im, connection, this.viewCx);
-        const box = div().h(Math.max(LINE_HEIGHT, height)).flex_none();
+        const box = div().h(Math.max(rowPitch, height)).flex_none();
         if (path) return box.tooltip(alt || "Image").child(image(path).w(width).h(height));
         return box.text_color(t.muted).child(this.imageFailures.has(im.id) ? `[Image unavailable: ${alt || "image"}]` : `[Loading image: ${alt || "image"}]`);
       },
@@ -1752,9 +1725,9 @@ export default class StereoView extends View {
         // `cols` x `rows` is the box the layout reserved (TreeLayout: whole rows, the bitmap's shape at this cell size), so
         // the bitmap fills it with no empty band; one more row is the space below. The height is reserved only once the
         // bitmap is here (TreeLayout.imageReady); until then, and when it cannot be loaded, it is one line of text.
-        const width = cols * this.cellWidth, height = rows * LINE_HEIGHT;
-        return path ? div().h((rows + 1) * LINE_HEIGHT).flex_none().child(image(path).w(width).h(height))
-          : div().h(LINE_HEIGHT).flex_none().whitespace_nowrap().text_color(t.muted).child(this.imageFailures.has(im.id) ? "[Image unavailable]" : "[Loading image…]");
+        const width = cols * this.cellWidth, height = rows * rowPitch;
+        return path ? div().h((rows + 1) * rowPitch).flex_none().child(image(path).w(width).h(height))
+          : div().h(rowPitch).flex_none().whitespace_nowrap().text_color(t.muted).child(this.imageFailures.has(im.id) ? "[Image unavailable]" : "[Loading image…]");
       },
     }) : null;
     if (treeRows) {
@@ -1762,7 +1735,7 @@ export default class StereoView extends View {
       this.visibleHistoryPanels.add(name);
     }
     if (this.debugFrames) this.sampleFrames();
-    const rows = treeRows ?? v_virtual_list(id, state.total ?? 0, LINE_HEIGHT,
+    const rows = treeRows ?? v_virtual_list(id, state.total ?? 0, rowPitch,
       index => `${name}-${index}`,
       range => Array.from({ length: range.end - range.start }, (_, n) => this.entry(state, range.start + n, t)))
       .h(state.height).track_scroll(state.handle);
@@ -1940,7 +1913,7 @@ export default class StereoView extends View {
       .on_window_mouse_up("left", (event, cx) => { if (this.dockPress?.button === "left") event.local_position ? this.sendDockMouse("release", event, cx) : this.cancelControlCapture("dock", cx); })
       .on_window_mouse_up("middle", (event, cx) => { if (this.dockPress?.button === "middle") event.local_position ? this.sendDockMouse("release", event, cx) : this.cancelControlCapture("dock", cx); })
       .on_window_mouse_up("right", (event, cx) => { if (this.dockPress?.button === "right") event.local_position ? this.sendDockMouse("release", event, cx) : this.cancelControlCapture("dock", cx); });
-    for (const [index, line] of this.dock.lines.entries()) body.child(h_flex().id(`stereo-dock-row-${index}`).h(LINE_HEIGHT).flex_none().whitespace_nowrap()
+    for (const [index, line] of this.dock.lines.entries()) body.child(h_flex().id(`stereo-dock-row-${index}`).h(rowPitch).flex_none().whitespace_nowrap()
       .on_scroll_wheel((event, cx) => this.rowWheel("dock", index, event, cx))
       .children(parseAnsi(line).map(run => this.ansiRun(t, run))));
     if (this.dock.focused && this.surfaceInput && !this.overlays?.overlays.some(layer => layer.focused)) body.child(Input.new(this.surfaceInput).w(300).h(30).mt(8).px(6)
@@ -1959,7 +1932,7 @@ export default class StereoView extends View {
     const x = Math.floor(event.local_position.x / zoom / this.cellWidth);
     const y = Math.floor((event.local_position.y / zoom + (this.overlayScrolls.get(layer.id)?.offset().y ?? 0)) / rowHeight());
     const viewportWidth = Math.min(this.controlWidth, layer.width * this.cellWidth);
-    const viewportHeight = Math.min(this.controlHeight, layer.height * LINE_HEIGHT + (layer.focused ? 40 : 0));
+    const viewportHeight = Math.min(this.controlHeight, layer.height * rowPitch + (layer.focused ? 40 : 0));
     const inside = event.local_position.x >= 0 && event.local_position.x / zoom < viewportWidth &&
       event.local_position.y >= 0 && event.local_position.y / zoom < viewportHeight &&
       x >= 0 && x < layer.width && y >= 0 && y < layer.height;
@@ -1986,7 +1959,7 @@ export default class StereoView extends View {
   renderOverlay(layer, t) {
     const screen = this.overlays;
     const width = Math.min(this.controlWidth, layer.width * this.cellWidth);
-    const height = Math.min(this.controlHeight, layer.height * LINE_HEIGHT + (layer.focused ? 40 : 0));
+    const height = Math.min(this.controlHeight, layer.height * rowPitch + (layer.focused ? 40 : 0));
     const left = Math.max(0, Math.min(this.controlWidth - width, layer.col / Math.max(1, screen.columns) * this.controlWidth));
     const top = Math.max(0, Math.min(this.controlHeight - height, layer.row / Math.max(1, screen.rows) * this.controlHeight));
     let scroll = this.overlayScrolls.get(layer.id);
@@ -2001,7 +1974,7 @@ export default class StereoView extends View {
       .on_window_mouse_up("left", (event, cx) => { if (this.overlayPress?.id === layer.id && this.overlayPress.button === "left") event.local_position ? this.sendOverlayMouse(layer, "release", event, cx) : this.cancelControlCapture("overlay", cx); })
       .on_window_mouse_up("middle", (event, cx) => { if (this.overlayPress?.id === layer.id && this.overlayPress.button === "middle") event.local_position ? this.sendOverlayMouse(layer, "release", event, cx) : this.cancelControlCapture("overlay", cx); })
       .on_window_mouse_up("right", (event, cx) => { if (this.overlayPress?.id === layer.id && this.overlayPress.button === "right") event.local_position ? this.sendOverlayMouse(layer, "release", event, cx) : this.cancelControlCapture("overlay", cx); });
-    for (const [index, line] of layer.lines.entries()) body.child(h_flex().id(`stereo-overlay-${layer.id}-row-${index}`).h(LINE_HEIGHT).flex_none().whitespace_nowrap()
+    for (const [index, line] of layer.lines.entries()) body.child(h_flex().id(`stereo-overlay-${layer.id}-row-${index}`).h(rowPitch).flex_none().whitespace_nowrap()
       .on_scroll_wheel((event, cx) => this.rowWheel("overlay", index, event, cx, layer))
       .children(parseAnsi(line).map(run => this.ansiRun(t, run))));
     if (layer.focused && this.surfaceInput) body.child(Input.new(this.surfaceInput).w_full().h(30).mt(8).px(6)
@@ -2013,7 +1986,7 @@ export default class StereoView extends View {
   renderSurface(t) {
     const rows = this.viewState?.mode === "split" && this.layout() === "rows" && !this.viewState.zoom;
     const available = rows ? Math.max(0, this.areaHeight - this.chatExtent() - 5) : this.areaHeight;
-    const height = Math.min(Math.max(LINE_HEIGHT * 2, available * 0.6), this.surface.lines.length * LINE_HEIGHT + (this.surfaceInput ? 46 : 8));
+    const height = Math.min(Math.max(rowPitch * 2, available * 0.6), this.surface.lines.length * rowPitch + (this.surfaceInput ? 46 : 8));
     const body = v_flex().id("stereo-surface").relative().flex_none().h(height).min_h(0).overflow_y_scroll().track_scroll(this.surfaceScroll).px(8).py(4)
       .on_size_change((size, cx) => {
         const z = settings().zoom, zoom = typeof z === "number" && z > 0 ? z : 1;
@@ -2029,7 +2002,7 @@ export default class StereoView extends View {
       .on_window_mouse_up("middle", (event, cx) => { if (this.surfacePress?.button === "middle") event.local_position ? this.sendSurfaceMouse("release", event, cx) : this.cancelControlCapture("surface", cx); })
       .on_window_mouse_up("right", (event, cx) => { if (this.surfacePress?.button === "right") event.local_position ? this.sendSurfaceMouse("release", event, cx) : this.cancelControlCapture("surface", cx); });
     for (const [index, line] of this.surface.lines.entries()) {
-      body.child(h_flex().id(`stereo-surface-row-${index}`).h(LINE_HEIGHT).flex_none().whitespace_nowrap()
+      body.child(h_flex().id(`stereo-surface-row-${index}`).h(rowPitch).flex_none().whitespace_nowrap()
         .on_scroll_wheel((event, cx) => this.rowWheel("surface", index, event, cx))
         .children(parseAnsi(line).map(run => this.ansiRun(t, run))));
     }
@@ -2069,7 +2042,7 @@ export default class StereoView extends View {
     syncTypography();
     const t = theme();
     const address = terminalAddress();
-    if (this.settingsPanel && this.viewState?.preferences) return this.settingsPanel.render(this.viewState.preferences, t);
+    if (this.settingsPanel && this.viewState?.preferences) return this.settingsPanel.render(this.viewState.preferences, t, legacyType);
     const terminalPane = panes().find(p => p.terminal === address);
     const header = h_flex().items_center().justify_between().px(8).py(5)
       .child(div().text_color(t.foreground).child("Stereo View"));
@@ -2119,7 +2092,7 @@ export default class StereoView extends View {
         if (Math.abs(width - this.areaWidth) < 1 && Math.abs(height - this.areaHeight) < 1) return;
         this.areaWidth = width; this.areaHeight = height; this.rememberGeometry(); cx.notify();
       }).child(content);
-    const root = v_flex().relative().size_full().min_h(0).bg(t.surface).text_size(UI_TEXT_SIZE)
+    const root = v_flex().relative().size_full().min_h(0).bg(t.surface).when(true, node => paintRole(node, legacyType.roles["legacy.stereoChrome"]))
       .on_size_change((size, cx) => {
         const z = settings().zoom, zoom = typeof z === "number" && z > 0 ? z : 1;
         const width = size.width / zoom, height = size.height / zoom;
@@ -2128,7 +2101,7 @@ export default class StereoView extends View {
         }
       })
       .child(div().id("stereo-cell-probe").absolute().top_0().left_0().opacity(0).whitespace_nowrap()
-        .font_family(historyFont()).text_size(historyFontSize())
+        .font_family(legacyType.roles["legacy.stereoHistory"].family).text_size(legacyType.roles["legacy.stereoHistory"].sizeDip)
         .on_size_change((size, cx) => this.measureCell(size, cx)).child("MMMMMMMMMM"))
       .child(props()?.view === "gui" || loading ? div().h(0) : header)
       .child(loading ? div().h(0) : state?.showToolbar !== false ? toolbar : props()?.view === "gui" ? this.control("settings", "Settings", t) : div().h(0))
@@ -2179,8 +2152,8 @@ export default class StereoView extends View {
         else if (["left", "right", "arrowleft", "arrowright"].includes(key)) {
           const direction = key.endsWith("left") ? -1 : 1;
           const rows = this.layout() === "rows";
-          const extent = this.chatExtent() + direction * (rows ? LINE_HEIGHT : 4 * this.cellWidth);
-          const value = rows ? Math.max(1, Math.min(240, Math.round(extent / LINE_HEIGHT)))
+          const extent = this.chatExtent() + direction * (rows ? rowPitch : 4 * this.cellWidth);
+          const value = rows ? Math.max(1, Math.min(240, Math.round(extent / rowPitch)))
             : Math.max(24, Math.min(240, Math.round((extent - 16) / this.cellWidth)));
           this.sendSetting(rows ? "chatHeight" : "chatWidth", value, cx);
         } else return;

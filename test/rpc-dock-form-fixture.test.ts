@@ -7,7 +7,7 @@ import { TerminalStore } from "../herdr/mods/stereo-view/rpc-terminal-store.js";
 import { defaults } from "../src/preferences.ts";
 // @ts-expect-error A JavaScript fixture shared with the native harness.
 import { FORM_OPTIONS, FormFixtureOccupant } from "./fixtures/dock-form-occupant.js";
-import { Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as frozen from "./fixtures/terminal-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -17,11 +17,11 @@ vi.mock("herdr", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.
 const paper = { background: "#ffffff", surface: "#ffffff", foreground: "#1b1b1e", raised: "#f6f6f6",
   muted: "#69696a", dim: "#7f7f81", hover: "#0000000c", border: "#00000017", accent: "#1f62d0",
   selection: "#cfdcf5", working: "#9a6700", blocked: "#c93c2c", done: "#2f6fe4" };
-const typography = { ui: "Segoe UI", mono: "Caskaydia", uiSize: 12, monoSize: 12 };
+const typography = defaultTypography;
 const NOW = 1_700_000_000_000;
 
-beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); });
-afterEach(() => { vi.unstubAllGlobals(); });
+beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); setHostTypography({ ...defaultTypography, zoom: 1 }); });
+afterEach(() => { setHostTypography(); vi.unstubAllGlobals(); });
 
 const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
 const ids = (tree: Element) => [...tree.walk()].map(node => node.identifier).filter(Boolean);
@@ -143,6 +143,17 @@ describe("the view's dock with a form fixture", () => {
     // Above the composer the area is already shortened by the dock: its measured height is added back.
     view.dockMeasuredChat = 120;
     expect(view.dockMaxHeight("chat")).toBe(460);
+  });
+
+  test("window pixel measurements at zoom 1.25 keep the same logical dock budget", () => {
+    setHostTypography({ ...defaultTypography, zoom: 1.25 });
+    const { view, draw } = liveView();
+    try {
+      draw().byId("rpc-history-area").fire("on_size_change", { width: (640 + 8 + 520) * 1.25, height: 800 * 1.25 });
+      expect(view.dockMaxHeight("activity")).toBe(400);
+      view.dockMeasuredChat = 120;
+      expect(view.dockMaxHeight("chat")).toBe(460);
+    } finally { view.close(); }
   });
 
   test("a form beside the dock shows both in Activity and in Chat", () => {

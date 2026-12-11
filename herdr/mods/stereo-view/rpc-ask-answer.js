@@ -129,7 +129,7 @@ export class AskAnswerBridge {
    * Make the composer's answer route and the window kind (once the composer module can be loaded). Returns the route to pass as
    * `answer` to `createRpcComposer`. The mod embeds pi-agent-paste's composer beside this file.
    */
-  async install({ assetRoot, typography, palette } = {}) {
+  async install({ assetRoot, mode, palette } = {}) {
     const [{ createAnswerRoute }, { AnswerWindowBody }] = await Promise.all([
       import("./paste-composer/answer-route.js"), import("./paste-composer/answer-window.js"),
     ]);
@@ -141,7 +141,7 @@ export class AskAnswerBridge {
     const bodies = new WeakMap();
     const bodyOf = copy => {
       let body = bodies.get(copy);
-      if (!body) bodies.set(copy, body = new AnswerWindowBody({ route, cx: copy.cx, assetRoot, typography }));
+      if (!body) bodies.set(copy, body = new AnswerWindowBody({ route, cx: copy.cx, assetRoot, mode }));
       return body;
     };
     this.defineWindow({

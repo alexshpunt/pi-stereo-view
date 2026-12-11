@@ -7,6 +7,7 @@
 // It draws what the occupant holds; the parts of a question (prompt, context peek, options, review, footer) are the occupant's,
 // shared with the compact form, so slices Q, C and B change them once. Ids of the page: `rpc-ask-outline`, `rpc-ask-outline-N`,
 // `rpc-ask-page`, `rpc-ask-section-N`, `rpc-ask-qN-option-M`, `rpc-ask-finish`, `rpc-ask-restore`, `rpc-ask-back`.
+import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
@@ -19,6 +20,7 @@ export const SHEET_KIND = "sheet";
 export const SHEET_MIN = [360, 300];
 export const SHEET_PREF = [880, 700];
 const CONTROL = 28;
+const CONTROL_PAD_Y = 6;
 const ICON = 14;
 const TAB_HEIGHT = 28;
 /** Mockup `.finish { max-height: 82% }`. */
@@ -85,7 +87,7 @@ export function renderPage(occupant, base, surface, size = {}) {
 function headerButton(pc, id, name, label, onClick) {
   const { ctx } = pc;
   const { t } = ctx;
-  return focusRing(ctx.track(Button.new(id).size(CONTROL).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
+  return focusRing(ctx.track(Button.new(id).size(roleControlHeight(ctx.typography.roles["composer.body"], CONTROL, CONTROL_PAD_Y)).flex_none().p(0).rounded(6).items_center().justify_center().cursor_pointer().tab_stop(true)
     .hover(style => style.bg(t.hover)), id), ctx.ring)
     .on_key_down(ctx.keys())
     .accessibility_label(label).tooltip(label)
@@ -134,7 +136,7 @@ function outline(occupant, pc) {
     const done = item.question && isAnswered(form, item.question);
     const skipped = item.question && form.skipped.includes(item.question.id);
     const id = `rpc-ask-outline-${item.index}`;
-    const tab = focusRing(ctx.track(Button.new(id).h(TAB_HEIGHT).flex_none().px(8).rounded(6).items_center().gap(4).cursor_pointer().tab_stop(true)
+    const tab = focusRing(ctx.track(Button.new(id).h(roleControlHeight(ctx.typography.roles["composer.body"], TAB_HEIGHT, CONTROL_PAD_Y)).flex_none().px(8).rounded(6).items_center().gap(4).cursor_pointer().tab_stop(true)
       .bg(current ? palette.selection : "#00000000").hover(style => style.bg(current ? palette.selection : t.hover)), id), ctx.ring)
       .on_key_down(ctx.keys())
       .accessibility_label(item.question ? `${item.label}, ${skipped ? "skipped" : done ? "answered" : "unanswered"}${current ? ", current" : ""}` : `Review${current ? ", current" : ""}`)
@@ -220,9 +222,9 @@ function finishSheet(occupant, pc, maxHeight) {
   const answered = flow.questions.filter(question => isAnswered(form, question)).length;
   const head = h_flex().id("rpc-ask-finish-head").w_full().flex_none().items_center().gap(6).min_h(36).pt(4).pl(4).pr(12)
     .child(headerButton(pc, "rpc-ask-back", "ask-back", "Back to questions", () => ctx.stepTo(() => occupant.controller.back())))
-    .child(text().flex_none().font_semibold().text_color(t.foreground).child("Review answers"))
+    .child(paintRole(div().flex_none(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child("Review answers"))
     .child(div().flex_1())
-    .child(text().flex_none().text_color(t.muted).child(`${answered} of ${flow.questions.length} answered`));
+    .child(paintRole(text().flex_none(), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(`${answered} of ${flow.questions.length} answered`));
   const body = v_flex().id("rpc-ask-finish-body").w_full().min_w(0).min_h(0).flex_1().px(12).pt(6).pb(8).overflow_y_scroll()
     .child(occupant.review(flow, form, ctx, text));
   appendReviewEditor(occupant, pc, body, 1);
@@ -242,7 +244,7 @@ function compactReview(occupant, pc, height, stale) {
     .child(text().flex_1().min_w(0).truncate().text_color(t.foreground).child("Review answers"));
   for (const control of pageControls(occupant, pc)) head.child(control);
   const body = v_flex().id("rpc-ask-page").w_full().min_w(0).min_h(0).px(narrow(ctx.width) ? NARROW_SIDE : SIDE).pt(8).pb(12).overflow_y_scroll()
-    .child(text().text_color(t.muted).mb(6).child(`${answered} of ${flow.questions.length} answered`))
+    .child(paintRole(text(), ctx.typography.roles["composer.meta"]).text_color(t.muted).mb(6).child(`${answered} of ${flow.questions.length} answered`))
     .child(occupant.review(flow, form, ctx, text));
   appendReviewEditor(occupant, pc, body, 2);
   const panel = v_flex().id("rpc-ask-form").w_full().flex_none().min_w(0).min_h(0).when(Number.isFinite(height), el => el.max_h(height))

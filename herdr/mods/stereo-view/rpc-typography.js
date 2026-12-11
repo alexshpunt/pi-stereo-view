@@ -1,26 +1,32 @@
-// Match project-spaces' regular tree label, which is 11/13 of the App's rem.
-const APP_LABEL_RATIO = 11 / 13;
-
-/** @typedef {{cap_height: number, x_height: number}} FontMetrics */
-
-/** @param {FontMetrics | undefined} reference @param {FontMetrics | undefined} fixedWidth */
-function opticalScale(reference, fixedWidth) {
-  if (!reference || !fixedWidth) return 1;
-  // Match the taller relative measure without letting the other exceed the UI face.
-  const keys = /** @type {const} */ (["cap_height", "x_height"]);
-  const scales = keys.flatMap(key => {
-    const cap = reference[key], mono = fixedWidth[key];
-    return cap > 0 && mono > 0 && Number.isFinite(cap) && Number.isFinite(mono) ? [cap / mono] : [];
-  });
-  return scales.length ? Math.min(...scales) : 1;
+/** A2's native TextView uses one resolved role set for layout and paint. */
+export function markdownTypography(type, category) {
+  const { roles, weights } = type;
+  return {
+    body: roles[`${category}.body`],
+    h1: roles[`${category}.h1`],
+    h2: roles[`${category}.h2`],
+    h3: roles[`${category}.h3`],
+    inlineCode: roles["code.inline"],
+    blockCode: roles["code.block"],
+    strongWeight: weights.strong,
+    codeEmphasisWeight: weights.label,
+  };
 }
 
-/** The chat and its controls use the sidebar's UI role. Sizes here are before App zoom.
- * @param {{ui_font_family: string, font_family: string, ui_font_size: number}} settings
- * @param {FontMetrics | undefined} reference
- * @param {FontMetrics | undefined} fixedWidth
- */
-export function guiTypography({ ui_font_family: ui, font_family: mono, ui_font_size: size }, reference, fixedWidth) {
-  const uiSize = size * APP_LABEL_RATIO;
-  return { ui, mono, uiSize, monoSize: uiSize * opticalScale(reference, fixedWidth) };
+export function paintRole(element, role) {
+  const styled = element.font_family(role.family).text_size(role.sizeDip).font_weight(role.weight);
+  if (role.lineHeight !== null) return styled.line_height(role.lineHeight);
+  return role.lineHeightDip === null ? styled : styled.line_height(`${role.lineHeightDip}px`);
+}
+
+/** Preserve vertical padding when a control's text grows, without shrinking the existing minimum target. */
+export function roleControlHeight(role, minimum, padding) {
+  return Math.max(minimum, Math.ceil(role.lineHeightDip) + 2 * padding);
+}
+
+// A1 hosts have resolved roles but not A2's per-part TextView API yet.
+export function textTypography(view, roles) {
+  if (typeof view.typography === "function") return view.typography(roles);
+  const styled = paintRole(view, roles.body);
+  return typeof styled.unified_typography === "function" ? styled.unified_typography(true) : styled;
 }

@@ -89,9 +89,10 @@ it("invalidates a cached pane when content, selection, find or theme changes", (
   const { view } = build([{ id: "item", k: "md", body: { t: "hello" } }]);
   const ui = new TreeInteraction(view);
   const entry = { view, ui, contentVersion: 1 };
-  const ctx = { theme: { foreground: "black" }, preferences: {}, font: "mono", fontSize: 12, lineHeight: 18, gutter: 4, cellWidth: 8 };
+  const ctx = { theme: { foreground: "black" }, preferences: {}, type: { revision: 1 }, font: "mono", fontSize: 12, lineHeight: 18, gutter: 4, cellWidth: 8 };
   const original = treeRenderSignature(entry, ctx, 0);
   expect(treeRenderSignature(entry, ctx, 0)).toBe(original);
+  expect(treeRenderSignature(entry, { ...ctx, type: { revision: 2 } }, 0)).not.toBe(original);
   entry.contentVersion++;
   expect(treeRenderSignature(entry, ctx, 0)).not.toBe(original);
   entry.contentVersion--;

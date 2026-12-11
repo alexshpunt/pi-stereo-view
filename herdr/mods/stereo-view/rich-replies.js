@@ -1,8 +1,6 @@
 // Fetch raw replies only for the existing viewport buffer. Keep the last complete
 // result on screen while the next streamed revision is in flight.
 const FETCH_LIMIT = 4;
-const REPLY_FONT = "Arial";
-export const LIVE_PAGE_FONT_STYLE = `<style>@layer { :where(html) { font-family: ${REPLY_FONT}, system-ui, sans-serif; } }</style>`;
 
 export class RichReplies {
   constructor(view, notify, livePages = false) {
@@ -126,6 +124,7 @@ export function replyMarkdown(TextView, id, source, fontSize, fontFamily, inheri
   const view = TextView.markdown(key, source).raw_html(false);
   const unified = opticalCodeSize !== undefined && typeof view.unified_typography === "function";
   const document = unified ? view.unified_typography(true).static_code(codeStyle, opticalCodeSize) : view.static_code(codeStyle);
-  const content = document.selectable(true).scrollable(false).font_family(fontFamily ?? REPLY_FONT);
+  const content = document.selectable(true).scrollable(false);
+  if (fontFamily) content.font_family(fontFamily);
   return (inheritSize ? content : content.text_size(fontSize)).w_full();
 }

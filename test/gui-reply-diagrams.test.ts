@@ -1,13 +1,16 @@
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { expect, test } from "vitest";
 import { replyDiagrams } from "../src/gui-reply-diagrams.ts";
 import { diagramViewport, GuiDiagramService, type DiagramAsset, type DiagramResult } from "../src/gui-diagram-service.ts";
 import { GuiImages } from "../src/gui-images.ts";
 import { replyParts } from "../herdr/mods/stereo-view/rich-replies.js";
-import { diagramBox, diagramColors, ReplyDiagrams } from "../herdr/mods/stereo-view/reply-diagrams.js";
+import { diagramBox, diagramColors, diagramFonts, ReplyDiagrams } from "../herdr/mods/stereo-view/reply-diagrams.js";
 
 const light = { background: "#ffffff", foreground: "#222222", muted: "#555555", border: "#cccccc", accent: "#603995", ansi6: "#16636b" };
 const dark = { background: "#17191d", foreground: "#eeeeef", muted: "#a4a4a4", border: "#404040", accent: "#d8b8ff", ansi6: "#9acec8" };
-const viewportAt = (width: number, theme = light) => diagramViewport(width, diagramColors(theme))!;
+const fonts = diagramFonts(defaultTypography, true);
+const colors = (theme = light) => ({ ...diagramColors(theme), fonts });
+const viewportAt = (width: number, theme = light) => diagramViewport(width, colors(theme))!;
 const flow = "```mermaid height=240 width=540\nflowchart LR\n  Build --> Verify\n```";
 const chart = { data: { values: [{ stage: "Build", minutes: 8 }, { stage: "Verify", minutes: 12 }] }, mark: "bar",
   encoding: { x: { field: "stage", type: "nominal" }, y: { field: "minutes", type: "quantitative" } } };
@@ -82,6 +85,35 @@ test("draws SVG with local styles, caches by request, and recomputes when palett
   expect(colored.svg).toContain(`fill="${light.ansi6}"`);
 }, 10_000);
 
+test("fits the Chat font's diagram without changing authored Vega labels", async () => {
+  const store = new GuiImages();
+  const renderer = new GuiDiagramService(store);
+  const larger = { ...defaultTypography, roles: { ...defaultTypography.roles,
+    "chat.body": { ...defaultTypography.roles["chat.body"], family: "Verdana", sizeDip: 20 },
+  } };
+  const themed = (width: number, type: typeof defaultTypography) => diagramViewport(width, {
+    ...diagramColors(light), fonts: diagramFonts(type),
+  })!;
+  const wide = one("```mermaid\nflowchart LR\nA[Inventory intake] --> B[Verify the greenhouse records] --> C[Review next rotation]\n```");
+  const actual = readSvg(store, await renderer.render(wide.block, wide.text, themed(720, defaultTypography)));
+  const grown = readSvg(store, await renderer.render(wide.block, wide.text, themed(720, larger)));
+  expect(grown.svg).toContain('font-family="Verdana"');
+  expect(grown.svg).toContain("Verify the greenhouse records");
+  expect(grown.asset.w).toBeGreaterThan(actual.asset.w);
+  expect(grown.asset.h).toBeGreaterThan(actual.asset.h);
+  expect(grown.asset.id).not.toBe(actual.asset.id);
+  const fit = diagramBox(wide.block, 280, grown.asset);
+  expect(fit.width).toBe(280);
+  expect(fit.width / fit.height).toBeCloseTo(grown.asset.w / grown.asset.h);
+
+  const vega = one(chartFence({ ...chart, encoding: { ...chart.encoding,
+    x: { ...chart.encoding.x, axis: { labelFont: "Times New Roman", labelFontSize: 17 } },
+  } }));
+  const authored = readSvg(store, await renderer.render(vega.block, vega.text, themed(560, larger)));
+  expect(authored.svg).toMatch(/<text[^>]+font-family="Times New Roman"[^>]+font-size="17px"[^>]*>Verify<\/text>/);
+  expect(authored.svg).toContain('font-family="Verdana"');
+}, 10_000);
+
 test("draws decision branches, subgraphs and sequences with non-Latin labels", async () => {
   const cases = [
     { text: `flowchart LR
@@ -126,9 +158,9 @@ test("returns a source fallback reason for unsupported diagrams and charts with 
     expect(await renderer.render(block, text, viewport)).toEqual({ error: expect.stringMatching(reason) });
     expect(replyParts({ markdown: source, diagramBlocks: [block] })).toEqual([{ diagram: block, source }]);
   }
-  expect(diagramViewport(9999, diagramColors(light))).toBeUndefined();
-  expect(diagramViewport(500, { ...diagramColors(light), border: "transparent" })).toBeUndefined();
-  expect(diagramViewport(500, { ...diagramColors(light), category: [] })).toBeUndefined();
+  expect(diagramViewport(9999, colors())).toBeUndefined();
+  expect(diagramViewport(500, { ...colors(), border: "transparent" })).toBeUndefined();
+  expect(diagramViewport(500, { ...colors(), category: [] })).toBeUndefined();
 }, 10_000);
 
 test("does not render a partial fence; while resizing keeps the last image until the new one is ready", async () => {
@@ -139,7 +171,7 @@ test("does not render a partial fence; while resizing keeps the last image until
   const wakeups: (() => void)[] = [];
   const cache = new ReplyDiagrams({ supportsReplyDiagrams: true, replyDiagram: (_id, _block, width) =>
     new Promise(resolve => calls.push({ width, reply: resolve })) }, () => {});
-  const context = (now: number, width: number, block = closed, theme = light) => cache.sync([{ id: "answer", block }], width, theme,
+  const context = (now: number, width: number, block = closed, theme = light) => cache.sync([{ id: "answer", block }], width, theme, fonts,
     (_delay, wake) => wakeups.push(wake), asset => ({ path: display.get(asset.id) }), now);
   const lightKey = JSON.stringify(diagramColors(light));
   const svg = (digit: string, w: number): DiagramAsset => ({ id: digit.repeat(64), w, h: 100, mime: "image/svg+xml" });
@@ -173,13 +205,38 @@ test("does not render a partial fence; while resizing keeps the last image until
   expect(calls).toHaveLength(3);
 });
 
+test("a stale pre-Apply diagram never replaces the newly requested font", async () => {
+  const block = one(flow).block;
+  const calls: ((result: DiagramResult) => void)[] = [];
+  const first: DiagramAsset = { id: "d".repeat(64), w: 440, h: 100, mime: "image/svg+xml" };
+  const current: DiagramAsset = { ...first, id: "e".repeat(64), w: 560 };
+  const cache = new ReplyDiagrams({ supportsReplyDiagrams: true, replyDiagram: () =>
+    new Promise(resolve => calls.push(resolve)) }, () => {});
+  const changed = { ...fonts, label: { ...fonts.label, family: "Verdana", sizeDip: 20 } };
+  const stage = (asset: DiagramAsset) => ({ path: asset.id + ".svg" });
+  const sync = (now: number, typography: typeof fonts) => cache.sync([{ id: "answer", block }], 640, light, typography, () => {}, stage, now);
+  const palette = JSON.stringify(diagramColors(light));
+
+  sync(100, fonts);
+  sync(101, changed);
+  expect(calls).toHaveLength(2);
+  calls[1]({ asset: current });
+  await Promise.resolve();
+  sync(102, changed);
+  expect(cache.get("answer", block, palette)).toMatchObject({ asset: current });
+  calls[0]({ asset: first });
+  await Promise.resolve();
+  sync(103, changed);
+  expect(cache.get("answer", block, palette)).toMatchObject({ asset: current });
+});
+
 test("recovers a rendered diagram when the local image cache can stage it on retry", async () => {
   const block = one(flow).block;
   const wakes: { delay: number; wake: () => void }[] = [];
   const asset = { id: "c".repeat(64), mime: "image/svg+xml" as const, w: 400, h: 100 };
   let local: { retryAt?: number; path?: string } = { retryAt: 550 };
   const diagrams = new ReplyDiagrams({ supportsReplyDiagrams: true, replyDiagram: async () => ({ asset }) }, () => {});
-  const sync = (now: number) => diagrams.sync([{ id: "answer", block }], 500, light,
+  const sync = (now: number) => diagrams.sync([{ id: "answer", block }], 500, light, fonts,
     (delay, wake) => wakes.push({ delay, wake }), () => local, now);
   const palette = JSON.stringify(diagramColors(light));
 

@@ -1,3 +1,4 @@
+import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS } from "./rpc-turn-stripe.js";
@@ -108,37 +109,40 @@ export function createSettingsPanel(preferences, update, close) {
     else { delete errors[key]; update(key, value, cx); }
     cx.notify();
   }
-  const button = (id, title, action, t) => div().id(id).px(7).py(3).rounded(4).border_1().border_color(t.input)
+  const button = (id, title, action, t, role) => paintRole(div(), role).id(id).px(7).py(3).rounded(4).border_1().border_color(t.input)
     .bg(t.raised).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover)).on_click(action).child(title);
   return {
-    render(p, t) {
+    render(p, t, { roles }) {
+      const control = roles["settings.control"];
+      const heading = roles["settings.heading"];
+      const value = roles["settings.value"];
       const groups = settingGroups(p);
       const content = v_flex().id("stereo-settings-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).gap(12);
       for (const group of groups) {
-        const section = v_flex().gap(3).child(div().pt(7).pb(3).text_color(t.accent).font_semibold().child(group.title));
+        const section = v_flex().gap(3).child(paintRole(div().pt(7).pb(3), heading).text_color(t.accent).child(group.title));
         for (const row of group.rows) {
           const controls = h_flex().items_center().gap(4);
           if (row.values.length) {
-            controls.child(button(`stereo-setting-${row.key}-previous`, "‹", (_event, cx) => update(row.key, nextSetting(row.values, row.value, -1), cx), t))
-              .child(div().min_w(80).px(5).text_color(t.foreground).child(display(row)))
-              .child(button(`stereo-setting-${row.key}-next`, "›", (_event, cx) => update(row.key, nextSetting(row.values, row.value, 1), cx), t));
+            controls.child(button(`stereo-setting-${row.key}-previous`, "‹", (_event, cx) => update(row.key, nextSetting(row.values, row.value, -1), cx), t, control))
+              .child(paintRole(div().min_w(80).px(5), value).text_color(t.foreground).child(display(row)))
+              .child(button(`stereo-setting-${row.key}-next`, "›", (_event, cx) => update(row.key, nextSetting(row.values, row.value, 1), cx), t, control));
           }
           if (row.input) {
-            controls.child(Input.new(inputs[row.key]).w(110).h(28).px(6).rounded(4).border_1().border_color(t.input)
+            controls.child(paintRole(Input.new(inputs[row.key]), control).w(110).h(Math.max(28, Math.ceil(control.lineHeightDip))).px(6).rounded(4).border_1().border_color(t.input)
               .bg(t.background).text_color(t.foreground))
-              .child(button(`stereo-setting-${row.key}-apply`, "Apply", (_event, cx) => applyInput(row.key, cx), t));
+              .child(button(`stereo-setting-${row.key}-apply`, "Apply", (_event, cx) => applyInput(row.key, cx), t, control));
           }
           section.child(h_flex().items_center().gap(8).py(2)
-            .child(div().flex_1().min_w(0).text_color(t.foreground).child(row.label)).child(controls));
-          if (errors[row.key]) section.child(div().text_color(t.error ?? t.foreground).child(errors[row.key]));
+            .child(paintRole(div().flex_1().min_w(0), roles["settings.label"]).text_color(t.foreground).child(row.label)).child(controls));
+          if (errors[row.key]) section.child(paintRole(div(), roles["settings.help"]).text_color(t.error ?? t.foreground).child(errors[row.key]));
         }
         content.child(section);
       }
       return v_flex().id("stereo-settings").size_full().min_h(0).bg(t.surface).text_color(t.foreground)
         .on_key_down((event, cx) => { if (event.key === "escape") { dismiss(cx); cx.stop_propagation(); } })
         .child(h_flex().items_center().justify_between().px(16).py(10)
-          .child(div().text_size(15).font_semibold().child("Stereo View settings"))
-          .child(button("stereo-settings-close", "Close", (_event, cx) => dismiss(cx), t)))
+          .child(paintRole(div(), heading).child("Stereo View settings"))
+          .child(button("stereo-settings-close", "Close", (_event, cx) => dismiss(cx), t, control)))
         .child(content);
     },
   };

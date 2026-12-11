@@ -156,3 +156,16 @@ test('allows CSS tokens, dynamic roles, inherited text and unrelated layout', ()
     'const html = externalAuthorPage;',
   ].join('\n')), []);
 });
+test("finds renderer-owned chart defaults without treating arbitrary font fields as styles", () => {
+  const code = [
+    'renderMermaidSVG(source, { font: "Example Serif" });',
+    'compile(sized, { config: { axis: { labelFontSize: 13, titleFontWeight: "bold", titleFont: role.family } } });',
+  ].join('\n');
+  expectChartRules(code, ["font-family", "font-size", "font-weight"]);
+  assert.deepEqual(scan(code), []);
+});
+
+function expectChartRules(code, rules) {
+  const findings = scanTypography(new Map([["src/reply-diagram-renderer.mjs", code]]));
+  assert.deepEqual(findings.map(({ rule }) => rule), rules);
+}

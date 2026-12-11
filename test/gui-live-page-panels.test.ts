@@ -1,3 +1,4 @@
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { expect, test, vi } from "vitest";
 import { ReplyLivePages, liveSourceMarkdown } from "../herdr/mods/stereo-view/reply-live-pages.js";
 import { replyMarkdown, replyParts } from "../herdr/mods/stereo-view/rich-replies.js";
@@ -63,10 +64,11 @@ test("uses the requested chat font without changing the existing GUI font", () =
     w_full: vi.fn().mockReturnThis(),
   };
   const native = { markdown: () => view };
-  replyMarkdown(native, "legacy", "Reply", 14);
+  const legacy = defaultTypography.roles["legacy.stereoHistory"];
+  replyMarkdown(native, "legacy", "Reply", legacy.sizeDip, legacy.family);
   replyMarkdown(native, "preview", "Reply", 13, "Test UI Font");
-  expect(view.font_family.mock.calls).toEqual([["Arial"], ["Test UI Font"]]);
-  expect(view.text_size.mock.calls).toEqual([[14], [13]]);
+  expect(view.font_family.mock.calls).toEqual([[legacy.family], ["Test UI Font"]]);
+  expect(view.text_size.mock.calls).toEqual([[legacy.sizeDip], [13]]);
 });
 
 test("interleaves live slots with Markdown and preserves raw source on invalid metadata", () => {
@@ -108,6 +110,30 @@ test("uses each page's measured geometry, suspends then unloads, and restores th
   waiting.shift()!({ html }); await settled();
   update(0);
   expect(create.mock.calls.at(-1)).toEqual(create.mock.calls[0]);
+});
+
+test("remeasures prose after a typography change without remounting an existing page", async () => {
+  const { pages, create, request, waiting, states } = runtime();
+  const parts = ["Preceding prose", part(live("demo"))];
+  const row = pages.prepare("row", answer, parts, 0, 14, "280/1")!;
+  const oldSerial = row.serial;
+  pages.measure(row, 0, 80, oldSerial);
+  pages.update(0, 200, layout);
+  waiting.shift()!({ html });
+  await settled();
+  pages.update(0, 200, layout);
+  expect(create).toHaveBeenCalledOnce();
+
+  const revised = pages.prepare("row", answer, parts, 0, 14, "280/2")!;
+  expect(revised).toBe(row);
+  expect(revised.serial).not.toBe(oldSerial);
+  pages.measure(revised, 0, 9000, oldSerial);
+  pages.update(0, 200, layout);
+  pages.measure(revised, 0, 120, revised.serial);
+  pages.update(0, 200, layout);
+  expect(states[0].unload).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledOnce();
 });
 
 test("loads a live page at the viewport margin including the view's rich block spacing", () => {
@@ -208,7 +234,7 @@ test("releases the old native page when a dead pane is reopened before the next 
     const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }),
       viewport_size: () => ({ height: 100 }), scroll_to_bottom() {} };
     panels.list("chat", { width: 80, height: 100, handle }, {
-      theme: { foreground: "fg", muted: "muted" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0,
+      theme: { foreground: "fg", muted: "muted" }, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0,
       notify() {}, preferences: { advancedRendering: true },
     });
     deliver({ t: "replyMarkdown", rq: sent.find(x => x.op === "replyMarkdown")!.rq, id: "row", ...answer, livePages: [live("demo")] });

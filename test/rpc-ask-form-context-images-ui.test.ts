@@ -13,7 +13,7 @@ import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { defineContextWindow } from "../herdr/mods/stereo-view/rpc-ask-context-window.js";
 // @ts-expect-error The Herdr mod ships as JavaScript.
 import { ContextLoader } from "../herdr/mods/stereo-view/rpc-ask-context.js";
-import { Element, setHostTheme, setNativeTextViewMaxLines, setOldTextViewBridge, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, setHostTheme, setNativeTextViewMaxLines, setOldTextViewBridge, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 // Slice C in the form: the context peek's Open button, the editor's image chips and Attach button, the chips on Review.
@@ -29,7 +29,7 @@ vi.mock("herdr", async () => ({
 const paper = { background: "#ffffff", surface: "#ffffff", foreground: "#1b1b1e", raised: "#f6f6f6",
   muted: "#69696a", dim: "#7f7f81", hover: "#0000000c", border: "#00000017", accent: "#1f62d0",
   selection: "#cfdcf5", working: "#9a6700", blocked: "#c93c2c", done: "#2f6fe4" };
-const typography = { ui: "Segoe UI", mono: "Caskaydia", uiSize: 13, monoSize: 12 };
+const typography = defaultTypography;
 const sha = "d".repeat(64);
 const QUESTION = {
   id: "print", label: "Print", prompt: "How many labels?", type: "single",
@@ -136,8 +136,8 @@ describe("the context peek", () => {
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", {
       questions: [{ ...QUESTION, contextSource: { kind: "file", name: "brief.txt" } }],
     })));
-    expect(rendered("brief.txt")?.styles.get("font_family")).toEqual([typography.mono]);
-    expect(rendered(firstLines)?.styles.get("font_family")).toEqual([typography.mono]);
+    expect(rendered("brief.txt")?.styles.get("font_family")).toEqual([typography.roles["code.inline"].family]);
+    expect(rendered(firstLines)?.styles.get("font_family")).toEqual([typography.roles["code.block"].family]);
     expect(texts(draw().byId("rpc-ask-context-open"))).toEqual(["Open"]);
   });
 

@@ -30,6 +30,18 @@ export function diagramColors(theme) {
   return { background, foreground, muted: color(theme.muted, foreground), border: color(theme.border, foreground), accent, category };
 }
 
+export function diagramFonts(type, legacy = false) {
+  const role = name => {
+    const { family, sizeDip, weight } = type.roles[name];
+    return { family, sizeDip, weight };
+  };
+  return {
+    label: role(legacy ? "legacy.stereoDiagramLabel" : "chat.body"),
+    title: role(legacy ? "legacy.stereoDiagramTitle" : "chat.h3"),
+    legacy,
+  };
+}
+
 export function diagramBox(block, available, asset) {
   const width = Math.min(available, block.width ?? MAX_SIDE);
   if (!asset) return { width, height: block.height ?? DEFAULT_HEIGHT };
@@ -56,12 +68,12 @@ export class ReplyDiagrams {
   get(id, block, palette) {
     const slot = this.slots.get(slotKey(id, block));
     if (!slot) return undefined;
-    if (slot.error && slot.palette === palette) return { error: slot.error };
+    if (slot.error && slot.palette === palette && slot.display?.palette !== palette) return { error: slot.error };
     return slot.display?.palette === palette ? { path: slot.display.path, asset: slot.display.asset } : undefined;
   }
 
   /** Each visible or nearby closed block has a stable, bounded cache slot. */
-  sync(jobs, available, theme, schedule, stage, now = Date.now()) {
+  sync(jobs, available, theme, fonts, schedule, stage, now = Date.now()) {
     if (!this.client.supportsReplyDiagrams) return false;
     let changed = false;
     const colors = diagramColors(theme);
@@ -78,7 +90,7 @@ export class ReplyDiagrams {
       const existing = this.slots.get(slotId);
       const slot = existing ?? {};
       const fit = Math.min(width, block.width ?? MAX_SIDE);
-      const key = `${fit}:${block.height ?? "auto"}:${palette}`;
+      const key = JSON.stringify([fit, block.height, palette, fonts]);
       if (slot.key !== key) {
         slot.key = key;
         slot.palette = palette;
@@ -105,7 +117,7 @@ export class ReplyDiagrams {
       if (this.inFlight >= MAX_IN_FLIGHT) continue;
       slot.requestKey = key;
       this.inFlight++;
-      this.client.replyDiagram(id, block, fit, colors).then(result => {
+      this.client.replyDiagram(id, block, fit, { ...colors, fonts }).then(result => {
         this.inFlight--;
         if (this.slots.get(slotId) === slot && slot.key === key) {
           if (result?.busy) {

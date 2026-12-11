@@ -76,7 +76,7 @@ function inlineMermaidColors(svg, background, foreground) {
     "_group-fill": background, "_group-hdr": mix(5), "_inner-stroke": mix(12), "_key-badge": mix(10),
   };
   return svg.replace(/<style>[\s\S]*?<\/style>/g, "")
-    .replace(/ style="--bg:[^"]*"/, ' font-family="Arial, sans-serif"')
+    .replace(/ style="--bg:[^"]*"/, "")
     .replace(/var\(--([\w-]+)\)/g, (_, name) => {
       if (!Object.hasOwn(colors, name)) throw new Unsupported("This Mermaid styling is not supported");
       return colors[name];
@@ -126,7 +126,7 @@ function tightenFlowchart(root, viewBox) {
 }
 
 /** Return a standalone set of drawing primitives, never a document with actions or resources. */
-export function inertSvg(svg, { flowchart = false } = {}) {
+export function inertSvg(svg, { flowchart = false, fonts } = {}) {
   if (Buffer.byteLength(svg) > MAX_SVG_BYTES) throw new Unsupported("The diagram is too large to display");
   if (!svg.startsWith("<svg ") || /<!|<\?/.test(svg)) throw new Unsupported("The renderer did not return a static diagram");
   const parser = new DOMParser({ onError: (level, message) => { throw new Error(`${level}: ${message}`); } });
@@ -139,7 +139,17 @@ export function inertSvg(svg, { flowchart = false } = {}) {
 
   const elements = root.getElementsByTagName("*");
   if (elements.length > MAX_NODES) throw new Unsupported("The diagram is too large to display");
+  // Mermaid sizes its graph before emitting SVG. Scale the output canvas
+  // with its labels rather than enlarging the text into unchanged node boxes.
+  const text = fonts && Array.from(elements).filter(node => node.tagName === "text");
+  const reference = text?.find(node => Number(node.getAttribute("font-size")) > 0 && !node.hasAttribute("font-family"));
+  const scale = fonts && !fonts.legacy && reference ? fonts.label.sizeDip / Number(reference.getAttribute("font-size")) : 1;
+  if (fonts && !root.hasAttribute("font-family")) root.setAttribute("font-family", fonts.label.family);
   for (const node of [root, ...Array.from(elements)]) {
+    if (fonts && !fonts.legacy && node.tagName === "text" && !node.hasAttribute("font-family")) {
+      const weight = Number(node.getAttribute("font-weight"));
+      node.setAttribute("font-weight", String(weight >= fonts.title.weight ? fonts.title.weight : fonts.label.weight));
+    }
     if (!SVG_ELEMENTS.has(node.tagName) || node.namespaceURI !== SVG_NS) {
       throw new Unsupported("The diagram contains unsupported drawing elements");
     }
@@ -153,19 +163,24 @@ export function inertSvg(svg, { flowchart = false } = {}) {
       }
     }
   }
-  const [, , width, height] = flowchart ? tightenFlowchart(root, viewBox) : viewBox;
+  const [, , w, h] = flowchart ? tightenFlowchart(root, viewBox) : viewBox;
+  const width = w * scale, height = h * scale;
+  if (scale !== 1) {
+    root.setAttribute("width", String(width));
+    root.setAttribute("height", String(height));
+  }
   const safe = new XMLSerializer().serializeToString(root);
   if (Buffer.byteLength(safe) > MAX_SVG_BYTES) throw new Unsupported("The diagram is too large to display");
   return { svg: safe, width, height };
 }
 
-export async function renderDiagram({ kind, text, width, height, background, foreground, muted, border, accent, category }) {
+export async function renderDiagram({ kind, text, width, height, background, foreground, muted, border, accent, category, fonts }) {
   if (kind === "mermaid") {
     const source = text.replace(/^(?:[\t ]*%%[^\n]*\n|[\t ]*\n)*/, "");
     if (!MERMAID_HEADER.test(source.trimStart())) throw new Unsupported("This Mermaid diagram type is not supported");
     const { renderMermaidSVG } = await import("beautiful-mermaid");
-    const svg = renderMermaidSVG(source, { bg: background, fg: foreground, padding: MERMAID_PADDING, transparent: true, font: "Arial", interactive: false });
-    return inertSvg(inlineMermaidColors(svg, background, foreground), { flowchart: /^(?:graph|flowchart)\b/i.test(source.trimStart()) });
+    const svg = renderMermaidSVG(source, { bg: background, fg: foreground, padding: MERMAID_PADDING, transparent: true, font: fonts.label.family, interactive: false });
+    return inertSvg(inlineMermaidColors(svg, background, foreground), { flowchart: /^(?:graph|flowchart)\b/i.test(source.trimStart()), fonts });
   }
   const spec = JSON.parse(text);
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new Unsupported("Vega-Lite needs a chart object");
@@ -175,12 +190,15 @@ export async function renderDiagram({ kind, text, width, height, background, for
   ]);
   const sized = { ...spec, width, height, autosize: { type: "fit", contains: "padding" } };
   const compiled = vegaLite.compile(sized, { config: {
-    background: "transparent", font: "Arial", view: { stroke: null },
+    background: "transparent", font: fonts.label.family, view: { stroke: null },
     mark: { color: accent },
     range: { category, ordinal: category, ramp: [mixColors(background, accent, 20), accent], heatmap: [mixColors(background, accent, 20), accent] },
-    axis: { labelColor: foreground, titleColor: foreground, labelFontSize: 13, titleFontSize: 13,
-      titleFontWeight: "bold", domainColor: border, tickColor: border, gridColor: mixColors(background, border, 40) },
-    legend: { labelColor: muted, titleColor: foreground }, title: { color: foreground },
+    axis: { labelColor: foreground, titleColor: foreground,
+      labelFontSize: fonts.label.sizeDip, titleFontSize: fonts.title.sizeDip, titleFontWeight: fonts.title.weight,
+      domainColor: border, tickColor: border, gridColor: mixColors(background, border, 40) },
+    legend: { labelColor: muted, titleColor: foreground,
+      ...(fonts.legacy ? {} : { labelFontSize: fonts.label.sizeDip, titleFontSize: fonts.title.sizeDip, titleFontWeight: fonts.title.weight }) },
+    title: { color: foreground, ...(fonts.legacy ? {} : { fontSize: fonts.title.sizeDip, fontWeight: fonts.title.weight }) },
   } }).spec;
   const reject = async () => { throw new Unsupported("Charts must use inline data, without links or image marks"); };
   const loader = { load: reject, sanitize: reject };
@@ -197,7 +215,12 @@ async function main() {
       if (input.length > 300_000) throw new Unsupported("The diagram source is too large");
     }
     const request = JSON.parse(input);
+    const fonts = request?.fonts;
+    const validFont = role => role && typeof role.family === "string" && role.family.trim() && role.family.length <= 256 &&
+      !/[\u0000-\u001f<>"&]/u.test(role.family) && Number.isFinite(role.sizeDip) && role.sizeDip >= 1 && role.sizeDip <= 200 &&
+      Number.isInteger(role.weight) && role.weight >= 1 && role.weight <= 1000;
     if (!request || !["mermaid", "vega-lite"].includes(request.kind) ||
+        typeof fonts?.legacy !== "boolean" || !validFont(fonts.label) || !validFont(fonts.title) ||
         typeof request.text !== "string" || request.text.length > 48_000 ||
         ![request.width, request.height].every(side => Number.isSafeInteger(side) && side > 0 && side <= 1600) ||
         !Array.isArray(request.category) || !request.category.length || request.category.length > 7 ||

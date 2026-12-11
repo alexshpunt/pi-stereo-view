@@ -39,7 +39,7 @@ export class TreeInteraction {
     this.selection = new TreeSelection(view, this.spans);
     this.find = new TreeFind(view, this.spans);
     this.find.wake = () => this.wake?.();
-    this.metrics = { lineHeight: 1, cellWidth: 1, textLeft: 0 };
+    this.metrics = undefined;
     this.drag = null;
     this.sink = null;
     this.published = "";
@@ -56,6 +56,7 @@ export class TreeInteraction {
 
   /** Pane row and fractional cell column under a pointer at (x, y) px of the list box. */
   place(state, x, y) {
+    if (!this.metrics) return;
     const { lineHeight, cellWidth, textLeft, visibleGeometry } = this.metrics;
     if (visibleGeometry) {
       for (const [index, bounds] of visibleGeometry) {
@@ -75,7 +76,9 @@ export class TreeInteraction {
    */
   down(state, pos, cx) {
     if (!state.handle || !this.view.model.ready || (pos.maxX !== undefined && pos.x >= pos.maxX)) return false;
-    const { row, col } = this.place(state, pos.x, pos.y);
+    const target = this.place(state, pos.x, pos.y);
+    if (!target) return false;
+    const { row, col } = target;
     const point = this.selection.pointAt(row, col);
     if (!point) return false;
     const mode = pos.count >= 3 ? "line" : pos.count === 2 ? "word" : "char";
@@ -102,7 +105,9 @@ export class TreeInteraction {
   /** Extend the focus to the pointer (clamped into the list); redraw only when the focus moved. */
   extendTo(drag, viewport, cx) {
     const y = Math.max(0, Math.min(viewport - 1, drag.y));
-    const { row, col } = this.place(drag.state, drag.x, y);
+    const target = this.place(drag.state, drag.x, y);
+    if (!target) return;
+    const { row, col } = target;
     const point = this.selection.pointAt(row, col);
     if (point && !this.selection.atFocus(point)) { this.selection.extend(point); cx.notify(); }
   }
@@ -113,7 +118,7 @@ export class TreeInteraction {
     drag.timer = true;
     cx.timer.after(AUTO_SCROLL_MS, next => {
       drag.timer = false;
-      if (this.drag !== drag || !drag.auto) return;
+      if (this.drag !== drag || !drag.auto || !this.metrics) return;
       const { state } = drag;
       const { lineHeight } = this.metrics;
       const top = Math.round(state.handle.offset().y / lineHeight);

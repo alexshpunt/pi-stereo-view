@@ -1,10 +1,9 @@
 // Only slots in the existing rich-reply buffer have records. Native states and
 // HTML requests have separate, much smaller limits, including for a tall reply.
-import { LIVE_PAGE_FONT_STYLE } from "./rich-replies.js";
 
 const NATIVE_LIMIT = 8;
 const REQUEST_LIMIT = 2;
-const MAX_HTML = 128 * 1024 + LIVE_PAGE_FONT_STYLE.length;
+const MAX_HTML = 128 * 1024;
 export const REPLY_PART_GAP = 6;
 
 function entryKey(reply) {
@@ -43,9 +42,16 @@ export class ReplyLivePages {
   }
 
   /** Prepare render data only. Window-scoped native calls belong to update(), not the list renderer. */
-  prepare(id, reply, parts, header, gap = REPLY_PART_GAP) {
+  prepare(id, reply, parts, header, gap = REPLY_PART_GAP, geometry) {
     const previous = this.rows.get(id);
-    if (previous?.reply === reply) { previous.header = header; return previous; }
+    if (previous?.reply === reply) {
+      previous.header = header;
+      if (previous.geometry !== geometry) {
+        previous.geometry = geometry;
+        previous.serial = ++this.generation;
+      }
+      return previous;
+    }
     const lastPage = parts.findLastIndex(part => part.livePage);
     if (lastPage < 0) return null;
     const identity = entryKey(reply);
@@ -61,13 +67,15 @@ export class ReplyLivePages {
       slots.set(i, slot);
       byKey.set(key, slot);
     }
-    const row = { id, reply, identity, header, gap, slots, byKey, lastPage, measured: new Map(), serial: ++this.generation };
+    const row = { id, reply, identity, header, gap, geometry, slots, byKey, lastPage, measured: new Map(), serial: ++this.generation };
     this.rows.set(id, row);
     return row;
   }
 
-  measure(row, index, height) {
-    if (this.rows.get(row.id) === row && Number.isFinite(height) && height >= 0) row.measured.set(index, height);
+  measure(row, index, height, serial = row.serial) {
+    if (this.rows.get(row.id) === row && serial === row.serial && Number.isFinite(height) && height >= 0) {
+      row.measured.set(index, height);
+    }
   }
 
   /** Forget late HTML when the slot is no longer in scope. In-flight requests still count toward the limit. */

@@ -1,3 +1,4 @@
+import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { expect, test } from "vitest";
 import { createTreePanels } from "../herdr/mods/stereo-view/tree-panel.js";
 import { TreeSelection } from "../herdr/mods/stereo-view/tree-select.js";
@@ -23,7 +24,7 @@ test("projected headers reserve metric rows and activate their native disclosure
   ] }));
   const handle = { offset: () => ({ y: 0 }), content_size: () => ({ height: 100 }), scroll_to_bottom() {}, scroll_to_item() {} };
   const state = { width: 800, height: 200, handle };
-  const list: any = panels.list("chat", state, { theme: { foreground: "fg", muted: "muted" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, preferences: { showTimestamps: true, showToolDurations: true, showModelUsage: true } });
+  const list: any = panels.list("chat", state, { theme: { foreground: "fg", muted: "muted" }, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0, notify() {}, preferences: { showTimestamps: true, showToolDurations: true, showModelUsage: true } });
   expect(Array.from(list.sizes).slice(0, 3)).toEqual([40, 20, 20]);
   expect(panels.view("chat").frame().pending).toEqual([]);
   expect(sent.filter(x => x.op === "get").flatMap(x => x.ids)).not.toContain("h");
@@ -95,7 +96,7 @@ test("uses native Markdown only when opted in and keeps the reader anchored duri
   let offset = view.top * 20;
   const handle = { offset: () => ({ y: offset }), content_size: () => ({ height: 300 }), scroll_to_offset(y: number) { offset = y; } };
   const state = { width: 80, height: 80, handle };
-  const ctx = { theme: { foreground: "fg", muted: "muted" }, lineHeight: 20, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0,
+  const ctx = { theme: { foreground: "fg", muted: "muted" }, lineHeight: 20, type: defaultTypography, cellWidth: 8, font: "mono", fontSize: 12, gutter: 0,
     notify() {}, preferences: { advancedRendering: false } };
   const list = () => panels.list("chat", state, ctx) as { sizes: Float64Array; render: Function };
   const flatten = (node: Element): Element[] => [node, ...node.nodes.filter((x): x is Element => x instanceof Element).flatMap(flatten)];

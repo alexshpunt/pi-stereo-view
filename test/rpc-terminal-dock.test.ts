@@ -4,7 +4,7 @@ import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { TerminalDock, dockCount, formatElapsed, promptGlyph, stateText } from "../herdr/mods/stereo-view/rpc-terminal-dock.js";
 import { TerminalStore } from "../herdr/mods/stereo-view/rpc-terminal-store.js";
 import { defaults } from "../src/preferences.ts";
-import { Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as frozen from "./fixtures/terminal-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -14,11 +14,11 @@ vi.mock("herdr", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.
 const paper = { background: "#ffffff", surface: "#ffffff", foreground: "#1b1b1e", raised: "#f6f6f6",
   muted: "#69696a", dim: "#7f7f81", hover: "#0000000c", border: "#00000017", accent: "#1f62d0",
   selection: "#cfdcf5", working: "#9a6700", blocked: "#c93c2c", done: "#2f6fe4" };
-const typography = { ui: "Segoe UI", mono: "Caskaydia", uiSize: 12, monoSize: 12 };
+const typography = defaultTypography;
 const NOW = 1_700_000_000_000;
 
 beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { setHostTypography(); vi.unstubAllGlobals(); });
 
 const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
 const ids = (tree: Element) => [...tree.walk()].map(node => node.identifier).filter(Boolean);
@@ -222,6 +222,7 @@ describe("terminal dock as a strip next to a form", () => {
 
 // The real view, fed by a fake broker socket, with the dock occupant the view registers itself.
 function liveView(activityWidth = 520) {
+  setHostTypography({ ...defaultTypography, zoom: 1 });
   setHostTheme(paper, activityWidth);
   const writes: Record<string, unknown>[] = [];
   let receive: (line: string) => void = () => { throw new Error("The view did not attach"); };

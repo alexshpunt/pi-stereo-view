@@ -12,6 +12,12 @@ const fields = new Map([
   ['lineheight', 'line-height'],
 ]);
 
+const chartFields = new Map([
+  ['font', 'font-family'],
+  ...['label', 'title', 'header', 'subtitle'].flatMap(role => [
+    [role + 'font', 'font-family'], [role + 'fontsize', 'font-size'], [role + 'fontweight', 'font-weight'],
+  ]),
+]);
 const spelling = name => name.replace(/[-_]/g, '').toLowerCase();
 const fieldRule = name => fields.get(spelling(name));
 const settingRule = name => fields.get(spelling(name).replace(/^(ui|terminal|mono)/, '').replace(/pt$/, ''));
@@ -230,6 +236,7 @@ export function scanTypography(files) {
         violations.push({ file, line: line + 1, column: character + 1, rule, context: contextOf(node), site, evidence });
       });
     }
+    const isDiagramRenderer = /(?:^|\/)reply-diagram-renderer\.mjs$/.test(file);
     function visit(node) {
       if (ts.isCallExpression(node)) {
         const name = memberOf(node.expression);
@@ -249,7 +256,9 @@ export function scanTypography(files) {
         const value = node.initializer;
         check(fieldRule(nameOf(node.name)), node.name, node, value && ts.isJsxExpression(value) ? value.expression : value);
       } else if (ts.isPropertyAssignment(node)) {
-        check(fieldRule(nameOf(node.name)), node.name, node, node.initializer);
+        const name = nameOf(node.name);
+        check(fieldRule(name) ?? (isDiagramRenderer ? chartFields.get(spelling(name)) : undefined),
+          node.name, node, node.initializer);
       } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
         check(fieldRule(node.name.text), node.name, node, node.initializer, false);
       } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === K.EqualsToken) {

@@ -1,8 +1,8 @@
 import { div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { closeOverlay, openOverlay, settings, theme } from "herdr";
+import { closeOverlay, openOverlay, settings, theme, typography } from "herdr";
 import { fitImage, imageCloseColors } from "./presentation.js";
-import { guiTypography } from "../rpc-typography.js";
+import { paintRole } from "../rpc-typography.js";
 
 const VIEWPORT_FRACTION = 0.85;
 const INSET = 6;
@@ -53,15 +53,15 @@ export function openAskImage(bitmap, path, title) {
 
 function paintAskImage(overlay, path, w, h, { title, panelWidth }, closeFocus) {
   const t = theme();
-  const { ui, uiSize } = guiTypography(settings());
+  const titleRole = typography().roles["settings.heading"];
   const close = Button.new("stereo-tool-image-close").size(ACTION_HEIGHT).flex_none()
     .rounded(6).text_color(t.muted).cursor_pointer().hover(el => el.bg(t.hover).text_color(t.foreground))
     .when(Boolean(closeFocus), el => el.track_focus(closeFocus).tab_stop(true))
     .accessibility_label("Close preview").child(svg("mods/stereo-view/icons/rpc-close.svg").size(ICON_SIZE))
     .on_click(() => closeOverlay(overlay));
   if (typeof close.focus_visible === "function") close.focus_visible(el => el.border_2().border_color(t.accent));
-  const header = h_flex().h(ASK_HEADER).flex_none().items_center().pl(ASK_BODY_INSET).pr(6).gap(8)
-    .child(div().flex_1().min_w(0).truncate().font_weight(500).child(title)).child(close);
+  const header = h_flex().h(Math.max(ASK_HEADER, Math.ceil(titleRole.lineHeightDip))).flex_none().items_center().pl(ASK_BODY_INSET).pr(6).gap(8)
+    .child(paintRole(div().flex_1().min_w(0).truncate(), titleRole).child(title)).child(close);
   const body = v_flex().w_full().items_center().px(ASK_BODY_INSET).pt(ASK_BODY_TOP).pb(ASK_BODY_INSET)
     .child(div().w(w).h(h).flex_none().rounded(6).overflow_hidden().role("image").accessibility_label(title)
       .child(image(path).size_full()));
@@ -69,7 +69,6 @@ function paintAskImage(overlay, path, w, h, { title, panelWidth }, closeFocus) {
     .child(div().absolute().inset_0().on_click(() => closeOverlay(overlay)))
     .child(v_flex().id("stereo-ask-image-dialog").w(panelWidth).flex_none().rounded(12).overflow_hidden()
       .border_1().border_color(t.border).bg(t.surface ?? t.background).text_color(t.foreground)
-      .when(Boolean(ui), el => el.font_family(ui)).when(Number.isFinite(uiSize), el => el.text_size(uiSize))
       .shadow_lg().role("dialog").accessibility_label(title).child(header).child(body));
 }
 

@@ -18,7 +18,7 @@ export class RpcPreviewClient {
   request(op: string, fields: object): Promise<unknown>;
   subscribeTerminals(): void;
   terminal(call: "read" | "watch" | "unwatch" | "input" | "key" | "stop", fields: { id: string; [key: string]: unknown }): Promise<unknown>;
-  replyDiagram(id: string, block: { from: number; hash: string }, width: number, theme: string): Promise<unknown>;
+  replyDiagram(id: string, block: { from: number; hash: string }, width: number, theme: import("../../../src/gui-diagram-service.ts").DiagramTheme): Promise<unknown>;
   replyLivePage(id: string, block: { from: number; hash: string }): Promise<unknown>;
   close(kill?: boolean): void;
 }

@@ -19,7 +19,7 @@ function noticeColors(t, severity) {
 }
 
 /** Keep the clock and dot centred on the first line; only the body grows when it wraps. */
-export function renderNotice(row, { t, ui, uiSize, firstLine, clock, copy }) {
+export function renderNotice(row, { t, textRole, firstLine, clock, copy }) {
   const severity = severityLabel[row.severity];
   const ink = noticeColors(t, row.severity);
   const label = `${severity}: ${row.text}`;
@@ -29,9 +29,9 @@ export function renderNotice(row, { t, ui, uiSize, firstLine, clock, copy }) {
   line.child(h_flex().flex_none().h(firstLine).items_center().px(DOT_INSET)
     .child(div().size(DOT_SIZE).rounded_full().bg(ink.dot)
       .when(row.severity === "info", dot => dot.opacity(0.55)).tooltip(severity)));
-  line.child(div().flex_1().min_w(0).child(
-    TextView.html(`rpc-notice-text-${row.id}/${ui}/${uiSize}`, plainHtml(row.text))
-      .selectable(true).scrollable(false).font_family(ui).text_size(uiSize).text_color(ink.text)));
+  const body = TextView.html(`rpc-notice-text-${row.id}`, plainHtml(row.text))
+    .selectable(true).scrollable(false).text_color(ink.text);
+  line.child(div().flex_1().min_w(0).child(textRole(body)));
   if (copy) line.child(copy);
   return line;
 }
