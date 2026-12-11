@@ -151,6 +151,18 @@ function mountFixture() {
   };
 }
 
+test("renders startup and saved messages together in Chat", () => {
+  const fixture = renderSession("Paper", 520);
+  try {
+    fixture.view.historyWindow = { start: 0, before: null, sessionId: "fixture-session" };
+    fixture.view.startup.sessionId = "fixture-session";
+    fixture.view.startup.open = false;
+    fixture.view.paintHistoryRows(fixture.view.chat);
+    const tree = fixture.draw();
+    expect(tree.byId("rpc-startup-show")).toBeDefined();
+    expect([...tree.walk()].some(node => node.kind === "TextView.markdown")).toBe(true);
+  } finally { fixture.close(); }
+});
 test("reports one mount proof per live snapshot and revokes it on disconnect", () => {
   setRpcMountHost({ version: 3 });
   const fixture = mountFixture();
