@@ -5,6 +5,7 @@
 ### Added
 
 - Herdr App GUI mod (experimental, `stereo-view.tree` = `live`): the Conversation, Activity and Combined panels draw a long history from a tree the mod holds, streamed from Pi over `spawnStream`. Pi sends item headers and the last bodies first, exact row heights next and the remaining bodies in the background, so a session of 100k+ rows opens, scrolls, resizes, searches and selects without per-scroll requests, empty rows or a moving scrollbar. Tool-result images are drawn, Combined has Find. See the mod's README.
+- Headless launch entry for Herdr App (LPT-2655): `node <pin>/src/rpc-pane-runtime.ts launch <pi arguments>`, run as the root of a kept pane, starts the pane straight in GUI v2 (supervisor, broker, Pi RPC child) and never as a Pi TUI. It takes the same arguments as `pi` and finds `pi` on `PATH`, creates the session's header file so the Core can reopen it before the first message, and stages the same plan, labels, route and recovery record as a switched pane. After a loss the Core reopens it in Pi RPC with the session's own model and name. A headless pane never falls back to a terminal Pi: a failure sets `herdr.rpc.error` and ends the process with a non-zero status, and a switch to the terminal or GUI v1 is refused. See `development.md`.
 
 ### Fixed
 

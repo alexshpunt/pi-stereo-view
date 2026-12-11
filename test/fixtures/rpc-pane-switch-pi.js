@@ -16,7 +16,7 @@ if (args[0] !== "--mode") {
   process.stdin.resume();
 } else {
   if (CASE_FAILURE === "child") process.exit(21);
-  const sessionId = JSON.parse(readFileSync(sessionFile, "utf8")).id;
+  const sessionId = JSON.parse(readFileSync(sessionFile, "utf8").split("\n")[0]).id;
   if (CASE_FAILURE !== "label") {
     const label = JSON.stringify({ pid: process.pid, session: sessionId,
       rpcOwner: Number(PI_HERDR_RPC_OWNER), inspect: 1 });
@@ -27,6 +27,7 @@ if (args[0] !== "--mode") {
       record.labels["herdr.pi"] = label;
       record.parent = process.ppid;
       record.recovered = args.includes("--herdr-workflow-recovery");
+      record.childArgs = args;
       record.child = { cwd: process.cwd(), sessionFile, ...login };
       writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
       renameSync(CASE_FILE + ".next", CASE_FILE);
@@ -49,8 +50,9 @@ if (args[0] !== "--mode") {
       }
       const { request, baseLeaf } = JSON.parse(message.slice(message.indexOf(" ") + 1));
       const { dev, ino, size } = statSync(sessionFile);
-      const proof = baseLeaf === null ? { baseLeaf, count: 0, digest: createHash("sha256").digest("hex") } : undefined;
-      const head = { version: 1, sequence: 1, phase: "requested", request, sessionId, leafId: null, boundary: { dev, ino, size }, proof };
+      // The staged leaf is the saved session's last entry; the headless pane may reopen a session that already has some.
+      const proof = { baseLeaf, count: 0, digest: createHash("sha256").digest("hex") };
+      const head = { version: 1, sequence: 1, phase: "requested", request, sessionId, leafId: baseLeaf, boundary: { dev, ino, size }, proof };
       console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "stereo-history-head",
         statusText: JSON.stringify(head) }));
       console.log(JSON.stringify({ type: "response", id, success: true, data: { disposition: "handled" } }));

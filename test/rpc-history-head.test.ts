@@ -35,6 +35,42 @@ it("proves exact saved custom startup appends with a metadata-only packet", asyn
   expect(await verifyStartupHistory(file, base, root.id, head)).toBe(false);
 });
 
+it("accepts the model, reasoning level and name Pi saves at start only for a headless pane", async () => {
+  await writeFile(file, jsonl(header, root));
+  const base = sessionBoundary(file);
+  const model = { type: "model_change", id: "model", parentId: root.id, modelId: "fixture" };
+  const thinking = { type: "thinking_level_change", id: "think", parentId: "model", thinkingLevel: "off" };
+  const name = { type: "session_info", id: "name", parentId: "think", name: "helper" };
+  await writeFile(file, jsonl(header, root, model, thinking, name));
+  const entries: Record<string, object> = { root, model, think: thinking, name };
+  const lookup = (id: string) => entries[id] as typeof root;
+  const head = {
+    version: 1, sequence: 1, phase: "requested", sessionId: "session", leafId: name.id, boundary: sessionBoundary(file),
+    proof: startupHistoryProof(root.id, name.id, lookup, true),
+  } as const;
+  expect(head.proof?.count).toBe(3);
+  expect(await verifyStartupHistory(file, base, root.id, head)).toBe(true);
+  // A terminal switch staged its model, so it still refuses these entries, and a message is never startup bookkeeping.
+  expect(startupHistoryProof(root.id, name.id, lookup)).toBeNull();
+  expect(startupHistoryProof(root.id, root.id, lookup, true)?.count).toBe(0);
+  expect(startupHistoryProof(null, root.id, () => ({ ...root, id: "root" }), true)).toBeNull();
+});
+
+it("proves a headless pane's new session, whose first entries are Pi's own setup", async () => {
+  await writeFile(file, jsonl(header));
+  const base = sessionBoundary(file);
+  const model = { type: "model_change", id: "model", parentId: null, modelId: "fixture" };
+  const thinking = { type: "thinking_level_change", id: "think", parentId: "model", thinkingLevel: "off" };
+  await writeFile(file, jsonl(header, model, thinking));
+  const entries: Record<string, object> = { model, think: thinking };
+  const head = {
+    version: 1, sequence: 1, phase: "requested", sessionId: "session", leafId: thinking.id, boundary: sessionBoundary(file),
+    proof: startupHistoryProof(null, thinking.id, id => entries[id] as typeof model, true),
+  } as const;
+  expect(head.proof?.count).toBe(2);
+  expect(await verifyStartupHistory(file, base, null, head)).toBe(true);
+});
+
 it("rejects an unpublished head, noncustom append, trailing bytes, unknown ancestor and a cycle", async () => {
   await writeFile(file, jsonl(header, root));
   const boundary = sessionBoundary(file);

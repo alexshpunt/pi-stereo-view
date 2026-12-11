@@ -5,6 +5,13 @@ export const HISTORY_STATUS = "stereo-history-head";
 export const HISTORY_COMMAND = "herdr-stereo-history-checkpoint";
 const HEAD_BYTES = 16 * 1024;
 const STARTUP_RECORD_BYTES = 64 * 1024;
+/** What Pi may append to a saved session while it starts, without changing its history: Herdr extensions' plain custom entries. */
+const STARTUP_ENTRY_TYPES: readonly string[] = ["custom"];
+/**
+ * A headless pane (LPT-2655) has no staged model or reasoning level, so the ones Pi saves when it starts, and the name
+ * `--name` gives, do not contradict anything. A terminal switch stages them and still refuses these entries.
+ */
+const HEADLESS_SETUP_ENTRY_TYPES: readonly string[] = [...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info"];
 const PHASES = ["startup", "requested", "turn", "settled", "compaction", "tree"] as const;
 
 type StartupProof = { baseLeaf: string | null; count: number; digest: string };
@@ -39,7 +46,9 @@ export function parseHistoryHead(text: string): HistoryHead | null {
 }
 
 /** Digest the bytes Pi would persist, newest first. Startup-only custom data never enters the wire packet. */
-export function startupHistoryProof(baseLeaf: string | null, leafId: string | null, lookup: (id: string) => LinkedEntry | undefined): StartupProof | null {
+export function startupHistoryProof(baseLeaf: string | null, leafId: string | null, lookup: (id: string) => LinkedEntry | undefined,
+  headless = false): StartupProof | null {
+  const allowed = headless ? HEADLESS_SETUP_ENTRY_TYPES : STARTUP_ENTRY_TYPES;
   const hash = createHash("sha256");
   let count = 0;
   let id = leafId;
@@ -48,9 +57,10 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
   let interval = 1;
   let steps = 0;
   while (id !== baseLeaf) {
-    if (!id || !baseLeaf) return null;
+    // Without a base leaf the suffix runs down to the first entry, whose parent is null.
+    if (!id) return null;
     const entry = lookup(id);
-    if (!entry || entry.id !== id || entry.type !== "custom") return null;
+    if (!entry || entry.id !== id || !allowed.includes(entry.type)) return null;
     try {
       let budget = STARTUP_RECORD_BYTES;
       const line = JSON.stringify(entry, (key, value: unknown) => {

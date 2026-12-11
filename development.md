@@ -28,6 +28,21 @@ CI runs the package suite on Node.js 22.19.0 and checks the archive contents. Se
 
 For GUI v2 fixtures, native baselines and the Review deployment check, see [GUI v2 regression tests](test/gui-v2-regression.md).
 
+## Headless launch entry
+
+Herdr App starts agents that do not talk to the user straight in Pi RPC through `src/rpc-pane-runtime.ts launch` (LPT-2655). The installed pin's copy is `<agentDir>/pierdr-packages/pi-stereo-view/revisions/<pierdrManaged.revision>/src/rpc-pane-runtime.ts`; the entry never uses a parent Pi's loaded copy.
+
+```sh
+node <pin>/src/rpc-pane-runtime.ts launch <the arguments `pi` would get>
+```
+
+- Node 24 (process replacement), Linux, `setpriv` and `flock`, as for a GUI v2 switch. The process must be the root of a kept Herdr pane (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET` and `HC_SCOPE` set, Core record `keep` and `live`), started in the agent's folder. The environment is inherited; the allow-listed launch variables (`HERDR_*`, `PI_HERDR_*`, `PI_CODING_AGENT_DIR`, `PI_OFFLINE`, ...) go into the recovery record.
+- `pi` is resolved on `PATH` (its real file and package), and its own parser and session manager are loaded. A new session is the default; `--session-id`, `--session <path|id>` and `-c` open or name others. `--mode`, `--print`, `--export`, `--no-session`, `--fork`, `--resume`, `--api-key`, help and version, and positional messages are refused with exit status 1. The task travels through Pi RPC or Herdr's own flags.
+- It writes the session's header file first, then the same plan file, recovery command (`terminal.keep`; `[node, <pin runtime>, recover, <plan>, headless, ""]`) and supervisor as a switched pane, and labels `herdr.rpc.transition`, `herdr.rpc.error`, `herdr.view=gui-v2` and the `herdr.rpc` route. The Pi RPC child publishes `herdr.pi`. App sets `herdr.headless` itself.
+- The plan has `headless: true`. After a loss the child gets the arguments without `--model`, `--provider`, `--thinking` and `--name` once the session has entries, so a model changed over RPC survives. No failure, exit or recovery fallback starts a terminal Pi: `herdr.rpc.error` says why and the process exits with status 1. The broker does not check the child's model and thinking level against the plan and refuses a switch to the terminal. Because the plan stages no model, the startup history check of a headless pane also accepts the `model_change`, `thinking_level_change` and `session_info` entries Pi saves when it starts (the broker asks for it in the checkpoint request); a terminal switch still refuses them.
+
+`test/rpc-pane-headless.integration.test.ts` runs the entry against a fake Core and the real broker.
+
 ## Try source changes
 
 To load the source without also loading an installed copy:
