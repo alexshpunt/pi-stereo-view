@@ -2513,7 +2513,8 @@ export class RpcPreviewView {
     const { zoom, revision } = this.type;
     if (row.kind === "startup") {
       return h_flex().w_full().min_w(0).justify_center().px(INSET)
-        .child(div().w_full().min_w(0).max_w(MAX_TRANSCRIPT_WIDTH + (this.activity ? 2 * BLOCK_INSET : 0))
+        .child(div().id(`rpc-startup-size-${row.id}/${this.bodyWidth(column)}/${revision}`)
+          .w_full().min_w(0).max_w(MAX_TRANSCRIPT_WIDTH + (this.activity ? 2 * BLOCK_INSET : 0))
           .on_size_change(size => this.measure(column, row, size.height / zoom, revision))
           .child(this.startup.render(t, this.metaRole(column).sizeDip, this.splitStorage, row.empty)));
     }

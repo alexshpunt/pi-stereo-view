@@ -528,6 +528,32 @@ test("renders chat and expanded Activity with a pre-A2 TextView host", async () 
   } finally { close(); }
 });
 
+test("remeasures the startup row after typography changes without accepting an old measurement", () => {
+  const fixture = renderSession("Paper", 520);
+  try {
+    const { view, draw } = fixture;
+    view.historyWindow = { start: 0, before: null, sessionId: "fixture-session" };
+    view.startup.sessionId = "fixture-session";
+    view.startup.open = false;
+    view.paintHistoryRows(view.chat);
+    const startup = view.chat.rows.find((row: any) => row.kind === "startup");
+    const index = view.chat.rows.indexOf(startup);
+    const observer = (root: Element) => [...root.walk()].find(el =>
+      String(el.identifier).startsWith(`rpc-startup-size-${startup.id}/`))!;
+    const old = observer(draw());
+    expect(old).toBeDefined();
+    old.fire("on_size_change", { height: 180 * defaultTypography.zoom });
+    setHostTypography({ ...defaultTypography, revision: defaultTypography.revision + 1 });
+    const fresh = observer(draw());
+    expect(fresh.identifier).not.toBe(old.identifier);
+    const before = view.chat.measured[index];
+    old.fire("on_size_change", { height: 999 * defaultTypography.zoom });
+    expect(view.chat.measured[index]).toBe(before);
+    fresh.fire("on_size_change", { height: 180 * defaultTypography.zoom });
+    expect(view.chat.measured[index]).toBe(180);
+    expect(view.chat.starts[index + 1] - view.chat.starts[index]).toBeGreaterThanOrEqual(180);
+  } finally { fixture.close(); }
+});
 test("applies a typography revision without replacing history or accepting stale sizes", () => {
   const { view, draw, close } = renderSession("Paper", 520);
   try {
