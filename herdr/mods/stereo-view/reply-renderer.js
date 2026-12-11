@@ -9,12 +9,13 @@ const DIAGRAM_RADIUS = 6;
 const DIAGRAM_LABEL_INSET = 12;
 const DIAGRAM_FALLBACK_GAP = 6;
 const INLINE_CODE_PADDING_EM = 0.175; // Each side, inside the chip; the native default is 4 px.
-function renderMarkdown(TextView, id, source, ctx, inheritSize = !!ctx.fontFamily) {
-  if (!ctx.type) return replyMarkdown(TextView, id, source, ctx.fontSize, ctx.fontFamily, inheritSize);
-  const view = textTypography(TextView.markdown(id, source).raw_html(false), markdownTypography(ctx.type, ctx.markdownCategory))
-    .static_code("panel")
-    .selectable(true).scrollable(false).w_full();
-  if (!ctx.inlineCode) return view;
+const BODY_WEIGHT = 400;
+export function renderMarkdown(TextView, id, source, ctx, inheritSize = !!ctx.fontFamily) {
+  const view = ctx.type
+    ? textTypography(TextView.markdown(id, source).raw_html(false), markdownTypography(ctx.type, ctx.markdownCategory))
+      .static_code("panel").selectable(true).scrollable(false).w_full()
+    : replyMarkdown(TextView, id, source, ctx.fontSize, ctx.fontFamily, inheritSize, ctx.unifiedTypography ? ctx.monoSize : undefined);
+  if (!ctx.inlineCode || typeof view.inline_code_style !== "function") return view;
   const { foreground, raised, surface } = ctx.theme;
   const background = ctx.markdownParent === undefined
     ? raised ?? surface

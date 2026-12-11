@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { HISTORY_COMMAND, HISTORY_STATUS, isEntryId, startupHistoryProof, type HistoryHead } from "./rpc-history-head.ts";
+import { STARTUP_CONTEXT_STATUS, startupContext } from "./rpc-startup-context.ts";
 
 /** RPC-only and opt-in by the broker. The TUI never registers the command or emits history state. */
 export function registerHistoryBridge(pi: ExtensionAPI) {
@@ -32,6 +33,13 @@ export function registerHistoryBridge(pi: ExtensionAPI) {
       let check: { request: string; baseLeaf?: string | null };
       try { check = JSON.parse(args); } catch { return; }
       if (!isEntryId(check?.request) || (check.baseLeaf != null && !isEntryId(check.baseLeaf))) return;
+      // Reuse the already requested checkpoint; never issue a second prompt for context metadata.
+      let options: unknown;
+      try {
+        const source = ctx as typeof ctx & { getSystemPromptOptions?: () => unknown };
+        options = source.getSystemPromptOptions?.();
+      } catch { /* Older or invalidated Pi contexts have no trusted catalogue. */ }
+      ctx.ui.setStatus(STARTUP_CONTEXT_STATUS, JSON.stringify(startupContext(ctx.sessionManager.getSessionId(), check.request, options)));
       send(ctx, "requested", check);
     },
   });

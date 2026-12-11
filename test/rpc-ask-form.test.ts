@@ -25,11 +25,12 @@ const paper = { background: "#ffffff", surface: "#ffffff", foreground: "#1b1b1e"
   selection: "#cfdcf5", working: "#9a6700", blocked: "#c93c2c", done: "#2f6fe4" };
 const typography = defaultTypography;
 const NOW = 1_700_000_000_000;
+const PRINT_CONTEXT = "There are 12 trays on the east bench.\nPrinting can’t start until you choose a quantity.\nThird line.\nFourth line is cut.";
 const PRINT = bridge.flow("f1", {
   title: "Confirm the print run",
   questions: [{
     id: "print", label: "Print", prompt: "How many labels should I print?", type: "single",
-    context: "There are 12 trays on the east bench.\nPrinting can’t start until you choose a quantity.\nThird line.\nFourth line is cut.",
+    context: PRINT_CONTEXT,
     options: [{ value: "12", label: "12 labels", recommended: true }, { value: "24", label: "24 labels" }, { value: "0", label: "Do not print" }],
   }],
 });
@@ -109,9 +110,11 @@ describe("the ask_user form as a dock occupant", () => {
     expect(texts(ask)).toEqual([
       "Confirm the print run", "Queue", "Print", "1 of 1",
       "How many labels should I print?",
-      "Context", "There are 12 trays on the east bench.\nPrinting can’t start until you choose a quantity.\nThird line.",
+      "Context",
       "Choose one", "Allow multiple", "12 labels", "Recommended", "24 labels", "Do not print", "Write your own", "Skip", "Next",
     ]);
+    const preview = [...ask.walk()].find(node => node.kind === "TextView.markdown");
+    expect(preview?.args[1]).toBe(PRINT_CONTEXT);
     expect(ids(ask)).toEqual(expect.arrayContaining(["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]));
     expect(label(tree, "rpc-ask-dismiss")).toBe("Cancel blocking form");
     // The terminals are a strip, not hidden, and the form is never taller than its room.

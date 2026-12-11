@@ -513,7 +513,8 @@ export function createWindowKit(host, memory = {}) {
       const body = div().id(`kw-${kind}-body`).flex_1().min_h(0).flex().flex_col().overflow_hidden()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // the body keeps its presses (selection, scrolling, fields); only the title drags
         .child(def.build(this));
-      const frame = v_flex().absolute().top(MARGIN).left(MARGIN).right(MARGIN).bottom(MARGIN).bg(def.background?.(t) ?? t.popover ?? t.surface ?? t.background).border_1()
+      const frame = v_flex().when(kind === "context", el => el.id("kw-context-frame").role("dialog").accessibility_label(title))
+        .absolute().top(MARGIN).left(MARGIN).right(MARGIN).bottom(MARGIN).bg(def.background?.(t) ?? t.popover ?? t.surface ?? t.background).border_1()
         .border_color(t.border).rounded(12).shadow_lg().overflow_hidden().text_color(t.foreground)
         .child(titleBar).child(body);
       const root = div().id(`kw-${kind}`).size_full().relative().key_context("KitWindow")

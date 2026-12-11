@@ -1,5 +1,6 @@
 import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { setOldTextViewBridge } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 
 const app = vi.hoisted(() => ({ opened: [] as any[], closed: [] as number[], next: 1 }));
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -28,7 +29,7 @@ const lines = (count: number) => Array.from({ length: count }, (_, index) => `li
 const QUESTION = (extra = {}) => ({ id: "q", label: "Print run", prompt: "Confirm?", type: "single", options: [], context: lines(3), ...extra });
 const FLOW = (question: any, flowId = "f1") => ({ flowId, questions: [question] });
 let currentKit: ReturnType<typeof createWindowKit>;
-afterEach(() => currentKit?.dispose());
+afterEach(() => { currentKit?.dispose(); setOldTextViewBridge(false); });
 
 function setup(question: any, call: (name: string, fields: any) => Promise<any> = async () => null) {
   app.opened.length = 0; app.closed.length = 0; app.next = 1;
@@ -71,10 +72,39 @@ describe("the context window", () => {
     expect(ctxWindow.isShown(kit, "f1", "q")).toBe(false);
   });
 
+  test("Markdown contexts use the native reply renderer rather than raw source rows", () => {
+    const source = "# Heading\n\n| A | B |\n| --- | --- |\n| one | two |";
+    for (const contextSource of [undefined, { kind: "file", name: "brief.md" }]) {
+      const { kit, flow, copy } = setup(QUESTION({ context: source, contextSource }));
+      ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+      const view = ctxWindow.buildContext(copy(), kit);
+      const markdown = [...view.walk()].find(node => node.kind === "TextView.markdown");
+      expect(markdown?.args[1]).toBe(source);
+      expect(markdown?.styles.get("scrollable")).toEqual([true]);
+      expect(markdown?.styles.get("focus_ring_color")).toEqual(["#1f62d0"]);
+    }
+  });
+
+  test("older Apps open Markdown context with the original scrollable rows", () => {
+    setOldTextViewBridge(true);
+    const source = "# Heading\n\n" + lines(100);
+    const { kit, flow, copy, flushLayout } = setup(QUESTION({ context: source }));
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    const window = copy();
+    ctxWindow.buildContext(window, kit);
+    flushLayout();
+    const view = ctxWindow.buildContext(window, kit);
+    expect([...view.walk()].some(node => node.kind === "v_virtual_list")).toBe(true);
+    expect(textOf(view)).toContain("line 99 of the context");
+  });
+
   test("a file context also identifies its basename in the floating window title", () => {
     const { kit, flow, copy } = setup(QUESTION({ contextSource: { kind: "file", name: "brief.txt" } }));
     ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
     expect(textOf(copy().render())).toContain("Print run · Context");
+    const frame = copy().render().byId("kw-context-frame");
+    expect(frame.styles.get("role")).toEqual(["dialog"]);
+    expect(frame.styles.get("accessibility_label")).toEqual(["Print run · Context"]);
     expect(kit.shared.defs.context.titleRole).toBe("dialog");
     expect(kit.shared.defs.context.titleDetail()).toBe("brief.txt");
   });
@@ -144,7 +174,7 @@ describe("the context window", () => {
 
   test("a context longer than the window keeps says so", () => {
     const total = MAX_CONTEXT + 5000;
-    const { kit, flow, loader, copy, flushLayout } = setup(QUESTION({ context: "x".repeat(MAX_CONTEXT), contextClipped: true, contextLength: total }));
+    const { kit, flow, loader, copy, flushLayout } = setup(QUESTION({ context: "x".repeat(MAX_CONTEXT), contextClipped: true, contextLength: total, contextSource: { kind: "file", name: "large.txt" } }));
     const entry = loader.entry(flow, flow.questions[0]);
     expect(loader.isTruncated(entry)).toBe(true);
     ctxWindow.toggleContext(kit, flow, flow.questions[0], {});

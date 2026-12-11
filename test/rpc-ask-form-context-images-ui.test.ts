@@ -13,7 +13,7 @@ import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { defineContextWindow } from "../herdr/mods/stereo-view/rpc-ask-context-window.js";
 // @ts-expect-error The Herdr mod ships as JavaScript.
 import { ContextLoader } from "../herdr/mods/stereo-view/rpc-ask-context.js";
-import { defaultTypography, Element, setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, setHostTheme, setNativeTextViewMaxLines, setOldTextViewBridge, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 // Slice C in the form: the context peek's Open button, the editor's image chips and Attach button, the chips on Review.
@@ -39,7 +39,7 @@ const QUESTION = {
 const PRINT = bridge.flow("f1", { title: "Confirm", questions: [QUESTION] });
 
 beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { setNativeTextViewMaxLines(false); setOldTextViewBridge(false); vi.unstubAllGlobals(); });
 
 const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
 const ids = (tree: Element) => [...tree.walk()].map(node => node.identifier).filter(Boolean);
@@ -87,11 +87,14 @@ function form(withImages = true) {
 }
 
 describe("the context peek", () => {
-  test("it has an Open button and the first three lines; Open and a click on the lines toggle the context window", () => {
+  test("inline context uses Markdown; Open and a click on the preview toggle the context window", () => {
     const { draw, open, close } = form();
     const tree = draw();
     expect(ids(tree)).toContain("rpc-ask-context-open");
-    expect(texts(tree.byId("rpc-ask-context"))).toContain("There are 12 trays.\nSecond line.\nThird line.");
+    expect(tree.byId("rpc-ask-context").styles.get("role")).toEqual(["group"]);
+    expect(tree.byId("rpc-ask-context").styles.get("accessibility_label")).toEqual(["Question context"]);
+    const markdown = [...tree.byId("rpc-ask-context").walk()].find(node => node.kind === "TextView.markdown");
+    expect(markdown?.args[1]).toBe(QUESTION.context);
     expect(texts(tree.byId("rpc-ask-context-open"))).toEqual(["Open"]);
     tree.byId("rpc-ask-context-open").fire("on_click");
     expect(open).toHaveBeenCalledWith("context", expect.anything());
@@ -101,13 +104,34 @@ describe("the context peek", () => {
     expect(close).toHaveBeenCalled();
   });
 
-  test("a prose file shows its basename and uses monospace; the same inline prose keeps the UI font", () => {
+  test("Markdown previews use native whole-line clamping when available", () => {
+    setNativeTextViewMaxLines(true);
+    const { draw, ctx } = form();
+    const fade = vi.fn(() => new Element("preview-fade"));
+    Object.assign(ctx, { paintOverflowFade: fade });
+    const markdown = [...draw().byId("rpc-ask-context").walk()].find(node => node.kind === "TextView.markdown");
+    expect(markdown?.styles.get("max_lines")).toEqual([3]);
+    expect(fade).not.toHaveBeenCalled();
+  });
+
+  test("older Apps keep the height-clamped Markdown preview and fade", () => {
+    setOldTextViewBridge(true);
+    const { draw, ctx } = form();
+    const fade = vi.fn(() => new Element("preview-fade"));
+    Object.assign(ctx, { paintOverflowFade: fade });
+    const tree = draw().byId("rpc-ask-context");
+    const markdown = [...tree.walk()].find(node => node.kind === "TextView.markdown");
+    expect(markdown?.styles.has("max_lines")).toBe(false);
+    expect([...tree.walk()].some(node => node.kind === "preview-fade")).toBe(true);
+  });
+
+  test("a prose file uses monospace; inline context uses the Markdown renderer", () => {
     const { draw, store } = form();
     const rendered = (value: string) => [...draw().byId("rpc-ask-context").walk()]
       .find(node => node.nodes.includes(value));
     const firstLines = "There are 12 trays.\nSecond line.\nThird line.";
-    expect(rendered(firstLines)).toBeDefined();
-    expect(rendered(firstLines)?.styles.get("font_family")).toEqual([typography.roles["composer.body"].family]);
+    const markdown = [...draw().byId("rpc-ask-context").walk()].find(node => node.kind === "TextView.markdown");
+    expect(markdown?.args[1]).toBe(QUESTION.context);
     expect(rendered("brief.txt")).toBeUndefined();
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", {
       questions: [{ ...QUESTION, contextSource: { kind: "file", name: "brief.txt" } }],
