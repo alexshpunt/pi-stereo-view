@@ -109,6 +109,14 @@ async function reopen(mode, reason = "") {
     await stop();
     cleanSocketDirectory();
     run("/usr/bin/flock", ["-x", "-w", "15", launch.lock, "/usr/bin/true"], 16_000);
+    if (launch.headless) {
+      // A headless pane has no terminal Pi to return to. Say why and end; the Core decides about another recovery.
+      try {
+        run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=", "herdr.rpc.transition=",
+          `herdr.rpc.error=${reason || "The headless Pi pane stopped."}`], 5_000);
+      } catch { /* Core may be restarting. */ }
+      process.exit(1);
+    }
     try {
       run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=",
         "herdr.rpc.transition=", `herdr.view=${mode}`, `herdr.rpc.error=${reason}`, `herdr.rpc.attempt=${attempt ?? ""}`], 5_000);
@@ -128,7 +136,8 @@ async function reopen(mode, reason = "") {
 
 function failed(reason) {
   const note = launch.recovery?.note;
-  void reopen("tui", `${reason} Reopening the saved Pi session in the terminal.${note ? ` ${note}` : ""}`);
+  // A headless pane has no terminal to reopen: it reports the reason and ends.
+  void reopen("tui", `${reason}${launch.headless ? "" : " Reopening the saved Pi session in the terminal."}${note ? ` ${note}` : ""}`);
 }
 
 function lostBroker(reason) {
@@ -216,6 +225,7 @@ function acceptEscape(socket) {
       socket.end('{"error":"The current Pi identity changed."}\n');
       return;
     }
+    if (launch.headless) { socket.end('{"error":"This agent runs headless and has no terminal view to return to."}\n'); return; }
     if (closing) { socket.end('{"error":"Pi is already switching views."}\n'); return; }
     socket.end('{"outcome":"switching"}\n');
     void reopen("tui");

@@ -139,6 +139,11 @@ function describeWork(rows: WireRow[]): string {
 export type LivePane = {
   directory?: string;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
+  /**
+   * The pane started straight in Pi RPC (LPT-2655) and has no terminal Pi to return to: `identity.model` and
+   * `identity.thinking` are not checked against the child, and a switch to the terminal or GUI v1 is refused.
+   */
+  headless?: boolean;
   sessionBoundary: SessionBoundary;
   piVersion?: string;
   verboseStartup?: boolean;
@@ -953,6 +958,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             await rpc(directBash ? "abort_bash" : "abort");
             result = { outcome: "stopped", key: "rpc" };
           } else {
+            if (live.headless) throw new HandoffRefusal("unavailable", "This agent runs headless and has no terminal view to return to.");
             if (message.mode !== "gui" && message.mode !== "tui") throw new Error("Choose GUI v1 or TUI.");
             const blocked = dialogs.current ? "dialog" : pasteState.staged.length ? "draft" : busy || mutation || aborting ? "busy" : undefined;
             if (blocked) throw new HandoffRefusal(blocked, "Finish the current turn, dialog, or attachments before switching.");
@@ -1206,7 +1212,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       advanceStartup("loading Pi RPC controls"));
     if (!session) throw new RpcPaneStartupError("controls");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
-      !session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking)) {
+      !live.headless && (!session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking))) {
       throw new RpcPaneStartupError("selection");
     }
     if (live && !writableCommand) throw new RpcPaneStartupError("composer");
