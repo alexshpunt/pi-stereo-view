@@ -129,7 +129,7 @@ export class HeadlessMiniView {
     const value = this.input.value();
     if (!value.trim() || this.pending) return;
     const sent = await this.action("prompt", { message: value, streamingBehavior: "steer", source: "mini" }, "Sent · notifying parent");
-    if (sent && this.input.value() === value) this.input.set_value("");
+    if (sent && !this.closed && this.input.value() === value) this.input.set_value("");
     this.wake();
   }
 
@@ -159,6 +159,7 @@ export class HeadlessMiniView {
     this.closed = true;
     this.client?.close();
     this.input.release();
+    this.scroll.release();
   }
 
   button(id, label, click, disabled = false) {
