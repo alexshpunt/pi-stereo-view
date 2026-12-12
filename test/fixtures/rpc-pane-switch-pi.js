@@ -37,7 +37,12 @@ if (args[0] !== "--mode") {
   let reserved = false;
   let settled = false;
   lines.on("line", line => {
-    const { type, id, message } = JSON.parse(line);
+    const { type, id, message, command } = JSON.parse(line);
+    if (type === "bash") {
+      writeFileSync(CASE_FILE + ".bash", JSON.stringify({ command }));
+      console.log(JSON.stringify({ type: "response", id, success: true, data: { output: "fixture listing", exitCode: 0, cancelled: false } }));
+      return;
+    }
     if (type === "prompt" && message.startsWith("/herdr-rpc-fence reserve ")) {
       reserved = true;
       console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",

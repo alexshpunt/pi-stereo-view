@@ -235,6 +235,31 @@ async function handoff(route: { owner: number; socket: string; session: string }
 }
 
 describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI and GUI v2", () => {
+  it("runs !ls as a shell command after switching a visible pane to GUI v2", async () => {
+    const current = await launch("normal");
+    const route = await current.waitForRoute();
+    const socket = createConnection(route.socket);
+    const lines = createInterface({ input: socket });
+    const incoming = lines[Symbol.asyncIterator]();
+    try {
+      await once(socket, "connect");
+      socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
+      socket.write(JSON.stringify({ op: "prompt", rq: 1, message: "!ls" }) + "\n");
+      for (;;) {
+        const line = await incoming.next();
+        if (line.done) throw new Error("GUI v2 relay closed before replying");
+        const packet = JSON.parse(line.value);
+        if (packet.rq === 1) {
+          expect(packet).not.toHaveProperty("error");
+          break;
+        }
+      }
+      expect(JSON.parse(readFileSync(join(current.dir, "core.json.bash"), "utf8"))).toEqual({ command: "ls" });
+    } finally {
+      lines.close();
+      socket.destroy();
+    }
+  });
   it.each([
     ["import", /broker.*load/i],
     ["legacy-import", /broker.*load/i],
