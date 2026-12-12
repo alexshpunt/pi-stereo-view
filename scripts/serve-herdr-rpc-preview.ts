@@ -262,6 +262,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         else reject(new Error(response.error || `Pi rejected ${type}`));
       });
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
+        // A broken pipe can arrive before the child close event. During startup,
+        // let close report the exit; the startup watchdog still bounds a live child.
+        if (error && !attached) return;
         if (error) pending.get(id)?.({ success: false, error: error.message });
         if (error) pending.delete(id);
       });
