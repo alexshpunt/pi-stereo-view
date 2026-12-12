@@ -15,7 +15,7 @@ socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
 
 /** A view owns only its relay, never the Pi process or the session file. */
 export class RpcPreviewClient {
-  constructor(spawnStream, cx, { socket, machine, writable = true }, changed, lost, notice, terminal, askRecords) {
+  constructor(spawnStream, cx, { socket, machine, writable = true }, changed, lost, notice, terminal, askRecords, processes) {
     if (!SOCKET.test(socket)) throw new Error("Invalid preview socket");
     this.cx = cx;
     this.writable = writable;
@@ -26,6 +26,7 @@ export class RpcPreviewClient {
     this.onTerminal = terminal;
     /** Receives the hub's `ask.*` records; see the ask store (LPT-2296). */
     this.onAsk = askRecords;
+    this.onProcesses = processes;
     this.rows = [];
     this.pending = new Map();
     this.sequence = 0;
@@ -47,6 +48,7 @@ export class RpcPreviewClient {
     this.stream.write(JSON.stringify({ op: "subscribe", writable: this.writable }));
     if (this.onTerminal) this.subscribeTerminals();
     if (this.onAsk) this.subscribeAsk();
+    if (this.onProcesses) this.stream.write(JSON.stringify({ op: "processes-subscribe" }));
   }
 
   /** Ask the hub for the ask_user picture. Sent again, it makes the hub send a fresh snapshot (a gap was seen). */
@@ -99,6 +101,8 @@ export class RpcPreviewClient {
     } else if (typeof packet.type === "string" && packet.type.startsWith("ask.")) {
       // The ask picture must never take the history connection down with it.
       try { this.onAsk?.(packet); } catch { /* A bad ask record is dropped. */ }
+    } else if (typeof packet.type === "string" && packet.type.startsWith("processes.")) {
+      this.onProcesses?.(packet);
     } else if (packet.type === "history-search") {
       if (this.search && this.search.token === packet.token) this.search.update(packet);
     } else if (packet.type === "notice" && typeof packet.message === "string") this.notice?.(packet.message);

@@ -77,7 +77,7 @@ async function setup() {
       }
     }`)
     .replace('  });\n  // An RPC Pi that never exits', '  };\n  lines.on("line", handle);\n  // An RPC Pi that never exits');
-  writeFileSync(join(packageDir, "cli.js"), source);
+  writeFileSync(join(packageDir, "cli.js"), `import ${JSON.stringify(pathToFileURL(join(root, "test/fixtures/lpt-2660-process-bridge.js")).href)};\n` + source);
   chmodSync(join(packageDir, "cli.js"), 0o755);
   symlinkSync(join(packageDir, "cli.js"), join(bin, "pi"));
   writeFileSync(hc, `#!${process.execPath}
@@ -129,7 +129,9 @@ console.log(JSON.stringify(record));
     do {
       const result = check();
       if (result !== undefined) return result;
-      if (pane?.exitCode !== null || pane?.signalCode !== null) throw new Error(`Pane exited: ${stderr}`);
+      if (pane?.exitCode !== null || pane?.signalCode !== null) {
+        throw new Error(`Pane exited (${pane?.exitCode ?? pane?.signalCode}): ${stderr}\nCore: ${JSON.stringify(state())}`);
+      }
       await sleep(20);
     } while (performance.now() < deadline);
     throw new Error(`Timed out: ${stderr}`);
@@ -140,7 +142,9 @@ console.log(JSON.stringify(record));
   });
   const requests = () => existsSync(promptsFile)
     ? readFileSync(promptsFile, "utf8").trim().split("\n").map(line => JSON.parse(line) as { type: string; message?: string; streamingBehavior?: string }) : [];
-  return { stateFile, readyFile, env, state, keeps, start, route, until, requests };
+  const events = (): Array<{ event: string; value: Record<string, unknown> }> => existsSync(stateFile + ".events")
+    ? readFileSync(stateFile + ".events", "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
+  return { stateFile, readyFile, env, state, keeps, start, route, until, requests, events };
 }
 
 async function request(route: Route, message: object): Promise<Outcome> {
@@ -154,7 +158,7 @@ async function request(route: Route, message: object): Promise<Outcome> {
   return JSON.parse(input.trim()) as Outcome;
 }
 
-async function guiPrompt(route: Route, message: string): Promise<void> {
+async function guiPrompt(route: Route, message: string, source?: "mini"): Promise<void> {
   const socket = connect(route.socket);
   socket.setEncoding("utf8");
   await once(socket, "connect");
@@ -177,7 +181,7 @@ async function guiPrompt(route: Route, message: string): Promise<void> {
     });
   });
   socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
-  socket.write(JSON.stringify({ op: "prompt", rq: 1, message }) + "\n");
+  socket.write(JSON.stringify({ op: "prompt", rq: 1, message, source }) + "\n");
   await result;
 }
 const send = (id: string, text: string, from: "app" | "gui", deadline = Date.now() + 10_000) =>
@@ -185,6 +189,73 @@ const send = (id: string, text: string, from: "app" | "gui", deadline = Date.now
 const status = (id: string) => ({ v: 1, op: "status", id });
 
 describe.skipIf(process.platform !== "linux")("headless broker message socket", () => {
+  it("relays process snapshots, kill results and mini actions through the real bridge", async () => {
+    const current = await setup();
+    const route = await current.route();
+    writeFileSync(current.readyFile, "ready");
+    const socket = connect(route.socket);
+    socket.setEncoding("utf8");
+    await once(socket, "connect");
+    const packets: Array<Record<string, unknown>> = [];
+    let input = "";
+    socket.on("data", data => {
+      input += data;
+      let end: number;
+      while ((end = input.indexOf("\n")) >= 0) {
+        packets.push(JSON.parse(input.slice(0, end)));
+        input = input.slice(end + 1);
+      }
+    });
+    socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
+    socket.write(JSON.stringify({ op: "processes-subscribe" }) + "\n");
+    try {
+      await current.until(() => packets.some(packet => packet.type === "ready") &&
+        packets.some(packet => packet.type === "processes.snapshot") ? true : undefined);
+      expect(packets).toContainEqual({ type: "processes.snapshot", processes: [{ address: "shell:worker", title: "Worker" }] });
+      socket.write(JSON.stringify({ op: "processes-kill", rq: 1, address: "shell:worker" }) + "\n");
+      await current.until(() => packets.some(packet => packet.type === "response" && packet.rq === 1) ? true : undefined);
+      expect(packets.find(packet => packet.type === "response" && packet.rq === 1)).toMatchObject({ result: { outcome: "stopped" } });
+      expect(current.events()).toContainEqual({ event: "action", value: { version: 1, action: "kill", address: "shell:worker" } });
+      socket.write(JSON.stringify({ op: "processes-kill", rq: 2, address: "shell:missing" }) + "\n");
+      await current.until(() => packets.some(packet => packet.type === "response" && packet.rq === 2) ? true : undefined);
+      expect(packets.find(packet => packet.type === "response" && packet.rq === 2)).toMatchObject({ result: { outcome: "failed", message: "fixture result" } });
+      expect(current.events().filter(item => item.event === "action" && item.value.action === "kill")).toHaveLength(1);
+    } finally { socket.destroy(); }
+    await guiPrompt(route, "mini message", "mini");
+    expect(current.requests().filter(({ message }) => message === "mini message")).toHaveLength(1);
+    expect(current.events().filter(item => item.event === "action")).toEqual([
+      { event: "action", value: { version: 1, action: "kill", address: "shell:worker" } },
+      { event: "action", value: { version: 1, action: "send", text: "mini message" } },
+    ]);
+  }, 90_000);
+
+  it("refuses process control from a read-only presentation subscriber", async () => {
+    const current = await setup();
+    const route = await current.route();
+    writeFileSync(current.readyFile, "ready");
+    const socket = connect(route.socket);
+    socket.setEncoding("utf8");
+    await once(socket, "connect");
+    const result = new Promise<Record<string, unknown>>((resolve, reject) => {
+      let input = "";
+      socket.setTimeout(10_000, () => socket.destroy(new Error("Process control timed out")));
+      socket.on("error", reject);
+      socket.on("data", data => {
+        input += data;
+        let end: number;
+        while ((end = input.indexOf("\n")) >= 0) {
+          const packet = JSON.parse(input.slice(0, end));
+          input = input.slice(end + 1);
+          if (packet.type === "ready") socket.write(JSON.stringify({ op: "processes-kill", rq: 1, address: "shell:worker" }) + "\n");
+          if (packet.type === "response" && packet.rq === 1) { socket.end(); resolve(packet.result); }
+        }
+      });
+    });
+    socket.write(JSON.stringify({ op: "subscribe", writable: false }) + "\n");
+    socket.write(JSON.stringify({ op: "processes-subscribe" }) + "\n");
+    expect(await result).toHaveProperty("error");
+  }, 90_000);
+
   it("retains early interleaved messages once, delivers literal prompts while busy, and forgets IDs after recovery", async () => {
     const current = await setup();
     const route = await current.route();
