@@ -52,8 +52,9 @@ export class HeadlessMiniView {
     } else if (visible && !this.client && (!this.retryAt || Date.now() >= this.retryAt)) this.connect();
     const now = Date.now();
     for (const [address, item] of this.held) if (item.endedAt && now - item.endedAt >= RETAIN) this.held.delete(address);
-    if (this.toast && now >= this.toast.until) this.toast = undefined;
-    if (visible && (this.busy || this.toast || this.held.size)) this.wake();
+    const toastExpired = this.toast && now >= this.toast.until;
+    if (toastExpired) this.toast = undefined;
+    if (visible && (toastExpired || this.busy || this.toast || this.held.size)) this.wake();
     this.cx.timer.after(TICK, () => this.tick());
   }
 
