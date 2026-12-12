@@ -969,6 +969,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       void (async () => {
         let result: unknown;
         if (op === "processes-kill") {
+          if (writer !== socket || !attached || shuttingDown || failure) throw new Error("This view cannot stop a process.");
           result = processHub ? await processHub.kill(socket, message.address) : { outcome: "failed", message: "Process control is unavailable." };
         } else if (op === "startup-context") {
           if (writer !== socket || !session || message.session !== session.sessionId || shuttingDown || failure) {
@@ -1073,6 +1074,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             const { prefix } = message.request as { prefix?: unknown };
             result = { items: await completeAnswerFiles(process.cwd(), prefix) };
           } else if (op === "abort") {
+            if (message.source === "mini" && (!busy || aborting)) throw new Error("There is no active turn to stop.");
             if (!aborting) {
               aborting = true;
               try {

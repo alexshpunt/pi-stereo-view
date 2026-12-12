@@ -201,10 +201,11 @@ export class HeadlessMiniView {
 
   tool(row, narrow) {
     const t = theme(), roles = typography().roles;
-    const status = row.status === "running" ? "Working" : row.status === "error" || row.status === "failed" ? "Failed" : "Done";
-    const color = status === "Working" ? t.working : status === "Failed" ? t.danger ?? t.ansi1 : t.done;
+    const status = row.status === "running" || row.status === "generating" || row.status === "queued" ? "Working"
+      : row.status === "failed" ? "Failed" : row.status === "completed" ? "Done" : "No result";
+    const color = status === "Working" ? t.working : status === "Failed" ? t.danger ?? t.ansi1 : status === "Done" ? t.done : t.muted;
     const mark = status === "Working" ? icon("mini-spinner", color).spin(SPIN_MS)
-      : icon(status === "Failed" ? "rpc-close" : "check", color);
+      : icon(status === "Done" ? "check" : "rpc-close", color);
     const result = h_flex().w_full().min_w(0).h(ROW).items_center().gap(GAP)
       .child(div().tooltip(status).child(mark));
     if (!narrow && row.clock) result.child(paintRole(div().flex_none().px(GAP).rounded(RADIUS), roles["settings.help"]).bg(t.raised).text_color(t.muted).child(row.clock));
@@ -222,11 +223,12 @@ export class HeadlessMiniView {
     const row = h_flex().w_full().min_w(0).h(ROW).items_center().gap(GAP)
       .child(icon(item.kind === "debug" ? "mini-debug" : "terminal", ended ? t.dim : t.done))
       .child(paintRole(div().min_w(0).truncate(), roles["code.toolName"]).text_color(ended ? t.muted : t.foreground).tooltip(item.address).child(item.address));
-    if (!narrow) row.child(paintRole(div().flex_1().min_w(0).truncate(), roles["code.toolHint"]).text_color(t.muted).tooltip(item.description).child(item.description));
+    if (this.confirm === item.address) row.child(paintRole(div().flex_1().min_w(0).truncate(), roles["settings.help"]).text_color(t.danger ?? t.ansi1).tooltip(`Kill ${item.address}?`).child(`Kill ${item.address}?`));
+    else if (!narrow) row.child(paintRole(div().flex_1().min_w(0).truncate(), roles["code.toolHint"]).text_color(t.muted).tooltip(item.description).child(item.description));
     else row.child(div().flex_1());
     if (ended) row.child(paintRole(div().flex_none(), roles["settings.help"]).text_color(t.muted).child(item.status));
     if (this.confirm === item.address) {
-      row.child(this.button(`confirm-${item.address}`, "Confirm kill", () => this.kill(item.address), !!this.pending));
+      row.child(this.button(`confirm-${item.address}`, "Kill", () => this.kill(item.address), !!this.pending));
       row.child(this.button(`cancel-${item.address}`, "Cancel", () => { this.confirm = undefined; this.wake(); }));
     } else if (!ended) row.child(this.button(`kill-${item.address}`, "Kill", () => { this.confirm = item.address; this.wake(); }, !!this.pending || !this.processConnected || !this.composer?.writable));
     return row;
@@ -252,7 +254,7 @@ export class HeadlessMiniView {
       .text_color(this.failure ? t.danger ?? t.ansi1 : this.busy ? t.working : waiting ? t.blocked : t.muted)
       .child(this.failure ? "Error" : !this.ready ? "Connecting…" : this.busy ? "Working" : waiting ? "Waiting for parent" : "Idle"));
     header.child(status);
-    if (this.busy) header.child(this.button("stop", "Stop", () => this.stop(), !!this.pending || !this.composer?.writable));
+    if (this.busy) header.child(this.button("stop", this.pending === "abort" ? "Stopping…" : "Stop", () => this.stop(), !!this.pending || !this.composer?.writable));
     const body = v_flex().id("headless-mini-body").flex_1().min_h(0).min_w(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll).p(PAD).gap(PAD);
     if (this.failure) body.child(paintRole(div(), roles["settings.help"]).text_color(t.danger ?? t.ansi1).child(this.failure));
     if (!this.ready && !this.rows.length) body.child(empty("Connecting to agent…"));
@@ -263,6 +265,7 @@ export class HeadlessMiniView {
     }
     const footer = v_flex().w_full().flex_none().px(PAD).pb(GAP);
     if (this.toast) footer.child(paintRole(div(), roles["settings.help"]).text_color(this.toast.error ? t.danger ?? t.ansi1 : t.muted).child(this.toast.text));
+    else if (this.pending === "prompt") footer.child(paintRole(div(), roles["settings.help"]).text_color(t.muted).child("Sending…"));
     const field = paintRole(Input.new(this.input).size_full(), roles["settings.control"]);
     footer.child(h_flex().w_full().items_center().gap(GAP).rounded(RADIUS).bg(t.input).border_1()
       .border_color(this.inputFocused ? t.accent : t.border)

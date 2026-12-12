@@ -185,6 +185,33 @@ const send = (id: string, text: string, from: "app" | "gui", deadline = Date.now
 const status = (id: string) => ({ v: 1, op: "status", id });
 
 describe.skipIf(process.platform !== "linux")("headless broker message socket", () => {
+  it("refuses process control from a read-only presentation subscriber", async () => {
+    const current = await setup();
+    const route = await current.route();
+    writeFileSync(current.readyFile, "ready");
+    const socket = connect(route.socket);
+    socket.setEncoding("utf8");
+    await once(socket, "connect");
+    const result = new Promise<Record<string, unknown>>((resolve, reject) => {
+      let input = "";
+      socket.setTimeout(10_000, () => socket.destroy(new Error("Process control timed out")));
+      socket.on("error", reject);
+      socket.on("data", data => {
+        input += data;
+        let end: number;
+        while ((end = input.indexOf("\n")) >= 0) {
+          const packet = JSON.parse(input.slice(0, end));
+          input = input.slice(end + 1);
+          if (packet.type === "ready") socket.write(JSON.stringify({ op: "processes-kill", rq: 1, address: "shell:worker" }) + "\n");
+          if (packet.type === "response" && packet.rq === 1) { socket.end(); resolve(packet.result); }
+        }
+      });
+    });
+    socket.write(JSON.stringify({ op: "subscribe", writable: false }) + "\n");
+    socket.write(JSON.stringify({ op: "processes-subscribe" }) + "\n");
+    expect(await result).toHaveProperty("error");
+  }, 90_000);
+
   it("retains early interleaved messages once, delivers literal prompts while busy, and forgets IDs after recovery", async () => {
     const current = await setup();
     const route = await current.route();
