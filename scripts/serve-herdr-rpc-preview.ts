@@ -901,12 +901,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         }
         const previous = headlessMessages.status(key);
         if (previous.outcome !== "unknown") {
-          reply(previous.outcome === "failed" ? { v: 1, id: key, outcome: "queued" } : previous);
+          reply(previous);
           return;
         }
         if (shuttingDown || failure) { reply(refuse(failure ?? "The pane is stopping.")); return; }
         void headlessMessages.answer(key, message.text, message.deadline).then(result => {
-          // A failed delivery is observable through status, never as a refusal to take it.
+          // The first send reports a taken message as queued; status or a repeated send exposes failure.
           reply(result.outcome === "failed" ? { v: 1, id: key, outcome: "queued" } : result);
         });
         return;

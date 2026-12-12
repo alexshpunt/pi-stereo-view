@@ -216,6 +216,8 @@ describe.skipIf(process.platform !== "linux")("headless broker message socket", 
     expect(await request(route, send("rejected", "reject-me", "app"))).toMatchObject({ id: "rejected", outcome: "queued" });
     await current.until(asyncNever(() => request(route, status("rejected")), answer => answer.outcome === "failed"));
     expect(await request(route, status("rejected"))).toMatchObject({ id: "rejected", outcome: "failed", reason: "fixture rejection" });
+    expect(await request(route, send("rejected", "reject-me", "app"))).toMatchObject({ id: "rejected", outcome: "failed", reason: "fixture rejection" });
+    expect(current.requests().filter(({ message }) => message === "reject-me")).toHaveLength(1);
 
     pane!.kill("SIGKILL");
     await once(pane!, "exit");
