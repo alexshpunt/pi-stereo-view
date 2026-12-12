@@ -65,7 +65,9 @@ test("uses native Markdown only when opted in and keeps the reader anchored duri
   class Element {
     nodes: unknown[] = [];
     props: Record<string, unknown> = {};
-    constructor(public source?: string) {
+    source?: string;
+    constructor(source?: string) {
+      this.source = source;
       return new Proxy(this, { get(target, prop, receiver) {
         if (prop in target) return Reflect.get(target, prop, receiver);
         return (value: unknown) => {

@@ -72,7 +72,9 @@ function harness(stored?: string, probe?: ProbeFixture) {
     scrollable = false;
     /** The last arguments of every style or layout call, by method name. */
     styles: Record<string, any[]> = {};
-    constructor(readonly kind: string) {
+    readonly kind: string;
+    constructor(kind: string) {
+      this.kind = kind;
       return new Proxy(this, { get(target, prop, receiver) {
         if (prop in target) return (target as any)[prop];
         if (prop === "when") return (condition: boolean, style: (el: Element) => Element) => condition ? style(receiver) : receiver;

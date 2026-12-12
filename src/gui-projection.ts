@@ -26,7 +26,9 @@ export interface GuiProjectionRow {
 export class GuiProjection {
   private readonly ids = new WeakMap<Component, Map<string, string>>();
   private next = 0;
-  constructor(private readonly pane: string) {}
+  private readonly pane: string;
+
+  constructor(pane: string) { this.pane = pane; }
 
   scan(nodes: readonly NativeProjectionNode[]): GuiProjectionRow[] {
     const rows: GuiProjectionRow[] = [];

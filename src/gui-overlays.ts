@@ -28,7 +28,9 @@ export class GuiOverlays {
   private rows = 0;
   private disposed = false;
 
-  constructor(private readonly host: Host) {}
+  private readonly host: Host;
+
+  constructor(host: Host) { this.host = host; }
 
   private layouts(): Layout[] {
     return (this.host.renderedOverlayLayouts ?? []).filter(layout =>

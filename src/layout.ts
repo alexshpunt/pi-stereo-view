@@ -63,8 +63,11 @@ function memoized(inputs: (width: number) => unknown[], render: (width: number) 
 }
 
 class PanelScrollView extends ScrollView {
-  constructor(component: Component, options: ScrollViewOptions, private readonly interact: () => void, active: () => boolean) {
+  private readonly interact: () => void;
+
+  constructor(component: Component, options: ScrollViewOptions, interact: () => void, active: () => boolean) {
     super(component, options);
+    this.interact = interact;
     // Pi sends keyboard scrolling and native search to the primary ScrollView; follow the active panel.
     Object.defineProperty(this, "primary", { get: active });
   }
@@ -89,9 +92,18 @@ class ButtonStack extends VStack {
   private style: "icons" | "text" = "icons";
   private lastLayout = "";
 
-  constructor(private readonly items: StackChild[], private readonly controls: { index: number; icon: number; compactIcon?: number }[],
-    private readonly titleLength?: number, private readonly fill?: Component) {
+  private readonly items: StackChild[];
+  private readonly controls: { index: number; icon: number; compactIcon?: number }[];
+  private readonly titleLength?: number;
+  private readonly fill?: Component;
+
+  constructor(items: StackChild[], controls: { index: number; icon: number; compactIcon?: number }[],
+    titleLength?: number, fill?: Component) {
     super();
+    this.items = items;
+    this.controls = controls;
+    this.titleLength = titleLength;
+    this.fill = fill;
   }
 
   setStyle(style: "icons" | "text"): void {
@@ -179,9 +191,11 @@ class TranscriptRows extends VStack {
 
 class TranscriptRoot extends VStack {
   private readonly owned: Component[];
+  private readonly unhandled: (event: TuiMouseEvent) => void;
 
-  constructor(children: StackChild[], private readonly unhandled: (event: TuiMouseEvent) => void) {
+  constructor(children: StackChild[], unhandled: (event: TuiMouseEvent) => void) {
     super(children);
+    this.unhandled = unhandled;
     this.owned = [...this.children];
   }
 
@@ -203,14 +217,25 @@ class TranscriptRoot extends VStack {
 }
 
 class TranscriptPane extends VStack {
-  constructor(private readonly header: Component, private readonly view: ScrollView, private readonly height: () => number,
-    private readonly widgets?: ScrollView, private readonly widgetsVisible: () => boolean = () => false) {
+  private readonly header: Component;
+  private readonly view: ScrollView;
+  private readonly height: () => number;
+  private readonly widgets?: ScrollView;
+  private readonly widgetsVisible: () => boolean;
+
+  constructor(header: Component, view: ScrollView, height: () => number,
+    widgets?: ScrollView, widgetsVisible: () => boolean = () => false) {
     super([
       { component: header, basis: "auto", shrink: 0 },
       { component: view, basis: 0, grow: 1, minSize: 1 },
       ...(widgets ? [{ component: widgets, basis: "auto" as const, minSize: 0,
         visible: () => widgetsVisible() }] : []),
     ]);
+    this.header = header;
+    this.view = view;
+    this.height = height;
+    this.widgets = widgets;
+    this.widgetsVisible = widgetsVisible;
   }
 
   override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
@@ -349,21 +374,45 @@ export class TranscriptLayout {
   /** Set by `markTerminalStarted()`; terminal queries wait for it. */
   private terminalStarted = false;
 
+  readonly preferences: Preferences;
+  private readonly theme: () => Theme;
+  private readonly warn: (message: string) => void;
+  private readonly save: () => void;
+  private readonly timestamps: TranscriptTimestamps;
+  private readonly openSettings: () => void;
+  private readonly copy?: (text: string | undefined) => void;
+  private readonly getTools: () => readonly ToolInfo[];
+  private readonly nested: NestedCalls;
+  private readonly getEditor: () => Component | undefined;
+  /** Show a problem that stops the split, with a way to report it. */
+  private readonly report: (problem: Problem) => void;
+
   constructor(
-    readonly preferences: Preferences,
-    private readonly theme: () => Theme,
-    private readonly warn: (message: string) => void,
-    private readonly save: () => void,
-    private readonly timestamps: TranscriptTimestamps,
-    private readonly openSettings: () => void,
-    private readonly copy?: (text: string | undefined) => void,
-    private readonly getTools: () => readonly ToolInfo[] = () => [],
-    private readonly nested = new NestedCalls(),
-    private readonly getEditor: () => Component | undefined = () => undefined,
-    /** Show a problem that stops the split, with a way to report it. */
-    private readonly report: (problem: Problem) => void = problem => this.warn("pi-stereo-view " + problem.summary +
+    preferences: Preferences,
+    theme: () => Theme,
+    warn: (message: string) => void,
+    save: () => void,
+    timestamps: TranscriptTimestamps,
+    openSettings: () => void,
+    copy?: (text: string | undefined) => void,
+    getTools: () => readonly ToolInfo[] = () => [],
+    nested = new NestedCalls(),
+    getEditor: () => Component | undefined = () => undefined,
+    report: (problem: Problem) => void = problem => this.warn("pi-stereo-view " + problem.summary +
       (problem.error === undefined ? "" : ": " + (problem.error instanceof Error ? problem.error.message : String(problem.error)))),
-  ) {}
+  ) {
+    this.preferences = preferences;
+    this.theme = theme;
+    this.warn = warn;
+    this.save = save;
+    this.timestamps = timestamps;
+    this.openSettings = openSettings;
+    this.copy = copy;
+    this.getTools = getTools;
+    this.nested = nested;
+    this.getEditor = getEditor;
+    this.report = report;
+  }
 
   /** The zoom the split shows: the user's, or Activity while a Pi window maximizes it. */
   private get zoom(): Preferences["zoom"] {

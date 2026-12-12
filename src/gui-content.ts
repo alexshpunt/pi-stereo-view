@@ -11,7 +11,9 @@ export class GuiContent {
   private nextId = 0;
   private revision = 0;
 
-  constructor(private readonly index: NativeContentIndex) {}
+  private readonly index: NativeContentIndex;
+
+  constructor(index: NativeContentIndex) { this.index = index; }
 
   page(pane: Pane, start: number, count: number, width: number): GuiPage {
     this.index.beginFrame();

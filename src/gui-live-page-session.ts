@@ -10,7 +10,10 @@ export class LivePageSession {
   private readonly ids = new WeakMap<object, string>();
   private leaf: string | undefined;
 
-  constructor(private readonly session: Session) {
+  private readonly session: Session;
+
+  constructor(session: Session) {
+    this.session = session;
     this.sessionId = session.getSessionId();
     this.cwd = session.getCwd();
     this.resetBranch();

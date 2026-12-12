@@ -221,13 +221,25 @@ export class NativeContentIndex {
   private usageEnabled = false;
   private pass?: { active: boolean; verified?: { children: Component[]; length: number; last?: Component; parts: number; revision: number; trees: boolean; usage: boolean } };
 
+  private readonly source: Container;
+  readonly nested: NestedCalls;
+  readonly nestedTrees: () => boolean;
+  private readonly showUsage: () => boolean;
+  private readonly userTimes?: { prepare(components: Component[]): void; userTime(component: Component): number | undefined };
+
   /**
    * With `nestedTrees` on, a parented output panel is split into the native parts of its nested calls, which Activity
    * shows as the caller's tree. Off, the panel stays one original entry beside its owner.
    */
-  constructor(private readonly source: Container, readonly nested = new NestedCalls(), readonly nestedTrees: () => boolean = () => true,
-    private readonly showUsage: () => boolean = () => false,
-    private readonly userTimes?: { prepare(components: Component[]): void; userTime(component: Component): number | undefined }) {}
+  constructor(source: Container, nested = new NestedCalls(), nestedTrees: () => boolean = () => true,
+    showUsage: () => boolean = () => false,
+    userTimes?: { prepare(components: Component[]): void; userTime(component: Component): number | undefined }) {
+    this.source = source;
+    this.nested = nested;
+    this.nestedTrees = nestedTrees;
+    this.showUsage = showUsage;
+    this.userTimes = userTimes;
+  }
 
   /**
    * Native history cannot change while Pi lays out one frame, so the panes of a pass

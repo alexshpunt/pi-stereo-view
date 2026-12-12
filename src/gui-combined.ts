@@ -18,7 +18,13 @@ export class GuiCombinedDocument {
   private width?: number;
   private closed = false;
 
-  constructor(private readonly source: Container, private readonly terminalWidth: () => number) {}
+  private readonly source: Container;
+  private readonly terminalWidth: () => number;
+
+  constructor(source: Container, terminalWidth: () => number) {
+    this.source = source;
+    this.terminalWidth = terminalWidth;
+  }
 
   beginFrame(): void {}
   setViewport(_provider: (() => DocumentViewport | undefined) | undefined, _requestRender?: () => void): void {}

@@ -35,9 +35,14 @@ export class GuiHistorySearch {
   private readonly sessions: Partial<Record<Pane, Session>> = {};
   private disposed = false;
 
-  constructor(private readonly documents: Record<Pane, NativeDocument>,
-    /** Invalidate the pane's frame and notify its GUI after search presentation changes. */
-    private readonly changed: (pane: Pane) => void = () => {}) {}
+  private readonly documents: Record<Pane, NativeDocument>;
+  /** Invalidate the pane's frame and notify its GUI after search presentation changes. */
+  private readonly changed: (pane: Pane) => void;
+
+  constructor(documents: Record<Pane, NativeDocument>, changed: (pane: Pane) => void = () => {}) {
+    this.documents = documents;
+    this.changed = changed;
+  }
 
   open(pane: Pane, viewport: GuiSearchViewport): GuiSearchState {
     if (this.disposed) throw new Error("Search is closed");

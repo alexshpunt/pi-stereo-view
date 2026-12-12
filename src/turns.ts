@@ -189,7 +189,12 @@ const MOVED_COLORS = 1024;
 export class BackgroundShift {
   private readonly moved = new Map<string, string>();
   private readonly exempt: string;
-  constructor(private readonly offset: RgbColor, private readonly mode: TerminalColorMode, exempt: string) {
+  private readonly offset: RgbColor;
+  private readonly mode: TerminalColorMode;
+
+  constructor(offset: RgbColor, mode: TerminalColorMode, exempt: string) {
+    this.offset = offset;
+    this.mode = mode;
     this.exempt = exempt.slice(2, -1);
   }
   /** SGR parameters of a background with this offset added, in the terminal's color mode. */
