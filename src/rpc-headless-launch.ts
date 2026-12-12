@@ -17,7 +17,9 @@ export type PiPackage = {
   };
 };
 
-type OpenedSession = { getSessionFile(): string | undefined; getSessionId(): string; getHeader(): { cwd?: string } | null };
+type OpenedSession = { getSessionFile(): string | undefined; getSessionId(): string; getHeader(): { cwd?: string } | null;
+  getBranch(): Array<{ type: string; provider?: string; modelId?: string; thinkingLevel?: string }>;
+  buildSessionContext(): { messages: unknown[] } };
 
 export type ParsedPiArgs = {
   help?: boolean; version?: boolean; mode?: string; print?: boolean; export?: string; noSession?: boolean; resume?: boolean;
@@ -30,8 +32,7 @@ export type ParsedPiArgs = {
 export class HeadlessLaunchError extends Error {}
 
 const SESSION_VALUE_FLAGS = new Set(["--session", "--session-id"]);
-/** Chosen by the session itself on a later start; leaving them out keeps a model change made through RPC. */
-const SESSION_STATE_FLAGS = new Set(["--model", "--provider", "--thinking", "--name", "-n"]);
+const NAME_FLAGS = new Set(["--name", "-n"]);
 const SESSION_FLAGS = new Set(["-c", "--continue"]);
 const FIRST_START_ONLY = new Set(["--herdr-workflow-recovery"]);
 
@@ -116,11 +117,7 @@ export function openSession(pi: PiPackage, parsed: ParsedPiArgs, cwd: string): {
   return { file: realpathSync(file), id: session.getSessionId(), created };
 }
 
-/**
- * `args` start the RPC child the first time: the given arguments with the session pinned to `file`.
- * `resumeArgs` reopen it after a loss: the same without model, thinking and name, so the session's own state
- * (a model changed over RPC, a name already saved) is not overwritten. `agentDir` stays in both.
- */
+/** The launch arguments and the recovery arguments retain model selection, including for a header-only session. */
 export function headlessChildArgs(rest: string[], file: string, agentDir?: string): { args: string[]; resumeArgs: string[] } {
   const args: string[] = [];
   const resumeArgs: string[] = [];
@@ -128,11 +125,32 @@ export function headlessChildArgs(rest: string[], file: string, agentDir?: strin
     const arg = rest[i]!;
     if (SESSION_VALUE_FLAGS.has(arg)) i++;
     else if (SESSION_FLAGS.has(arg) || FIRST_START_ONLY.has(arg)) continue;
-    else if (SESSION_STATE_FLAGS.has(arg)) args.push(arg, ...(i + 1 < rest.length ? [rest[++i]!] : []));
+    else if (NAME_FLAGS.has(arg)) args.push(arg, ...(i + 1 < rest.length ? [rest[++i]!] : []));
     else { args.push(arg); resumeArgs.push(arg); }
   }
   const tail = agentDir ? ["--agent-dir", agentDir] : [];
   return { args: ["--session", file, ...args, ...tail], resumeArgs: ["--session", file, ...resumeArgs, ...tail] };
+}
+
+/** Pi only restores selection automatically when its session context contains messages. */
+export function headlessResumeArgs(pi: PiPackage, file: string, args: string[]): string[] {
+  const session = pi.SessionManager.open(file);
+  const branch = session.getBranch().reverse();
+  const hasMessages = session.buildSessionContext().messages.length > 0;
+  const model = branch.find(entry => entry.type === "model_change" && entry.provider && entry.modelId);
+  const thinking = branch.find(entry => entry.type === "thinking_level_change" && entry.thinkingLevel);
+  const omit = new Set<string>();
+  if (hasMessages || model) { omit.add("--provider"); omit.add("--model"); }
+  if (hasMessages || thinking) omit.add("--thinking");
+  const result: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (omit.has(arg)) i++;
+    else result.push(arg);
+  }
+  if (!hasMessages && model) result.push("--provider", model.provider!, "--model", model.modelId!);
+  if (!hasMessages && thinking) result.push("--thinking", thinking.thinkingLevel!);
+  return result;
 }
 
 /** The Herdr CLI the same way Herdr's orchestration finds it. */

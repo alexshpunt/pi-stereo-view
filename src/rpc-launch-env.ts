@@ -4,6 +4,15 @@
 // its plan. The base list is defined in section 2.0 of the herdr-core crash report
 // (scripts/crash-harness/crash-report-lpt-2247.md); test/rpc-launch-env.test.ts pins this implementation.
 
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+/** Resolve a headless child's effective profile from its own working directory and home. */
+export function effectiveAgentDir(value: string | undefined, cwd: string, home = homedir()): string {
+  const path = value || join(home, ".pi", "agent");
+  return resolve(cwd, path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
+}
+
 /** Names that are always part of the launch. */
 export const LAUNCH_VARIABLES = ["PI_CODING_AGENT_DIR", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY"] as const;
 

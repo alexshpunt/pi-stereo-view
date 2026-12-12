@@ -9,12 +9,12 @@ import type { MessagePort } from "node:worker_threads";
 import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 import { savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
-import { launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
+import { effectiveAgentDir, launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
 import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-pane-keep.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { historyMetric } from "./rpc-history-telemetry.ts";
 import { installedRuntime } from "./rpc-installed.ts";
-import { HeadlessLaunchError, checkHeadlessArgs, findHc, findPiEntry, headlessChildArgs, loadPiPackage, openSession, splitAgentDir } from "./rpc-headless-launch.ts";
+import { HeadlessLaunchError, checkHeadlessArgs, findHc, findPiEntry, headlessChildArgs, headlessResumeArgs, loadPiPackage, openSession, splitAgentDir } from "./rpc-headless-launch.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
@@ -43,8 +43,8 @@ type Plan = LivePane["identity"] & { version: number; entry: string; args: strin
   env: Record<string, string> | string; lock: string; fence: string; sessionBoundary?: SessionBoundary; attempt?: string;
   /** Started by `launch` straight in Pi RPC (LPT-2655): there is no terminal Pi, so no failure or exit ever reopens one. */
   headless?: true;
-  /** The RPC child's arguments after a loss, instead of `args`, when the saved session already has entries. */
-  resumeArgs?: string[] };
+  /** The launch selection is retained for a session that has no saved messages. */
+  resumeArgs?: string[]; agentDir?: string };
 
 /** What a TUI needs to reopen the same session and folder without the plan. It travels in the recovery command itself. */
 type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: Record<string, string> };
@@ -245,9 +245,11 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
       String(process.pid),
       process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined)], env: { ...process.env, [OWNER]: String(process.pid) } },
-    async start(socket, pid) {
+    async start(socket, pid, signal) {
       await waitForRpcLabel(plan, pid);
-      labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket }),
+      if (signal?.aborted) throw new RpcPaneStartupError("exited");
+      labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket,
+        ...(plan.headless ? { agentDir: plan.agentDir ?? effectiveAgentDir(process.env.PI_CODING_AGENT_DIR, plan.cwd) } : {}) }),
         "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2",
         "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
     },
@@ -310,8 +312,9 @@ export async function serveStagedPane(file: string, view: string, directory: str
   historyMetric({ diagnostic: "stereo-history-handoff", point: "broker-thread" });
   try {
     const saved = loadPlan(file);
-    // After a loss a headless pane keeps the session's own model and name once the session has entries.
-    const resumed = recovery && saved.headless && saved.resumeArgs && recovery.position.leafId !== null ? { args: saved.resumeArgs } : undefined;
+    // Pi restores a saved selection itself only when the session contains messages.
+    const resumed = recovery && saved.headless && saved.resumeArgs
+      ? { args: headlessResumeArgs(await loadPiPackage(saved.entry), saved.sessionFile, saved.resumeArgs) } : undefined;
     const plan = { ...saved, ...resumed, ...recovery?.position };
     labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "", "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
     await runBroker(plan, view, { directory, port, notify }, recovery);
@@ -420,12 +423,12 @@ export async function launchHeadlessPane(argv: string[]): Promise<never> {
   if (process.platform !== "linux" || !process.execve) throw new PaneError("A headless Pi pane needs Linux and Node 24 with process replacement.");
   if (!terminal || !process.env.HC_TERMINAL_SOCKET || !isAbsolute(hc)) throw new PaneError("A headless Pi pane needs a pane started by the Herdr App.");
   const { agentDir: agentDirFlag, rest } = splitAgentDir(argv);
-  if (agentDirFlag) process.env.PI_CODING_AGENT_DIR = agentDirFlag;
+  const agentDir = effectiveAgentDir(agentDirFlag ?? process.env.PI_CODING_AGENT_DIR, process.cwd(), process.env.HOME);
+  process.env.PI_CODING_AGENT_DIR = agentDir;
   const entry = findPiEntry(process.env);
   const pi = await loadPiPackage(entry);
   const parsed = pi.parseArgs(rest);
   checkHeadlessArgs(parsed);
-  const agentDir = pi.getAgentDir();
   const installed = installedRuntime(import.meta.url, agentDir);
   for (const program of [SETPRIV, FLOCK, fileURLToPath(installed.runtime), entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
   execFileSync(SETPRIV, ["--pdeathsig", "KILL", "/usr/bin/true"], { timeout: 3000, stdio: "ignore" });
@@ -433,7 +436,7 @@ export async function launchHeadlessPane(argv: string[]): Promise<never> {
   if (owner.pid !== process.pid || owner.keep !== true || owner.state !== "live") throw new PaneError("Only the root of a kept Herdr pane can start a headless Pi.");
 
   const session = openSession(pi, parsed, process.cwd());
-  const { args, resumeArgs } = headlessChildArgs(rest, session.file, agentDirFlag);
+  const { args, resumeArgs } = headlessChildArgs(rest, session.file, agentDirFlag ? agentDir : undefined);
   const position = await savedSessionPosition(session.file);
   const top = recoveryDirectory(agentDir);
   const lock = join(top, `${createHash("sha256").update(session.file).digest("hex")}.lock`);
@@ -441,7 +444,7 @@ export async function launchHeadlessPane(argv: string[]): Promise<never> {
   const env = launchEnvironment(process.env, args);
   // No terminal Pi acknowledges a fence, and the model and reasoning level are whatever Pi resolves for this session.
   const plan: Plan = { version: PLAN_VERSION, sessionId: session.id, sessionFile: session.file, leafId: position.leafId, model: "", thinking: "",
-    entry, args, resumeArgs, cwd: process.cwd(), terminal, hc, env, lock, fence: "", sessionBoundary: position.sessionBoundary, headless: true };
+    entry, args, resumeArgs, cwd: process.cwd(), terminal, hc, env, lock, fence: "", sessionBoundary: position.sessionBoundary, headless: true, agentDir };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const command = recoverCommand(file, HEADLESS_VIEW, "", fileURLToPath(installed.runtime));
   const start = stageSupervisor(plan, file, HEADLESS_VIEW, undefined, installed);

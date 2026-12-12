@@ -127,7 +127,7 @@ console.log(JSON.stringify(record));
   }
   const route = () => until(() => {
     const label = readCore()?.labels["herdr.rpc"];
-    return label ? JSON.parse(label) as { version: number; owner: number; pid: number; session: string; socket: string } : undefined;
+    return label ? JSON.parse(label) as { version: number; owner: number; pid: number; session: string; socket: string; agentDir: string } : undefined;
   });
   return { env, work, agentDir, marker, keepRequests, readCore, spawnPane, start, until, route, file };
 }
@@ -146,7 +146,7 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     expect(sessionFiles(current.agentDir)).toHaveLength(1);
     const header = JSON.parse(readFileSync(session!, "utf8").trim());
     expect(header).toMatchObject({ type: "session", cwd: current.work });
-    expect(route).toMatchObject({ version: 1, owner: child.pid, session: header.id });
+    expect(route).toMatchObject({ version: 1, owner: child.pid, session: header.id, agentDir: current.agentDir });
     const record = current.readCore()!;
     expect(record).toMatchObject({ pid: child.pid, state: "live", labels: { "herdr.view": "gui-v2", "herdr.rpc.transition": "", "herdr.rpc.error": "" },
       child: { cwd: current.work, sessionFile: session }, recovered: false });
@@ -161,16 +161,17 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     expect(folder).toBe(current.work);
     expect(env).toEqual({ HERDR_HEADLESS: "1", PI_CODING_AGENT_DIR: current.agentDir, PI_OFFLINE: "1" });
     const plan = JSON.parse(readFileSync(command[3]!, "utf8"));
-    expect(plan).toMatchObject({ headless: true, sessionId: header.id, sessionFile: session, entry: expect.stringContaining("cli.js") });
+    expect(plan).toMatchObject({ headless: true, agentDir: current.agentDir, sessionId: header.id, sessionFile: session, entry: expect.stringContaining("cli.js"),
+      resumeArgs: ["--session", session, "--no-tools", "--model", "offline/fixture", "--thinking", "off"] });
   });
 
-  it("reopens a lost pane in Pi RPC with the session's own model, never in a TUI", async () => {
+  it.each(["empty", "custom"])("reopens a lost %s session with its launch selection, never in a TUI", async kind => {
     const current = await setup();
     current.start(["--no-tools", "--model", "offline/fixture", "--thinking", "off", "--name", "helper", "--herdr-depth", "1"]);
     await current.route();
     const [session] = sessionFiles(current.agentDir);
-    // The session has an entry now, so recovery leaves its model, thinking level and name to the saved session.
-    appendFileSync(session!, JSON.stringify({ type: "custom", id: "e1", parentId: null, timestamp: "2026-01-01T00:00:00.000Z", customType: "x", data: {} }) + "\n");
+    // An unrelated entry does not make Pi restore model and thinking; retain the launch selection.
+    if (kind === "custom") appendFileSync(session!, JSON.stringify({ type: "custom", id: "e1", parentId: null, timestamp: "2026-01-01T00:00:00.000Z", customType: "x", data: {} }) + "\n");
     pane!.kill("SIGKILL");
     await once(pane!, "exit");
     const { command, folder, env } = current.keepRequests[0]!.recover;
@@ -180,8 +181,56 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
     await current.route();
     expect(current.readCore()).toMatchObject({ recovered: true, labels: { "herdr.view": "gui-v2" } });
-    expect(current.readCore()!.childArgs).toEqual(["--mode", "rpc", "--session", session, "--no-tools", "--herdr-depth", "1", "--herdr-workflow-recovery"]);
+    expect(current.readCore()!.childArgs).toEqual(["--mode", "rpc", "--session", session, "--no-tools", "--model", "offline/fixture", "--thinking", "off", "--herdr-depth", "1", "--herdr-workflow-recovery"]);
     expect(existsSync(current.marker)).toBe(false);
+  });
+
+  it.each(["default", "relative", "tilde", "flag"] as const)("records the resolved %s profile across recovery", async profile => {
+    const current = await setup();
+    const home = current.env.HOME!;
+    const expected = profile === "default" ? join(home, ".pi", "agent")
+      : profile === "relative" ? join(current.work, "profile") : join(home, "profile");
+    if (profile === "default") delete current.env.PI_CODING_AGENT_DIR;
+    else current.env.PI_CODING_AGENT_DIR = profile === "relative" ? "profile" : "~/profile";
+    const args = profile === "flag" ? ["--agent-dir", "~/profile"] : [];
+    if (profile === "flag") current.env.PI_CODING_AGENT_DIR = "/wrong-profile";
+    current.start(args);
+    expect((await current.route()).agentDir).toBe(expected);
+    const { command, folder, env } = current.keepRequests[0]!.recover;
+    expect(env.PI_CODING_AGENT_DIR).toBe(expected);
+    expect(JSON.parse(readFileSync(command[3]!, "utf8")).agentDir).toBe(expected);
+    pane!.kill("SIGKILL");
+    await once(pane!, "exit");
+    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), labels: {}, pid: undefined, childArgs: undefined }));
+    const recovered = current.spawnPane(command, folder, { ...current.env, PI_CODING_AGENT_DIR: "/wrong-recovery", HC_SCOPE: "recovered" });
+    pane = recovered;
+    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
+    expect((await current.route()).agentDir).toBe(expected);
+    expect(current.keepRequests[1]!.recover.env.PI_CODING_AGENT_DIR).toBe(expected);
+  });
+
+  it.each([false, true])("restores a later model and thinking change (has messages: %s)", async hasMessages => {
+    const current = await setup();
+    current.start(["--provider", "original", "--model", "first", "--thinking", "low"]);
+    await current.route();
+    const [session] = sessionFiles(current.agentDir);
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    appendFileSync(session!, [
+      { type: "model_change", id: "e1", parentId: null, timestamp, provider: "new", modelId: "second" },
+      { type: "thinking_level_change", id: "e2", parentId: "e1", timestamp, thinkingLevel: "high" },
+    ].map(entry => JSON.stringify(entry) + "\n").join(""));
+    if (hasMessages) appendFileSync(session!, JSON.stringify({ type: "message", id: "e3", parentId: "e2", timestamp,
+      message: { role: "user", content: [{ type: "text", text: "hello" }], timestamp: 1 } }) + "\n");
+    pane!.kill("SIGKILL");
+    await once(pane!, "exit");
+    const { command, folder, env } = current.keepRequests[0]!.recover;
+    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), labels: {}, pid: undefined, childArgs: undefined }));
+    const recovered = current.spawnPane(command, folder, { ...current.env, ...env, HC_SCOPE: "recovered" });
+    pane = recovered;
+    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
+    await current.route();
+    expect(current.readCore()!.childArgs).toEqual(["--mode", "rpc", "--session", session,
+      ...(hasMessages ? [] : ["--provider", "new", "--model", "second", "--thinking", "high"]), "--herdr-workflow-recovery"]);
   });
 
   it("ends with the reason and no TUI when its Pi RPC child cannot start", async () => {
