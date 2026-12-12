@@ -33,6 +33,7 @@ import { toolCallHeader, type ToolCallHeader } from "../src/rpc-tool-specialties
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { projectHistoryWindow, RpcPreviewHistory, type HistoryRow, type RpcEvent } from "../src/rpc-preview-history.ts";
 import { RpcPreviewSendQueue, type PendingSend, type SendMode, type SendReceipt } from "../src/rpc-preview-send-queue.ts";
+import { HeadlessMessageQueue } from "../src/rpc-headless-message-queue.ts";
 import { originalToolPayload, toolCopyChunk } from "../src/rpc-tool-payload.ts";
 import { COMPOSER_FOOTER_STATUS, COMPOSER_STATUS, RpcPreviewFooter } from "../src/rpc-preview-footer.ts";
 import { COMPOSER_COMMAND, routeRpcInput, type RpcCommand } from "../src/rpc-input.ts";
@@ -151,7 +152,7 @@ export type LivePane = {
   startupProgress(phase: number, value: number): void;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   spawn?(program: string, args: string[], env: NodeJS.ProcessEnv): import("../src/rpc-pane-process.ts").RpcPaneProcess;
-  start(socket: string, pid: number): Promise<void>;
+  start(socket: string, pid: number, signal?: AbortSignal): Promise<void>;
   ready(signal: AbortSignal): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
@@ -199,6 +200,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let composer: Record<string, unknown> = {};
   const footer = new RpcPreviewFooter();
   const sendQueue = new RpcPreviewSendQueue();
+  const headlessMessages = new HeadlessMessageQueue(text => messagePrompt({ message: text }, "steer", 0));
   let pasteState: { attached: number; staged: unknown[]; followUpKeys?: string[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let historyFailure: string | undefined;
@@ -615,13 +617,13 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
-  async function messagePrompt(fields: { message: string }, behavior: SendMode): Promise<unknown> {
+  async function messagePrompt(fields: { message: string }, behavior: SendMode, timeout?: number): Promise<unknown> {
     if (busy) {
       sendQueue.begin(fields.message, behavior);
       wake();
     }
     try {
-      return await rpc("prompt", { ...fields, streamingBehavior: behavior });
+      return await rpc("prompt", { ...fields, streamingBehavior: behavior }, timeout);
     } finally {
       sendQueue.finish();
       wake();
@@ -629,7 +631,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }
 
   async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void): Promise<unknown> {
-    const input = routeRpcInput(text, commands);
+    const input = live?.headless ? { type: "prompt" as const, fields: { message: text }, command: undefined } : routeRpcInput(text, commands);
     if (input.type !== "prompt" || input.command) throw new Error("Send a message, or put the questions aside before running a command.");
     // Pi runs input hooks and validates the real prompt before reporting that it was queued. Never release the wait for
     // a refused, handled, or unconfirmed prompt, or for any prompt that did not come from the writable composer.
@@ -644,7 +646,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }
 
   async function submit(text: string, behavior: SendMode, acknowledge: () => void): Promise<unknown> {
-    const input = routeRpcInput(text, commands);
+    const input = live?.headless ? { type: "prompt" as const, fields: { message: text }, command: undefined } : routeRpcInput(text, commands);
     const command = input.type === "prompt" && input.command;
     const direct = input.type !== "prompt" || command;
     if (busy && direct) throw new Error("Wait for Pi to finish before running a command.");
@@ -877,12 +879,38 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     });
     socket.on("error", () => socket.destroy());
     let reading = 0;
+    let oneShot = false;
     receiveLines(socket, MAX_RPC_PREVIEW_REQUEST, line => {
-      if (reading >= MAX_CONCURRENT_REQUESTS) { socket.destroy(); return; }
+      if (oneShot || reading >= MAX_CONCURRENT_REQUESTS) { socket.destroy(); return; }
       let message: Record<string, unknown>;
       try { message = JSON.parse(line); } catch { socket.destroy(); return; }
       if (!message || typeof message !== "object") { socket.destroy(); return; }
       const { op, rq, id } = message;
+      if (message.v === 1 && (op === "send" || op === "status")) {
+        oneShot = true;
+        const key = typeof id === "string" ? id : "";
+        const refuse = (reason: string) => ({ v: 1, id: key, outcome: "refused", reason });
+        const reply = (result: object) => { if (!socket.destroyed) socket.end(JSON.stringify(result) + "\n"); };
+        if (!live?.headless) { reply(refuse("This route does not accept headless messages.")); return; }
+        if (!key || key.length > 512) { reply(refuse("A valid message ID is required.")); return; }
+        if (op === "status") { reply(headlessMessages.status(key)); return; }
+        if (typeof message.text !== "string" || !message.text.trim() ||
+            (message.from !== "app" && message.from !== "gui") ||
+            typeof message.deadline !== "number" || !Number.isSafeInteger(message.deadline)) {
+          reply(refuse("Invalid message request.")); return;
+        }
+        const previous = headlessMessages.status(key);
+        if (previous.outcome !== "unknown") {
+          reply(previous.outcome === "failed" ? { v: 1, id: key, outcome: "queued" } : previous);
+          return;
+        }
+        if (shuttingDown || failure) { reply(refuse(failure ?? "The pane is stopping.")); return; }
+        void headlessMessages.answer(key, message.text, message.deadline).then(result => {
+          // A failed delivery is observable through status, never as a refusal to take it.
+          reply(result.outcome === "failed" ? { v: 1, id: key, outcome: "queued" } : result);
+        });
+        return;
+      }
       if (op === "subscribe") {
         if (message.writable === true) {
           writableSubscribers.add(socket);
@@ -1057,7 +1085,13 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                   acknowledged = true;
                   send(socket, { type: "response", rq, result: { ok: true } });
                 };
-                result = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge) : await submit(text, behavior, acknowledge);
+                const deliver = () => waitId ? submitDuringAnswerWait(text, waitId, acknowledge) : submit(text, behavior, acknowledge);
+                if (live?.headless) {
+                  const entry = headlessMessages.send(randomUUID(), text, deliver);
+                  await entry.done;
+                  if (entry.result.outcome === "failed") throw new Error(entry.result.reason);
+                  result = { ok: true };
+                } else result = await deliver();
               } else {
                 const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
@@ -1202,6 +1236,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   });
   try {
     const writerOpening = "opening the saved session in Pi RPC";
+    let earlyRoute: Promise<{ error?: unknown }> | undefined;
+    if (live?.headless) {
+      server.listen(path);
+      await once(server, "listening");
+      if (!pi.pid) await once(pi, "spawn");
+      if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
+      // Publish as soon as the child's identity is authenticated, while the rest of startup continues.
+      earlyRoute = live.start(path, pi.pid, readiness.signal).then(() => ({}), error => ({ error }));
+    }
     advanceStartup(writerOpening);
     // The kept root owns the cold-writer watchdog. The standalone preview keeps its own timeout.
     const readState = () => rpc("get_state", {}, 0) as Promise<SessionState>;
@@ -1231,15 +1274,21 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     startupPhase = "socket";
     advanceStartup("opening the private GUI v2 connection");
     publish();
-    server.listen(path);
-    await once(server, "listening");
+    if (!live?.headless) {
+      server.listen(path);
+      await once(server, "listening");
+    }
     if (live) {
       startupPhase = "route";
       advanceStartup("connecting the Pi RPC process to Herdr");
       if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
-      await live.start(path, pi.pid);
+      if (earlyRoute) {
+        const route = await earlyRoute;
+        if (route.error) throw route.error;
+      } else await live.start(path, pi.pid);
       if (pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
+    if (live?.headless) headlessMessages.start();
     attached = true;
     if (askCheckpointPending) scheduleAskCheckpoint();
     wake();
