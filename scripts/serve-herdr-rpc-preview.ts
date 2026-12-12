@@ -42,6 +42,7 @@ import { RpcDialogs } from "../src/rpc-dialogs.ts";
 import { exactSpecialtyField, requestedTool } from "../src/rpc-specialty-payload.ts";
 import { AskBridgeHub } from "../src/ask-bridge-hub.ts";
 import { TerminalBridgeHub } from "../src/terminal-bridge-hub.ts";
+import { ProcessBridgeHub } from "../src/process-bridge-hub.ts";
 import { runningBackground, switchRefusal, switchRefusalCode } from "../src/switch-refusal.ts";
 import type { TerminalEnd } from "../src/rpc-terminal-notices.ts";
 
@@ -164,10 +165,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const path = join(directory, "s");
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
   const hub = await TerminalBridgeHub.listen(directory);
+  const processHub = live?.headless ? await ProcessBridgeHub.listen(directory) : undefined;
   const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint);
   const program = live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi");
   const childArgs = live?.launch.args ?? ["--mode", "rpc", "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args];
-  const env = { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env() };
+  const env = { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env(), ...(processHub?.env() ?? {}) };
   const pi = live?.spawn ? live.spawn(program, childArgs, env)
     : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
   const history = new RpcPreviewHistory(Date.now, true);
@@ -927,6 +929,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         return;
       }
       if (op === "terminal-subscribe") { hub.subscribe(socket); return; }
+      if (op === "processes-subscribe") {
+        if (processHub) processHub.subscribe(socket);
+        else send(socket, { type: "processes.state", connected: false });
+        return;
+      }
       if (op === "ask-subscribe") { askHub.subscribe(socket); return; }
       if (op === "history-search") {
         if (listeners.has(socket)) startSearch(message);
@@ -954,14 +961,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (op === "ask-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
         ? message.attempt : undefined;
       void (async () => {
         let result: unknown;
-        if (op === "startup-context") {
+        if (op === "processes-kill") {
+          result = processHub ? await processHub.kill(socket, message.address) : { outcome: "failed", message: "Process control is unavailable." };
+        } else if (op === "startup-context") {
           if (writer !== socket || !session || message.session !== session.sessionId || shuttingDown || failure) {
             throw new Error("Startup context is unavailable for this session.");
           }
@@ -1056,6 +1065,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           if (writer !== socket) throw new Error("Another view owns the composer");
           if (shuttingDown) throw new Error("Wait for the pane to finish switching.");
           if (failure || attachmentFailure) throw new Error(failure ?? attachmentFailure);
+          if (message.source === "mini" && (op === "prompt" || op === "abort") && !processHub?.connected) {
+            throw new Error("This action is unavailable while the process bridge is disconnected.");
+          }
           if (op === "control" && (message.request as { action?: string } | null)?.action === "complete-files") {
             // Read only: keep completion usable while Pi is blocked on the answer and never send a prompt.
             const { prefix } = message.request as { prefix?: unknown };
@@ -1063,8 +1075,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           } else if (op === "abort") {
             if (!aborting) {
               aborting = true;
-              try { await rpc(directBash ? "abort_bash" : "abort"); }
-              finally { aborting = false; }
+              try {
+                await rpc(directBash ? "abort_bash" : "abort");
+                if (message.source === "mini") await processHub!.action("stop", { ...((typeof message.turn === "string" || typeof message.turn === "number") ? { turn: message.turn } : {}) });
+              } finally { aborting = false; }
             }
           } else {
             if (dialogs.current) throw new Error("Answer Pi's open dialog first.");
@@ -1080,10 +1094,19 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                 if (typeof message.message !== "string") throw new Error("A prompt is required");
                 const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
                 if (!text) throw new Error("A prompt is required");
+                let actionNotice: Promise<void> | undefined;
+                const notifySend = () => actionNotice ??= processHub!.action("send", { text });
                 const acknowledge = () => {
                   if (acknowledged) return;
                   acknowledged = true;
-                  send(socket, { type: "response", rq, result: { ok: true } });
+                  if (message.source !== "mini") {
+                    send(socket, { type: "response", rq, result: { ok: true } });
+                    return;
+                  }
+                  void notifySend().then(
+                    () => send(socket, { type: "response", rq, result: { ok: true } }),
+                    error => send(socket, { type: "response", rq, result: { error: errorMessage(error) } }),
+                  );
                 };
                 const deliver = () => waitId ? submitDuringAnswerWait(text, waitId, acknowledge) : submit(text, behavior, acknowledge);
                 if (live?.headless) {
@@ -1092,6 +1115,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                   if (entry.result.outcome === "failed") throw new Error(entry.result.reason);
                   result = { ok: true };
                 } else result = await deliver();
+                if (message.source === "mini") await notifySend();
               } else {
                 const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
@@ -1197,6 +1221,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     assets.close();
     historyImages.clear();
     hub.close();
+    processHub?.close();
     askHub.close();
     await dataSource?.close().catch(() => undefined);
     for (const socket of clients) socket.destroy();

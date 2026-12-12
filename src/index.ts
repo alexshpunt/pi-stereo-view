@@ -47,6 +47,10 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     registerHistoryBridge(pi);
     const { registerStartupBridge } = await import("./rpc-startup-bridge.ts");
     registerStartupBridge(pi);
+    if (process.env.PI_STEREO_PROCESS_SOCKET) {
+      const { registerProcessBridge } = await import("./process-bridge.ts");
+      registerProcessBridge(pi);
+    }
   }
   let layout: TranscriptLayout | undefined;
   let host: TUI | undefined;

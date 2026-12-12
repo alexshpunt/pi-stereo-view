@@ -15,6 +15,7 @@ import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SET
 import { createBoundedImageStore } from "./image-pruner.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { loadRpcComposer, RpcPreviewView } from "./rpc-preview-view.js";
+import { HeadlessMiniView } from "./headless-mini-view.js";
 import { paintRole } from "./rpc-typography.js";
 import { stereoViewShown } from "./view-placement.js";
 import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
@@ -315,7 +316,10 @@ export default class StereoView extends View {
       return;
     }
     if (props()?.rpcSocket !== undefined) {
-      this.rpcPreview = new RpcPreviewView(cx, hostApi.spawnStream, imageStore, isShown);
+      const terminal = terminals().find(item => item.address === terminalAddress());
+      this.rpcPreview = terminal?.labels?.["herdr.headless"] === "true"
+        ? new HeadlessMiniView(cx, hostApi.spawnStream, isShown, terminal)
+        : new RpcPreviewView(cx, hostApi.spawnStream, imageStore, isShown);
       if (!checking() && props()?.view === "gui-v2") cx.spawn(async () => {
         for (;;) {
           const command = await nextCommand();
