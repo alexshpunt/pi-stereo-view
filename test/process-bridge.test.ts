@@ -47,7 +47,9 @@ test("views receive process changes and a confirmed stop reports one user action
   const messages = records(client);
   const view = await accepted;
   cleanup.push(() => { view.destroy(); });
+  expect(hub.subscriberCount).toBe(0);
   hub.subscribe(view);
+  expect(hub.subscriberCount).toBe(1);
   await until(() => messages.some(message => message.type === "processes.state"));
   expect(messages).not.toContainEqual(expect.objectContaining({ type: "processes.snapshot" }));
 
@@ -97,4 +99,6 @@ test("views receive process changes and a confirmed stop reports one user action
   await until(() => !hub.connected);
   await expect(hub.action("send", { text: "lost" })).rejects.toThrow();
   expect(actions).toHaveLength(3);
+  client.destroy();
+  await until(() => hub.subscriberCount === 0);
 });

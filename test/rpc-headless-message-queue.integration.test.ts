@@ -129,7 +129,9 @@ console.log(JSON.stringify(record));
     do {
       const result = check();
       if (result !== undefined) return result;
-      if (pane?.exitCode !== null || pane?.signalCode !== null) throw new Error(`Pane exited: ${stderr}`);
+      if (pane?.exitCode !== null || pane?.signalCode !== null) {
+        throw new Error(`Pane exited (${pane?.exitCode ?? pane?.signalCode}): ${stderr}\nCore: ${JSON.stringify(state())}`);
+      }
       await sleep(20);
     } while (performance.now() < deadline);
     throw new Error(`Timed out: ${stderr}`);

@@ -14,6 +14,7 @@ export class ProcessBridgeHub {
   private readonly pending = new Map<string, Pending>();
   private readonly actions = new Map<string, { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
   get connected(): boolean { return !!this.plugin && !this.plugin.destroyed; }
+  get subscriberCount(): number { return this.views.size; }
   private serial = 0;
   private readonly token = randomBytes(24).toString("hex");
   private constructor(private readonly path: string) { this.server = createServer(socket => this.accept(socket)); }

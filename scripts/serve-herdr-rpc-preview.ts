@@ -871,6 +871,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       closed.abort();
       clearTransfer();
       listeners.delete(socket);
+      if (HISTORY_METRICS && live?.headless) setImmediate(() => historyMetric({ diagnostic: "stereo-headless-subscribers",
+        history: listeners.size, processes: processHub?.subscriberCount ?? 0 }));
       clients.delete(socket);
       writableSubscribers.delete(socket);
       if (writer === socket) {
@@ -921,6 +923,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (listeners.has(socket)) return;
         publish();
         listeners.set(socket, { sent: [], writing: false, dirty: false });
+        if (HISTORY_METRICS && live?.headless) historyMetric({ diagnostic: "stereo-headless-subscribers",
+          history: listeners.size, processes: processHub?.subscriberCount ?? 0 });
         send(socket, { type: "reset" });
         void sendRows(socket);
         const index = indexAfterAttach;
@@ -930,7 +934,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       if (op === "terminal-subscribe") { hub.subscribe(socket); return; }
       if (op === "processes-subscribe") {
-        if (processHub) processHub.subscribe(socket);
+        if (processHub) {
+          processHub.subscribe(socket);
+          if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-headless-subscribers",
+            history: listeners.size, processes: processHub.subscriberCount });
+        }
         else send(socket, { type: "processes.state", connected: false });
         return;
       }
@@ -1267,6 +1275,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (live?.headless) {
       server.listen(path);
       await once(server, "listening");
+      if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-headless-subscribers", history: 0, processes: 0 });
       if (!pi.pid) await once(pi, "spawn");
       if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
       // Publish as soon as the child's identity is authenticated, while the rest of startup continues.
