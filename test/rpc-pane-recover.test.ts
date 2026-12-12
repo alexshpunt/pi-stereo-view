@@ -4,8 +4,19 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recoverPane, rpcChildArgs, type Host } from "../src/rpc-pane-runtime.ts";
 
-class Exec { constructor(readonly program: string, readonly args: string[], readonly env: NodeJS.ProcessEnv) {} }
-class Reopen { constructor(readonly mode: string, readonly reason: string) {} }
+class Exec {
+  readonly program: string;
+  readonly args: string[];
+  readonly env: NodeJS.ProcessEnv;
+  constructor(program: string, args: string[], env: NodeJS.ProcessEnv) {
+    this.program = program; this.args = args; this.env = env;
+  }
+}
+class Reopen {
+  readonly mode: string;
+  readonly reason: string;
+  constructor(mode: string, reason: string) { this.mode = mode; this.reason = reason; }
+}
 
 let dir: string;
 let session: string;

@@ -5,7 +5,8 @@ import { GuiCombinedDocument } from "../src/gui-combined.ts";
 class WidthSensitive implements Component {
   width = 0;
   events: Array<{ type: string; width: number }> = [];
-  constructor(private readonly wraps: boolean) {}
+  private readonly wraps: boolean;
+  constructor(wraps: boolean) { this.wraps = wraps; }
   render(width: number): string[] {
     this.width = width;
     return this.wraps && width < 20 ? ["first", "second"] : ["single"];

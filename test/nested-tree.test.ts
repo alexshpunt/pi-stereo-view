@@ -22,7 +22,8 @@ class ToolExecutionComponent extends Text {
   isPartial = false;
   result = { content: [{ type: "text", text: "SAVED-PARENT-FIXTURE" }] };
   setExpanded(): void {}
-  constructor(readonly toolCallId: string) { super("NATIVE-LEAF-FIXTURE", 0, 0); }
+  readonly toolCallId: string;
+  constructor(toolCallId: string) { super("NATIVE-LEAF-FIXTURE", 0, 0); this.toolCallId = toolCallId; }
 }
 const render = (tree: NestedTree) => tree.render(100).map(stripTerminalSequences);
 function click(tree: NestedTree, y: number, x = 12) {

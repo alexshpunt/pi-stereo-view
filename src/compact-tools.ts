@@ -51,8 +51,15 @@ export class CompactTool implements Component {
   private clockSpan?: { start: number; end: number };
   private clockPressed = false;
 
-  constructor(private readonly summary: () => ToolSummary, private readonly theme: () => Theme,
-    private readonly options: CompactToolOptions = {}) {}
+  private readonly summary: () => ToolSummary;
+  private readonly theme: () => Theme;
+  private readonly options: CompactToolOptions;
+
+  constructor(summary: () => ToolSummary, theme: () => Theme, options: CompactToolOptions = {}) {
+    this.summary = summary;
+    this.theme = theme;
+    this.options = options;
+  }
 
   /** Semantic header state for views that draw the same disclosure without terminal glyphs. */
   projection() {

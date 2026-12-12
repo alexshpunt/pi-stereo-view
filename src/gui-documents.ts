@@ -64,10 +64,19 @@ export class GuiDocuments {
   private readonly jumps: Partial<Record<Pane, { serial: number; top: number; at: number }>> = {};
   private disposed = false;
 
-  constructor(private readonly documents: Record<Pane, GuiDocument> & { combined?: GuiDocument },
-    private readonly beforeFrame: () => void = () => {},
-    private readonly requestRender: () => void = () => {},
-    private readonly focus: (target: TuiMouseDispatchTarget["component"]) => void = () => {}) {
+  private readonly documents: Record<Pane, GuiDocument> & { combined?: GuiDocument };
+  private readonly beforeFrame: () => void;
+  private readonly requestRender: () => void;
+  private readonly focus: (target: TuiMouseDispatchTarget["component"]) => void;
+
+  constructor(documents: Record<Pane, GuiDocument> & { combined?: GuiDocument },
+    beforeFrame: () => void = () => {},
+    requestRender: () => void = () => {},
+    focus: (target: TuiMouseDispatchTarget["component"]) => void = () => {}) {
+    this.documents = documents;
+    this.beforeFrame = beforeFrame;
+    this.requestRender = requestRender;
+    this.focus = focus;
     for (const pane of ["chat", "activity", "combined"] as const) {
       documents[pane]?.setViewport(() => this.viewports[pane], () => {
         this.invalidate(pane);

@@ -6,7 +6,8 @@ import { NativeDocument } from "../src/native.ts";
 import { CompactMessage, TranscriptTimestamps } from "../src/timestamps.ts";
 
 class UserMessageComponent extends Container {
-  constructor(readonly text: string) { super(); this.addChild(new Text(text, 0, 0)); }
+  readonly text: string;
+  constructor(text: string) { super(); this.text = text; this.addChild(new Text(text, 0, 0)); }
 }
 class ToolExecutionComponent extends Text {
   toolCallId = "first";
@@ -15,7 +16,8 @@ class ToolExecutionComponent extends Text {
   result = { content: [{ type: "text", text: "FULL\nTOOL RESULT" }] };
 }
 class CustomMessageComponent extends Text {
-  constructor(readonly message: { content: string; details: { parentToolCallId: string } }) { super(message.content, 0, 0); }
+  readonly message: { content: string; details: { parentToolCallId: string } };
+  constructor(message: { content: string; details: { parentToolCallId: string } }) { super(message.content, 0, 0); this.message = message; }
 }
 function setup(...components: Component[]) {
   const source = new Container();
@@ -121,8 +123,10 @@ test("copies a native text renderer's source rather than its padding and wrappin
   class CustomEntryComponent extends Container {
     entry = { data: { parentToolCallId: "missing" } };
     customComponent: Text;
-    constructor(readonly original: string) {
+    readonly original: string;
+    constructor(original: string) {
       super();
+      this.original = original;
       this.customComponent = new Text(original, 1, 1);
       this.addChild(this.customComponent);
     }

@@ -22,13 +22,29 @@ export class GuiSurface {
   private structure: Component[] = [];
   private gestures = new Map<SurfacePointer["button"], { target: Dispatched["target"]; x: number; y: number; moved: boolean; clickCount: number }>();
 
-  constructor(private readonly dialog: () => Component | undefined,
-    private readonly focus: () => Component | null,
-    private readonly requestRender: () => void = () => {},
-    private readonly setFocus: (component: Component) => void = () => {},
-    private readonly passive = false,
-    private readonly terminalWidth: () => number | undefined = () => undefined,
-    private readonly classifyPiWindow?: (component: Component | undefined) => boolean) {}
+  private readonly dialog: () => Component | undefined;
+  private readonly focus: () => Component | null;
+  private readonly requestRender: () => void;
+  private readonly setFocus: (component: Component) => void;
+  private readonly passive: boolean;
+  private readonly terminalWidth: () => number | undefined;
+  private readonly classifyPiWindow?: (component: Component | undefined) => boolean;
+
+  constructor(dialog: () => Component | undefined,
+    focus: () => Component | null,
+    requestRender: () => void = () => {},
+    setFocus: (component: Component) => void = () => {},
+    passive = false,
+    terminalWidth: () => number | undefined = () => undefined,
+    classifyPiWindow?: (component: Component | undefined) => boolean) {
+    this.dialog = dialog;
+    this.focus = focus;
+    this.requestRender = requestRender;
+    this.setFocus = setFocus;
+    this.passive = passive;
+    this.terminalWidth = terminalWidth;
+    this.classifyPiWindow = classifyPiWindow;
+  }
 
   private restore(owner: Component): void {
     try {

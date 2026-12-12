@@ -38,9 +38,28 @@ export class NestedTree extends Container {
   private nodes = new Map<string, Node>();
   private mode?: boolean;
 
-  constructor(readonly rootId: string, private readonly calls: NestedCalls, private readonly theme: () => Theme,
-    private readonly present: (name: string) => ToolPresentation, private readonly compact: () => boolean, private readonly changed: () => void, private readonly gutter: () => number = () => 0,
-    private readonly metrics?: MetricDisplay) { super(); }
+  readonly rootId: string;
+  private readonly calls: NestedCalls;
+  private readonly theme: () => Theme;
+  private readonly present: (name: string) => ToolPresentation;
+  private readonly compact: () => boolean;
+  private readonly changed: () => void;
+  private readonly gutter: () => number;
+  private readonly metrics?: MetricDisplay;
+
+  constructor(rootId: string, calls: NestedCalls, theme: () => Theme,
+    present: (name: string) => ToolPresentation, compact: () => boolean, changed: () => void, gutter: () => number = () => 0,
+    metrics?: MetricDisplay) {
+    super();
+    this.rootId = rootId;
+    this.calls = calls;
+    this.theme = theme;
+    this.present = present;
+    this.compact = compact;
+    this.changed = changed;
+    this.gutter = gutter;
+    this.metrics = metrics;
+  }
 
   setBodies(parent: NativeTreeBody, panels: NativeTreeBody[], reveal?: Component, parentMetrics?: ToolMetrics): void {
     this.parent = parent; this.panels = panels; this.reveal = reveal; this.parentMetrics = parentMetrics;

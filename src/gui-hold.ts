@@ -35,8 +35,18 @@ export class GuiHold {
   private chain: Promise<void> = Promise.resolve();
   private restore: Array<() => void> = [];
 
-  constructor(private readonly host: () => Host | undefined, private readonly projectable: (focused: Component) => boolean,
-    private readonly publish: (reason: string) => Promise<void>, private readonly interval = 200) {}
+  private readonly host: () => Host | undefined;
+  private readonly projectable: (focused: Component) => boolean;
+  private readonly publish: (reason: string) => Promise<void>;
+  private readonly interval: number;
+
+  constructor(host: () => Host | undefined, projectable: (focused: Component) => boolean,
+    publish: (reason: string) => Promise<void>, interval = 200) {
+    this.host = host;
+    this.projectable = projectable;
+    this.publish = publish;
+    this.interval = interval;
+  }
 
   /** Start watching. Clears a label a previous process left behind. */
   async start(): Promise<void> {

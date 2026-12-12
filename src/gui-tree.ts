@@ -185,7 +185,13 @@ class PaneModel {
   private readonly ids = new WeakMap<Component, Map<string, string>>();
   private readonly described = new WeakMap<ContentEntry, { d: Described; id: string; f: string }>();
   private next = 0;
-  constructor(readonly pane: Pane, private readonly clock: (entry: ContentEntry) => string) {}
+  readonly pane: Pane;
+  private readonly clock: (entry: ContentEntry) => string;
+
+  constructor(pane: Pane, clock: (entry: ContentEntry) => string) {
+    this.pane = pane;
+    this.clock = clock;
+  }
 
   private idOf(entry: ContentEntry, ordinal: number): string {
     let byKey = this.ids.get(entry.source);
@@ -267,10 +273,19 @@ export class GuiTree {
   private readonly projections: Record<Pane, GuiProjection> = { activity: new GuiProjection("activity"), chat: new GuiProjection("chat"), combined: new GuiProjection("combined") };
   private epoch = 0;
   private lastIndex: NativeContentIndex | undefined;
-  constructor(private readonly index: () => NativeContentIndex | undefined, private readonly width = () => 100,
+  private readonly index: () => NativeContentIndex | undefined;
+  private readonly width: () => number;
+  private readonly projected: (pane: Pane) => readonly NativeProjectionNode[] | undefined;
+  private readonly projectedAction: () => void;
+
+  constructor(index: () => NativeContentIndex | undefined, width = () => 100,
     clock: (entry: ContentEntry) => string = () => "",
-    private readonly projected: (pane: Pane) => readonly NativeProjectionNode[] | undefined = () => undefined,
-    private readonly projectedAction: () => void = () => {}) {
+    projected: (pane: Pane) => readonly NativeProjectionNode[] | undefined = () => undefined,
+    projectedAction: () => void = () => {}) {
+    this.index = index;
+    this.width = width;
+    this.projected = projected;
+    this.projectedAction = projectedAction;
     this.models = { activity: new PaneModel("activity", clock), chat: new PaneModel("chat", clock), combined: new PaneModel("combined", clock) };
   }
 
@@ -357,7 +372,13 @@ export class TreeStream {
   private rev = 0;
   private rowsById = new Map<string, ScannedRow>();
   private rowsDirty = true;
-  constructor(private readonly tree: GuiTree, readonly pane: Pane) {}
+  private readonly tree: GuiTree;
+  readonly pane: Pane;
+
+  constructor(tree: GuiTree, pane: Pane) {
+    this.tree = tree;
+    this.pane = pane;
+  }
 
   /** A tree change invalidates the lookup before a pending delta is flushed. */
   invalidateRows(): void { this.rowsDirty = true; }

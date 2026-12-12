@@ -14,7 +14,8 @@ class BashExecutionComponent extends Text {
   outputLines = ["SAVED SHELL RESULT"];
 }
 class CustomEntryComponent extends Text {
-  constructor(text: string, readonly entry: { data: { parentToolCallId: string } }) { super(text, 0, 0); }
+  readonly entry: { data: { parentToolCallId: string } };
+  constructor(text: string, entry: { data: { parentToolCallId: string } }) { super(text, 0, 0); this.entry = entry; }
 }
 class Markdown extends Text {}
 class MouseRegion extends Container {}
@@ -320,7 +321,8 @@ test("search and copy retain visible custom message content as well as its messa
 });
 
 class CustomMessageComponent extends Text {
-  constructor(text: string, readonly message: { details?: { parentToolCallId: string }; customType?: string; display?: boolean; content?: string }) { super(text, 0, 0); }
+  readonly message: { details?: { parentToolCallId: string }; customType?: string; display?: boolean; content?: string };
+  constructor(text: string, message: { details?: { parentToolCallId: string }; customType?: string; display?: boolean; content?: string }) { super(text, 0, 0); this.message = message; }
 }
 
 test("late custom messages use the same execution grouping as custom entries", () => {
