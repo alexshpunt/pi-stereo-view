@@ -17,7 +17,11 @@ export class ProcessBridgeHub {
   get subscriberCount(): number { return this.views.size; }
   private serial = 0;
   private readonly token = randomBytes(24).toString("hex");
-  private constructor(private readonly path: string) { this.server = createServer(socket => this.accept(socket)); }
+  private readonly path: string;
+  private constructor(path: string) {
+    this.path = path;
+    this.server = createServer(socket => this.accept(socket));
+  }
   static async listen(directory: string): Promise<ProcessBridgeHub> {
     const hub = new ProcessBridgeHub(join(directory, "p"));
     await new Promise<void>((resolve, reject) => { hub.server.once("error", reject); hub.server.listen(hub.path, resolve); });
