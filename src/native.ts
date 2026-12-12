@@ -43,13 +43,25 @@ export interface DocumentTurns {
 class SearchHighlight implements Component {
   private cache?: { lines: readonly string[]; result: readonly string[]; width: number; query: string; hit: SearchHit; revision: number };
 
+  private readonly component: Component;
+  private readonly hit: () => SearchHit;
+  private readonly query: () => string;
+  private readonly theme: () => Theme;
+  private readonly revision: () => number;
+
   constructor(
-    private readonly component: Component,
-    private readonly hit: () => SearchHit,
-    private readonly query: () => string,
-    private readonly theme: () => Theme,
-    private readonly revision: () => number,
-  ) {}
+    component: Component,
+    hit: () => SearchHit,
+    query: () => string,
+    theme: () => Theme,
+    revision: () => number,
+  ) {
+    this.component = component;
+    this.hit = hit;
+    this.query = query;
+    this.theme = theme;
+    this.revision = revision;
+  }
 
   render(width: number): readonly string[] {
     const lines = this.component.render(width);
@@ -88,7 +100,9 @@ const LAZY_BUDGET_MS = 4;
 
 /** A rule in a turn's color in place of the blank row between the previous turn and the turn's first block in a panel. */
 class TurnRule implements Component {
-  constructor(private readonly color: () => string | undefined) {}
+  private readonly color: () => string | undefined;
+
+  constructor(color: () => string | undefined) { this.color = color; }
   render(width: number): string[] {
     const color = this.color();
     const rule = "─".repeat(Math.max(0, width));
@@ -224,27 +238,64 @@ export class NativeDocument extends Container {
   private readonly print: unknown[] = [];
   private readonly annotations = new WeakMap<Component, BlockAnnotation>();
 
+  private readonly source: Container;
+  private readonly pane: Pane;
+  private readonly timestamps: TranscriptTimestamps;
+  private readonly theme: () => Theme;
+  private readonly timestampGutter: () => number;
+  private readonly showTimestamps: () => boolean;
+  private readonly interact: () => void;
+  private readonly invalidatesSource: boolean;
+  private readonly index: NativeContentIndex;
+  private readonly copy?: (text: string | undefined) => void;
+  private readonly showCopy: () => boolean;
+  private readonly toolDisplay: () => ToolDisplay;
+  private readonly getTools: () => readonly ToolInfo[];
+  private readonly beforeExpand: () => void;
+  private readonly buttonStyle: () => "icons" | "text";
+  private readonly streaming?: { enabled(): boolean; delay(): number; changed(): void };
+  private readonly turns?: DocumentTurns;
+  private readonly metrics?: MetricDisplay;
+
   constructor(
-    private readonly source: Container,
-    private readonly pane: Pane,
-    private readonly timestamps: TranscriptTimestamps,
-    private readonly theme: () => Theme,
-    private readonly timestampGutter: () => number,
-    private readonly showTimestamps: () => boolean,
-    private readonly interact: () => void = () => {},
-    private readonly invalidatesSource = true,
-    private readonly index = new NativeContentIndex(source, undefined, undefined, undefined, timestamps),
-    private readonly copy?: (text: string | undefined) => void,
-    private readonly showCopy: () => boolean = () => true,
-    private readonly toolDisplay: () => ToolDisplay = () => FULL_TOOLS,
-    private readonly getTools: () => readonly ToolInfo[] = () => [],
-    private readonly beforeExpand: () => void = () => {},
-    private readonly buttonStyle: () => "icons" | "text" = () => "text",
-    private readonly streaming?: { enabled(): boolean; delay(): number; changed(): void },
-    private readonly turns?: DocumentTurns,
-    private readonly metrics?: MetricDisplay,
+    source: Container,
+    pane: Pane,
+    timestamps: TranscriptTimestamps,
+    theme: () => Theme,
+    timestampGutter: () => number,
+    showTimestamps: () => boolean,
+    interact: () => void = () => {},
+    invalidatesSource = true,
+    index = new NativeContentIndex(source, undefined, undefined, undefined, timestamps),
+    copy?: (text: string | undefined) => void,
+    showCopy: () => boolean = () => true,
+    toolDisplay: () => ToolDisplay = () => FULL_TOOLS,
+    getTools: () => readonly ToolInfo[] = () => [],
+    beforeExpand: () => void = () => {},
+    buttonStyle: () => "icons" | "text" = () => "text",
+    streaming?: { enabled(): boolean; delay(): number; changed(): void },
+    turns?: DocumentTurns,
+    metrics?: MetricDisplay,
   ) {
     super();
+    this.source = source;
+    this.pane = pane;
+    this.timestamps = timestamps;
+    this.theme = theme;
+    this.timestampGutter = timestampGutter;
+    this.showTimestamps = showTimestamps;
+    this.interact = interact;
+    this.invalidatesSource = invalidatesSource;
+    this.index = index;
+    this.copy = copy;
+    this.showCopy = showCopy;
+    this.toolDisplay = toolDisplay;
+    this.getTools = getTools;
+    this.beforeExpand = beforeExpand;
+    this.buttonStyle = buttonStyle;
+    this.streaming = streaming;
+    this.turns = turns;
+    this.metrics = metrics;
     if (streaming) this.streamer = new ToolStreaming(() => streaming.delay(), () => streaming.changed());
   }
   private readonly streamer?: ToolStreaming;

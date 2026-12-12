@@ -35,7 +35,9 @@ test("actual shaped width overrides the initial horizontal overflow estimate", (
 class LayoutNode {
   readonly styles = new Map<string, unknown>();
   readonly children: LayoutNode[] = [];
-  constructor(readonly kind = "box") {
+  readonly kind: string;
+  constructor(kind = "box") {
+    this.kind = kind;
     return new Proxy(this, {
       get(node, property, receiver) {
         if (property in node) return Reflect.get(node, property, receiver);

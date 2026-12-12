@@ -14,7 +14,15 @@ export class ToolStreaming {
   private observed?: readonly ContentEntry[];
   private changes = 0;
 
-  constructor(private readonly delay: () => number, private readonly changed: () => void, private readonly now: () => number = Date.now) {}
+  private readonly delay: () => number;
+  private readonly changed: () => void;
+  private readonly now: () => number;
+
+  constructor(delay: () => number, changed: () => void, now: () => number = Date.now) {
+    this.delay = delay;
+    this.changed = changed;
+    this.now = now;
+  }
 
   /**
    * Advance every call's lifecycle from the current entries; call once per frame. While the entries are the same

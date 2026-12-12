@@ -31,7 +31,11 @@ export class Element {
   readonly styles = new Map<string, unknown[]>();
   readonly handlers = new Map<string, Handler>();
 
-  constructor(readonly kind: string, readonly args: unknown[] = []) {
+  readonly kind: string;
+  readonly args: unknown[];
+  constructor(kind: string, args: unknown[] = []) {
+    this.kind = kind;
+    this.args = args;
     return new Proxy(this, {
       has(node, property) {
         if (property === "max_lines") return nativeTextViewMaxLines && !oldTextViewBridge;

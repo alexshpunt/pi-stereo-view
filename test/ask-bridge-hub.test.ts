@@ -13,7 +13,9 @@ class Peer {
   readonly records: Json[] = [];
   closed = false;
   private waiters: Array<() => void> = [];
-  constructor(readonly socket: Socket) {
+  readonly socket: Socket;
+  constructor(socket: Socket) {
+    this.socket = socket;
     socket.setEncoding("utf8");
     let pending = "";
     socket.on("data", (text: string) => {

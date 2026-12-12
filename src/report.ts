@@ -93,12 +93,17 @@ export class ProblemPanel implements Component {
   private actionsRow = -1;
   private readonly spans: { action: Action; start: number; end: number }[] = [];
 
-  constructor(
-    private readonly problem: Problem,
-    private readonly report: ProblemReport,
-    private readonly theme: Theme,
-    private readonly act: (action: Action) => void,
-  ) {}
+  private readonly problem: Problem;
+  private readonly report: ProblemReport;
+  private readonly theme: Theme;
+  private readonly act: (action: Action) => void;
+
+  constructor(problem: Problem, report: ProblemReport, theme: Theme, act: (action: Action) => void) {
+    this.problem = problem;
+    this.report = report;
+    this.theme = theme;
+    this.act = act;
+  }
 
   render(width: number): string[] {
     const theme = this.theme;
@@ -141,15 +146,23 @@ export class ProblemPanel implements Component {
   invalidate(): void {}
 }
 
+interface ReporterUI {
+  setWidget(key: string, content: ((tui: TUI, theme: Theme) => Component) | undefined): void;
+  notify(message: string, type?: "info" | "warning" | "error"): void;
+}
+
 /** Show one problem at a time and never reopen a problem the user closed in this session. */
 export class ProblemReporter {
   private readonly closed = new Set<string>();
   private current?: string;
 
-  constructor(private readonly ui: {
-    setWidget(key: string, content: ((tui: TUI, theme: Theme) => Component) | undefined): void;
-    notify(message: string, type?: "info" | "warning" | "error"): void;
-  }, private readonly copy: (text: string) => Promise<void>) {}
+  private readonly ui: ReporterUI;
+  private readonly copy: (text: string) => Promise<void>;
+
+  constructor(ui: ReporterUI, copy: (text: string) => Promise<void>) {
+    this.ui = ui;
+    this.copy = copy;
+  }
 
   show(problem: Problem): void {
     const key = problem.summary + "\n" + errorMessage(problem.error);

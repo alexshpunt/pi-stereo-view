@@ -11,8 +11,8 @@ import { TreeSearch } from "../herdr/mods/stereo-view/tree-search.js";
 import { cellWidth, wrapAscii, wrapGeneral, wrapRows } from "../herdr/mods/stereo-view/wrap.js";
 import { styleMarkdown } from "../herdr/mods/stereo-view/md-style.js";
 
-class UserMessageComponent { constructor(public text: string) {} render() { return [this.text]; } }
-class BashExecutionComponent { constructor(public command: string, public outputLines: string[]) {} render() { return ["$ " + this.command]; } }
+class UserMessageComponent { text: string; constructor(text: string) { this.text = text; } render() { return [this.text]; } }
+class BashExecutionComponent { command: string; outputLines: string[]; constructor(command: string, outputLines: string[]) { this.command = command; this.outputLines = outputLines; } render() { return ["$ " + this.command]; } }
 
 /** A native index with the surface GuiTree reads: entries() and beginFrame(). */
 function fakeIndex(sources: object[]) {

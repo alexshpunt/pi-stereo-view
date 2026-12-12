@@ -68,7 +68,11 @@ export class TranscriptTimestamps {
   private checkedHistory: readonly Component[] = [];
   private checkSweep = 0;
 
-  constructor(private readonly session: ExtensionContext["sessionManager"]) {}
+  private readonly session: ExtensionContext["sessionManager"];
+
+  constructor(session: ExtensionContext["sessionManager"]) {
+    this.session = session;
+  }
 
   private branch?: { leaf: object; sources: TimedSource[]; derived?: BranchTimes };
 
@@ -313,14 +317,37 @@ export class CompactMessage extends Container {
     width: number; time: string; annotation: string; inline: boolean; background?: Color; copy: string; goTo: string; gutter: number; theme: Theme; version: number; top: number; lines: string[];
   };
 
-  constructor(private readonly component: Component, private readonly label: () => string,
-    private readonly theme: () => Theme, private readonly gutter: () => number,
-    private readonly show: () => boolean, private readonly copy?: () => void,
-    private readonly showCopy: () => boolean = () => true,
-    private readonly buttonStyle: () => "icons" | "text" = () => "text", changed?: () => void,
-    private readonly clockBackground: () => Color | undefined = () => undefined, private readonly goTo?: BlockGoTo,
-    private readonly annotation?: () => BlockAnnotation | undefined) {
+  private readonly component: Component;
+  private readonly label: () => string;
+  private readonly theme: () => Theme;
+  private readonly gutter: () => number;
+  private readonly show: () => boolean;
+  private readonly copy?: () => void;
+  private readonly showCopy: () => boolean;
+  private readonly buttonStyle: () => "icons" | "text";
+  private readonly clockBackground: () => Color | undefined;
+  private readonly goTo?: BlockGoTo;
+  private readonly annotation?: () => BlockAnnotation | undefined;
+
+  constructor(component: Component, label: () => string,
+    theme: () => Theme, gutter: () => number,
+    show: () => boolean, copy?: () => void,
+    showCopy: () => boolean = () => true,
+    buttonStyle: () => "icons" | "text" = () => "text", changed?: () => void,
+    clockBackground: () => Color | undefined = () => undefined, goTo?: BlockGoTo,
+    annotation?: () => BlockAnnotation | undefined) {
     super();
+    this.component = component;
+    this.label = label;
+    this.theme = theme;
+    this.gutter = gutter;
+    this.show = show;
+    this.copy = copy;
+    this.showCopy = showCopy;
+    this.buttonStyle = buttonStyle;
+    this.clockBackground = clockBackground;
+    this.goTo = goTo;
+    this.annotation = annotation;
     this.addChild(component);
     this.nativeCache = new NativeRenderCache(component, changed);
   }

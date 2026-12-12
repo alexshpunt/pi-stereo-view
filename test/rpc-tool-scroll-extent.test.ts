@@ -5,7 +5,9 @@ import { expect, test } from "vitest";
 class NativeElement {
   nodes: NativeElement[] = [];
   styles = new Map<string, unknown>();
-  constructor(readonly shapedWidth = 0) {
+  readonly shapedWidth: number;
+  constructor(shapedWidth = 0) {
+    this.shapedWidth = shapedWidth;
     return new Proxy(this, {
       get(node, property, receiver) {
         if (property in node) return Reflect.get(node, property, receiver);

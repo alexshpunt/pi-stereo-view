@@ -27,13 +27,25 @@ export interface SettingGroups {
 export class SteadySettings implements Component {
   private measured?: { width: number; rows: number };
 
+  private readonly list: SettingsList;
+  private readonly items: readonly SettingItem[];
+  private readonly visible: number;
+  private readonly change: (id: string, value: string) => void;
+  private readonly groups?: SettingGroups;
+
   constructor(
-    private readonly list: SettingsList,
-    private readonly items: readonly SettingItem[],
-    private readonly visible: number,
-    private readonly change: (id: string, value: string) => void,
-    private readonly groups?: SettingGroups,
-  ) {}
+    list: SettingsList,
+    items: readonly SettingItem[],
+    visible: number,
+    change: (id: string, value: string) => void,
+    groups?: SettingGroups,
+  ) {
+    this.list = list;
+    this.items = items;
+    this.visible = visible;
+    this.change = change;
+    this.groups = groups;
+  }
 
   render(width: number): readonly string[] {
     const rows = this.rows(width);

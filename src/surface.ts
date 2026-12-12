@@ -251,8 +251,11 @@ function highlightSelection(text: string): string {
 
 /** One scroll position for Pi's keyboard scrolling, prompt jumps and follow-end: the active split panel's. */
 export class ActivePaneScrollView extends ScrollView {
-  constructor(private readonly target: () => ScrollView | undefined, lines: () => readonly string[]) {
+  private readonly target: () => ScrollView | undefined;
+
+  constructor(target: () => ScrollView | undefined, lines: () => readonly string[]) {
     super({ render: () => lines(), invalidate() {} }, { follow: "end" });
+    this.target = target;
     Object.defineProperty(this, "primary", { value: true });
     Object.defineProperty(this, "followEnd", { get: () => this.target()?.followEnd ?? false });
   }
@@ -311,8 +314,13 @@ export class SplitSurface extends Container {
   private restoreApi: (() => void)[] = [];
   private readonly requestRender = (): void => this.tui.requestRender();
 
-  constructor(private readonly tui: TUI, private readonly options: SplitSurfaceOptions) {
+  private readonly tui: TUI;
+  private readonly options: SplitSurfaceOptions;
+
+  constructor(tui: TUI, options: SplitSurfaceOptions) {
     super();
+    this.tui = tui;
+    this.options = options;
     this.proxy = new ActivePaneScrollView(options.active, () => {
       const view = options.active();
       return (view && this.frame?.scrolls.get(view)?.scrollContentLines) ?? [];

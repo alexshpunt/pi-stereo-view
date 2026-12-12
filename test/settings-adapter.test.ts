@@ -12,7 +12,8 @@ const packageJson = JSON.parse(await readFile(path.join(path.dirname(fileURLToPa
 
 /** The host's JsonStore without the lock: the adapter's contract with it is read, update with a revision, unknown keys kept. */
 class TestStore {
-  constructor(private readonly file: string) {}
+  private readonly file: string;
+  constructor(file: string) { this.file = file; }
   async read(): Promise<{ object: Record<string, unknown>; revision: string }> {
     let text = "";
     try { text = await readFile(this.file, "utf8"); } catch { return { object: {}, revision: hash("") }; }
@@ -32,7 +33,9 @@ class TestStore {
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 class TestError extends Error {
-  constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); }
+  readonly code: string;
+  readonly details?: unknown;
+  constructor(code: string, message: string, details?: unknown) { super(message); this.code = code; this.details = details; }
 }
 
 let dir: string;
