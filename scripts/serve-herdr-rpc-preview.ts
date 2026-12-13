@@ -200,6 +200,9 @@ function describeWork(rows: WireRow[]): string {
 
 export type LivePane = {
   directory?: string;
+  cwd?: string;
+  /** Supplies a graceful stop used when the kept pane changes its Pi session. */
+  relocation?(stop: () => Promise<void>, selection: () => Promise<{ model: string; thinking: string }>): void;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
   /**
    * The pane started straight in Pi RPC (LPT-2655) and has no terminal Pi to return to: `identity.model` and
@@ -233,7 +236,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const pi = live?.spawn ? live.spawn(program, childArgs, env)
     : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
   const history = new RpcPreviewHistory(Date.now, true);
-  const assets = new RpcPreviewAssets(process.cwd());
+  const assets = new RpcPreviewAssets(live?.cwd ?? process.cwd());
   const historyImages = new RpcHistoryImages();
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
   const clients = new Set<Socket>();
@@ -861,6 +864,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     } finally { pageReaders--; }
   }
 
+  // A relocating child must not accept mutations until the durable commit has
+  // completed, even though its read-only route is already visible to Core.
+  let readyForWrites = !live;
   const server = createServer(socket => {
     clients.add(socket);
     const closed = new AbortController();
@@ -961,6 +967,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (!live?.headless) { reply(refuse("This route does not accept headless messages.")); return; }
         if (!key || key.length > 512) { reply(refuse("A valid message ID is required.")); return; }
         if (op === "status") { reply(headlessMessages.status(key)); return; }
+        if (!readyForWrites) { reply(refuse("The pane is finishing its session transition.")); return; }
         if (typeof message.text !== "string" || !message.text.trim() ||
             (message.from !== "app" && message.from !== "gui") ||
             typeof message.deadline !== "number" || !Number.isSafeInteger(message.deadline)) {
@@ -1039,6 +1046,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         ? message.attempt : undefined;
       void (async () => {
         let result: unknown;
+        if (!readyForWrites && ["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop"].includes(String(op))) {
+          throw new Error("The pane is finishing its session transition.");
+        }
         if (op === "processes-kill") {
           if (writer !== socket || !attached || shuttingDown || failure) throw new Error("This view cannot stop a process.");
           result = processHub ? await processHub.kill(socket, message.address) : { outcome: "failed", message: "Process control is unavailable." };
@@ -1143,7 +1153,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           if (op === "control" && (message.request as { action?: string } | null)?.action === "complete-files") {
             // Read only: keep completion usable while Pi is blocked on the answer and never send a prompt.
             const { prefix } = message.request as { prefix?: unknown };
-            result = { items: await completeAnswerFiles(process.cwd(), prefix) };
+            result = { items: await completeAnswerFiles(live?.cwd ?? process.cwd(), prefix) };
           } else if (op === "abort") {
             if (message.source === "mini" && (!busy || aborting)) throw new Error("There is no active turn to stop.");
             if (!aborting) {
@@ -1285,31 +1295,56 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }, () => socket.destroy());
   });
 
-  async function close(): Promise<void> {
-    if (closing) return;
+  let closePromise: Promise<void> | undefined;
+  function close(): Promise<void> {
+    if (closePromise) return closePromise;
     closing = true;
-    readiness.abort();
-    pending.cancelAll("Pi RPC wait cancelled because the pane closed.");
-    stopPreferences();
-    dialogs.close();
-    assets.close();
-    historyImages.clear();
-    hub.close();
-    processHub?.close();
-    askHub.close();
-    await dataSource?.close().catch(() => undefined);
-    for (const socket of clients) socket.destroy();
-    server.close();
-    if (publishTimer) clearTimeout(publishTimer);
-    if (pi.stdin.writable) pi.stdin.end();
-    if (!live?.directory) await rm(directory, { recursive: true, force: true });
+    closePromise = (async () => {
+      readiness.abort();
+      pending.cancelAll("Pi RPC wait cancelled because the pane closed.");
+      stopPreferences();
+      dialogs.close();
+      assets.close();
+      historyImages.clear();
+      hub.close();
+      processHub?.close();
+      askHub.close();
+      await dataSource?.close().catch(() => undefined);
+      for (const socket of clients) socket.destroy();
+      if (publishTimer) clearTimeout(publishTimer);
+      if (pi.stdin.writable) pi.stdin.end();
+      // A replacement uses this same Unix socket path. Wait until Node has
+      // closed the listener and removed its filesystem entry before rebinding.
+      if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+      for (const { signal, handler } of signalHandlers) process.off(signal, handler);
+      if (!live?.directory) await rm(directory, { recursive: true, force: true });
+    })();
+    return closePromise;
   }
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.once(signal, () => {
-      receivedSignal = true;
-      void close();
-    });
-  }
+  const signalHandlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map(signal => {
+    const handler = () => { receivedSignal = true; void close(); };
+    process.once(signal, handler);
+    return { signal, handler };
+  });
+  let relocating = false;
+  live?.relocation?.(async () => {
+    relocating = true;
+    const childClosed = pi.exitCode === null && pi.signalCode === null
+      ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
+    await close();
+    if (childClosed) {
+      const kill = setTimeout(() => pi.kill("SIGKILL"), WAIT_LIMIT_MS);
+      await childClosed;
+      clearTimeout(kill);
+    }
+  }, async () => {
+    const current = await rpc("get_state") as SessionState;
+    if (!current.model || !current.thinkingLevel || current.sessionId !== live?.identity.sessionId ||
+        current.sessionFile !== live?.identity.sessionFile) {
+      throw new Error("Pi could not verify the current session and model selection.");
+    }
+    return { model: modelKey(current.model), thinking: current.thinkingLevel };
+  });
   pi.stdin.on("error", () => { /* The child exit resolves pending command failures. */ });
   const exited = (error: string) => {
     pending.cancelAll(error);
@@ -1331,7 +1366,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
     const reason = `Pi RPC exited (${code ?? signal ?? "unknown"}).`;
     exited(reason);
-    if (attached && live && !receivedSignal) {
+    if (attached && live && !receivedSignal && !relocating) {
       void close().finally(() => live.exit(returnCommitted && code === 0 ? undefined : reason));
     }
   });
@@ -1389,12 +1424,13 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       } else await live.start(path, pi.pid, readiness.signal);
       if (pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
-    if (live?.headless) headlessMessages.start();
     attached = true;
     if (askCheckpointPending) scheduleAskCheckpoint();
-    wake();
     // Only confirm readiness once the published route can answer live requests.
     if (live) await visibleWait("Core recovery readiness", () => live.ready(readiness.signal));
+    readyForWrites = true;
+    if (live?.headless) headlessMessages.start();
+    wake();
   } catch (error) {
     if (closing || returnCommitted) return;
     // Capture the cause before cleanup can turn it into a child-exit error.

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, realpathSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { accessSync, closeSync, constants, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,6 +16,8 @@ import { historyMetric } from "./rpc-history-telemetry.ts";
 import { installedRuntime } from "./rpc-installed.ts";
 import { WAIT_LIMIT_MS } from "./rpc-wait-limit.mjs";
 import { HeadlessLaunchError, checkHeadlessArgs, findHc, findPiEntry, headlessChildArgs, headlessResumeArgs, loadPiPackage, openSession, splitAgentDir } from "./rpc-headless-launch.ts";
+import { listenTeleportChannel } from "./rpc-pane-teleport-channel.ts";
+import { readTeleportRecord, writeTeleportRecord, type TeleportLocation, type TeleportRecord } from "./rpc-pane-teleport-record.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
@@ -46,7 +48,7 @@ type Plan = LivePane["identity"] & { version: number; entry: string; args: strin
   /** Started by `launch` straight in Pi RPC (LPT-2655): there is no terminal Pi, so no failure or exit ever reopens one. */
   headless?: true;
   /** The launch selection is retained for a session that has no saved messages. */
-  resumeArgs?: string[]; agentDir?: string };
+  resumeArgs?: string[]; agentDir?: string; teleport?: string };
 
 /** What a TUI needs to reopen the same session and folder without the plan. It travels in the recovery command itself. */
 type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: Record<string, string> };
@@ -56,6 +58,7 @@ type BrokerNotice =
   | { type: "label-wait"; waiting: boolean }
   | { type: "startup-phase"; phase: number; label: string; writer: boolean }
   | { type: "startup-progress"; phase: number; value: number }
+  | { type: "fallback"; cwd: string; args: string[]; sessionId: string }
   | { type: "returning"; args: string[]; attempt?: string }
   | { type: "exit"; mode: string; args: string[]; reason?: string }
   | { type: "failed"; reason: string };
@@ -167,10 +170,91 @@ function loadPlan(file: string): Plan {
   if (!PLAN_VERSIONS.includes(plan?.version)) throw new PaneError("The saved GUI v2 launch plan has an unknown version.");
   if (plan.terminal !== process.env.HC_TERMINAL_ID || !isAbsolute(plan.entry) ||
     !isAbsolute(plan.cwd) || !isAbsolute(plan.sessionFile) || !isAbsolute(plan.hc) ||
+    (plan.teleport !== undefined && (typeof plan.teleport !== "string" || !isAbsolute(plan.teleport))) ||
     dirname(plan.lock) !== dirname(file) || !Array.isArray(plan.args) || !plan.args.every(arg => typeof arg === "string")) {
     throw new PaneError("Invalid pane recovery plan.");
   }
   return plan;
+}
+
+const TELEPORT_LIMIT_MS = 60_000;
+
+/** Replace a plan atomically and durably; recovery uses it as the operation's stable pointer. */
+function savePlan(file: string, plan: Plan): void {
+  const directory = dirname(file);
+  const temporary = join(directory, `.plan-${randomUUID()}.tmp`);
+  let renamed = false;
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    try { writeFileSync(fd, JSON.stringify(plan)); fsyncSync(fd); }
+    finally { closeSync(fd); }
+    renameSync(temporary, file);
+    renamed = true;
+    const dir = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { fsyncSync(dir); } finally { closeSync(dir); }
+  } finally {
+    if (!renamed) rmSync(temporary, { force: true });
+  }
+}
+
+function sessionHeader(file: string): { id: string; cwd: string } {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const bytes = Buffer.alloc(64 * 1024);
+    const size = readSync(fd, bytes, 0, bytes.length, 0);
+    const end = bytes.indexOf(10, 0);
+    if (end < 0 || end >= size) throw new Error("Invalid teleport session header.");
+    const value: unknown = JSON.parse(bytes.subarray(0, end).toString("utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid teleport session header.");
+    const header = value as Record<string, unknown>;
+    if (header.type !== "session" || typeof header.id !== "string" || typeof header.cwd !== "string") {
+      throw new Error("Invalid teleport session header.");
+    }
+    return { id: header.id, cwd: header.cwd };
+  } finally { closeSync(fd); }
+}
+
+function validateLocation(location: TeleportLocation, sessionId: string): void {
+  if (realpathSync(location.cwd) !== location.cwd || !lstatSync(location.cwd).isDirectory() ||
+      realpathSync(location.session) !== location.session || !lstatSync(location.session).isFile()) {
+    throw new Error("Teleport destination is not a canonical directory and session.");
+  }
+  const header = sessionHeader(location.session);
+  if (header.id !== sessionId || header.cwd !== location.cwd) throw new Error("Teleport destination session identity does not match.");
+}
+
+function sessionArgs(args: string[], oldFile: string, newFile: string): string[] {
+  if (args[0] !== "--session" || args[1] !== oldFile) throw new Error("The pane launch does not identify its saved session.");
+  return [args[0], newFile, ...args.slice(2)];
+}
+
+function selectionArgs(args: string[], selection: { model: string; thinking: string }): string[] {
+  const slash = selection.model.indexOf("/");
+  if (slash < 1 || slash === selection.model.length - 1 || !selection.thinking) throw new Error("Pi has no current model selection.");
+  const suffix = args.length >= 6 && args.at(-6) === "--provider" && args.at(-4) === "--model" && args.at(-2) === "--thinking" ? 6 : 0;
+  return [...args.slice(0, args.length - suffix), "--provider", selection.model.slice(0, slash),
+    "--model", selection.model.slice(slash + 1), "--thinking", selection.thinking];
+}
+
+async function planAt(plan: Plan, location: TeleportLocation): Promise<Plan> {
+  validateLocation(location, plan.sessionId);
+  const position = await savedSessionPosition(location.session);
+  return { ...plan, ...position, cwd: location.cwd, sessionFile: location.session,
+    args: sessionArgs(plan.args, plan.sessionFile, location.session),
+    ...(plan.resumeArgs ? { resumeArgs: sessionArgs(plan.resumeArgs, plan.sessionFile, location.session) } : {}) };
+}
+
+/** A crash chooses the target only when the durable operation says it committed. */
+async function reconcileTeleport(file: string, plan: Plan): Promise<Plan> {
+  if (!plan.teleport) return plan;
+  const record = readTeleportRecord(plan.teleport);
+  const matches = (location: TeleportLocation) => location.cwd === plan.cwd && location.session === plan.sessionFile;
+  if (!matches(record.source) && !matches(record.target)) throw new Error("Teleport recovery does not match the saved pane.");
+  const destination = record.state === "committed" ? record.target : record.source;
+  if (record.state === "prepared") writeTeleportRecord(plan.teleport, { ...record, state: "failed", error: "The move was interrupted before it committed." });
+  const recovered = await planAt(plan, destination);
+  savePlan(file, recovered);
+  return recovered;
 }
 
 function waitForWriter(plan: Plan): void {
@@ -205,7 +289,15 @@ export function rpcChildArgs(plan: { args: string[] }, recovered: boolean): stri
   return ["--mode", "rpc", ...plan.args, ...(recovered ? ["--herdr-workflow-recovery"] : [])];
 }
 
-async function runBroker(plan: Plan, mode: string, supervision: Supervision, recovery?: RecoveredLaunch): Promise<void> {
+type TeleportHooks = {
+  directory: string;
+  env: NodeJS.ProcessEnv;
+  relocation(stop: () => Promise<void>, selection: () => Promise<{ model: string; thinking: string }>): void;
+  ready(): Promise<void>;
+  exited(reason?: string): boolean;
+};
+
+async function runBroker(plan: Plan, mode: string, supervision: Supervision, recovery?: RecoveredLaunch, teleport?: TeleportHooks): Promise<void> {
   const boundary = plan.sessionBoundary;
   if (!boundary) throw new Error("Missing saved Pi history boundary.");
 
@@ -239,15 +331,18 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
     verboseStartup,
     startupPhase: (phase, label, writer) => supervision.notify({ type: "startup-phase", phase, label, writer }),
     startupProgress: (phase, value) => supervision.notify({ type: "startup-progress", phase, value }),
-    directory: supervision.directory,
+    directory: teleport?.directory ?? supervision.directory,
+    cwd: plan.cwd,
+    relocation: teleport?.relocation,
     headless: plan.headless,
-    spawn: (program, args, env) => new RpcPaneProcess(supervision.port, program, args, env),
+    spawn: (program, args, env) => new RpcPaneProcess(supervision.port, program, args, env, plan.cwd),
     // The shell keeps flock's descriptor when it execs Pi. PDEATHSIG
     // follows the kept root, which spawns Pi and owns its pipes.
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
       "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
       String(process.pid),
-      process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined)], env: { ...process.env, [OWNER]: String(process.pid) } },
+      process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined && !plan.teleport)],
+      env: { ...process.env, [OWNER]: String(process.pid), ...teleport?.env } },
     async start(socket, pid, signal) {
       supervision.notify({ type: "label-wait", waiting: true });
       await waitForRpcLabel(plan, pid, signal);
@@ -262,13 +357,15 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       // The GUI is already usable. Stop the startup watchdog even if Core is restarting.
       supervision.notify({ type: "ready" });
       const { HC_TERMINAL_SOCKET: socket, HC_SCOPE: scope } = process.env;
-      if (!socket || !scope) return;
-      try {
-        // The worker shares the supervisor's PID. Only use this launch's ambient scope.
-        await confirmRecoveryReady(socket, plan.terminal, process.pid, scope, signal);
-      } catch {
-        throw new RpcPaneStartupError("readiness");
+      if (socket && scope) {
+        try {
+          // The worker shares the supervisor's PID. Only use this launch's ambient scope.
+          await confirmRecoveryReady(socket, plan.terminal, process.pid, scope, signal);
+        } catch {
+          throw new RpcPaneStartupError("readiness");
+        }
       }
+      await teleport?.ready();
     },
     status(next) {
       if (next === status) return;
@@ -277,8 +374,9 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       process.stdout.write(`\x1b]7501;state=${next}:app=pi${kind}\x1b\\`);
     },
     async exit(reason) {
+      if (teleport?.exited(reason)) return;
       // If the return falls back to the terminal, the next Core recovery should open the plain Pi too.
-      if (!plan.headless && (desired === "tui" || reason)) await keepPlainPi(plan, resumeArgs).catch(() => { /* The returning Pi can re-arm recovery. */ });
+      if (!plan.teleport && !plan.headless && (desired === "tui" || reason)) await keepPlainPi(plan, resumeArgs).catch(() => { /* The returning Pi can re-arm recovery. */ });
       supervision.notify({ type: "exit", mode: desired, args: resumeArgs, reason });
     },
     stop(next, selection, deadline, attempt) {
@@ -293,10 +391,220 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       }
       desired = next;
       // Model and reasoning can have changed while the RPC pane was active.
-      resumeArgs = [...plan.args.slice(0, -4), "--model", selection.model, "--thinking", selection.thinking];
+      resumeArgs = plan.teleport ? selectionArgs(plan.args, selection)
+        : [...plan.args.slice(0, -4), "--model", selection.model, "--thinking", selection.thinking];
       supervision.notify({ type: "returning", args: resumeArgs, attempt });
     },
   });
+}
+
+type TeleportAttempt = {
+  file: string;
+  record: TeleportRecord;
+  side: "target" | "source";
+  signal: Promise<void>;
+  signalArrival(): void;
+  signalFailure(error: Error): void;
+  arrival?: { resolve(value: { committed: boolean; error?: string }): void; reject(error: Error): void };
+  signalled: boolean;
+};
+
+function teleportAttempt(file: string, record: TeleportRecord, side: "target" | "source"): TeleportAttempt {
+  let signalArrival!: () => void;
+  let signalFailure!: (error: Error) => void;
+  const signal = new Promise<void>((resolve, reject) => { signalArrival = resolve; signalFailure = reject; });
+  // An abort or timeout can arrive while Pi is still starting, before ready awaits the signal.
+  void signal.catch(() => undefined);
+  return { file, record, side, signal, signalArrival, signalFailure, signalled: false };
+}
+
+/** Owns serial Pi launches and the durable move while the kept root owns each Pi process. */
+async function serveTeleportBroker(initial: Plan, file: string, mode: string, supervision: Supervision,
+  recovery?: RecoveredLaunch): Promise<void> {
+  let plan = initial;
+  let stop: (() => Promise<void>) | undefined;
+  let selection: (() => Promise<{ model: string; thinking: string }>) | undefined;
+  let childDirectory: string | undefined;
+  let attempt: TeleportAttempt | undefined;
+  let moving = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timeoutError: Error | undefined;
+  let rejectMove: ((error: Error) => void) | undefined;
+
+  function failAttempt(error: Error): void {
+    timeoutError ??= error;
+    rejectMove?.(error);
+    attempt?.signalFailure(error);
+    attempt?.arrival?.reject(error);
+  }
+
+  function verifyRequest(path: string, id: string): TeleportAttempt {
+    if (!attempt || attempt.file !== path || attempt.record.id !== id || plan.teleport !== path) {
+      throw new Error("Teleport operation does not match the running Pi.");
+    }
+    return attempt;
+  }
+
+  const channel = await listenTeleportChannel(supervision.directory, {
+    async restart(path) {
+      if (moving) throw new Error("A teleport is already running.");
+      const record = readTeleportRecord(path);
+      if (record.state !== "prepared" || record.source.cwd !== plan.cwd || record.source.session !== plan.sessionFile ||
+          record.target.session === record.source.session) {
+        throw new Error("Teleport source does not match the running pane.");
+      }
+      validateLocation(record.source, plan.sessionId);
+      validateLocation(record.target, plan.sessionId);
+      sessionArgs(plan.args, plan.sessionFile, record.target.session);
+      if (plan.resumeArgs) sessionArgs(plan.resumeArgs, plan.sessionFile, record.target.session);
+      moving = true;
+      try {
+        if (!selection || !stop) throw new Error("The Pi process is not ready to move.");
+        const selected = await selection();
+        const linked = { ...plan, ...selected, args: selectionArgs(plan.args, selected),
+          ...(plan.resumeArgs ? { resumeArgs: selectionArgs(plan.resumeArgs, selected) } : {}), teleport: path };
+        savePlan(file, linked);
+        plan = linked;
+      } catch (error) { moving = false; throw error; }
+      return () => { void move(path, record); };
+    },
+    async arrived(path, id) {
+      const current = verifyRequest(path, id);
+      if (current.signalled) throw new Error("Teleport arrival was already received.");
+      current.signalled = true;
+      const response = new Promise<{ committed: boolean; error?: string }>((resolve, reject) => { current.arrival = { resolve, reject }; });
+      current.signalArrival();
+      return response;
+    },
+    async abort(path, id, reason) {
+      const current = verifyRequest(path, id);
+      if (current.side !== "target" || current.signalled) throw new Error("Teleport cannot abort this launch.");
+      current.signalled = true;
+      failAttempt(new Error(reason));
+    },
+  });
+
+  async function stopCurrent(): Promise<void> {
+    const close = stop;
+    if (!close) throw new Error("The Pi process has not become stoppable.");
+    stop = undefined;
+    await close();
+    if (childDirectory) rmSync(childDirectory, { recursive: true, force: true });
+    childDirectory = undefined;
+  }
+
+  async function saveRecovery(next: Plan): Promise<void> {
+    savePlan(file, next);
+    plan = next;
+    // No embedded source fallback may survive a successful commit.
+    const command = recoverCommand(file, mode, "");
+    await keepPaneRecovery(plan.terminal, { command, folder: plan.cwd, env: storedLaunchEnvironment(plan.env) ?? {} });
+  }
+
+  function announceFallback(): void {
+    supervision.notify({ type: "fallback", cwd: plan.cwd, args: plan.args, sessionId: plan.sessionId });
+  }
+
+  async function start(next: Plan, current?: TeleportAttempt, recovered?: RecoveredLaunch): Promise<void> {
+    plan = next;
+    attempt = current;
+    childDirectory = mkdtempSync(join(supervision.directory, "r-"));
+    const token = channel.rotateToken();
+    await runBroker(plan, mode, supervision, recovered, {
+      directory: childDirectory,
+      env: { PI_HERDR_TELEPORT_SOCKET: channel.socket, PI_HERDR_TELEPORT_TOKEN: token,
+        PI_HERDR_TELEPORT_RECORD: current?.file },
+      relocation(close, currentSelection) { stop = close; selection = currentSelection; },
+      async ready() {
+        if (!current) return;
+        await current.signal;
+        if (!current.arrival) throw new Error("Teleport arrival was not received.");
+        if (current.side === "target" && current.record.state === "prepared") {
+          const committed = { ...current.record, state: "committed" as const };
+          writeTeleportRecord(current.file, committed);
+          current.record = committed;
+          announceFallback();
+        }
+        if (current.side === "target") current.arrival.resolve({ committed: true });
+        else current.arrival.resolve({ committed: false, error: current.record.error ?? "The move did not complete." });
+        current.arrival = undefined;
+      },
+      exited(reason) {
+        if (!moving) return false;
+        failAttempt(new Error(reason ?? "The target Pi exited during the move."));
+        return true;
+      },
+    });
+  }
+
+  async function move(path: string, record: TeleportRecord): Promise<void> {
+    timeoutError = undefined;
+    const failed = new Promise<never>((_resolve, reject) => { rejectMove = reject; });
+    void failed.catch(() => undefined);
+    timer = setTimeout(() => failAttempt(new Error("Teleport did not complete within 60 seconds.")), TELEPORT_LIMIT_MS);
+    let launch: Promise<void> | undefined;
+    try {
+      await stopCurrent();
+      if (timeoutError) throw timeoutError;
+      const target = await planAt(plan, record.target);
+      await saveRecovery(target);
+      if (timeoutError) throw timeoutError;
+      const current = teleportAttempt(path, record, "target");
+      attempt = current;
+      launch = start(target, current);
+      await Promise.race([launch, failed]);
+      if (timeoutError) throw timeoutError;
+      moving = false;
+    } catch (error) {
+      try {
+        if (launch && !stop) throw new Error("The target process has not reached a safe stop boundary.");
+        if (stop) await stopCurrent();
+        if (launch) await launch.catch(() => undefined);
+        if (timer) clearTimeout(timer);
+        rejectMove = undefined;
+        const saved = readTeleportRecord(path);
+        // If a commit write had an unknown outcome, never guess that rollback is safe.
+        if (saved.state === "committed") throw new Error("Teleport commit outcome needs inspection.");
+        const failure = error instanceof Error ? error.message : "The target Pi could not start.";
+        const failed = { ...saved, state: "failed" as const, error: failure };
+        writeTeleportRecord(path, failed);
+        const source = await planAt(plan, failed.source);
+        await saveRecovery(source);
+        announceFallback();
+        const restored = teleportAttempt(path, failed, "source");
+        timeoutError = undefined;
+        const restoreFailure = new Promise<never>((_resolve, reject) => { rejectMove = reject; });
+        void restoreFailure.catch(() => undefined);
+        timer = setTimeout(() => failAttempt(new Error("The source Pi did not resume within 60 seconds.")), TELEPORT_LIMIT_MS);
+        await Promise.race([start(source, restored), restoreFailure]);
+        moving = false;
+      } catch {
+        // Force the kept root to stop any remaining child; no orphan may keep writing after a failed rollback.
+        supervision.notify({ type: "exit", mode: "tui", args: plan.args,
+          reason: "Teleport could not safely restore the source. Inspect the saved operation before continuing." });
+      }
+    } finally { if (timer) clearTimeout(timer); timer = undefined; rejectMove = undefined; }
+  }
+
+  let recoveredAttempt: TeleportAttempt | undefined;
+  if (plan.teleport) {
+    const record = readTeleportRecord(plan.teleport);
+    recoveredAttempt = teleportAttempt(plan.teleport, record, record.state === "committed" ? "target" : "source");
+  }
+  try {
+    if (!recoveredAttempt) await start(plan, undefined, recovery);
+    else {
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => { const error = new Error("Teleport recovery did not complete within 60 seconds."); failAttempt(error); reject(error); }, TELEPORT_LIMIT_MS);
+      });
+      const launch = start(plan, recoveredAttempt, recovery);
+      try { await Promise.race([launch, timedOut]); }
+      catch (error) {
+        if (stop) { await stopCurrent(); await launch.catch(() => undefined); }
+        throw error;
+      } finally { if (timer) clearTimeout(timer); timer = undefined; }
+    }
+  } catch (error) { await channel.close(); throw error; }
 }
 
 async function waitForRpcLabel(plan: Plan, pid: number, signal?: AbortSignal): Promise<void> {
@@ -325,7 +633,7 @@ export async function serveStagedPane(file: string, view: string, directory: str
       ? { args: headlessResumeArgs(await loadPiPackage(saved.entry), saved.sessionFile, saved.resumeArgs) } : undefined;
     const plan = { ...saved, ...resumed, ...recovery?.position };
     labels(plan, { "herdr.rpc.error": "", "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
-    await runBroker(plan, view, { directory, port, notify }, recovery);
+    await serveTeleportBroker(plan, file, view, { directory, port, notify }, recovery);
   } catch (error) {
     notify({ type: "failed", reason: error instanceof PaneError || error instanceof RpcPaneStartupError ? error.message : "Pi RPC could not start." });
   }
@@ -392,8 +700,14 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   let env: Record<string, string>;
   let restored: string[];
   let position: RecoveredLaunch["position"];
+  let linkedTeleport = false;
   try {
     plan = loadPlan(file);
+    linkedTeleport = plan.teleport !== undefined;
+    if (linkedTeleport) {
+      host.waitForWriter(plan);
+      plan = await reconcileTeleport(file, plan);
+    }
     host.checkEntry(plan.entry);
     env = storedLaunchEnvironment(plan.env) ?? {};
     const result = restoreLaunchEnvironment(host.env, env);
@@ -401,12 +715,15 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
     Object.assign(host.env, result.env);
     position = await savedSessionPosition(plan.sessionFile);
   } catch (error) {
+    if (linkedTeleport) throw new PaneError("Teleport recovery could not be reconciled safely. Inspect the saved operation.");
     return reopenTui(fallback, error instanceof PaneError ? error.message : "The saved GUI v2 launch could not be used.", host);
   }
   const note = restored.length ? ` Restored launch settings: ${restored.join(", ")}.` : "";
   // First, so a loss before the reopened Pi has started still finds a command (the old Core consumed it at relaunch).
-  const command = recoverCommand(file, view, rawFallback ?? "");
-  await host.keep(plan.terminal, { command, folder: plan.cwd, env }).catch(() => { /* The record is still there on a Core that keeps it. */ });
+  const command = recoverCommand(file, view, linkedTeleport ? "" : rawFallback ?? "");
+  const keep = host.keep(plan.terminal, { command, folder: plan.cwd, env });
+  if (linkedTeleport) await keep;
+  else await keep.catch(() => { /* The record is still there on a Core that keeps it. */ });
   host.waitForWriter(plan);
   try {
     // The login shell can change directories. The saved pane folder still belongs to the session.
@@ -415,6 +732,7 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
     // The Core's recovery command started this pane, so its Pi continues an interrupted turn.
     await host.serve(plan, file, view, { position, note: note.trim() });
   } catch {
+    if (linkedTeleport) throw new PaneError("Teleport recovery could not start safely. Inspect the saved operation.");
     // The supervisor could not start; reopen waits for the writer lock, then execs the plain Pi.
     return host.reopen(plan, `GUI v2 could not start.${plan.headless ? "" : " The saved terminal session was reopened."}${note}`);
   }
