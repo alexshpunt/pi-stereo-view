@@ -783,9 +783,9 @@ export class RpcPreviewView {
           if (this.historyLoader !== loader) return;
           for (const column of this.visibleColumns()) this.syncColumnScroll(column);
           this.allHistoryRows = loader.rows();
-          this.applyingLiveRows = true;
+          this.applyingHistoryPage = true;
           try { this.syncHistoryColumns(); }
-          finally { this.applyingLiveRows = false; }
+          finally { this.applyingHistoryPage = false; }
           this.wake(true);
         },
       });
@@ -797,9 +797,9 @@ export class RpcPreviewView {
       void loader.start(history).then(() => {
         if (this.historyLoader !== loader || this.client !== client || this.closed) return;
         this.historyLoadComplete = true;
-        this.applyingLiveRows = true;
+        this.applyingHistoryPage = true;
         try { this.syncHistoryColumns(); }
-        finally { this.applyingLiveRows = false; }
+        finally { this.applyingHistoryPage = false; }
         this.wake(true);
       }).catch(error => {
         if (this.historyLoader !== loader || this.closed) return;
@@ -936,8 +936,11 @@ export class RpcPreviewView {
 
   updateColumn(column, rows) {
     const { rows: previous, index: oldIndex, measured: oldSizes, starts: previousStarts } = column;
-    const offset = column.scroll.offset().y;
-    const at = !column.follow && !column.anchor ? previousStarts.findIndex(top => top > offset) - 1 : -1;
+    const offset = column.pendingScroll && column.scrollTarget !== undefined
+      ? Math.min(column.scrollTarget, Math.max(0, previousStarts.at(-1) - this.viewportHeight(column)))
+      : column.scroll.offset().y;
+    const preserveVisible = !column.anchor && (!column.follow || this.applyingHistoryPage);
+    const at = preserveVisible ? previousStarts.findIndex(top => top > offset) - 1 : -1;
     const visible = previous[at];
     const stable = column.reflowAnchor ?? (visible ? { id: visible.id, within: offset - previousStarts[at] } : undefined);
     rows = reconcilePreviewRows(previous, rows, this.expanded);
@@ -957,9 +960,9 @@ export class RpcPreviewView {
     Object.assign(column, { rows, index, measured, sizes, starts });
     if (column.anchor) column.anchor.id = this.savedRowId(column.anchor.id);
     this.restoreColumnScroll(column);
-    if (this.applyingLiveRows && column.follow) this.scrollEnd(column);
     const nextAnchor = stable && index.get(this.savedRowId(stable.id));
-    if (nextAnchor !== undefined && !column.follow && !column.anchor) {
+    if (column.follow && (this.applyingLiveRows || (this.applyingHistoryPage && nextAnchor === undefined))) this.scrollEnd(column);
+    if (nextAnchor !== undefined && preserveVisible) {
       const target = Math.max(0, starts[nextAnchor] + stable.within);
       if (column.reflowAnchor || Math.abs(target - offset) >= 1) {
         column.reflowAnchor = { id: this.savedRowId(stable.id), within: stable.within };
@@ -1173,7 +1176,7 @@ export class RpcPreviewView {
         this.scrollColumnTo(column, Math.max(0, column.starts[index] + reveal.at));
         this.wake();
       });
-    } else if (shift && !column.follow && !column.anchor) this.scrollColumnTo(column, offset + shift, "re-measure");
+    } else if (shift && (!column.follow || column.reflowAnchor) && !column.anchor) this.scrollColumnTo(column, offset + shift, "re-measure");
     this.wake();
   }
 
