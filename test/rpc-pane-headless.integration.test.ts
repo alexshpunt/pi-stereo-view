@@ -236,6 +236,44 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     expect(existsSync(current.marker)).toBe(false);
   });
 
+  it.each([
+    { marker: "missing", resumes: false }, { marker: "active", resumes: true },
+    { marker: "other-branch", resumes: false }, { marker: "other-operation", resumes: false },
+  ])("recovers after Teleport with $marker continuation", async ({ marker, resumes }) => {
+    const current = await setup("teleport");
+    current.start(["--no-tools", "--model", "offline/fixture", "--thinking", "off"]);
+    await current.route();
+    const [source] = sessionFiles(current.agentDir);
+    const targetCwd = join(dir, "target");
+    mkdirSync(targetCwd);
+    const targetSession = join(dir, "target.jsonl");
+    const lines = readFileSync(source!, "utf8").split("\n");
+    lines[0] = JSON.stringify({ ...JSON.parse(lines[0]!), cwd: targetCwd });
+    writeFileSync(targetSession, lines.join("\n"), { mode: 0o600 });
+    const operation = join(dir, "operation.json");
+    const id = randomUUID();
+    writeFileSync(operation, JSON.stringify({ version: 1, id,
+      source: { cwd: current.work, session: source }, target: { cwd: targetCwd, session: targetSession }, state: "prepared" }), { mode: 0o600 });
+    writeFileSync(current.file + ".teleport-request", JSON.stringify({ record: operation }));
+    await current.until(() => existsSync(current.file + ".target-arrival") ? true : undefined);
+    if (marker !== "missing") {
+      appendFileSync(targetSession, JSON.stringify({ type: "custom_message", id: "continuation", parentId: null,
+        timestamp: "2026-01-01T00:00:00.000Z", customType: "pi-agent-teleport-continuation",
+        details: { brokerOperationId: marker === "other-operation" ? randomUUID() : id } }) + "\n");
+      if (marker === "other-branch") appendFileSync(targetSession, JSON.stringify({ type: "custom", id: "other", parentId: null,
+        timestamp: "2026-01-01T00:00:00.000Z", customType: "fixture", data: {} }) + "\n");
+    }
+    pane!.kill("SIGKILL");
+    await once(pane!, "exit");
+    const { command, folder, env } = current.keepRequests.at(-1)!.recover;
+    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), labels: {}, pid: undefined, childArgs: undefined }));
+    const recovered = current.spawnPane(command, folder, { ...current.env, ...env, HC_SCOPE: "recovered" });
+    pane = recovered;
+    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
+    await current.route();
+    expect(current.readCore()!.childArgs!.includes("--herdr-workflow-recovery")).toBe(resumes);
+  });
+
   it.each(["default", "relative", "tilde", "flag"] as const)("records the resolved %s profile across recovery", async profile => {
     const current = await setup();
     const home = current.env.HOME!;

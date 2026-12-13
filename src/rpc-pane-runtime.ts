@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -314,7 +314,26 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       return nextResolve(specifier, context);
     },
   });
-  const { VERSION: piVersion, parseArgs } = await import("@earendil-works/pi-coding-agent");
+  const { VERSION: piVersion, parseArgs, SessionManager } = await import("@earendil-works/pi-coding-agent");
+  // Once Teleport's own continuation is persisted, a later loss is an ordinary
+  // workflow recovery. Before that point Teleport alone must resume the turn.
+  let resumeWorkflow = recovery !== undefined;
+  if (resumeWorkflow && plan.teleport) {
+    const operation = readTeleportRecord(plan.teleport);
+    const customType = operation.state === "committed" ? "pi-agent-teleport-continuation" : "pi-agent-teleport-failure";
+    // Opening a session can migrate and rewrite it. Inspect a private copy instead:
+    // the RPC child has not yet acquired the writer lock at this point.
+    const directory = mkdtempSync(join(supervision.directory, "history-"));
+    try {
+      const snapshot = join(directory, "session.jsonl");
+      copyFileSync(plan.sessionFile, snapshot);
+      resumeWorkflow = SessionManager.open(snapshot).getBranch().some(entry =>
+        entry.type === "custom_message" && entry.customType === customType &&
+        (entry.details as { brokerOperationId?: string } | undefined)?.brokerOperationId === operation.id);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
   // Use the launched Pi's own parser: a literal --verbose may be another flag's value.
   let verboseStartup: boolean | undefined;
   try { verboseStartup = parseArgs(plan.args).verbose === true; } catch { /* Leave the launch override unknown. */ }
@@ -341,7 +360,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
       "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
       String(process.pid),
-      process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined && !plan.teleport)],
+      process.execPath, plan.entry, ...rpcChildArgs(plan, resumeWorkflow)],
       env: { ...process.env, [OWNER]: String(process.pid), ...teleport?.env } },
     async start(socket, pid, signal) {
       supervision.notify({ type: "label-wait", waiting: true });
