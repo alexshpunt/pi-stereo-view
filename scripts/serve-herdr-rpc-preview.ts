@@ -976,7 +976,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (!live?.headless) { reply(refuse("This route does not accept headless messages.")); return; }
         if (!key || key.length > 512) { reply(refuse("A valid message ID is required.")); return; }
         if (op === "status") { reply(headlessMessages.status(key)); return; }
-        if (!readyForWrites) { reply(refuse("The pane is finishing its session transition.")); return; }
         if (typeof message.text !== "string" || !message.text.trim() ||
             (message.from !== "app" && message.from !== "gui") ||
             typeof message.deadline !== "number" || !Number.isSafeInteger(message.deadline)) {
