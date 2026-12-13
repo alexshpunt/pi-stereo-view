@@ -951,7 +951,7 @@ export class RpcPreviewView {
       if (this.usageOnlyRow(row)) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
-      if (!this.activity) return row.kind !== "reasoning" && (!row.pendingSend || row.kind === "delivery");
+      if (!this.activity) return row.kind !== "reasoning" && row.kind !== "delivery" && !row.pendingSend;
       if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
       if (row.kind === "delivery") return false;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
