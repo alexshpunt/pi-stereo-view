@@ -252,7 +252,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
   const clients = new Set<Socket>();
   const writableSubscribers = new Set<Socket>();
-  const composerEmpty = new Map<Socket, boolean>();
+  const composerState = new Map<Socket, { empty: boolean; attachments: boolean }>();
   const pending = new RpcPending();
   let requestId = 0;
   let rows: HistoryRow[] = [];
@@ -966,7 +966,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         history: listeners.size, processes: processHub?.subscriberCount ?? 0 }));
       clients.delete(socket);
       writableSubscribers.delete(socket);
-      composerEmpty.delete(socket);
+      composerState.delete(socket);
       if (writer === socket) {
         // A replacement App can subscribe before the old relay exits.
         writer = writableSubscribers.values().next().value;
@@ -1009,7 +1009,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         return;
       }
       if (op === "composer-state") {
-        if (writableSubscribers.has(socket) && typeof message.empty === "boolean") composerEmpty.set(socket, message.empty);
+        if (writableSubscribers.has(socket)) {
+          if (typeof message.empty === "boolean" && typeof message.attachments === "boolean") {
+            composerState.set(socket, { empty: message.empty, attachments: message.attachments });
+          } else composerState.delete(socket);
+        }
         return;
       }
       if (op === "subscribe") {
@@ -1325,7 +1329,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   });
 
   // A stale or absent composer report is never treated as permission to restart.
-  const idleForUpdate = () => !!writer && composerEmpty.get(writer) === true && readyForWrites && attached &&
+  const idleForUpdate = () => !!writer && composerState.get(writer)?.empty === true && composerState.get(writer)?.attachments === false && readyForWrites && attached &&
     !shuttingDown && !failure && !attachmentFailure && !busy && !mutation && !aborting && !directBash &&
     !dialogs.current && !askHub.hasWork && pasteState.attached === 0 && pasteState.staged.length === 0 &&
     sendQueue.rows().length === 0 && runningBackground(hub.current()) === 0;
