@@ -12,6 +12,9 @@ export function historyGaps(window?: HistoryWindow): (HistoryGap | null)[];
 export function seekOldestHistory<Row>(request: (query: HistoryWindowQuery) => Promise<(HistoryWindow & { rows: Row[] }) | null | { pending: boolean } | { error: string }>,
   hasLaneRows: (rows: Row[]) => boolean, isCurrent: () => boolean):
   Promise<(HistoryWindow & { rows: Row[]; firstInLane?: boolean }) | null | { pending: boolean } | { error: string }>;
+export function seekLaneHistory<Row>(request: (query: HistoryWindowQuery) => Promise<(HistoryWindow & { rows: Row[] }) | null | { pending: boolean } | { error: string }>,
+  query: HistoryWindowQuery, direction: "earlier" | "newer", hasLaneRows: (rows: Row[]) => boolean, isCurrent: () => boolean):
+  Promise<(HistoryWindow & { rows: Row[]; firstInLane?: boolean; lastInLane?: boolean }) | null | { pending: boolean } | { error: string }>;
 export type HistoryScrollSample = { offset: number; height: number; extent: number };
 export function historyScrollDirection(previous: HistoryScrollSample | undefined, current: HistoryScrollSample,
   programmatic: boolean): "earlier" | "newer" | null;
