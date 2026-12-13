@@ -24,7 +24,6 @@ const WRITER_WATCHDOG = new URL("./rpc-pane-writer-watchdog.mjs", import.meta.ur
 export function stagedSupervisorSource(): string {
   return [WRITER_WATCHDOG, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
 }
-const LABEL_WAIT_MS = 5_000;
 const LABEL_POLL_MS = 300;
 const FLOCK = "/usr/bin/flock";
 const SETPRIV = "/usr/bin/setpriv";
@@ -52,6 +51,7 @@ type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: R
 
 type BrokerNotice =
   | { type: "ready" }
+  | { type: "label-wait"; waiting: boolean }
   | { type: "startup-phase"; phase: number; label: string; writer: boolean }
   | { type: "startup-progress"; phase: number; value: number }
   | { type: "returning"; args: string[]; attempt?: string }
@@ -247,7 +247,9 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       String(process.pid),
       process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined)], env: { ...process.env, [OWNER]: String(process.pid) } },
     async start(socket, pid, signal) {
+      supervision.notify({ type: "label-wait", waiting: true });
       await waitForRpcLabel(plan, pid, signal);
+      supervision.notify({ type: "label-wait", waiting: false });
       if (signal?.aborted) throw new RpcPaneStartupError("exited");
       labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket,
         ...(plan.headless ? { agentDir: plan.agentDir ?? effectiveAgentDir(process.env.PI_CODING_AGENT_DIR, plan.cwd) } : {}) }),
@@ -296,9 +298,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
 }
 
 async function waitForRpcLabel(plan: Plan, pid: number, signal?: AbortSignal): Promise<void> {
-  // The headless early route shares the startup watchdog; switched panes retain their route deadline.
-  const deadline = signal ? Infinity : performance.now() + LABEL_WAIT_MS;
-  do {
+  while (true) {
     if (signal?.aborted) throw new RpcPaneStartupError("exited");
     const record = core<{ labels: Record<string, string> }>(plan.hc, ["get", plan.terminal, "--json"]);
     const pi = JSON.parse(record.labels["herdr.pi"] || "null");
@@ -308,8 +308,7 @@ async function waitForRpcLabel(plan: Plan, pid: number, signal?: AbortSignal): P
       if (signal?.aborted) throw new RpcPaneStartupError("exited");
       throw error;
     }
-  } while (performance.now() < deadline);
-  throw new RpcPaneStartupError("route-timeout");
+  }
 }
 
 /** Serve under the kept pane's built-in supervisor. Never exec from this thread. */

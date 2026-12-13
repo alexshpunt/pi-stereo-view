@@ -1327,7 +1327,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (earlyRoute) {
         const route = await earlyRoute;
         if (route.error) throw route.error;
-      } else await live.start(path, pi.pid);
+      } else await live.start(path, pi.pid, readiness.signal);
       if (pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
     if (live?.headless) headlessMessages.start();

@@ -35,7 +35,7 @@ if (args[0] !== "--mode") {
         renameSync(CASE_FILE + ".next", CASE_FILE);
       }
     };
-    if (CASE_FAILURE === "delayed-label") setTimeout(publishLabel, 6_500);
+    if (CASE_FAILURE === "delayed-label" || CASE_FAILURE === "cold-delayed-label") setTimeout(publishLabel, 13_000);
     else publishLabel();
   }
   const lines = createInterface({ input: process.stdin });
@@ -43,6 +43,7 @@ if (args[0] !== "--mode") {
   let settled = false;
   lines.on("line", line => {
     const { type, id, message, command } = JSON.parse(line);
+    if (type === "get_commands") writeFileSync(CASE_FILE + ".commands", "ready");
     if (type === "bash") {
       writeFileSync(CASE_FILE + ".bash", JSON.stringify({ command }));
       console.log(JSON.stringify({ type: "response", id, success: true, data: { output: "fixture listing", exitCode: 0, cancelled: false } }));
@@ -93,7 +94,9 @@ if (args[0] !== "--mode") {
       get_commands: { commands: [{ name: "paste-composer-control", source: "extension" },
         { name: "herdr-stereo-history-checkpoint", source: "extension" }] },
     }[type];
-    console.log(JSON.stringify({ type: "response", id, success: true, data }));
+    if (CASE_FAILURE === "cold-delayed-label" && type === "get_state") {
+      setTimeout(() => console.log(JSON.stringify({ type: "response", id, success: true, data })), 13_500);
+    } else console.log(JSON.stringify({ type: "response", id, success: true, data }));
   });
   // An RPC Pi that never exits on EOF must not strand the pane in the return.
   if (CASE_FAILURE?.endsWith("return-timeout")) setInterval(() => {}, 1_000);
