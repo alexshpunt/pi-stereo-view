@@ -29,6 +29,8 @@ export interface Preferences {
   showToolDurations: boolean;
   /** Annotate model responses and tool calls with the usage Pi recorded. */
   showModelUsage: boolean;
+  /** Show the GUI v2 turn stripe independently of the terminal marker. */
+  guiTurnStripe: boolean;
   /** Use native Markdown for assistant replies in the Herdr GUI. */
   advancedRendering: boolean;
   /** Show each finished Activity call as a one-line row that opens its full card. */
@@ -89,7 +91,7 @@ export const PI_WINDOWS: readonly PiWindows[] = ["combined", "maximize", "inline
 
 export const defaults: Preferences = {
   mode: "split", side: "left", chatWidth: null, layout: "columns", chatHeight: null, activitySideGap: 12, zoom: null,
-  showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false,
+  showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false, guiTurnStripe: false,
   showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, advancedRendering: false,
   compactTools: true, groupTools: true, nestedTree: true, streamTools: true, streamDelay: 5, buttonStyle: "text",
   // Strengths chosen on dark and light terminals; one gray hover reads as "this turn" without competing with turn hues.
@@ -131,6 +133,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
   const autoPaneHeaderRows = record.autoPaneHeaderRows === undefined ? defaults.autoPaneHeaderRows : record.autoPaneHeaderRows;
   const showToolDurations = record.showToolDurations === undefined ? defaults.showToolDurations : record.showToolDurations;
   const showModelUsage = record.showModelUsage === undefined ? defaults.showModelUsage : record.showModelUsage;
+  const guiTurnStripe = record.guiTurnStripe === undefined ? defaults.guiTurnStripe : record.guiTurnStripe;
   const advancedRendering = record.advancedRendering === true;
   const compactTools = record.compactTools === undefined ? defaults.compactTools : record.compactTools;
   // Grouping used to be part of Compact; files saved before the split keep that combination.
@@ -160,7 +163,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
       (chatHeight !== null && (typeof chatHeight !== "number" || !Number.isInteger(chatHeight) || chatHeight < 1 || chatHeight > 240)) ||
       !(typeof activitySideGap === "number" && Number.isInteger(activitySideGap) && activitySideGap >= 0 && activitySideGap <= 40) ||
       typeof showTimestamps !== "boolean" || typeof showCopyButtons !== "boolean" || typeof compactTools !== "boolean" ||
-      typeof showToolDurations !== "boolean" || typeof showModelUsage !== "boolean" ||
+      typeof showToolDurations !== "boolean" || typeof showModelUsage !== "boolean" || typeof guiTurnStripe !== "boolean" ||
       typeof showToolbar !== "boolean" || (typeof showPaneHeaders !== "boolean" && showPaneHeaders !== "auto") ||
       !validAutoPaneHeaderRows(autoPaneHeaderRows) || typeof groupTools !== "boolean" || typeof nestedTree !== "boolean" ||
       typeof streamTools !== "boolean" || typeof streamDelay !== "number" || !Number.isInteger(streamDelay) || streamDelay < 1 || streamDelay > 300 ||
@@ -173,7 +176,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
   }
   // Legacy files may contain mode/zoom. Every session starts with both panels visible.
   return { mode: "split", side: record.side, chatWidth: record.chatWidth, layout, chatHeight, activitySideGap, zoom: null, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
-    turns, turnClock, turnStripe: turnStripe as TurnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix,
+    guiTurnStripe, turns, turnClock, turnStripe: turnStripe as TurnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix,
     turnHoverColor: turnHoverColor.toLowerCase(), turnHover, goTo: goTo as GoTo, piWindows: piWindows as PiWindows };
 }
 
@@ -197,13 +200,13 @@ export async function savePreferences(file: string, preferences: Preferences): P
   const temporary = file + "." + randomUUID() + ".tmp";
   try {
     const { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
-      turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows } = preferences;
+      guiTurnStripe, turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows } = preferences;
     const saved = { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, streamTools, streamDelay, buttonStyle,
-      turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows };
+      guiTurnStripe, turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows };
     // Settings that only the Herdr GUI reads are written once they differ from their default, so a file saved by
     // the terminal alone stays what it was before the GUI existed and an older release still reads it unchanged.
     const written: Record<string, unknown> = { ...saved };
-    for (const key of ["activitySideGap", "advancedRendering", "turnStripeWidth"] as const) if (saved[key] === defaults[key]) delete written[key];
+    for (const key of ["activitySideGap", "advancedRendering", "turnStripeWidth", "guiTurnStripe"] as const) if (saved[key] === defaults[key]) delete written[key];
     await writeFile(temporary, JSON.stringify(written, null, 2) + "\n", { mode: 0o600 });
     // Herdr Settings writes this file under the same lock.
     await withFileLock(file, () => rename(temporary, file));

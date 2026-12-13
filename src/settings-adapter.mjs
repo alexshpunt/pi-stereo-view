@@ -56,6 +56,7 @@ const GROUPS = [
     bool("turns", "Color each turn", "Use a distinct soft tint for each turn.", true),
     bool("turnClock", "Tint clocks", "Use the turn's color behind its clock.", true),
     percent("turnClockMix", "Clock tint strength", "Blend the turn color into the clock pill.", 10),
+    bool("guiTurnStripe", "Show left stripe in GUI v2", "Show the turn marker in GUI v2.", false),
     option("turnStripe", "Left stripe", "Choose the shape of the turn marker.", "block", [choice("block", "Block"), choice("line", "Line"), choice("off", "Off")]),
     option("turnStripeWidth", "Block stripe width", "Set the width of the block marker in GUI v2.", "7", [2, 3, 4, 5, 6, 7, 8].map(width => choice(String(width), `${width} DIP`)), {
       toStored: value => Number(value),
@@ -64,7 +65,7 @@ const GROUPS = [
     percent("turnStripeMix", "Stripe strength", "Blend the turn color into the stripe.", 20),
     bool("turnBackground", "Tint blocks", "Use a soft turn tint behind entries.", false),
     percent("turnBackgroundMix", "Block tint strength", "Set the blend amount for tinted blocks.", 8),
-    bool("turnSeparator", "Line between turns", "Show a fine separator between turns.", true),
+    bool("turnSeparator", "Line between turns", "Show a fine separator between turns in the terminal view.", true),
     bool("turnHover", "Highlight turn on hover", "Highlight the matching turn in both panels.", true),
     percent("turnHoverMix", "Hover strength", "Set the highlight blend amount.", 10),
     { id: "turnHoverColor", label: "Hover color", description: "A hex color such as #808080, or turn to use each turn's own tint.", type: "string", pattern: "^(turn|#[0-9a-fA-F]{6})$", maxLength: 7, default: "#808080",

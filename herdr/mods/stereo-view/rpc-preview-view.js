@@ -1090,15 +1090,10 @@ export class RpcPreviewView {
   }
 
   turnStripeWidth() {
-    return this.activity && this.display?.turns ? rpcTurnStripeWidth(this.display.turnStripe, this.display.turnStripeWidth) : 0;
+    return this.activity && this.display?.turns && this.display?.guiTurnStripe ? rpcTurnStripeWidth(this.display.turnStripe, this.display.turnStripeWidth) : 0;
   }
 
-  turnGap(column, index) {
-    if (!this.activity || this.display?.turns === false || this.display?.turnSeparator === false || index <= 0) return 0;
-    const previous = column.rows[index - 1]?.turn ?? 0;
-    const next = column.rows[index]?.turn ?? 0;
-    return next > 0 && next !== previous ? BETWEEN_TURNS : 0;
-  }
+  turnGap(_column, _index) { return 0; }
 
   turnBlockPadding(column, index) {
     const { rows } = column;
