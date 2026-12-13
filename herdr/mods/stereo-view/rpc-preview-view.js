@@ -69,8 +69,6 @@ const PREVIEW_TAB_CONTEXT = "StereoPreviewFocus";
 const NEXT_CONTROL = "stereo_preview_focus_next";
 const PREVIOUS_CONTROL = "stereo_preview_focus_previous";
 const SPLIT_TOGGLE = "rpc-activity-toggle";
-const SPLIT_TOGGLE_TOP_INSET = 3; // Keep 2 DIP clear of the mode bar after rasterization.
-const DIVIDER_TOGGLE_CLEARANCE = 4; // Separate the resize rail from the toggle's focus ring.
 const DIVIDER_RULE = 1;
 const HISTORY_COMPOSER_GAP = 14;
 const SHARED_HISTORY_FADE_HEIGHT = 56;
@@ -87,7 +85,6 @@ const TURN_BLOCK_PAD = 8;
 const BETWEEN_TURNS = 22;
 const CHAT_INSIDE_TURN = 6;
 const ACTIVITY_INSIDE_TURN = 3;
-const ACTIVITY_CARD_GAP = 12; // Includes the vertical paint bleed on both sides.
 const TURN_JOIN_OVERLAP = 1; // Cover subpixel raster seams between virtual rows of the same turn.
 
 const CLOCK_BUTTON_HEIGHT = 24;
@@ -914,7 +911,25 @@ export class RpcPreviewView {
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
     });
+    if (column === this.activity) this.sortActivityTimes(lane);
     return { lane, projected };
+  }
+
+  sortActivityTimes(rows) {
+    // Keep untimed rows in their original slots and sort known times within each turn.
+    for (let start = 0; start < rows.length;) {
+      let end = start + 1;
+      while (end < rows.length && rows[end].turn === rows[start].turn) end++;
+      const timed = [];
+      for (let i = start; i < end; i++) {
+        const row = rows[i];
+        const time = row.kind === "tool" ? row.startedAt : row.timestamp;
+        if (Number.isFinite(time)) timed.push({ row, time, index: i });
+      }
+      const ordered = [...timed].sort((a, b) => a.time - b.time || a.index - b.index);
+      timed.forEach((slot, i) => { rows[slot.index] = ordered[i].row; });
+      start = end;
+    }
   }
 
   paintHistoryRows(column) {
@@ -1069,14 +1084,11 @@ export class RpcPreviewView {
   rowGap(column, index, activity = column === this.activity) {
     const row = column.rows[index];
     const next = column.rows[index + 1];
-    if (!next) return this.activity ? SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP + PART_GAP : TAIL_SPACE;
+    if (!next) return activity ? PART_GAP : this.activity ? SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP + PART_GAP : TAIL_SPACE;
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
       if (!activity) return CHAT_INSIDE_TURN;
-      // A tool grows below its header, so opening the first row does not move it.
-      const paddedBoundary = this.display?.turns && row.turn !== next.turn;
-      return !paddedBoundary && (this.activityExpanded(row) || (next.kind !== "tool" && this.activityExpanded(next)))
-        ? ACTIVITY_CARD_GAP : ACTIVITY_INSIDE_TURN;
+      return ACTIVITY_INSIDE_TURN;
     }
     if (row.kind === "tool" && next.kind === "tool") return 0;
     return row.kind === "tool" || next.kind === "tool" ? PART_GAP : GAP;
@@ -2116,7 +2128,7 @@ export class RpcPreviewView {
     return h_flex().h(this.headerHeight()).min_w(0).max_w_full().items_center().gap(PART_GAP).when(true, el => paintRole(el, this.metaRole()))
       .when(!!clock, header => header.child(this.clockPill(row, clock, t, undefined, true, parent)
         .when(row.kind === "user" && !usage, el => el.mr(-CLOCK_OUTSET))
-        .when(row.kind !== "user" || !!usage, el => el.ml(-CLOCK_OUTSET))))
+        .when(row.kind !== "user" || !!usage, el => el.ml(-CLOCK_OUTSET - CLOCK_INK_PAD))))
       .when(!!usage, header => header.child(div().min_w(0).truncate().text_color(t.muted).tooltip(usage).child(usage)));
   }
 
@@ -2147,15 +2159,18 @@ export class RpcPreviewView {
     }
   }
 
-  bodyRole(column = this.chat) {
-    return this.type.roles[this.activity ? column === this.activity ? "activity.body" : "chat.body" : "legacy.stereoPreview"];
+  bodyRole(_column = this.chat) {
+    return this.type.roles[this.activity ? "chrome.tab" : "legacy.stereoPreview"];
   }
 
-  metaRole(column = this.chat) {
-    return this.type.roles[this.activity ? column === this.activity ? "chrome.tab" : "chat.meta" : "legacy.stereoPreviewMeta"];
+  metaRole(_column = this.chat) {
+    return this.type.roles[this.activity ? "chrome.tab" : "legacy.stereoPreviewMeta"];
   }
 
-  codeRole() { return this.type.roles[this.activity ? "code.block" : "legacy.stereoPreviewCode"]; }
+  codeRole() {
+    return this.activity ? { ...this.type.roles["chrome.tab"], family: this.type.roles["code.block"].family }
+      : this.type.roles["legacy.stereoPreviewCode"];
+  }
 
   paintBody(el, column = this.chat) {
     const role = this.bodyRole(column);
@@ -2419,7 +2434,7 @@ export class RpcPreviewView {
     const { full, numbers, key } = saved;
     full.available = numbers.available = this.activityUsageBudget();
     const id = `rpc-metric-${row.id}/${key}`;
-    const dropLabel = !this.activityLabels;
+    const dropLabel = true;
     const fit = dropLabel ? numbers : full;
     const layout = fit.layout();
     const probes = h_flex().absolute().left_0().top_0().w(8192).opacity(0);
@@ -2461,9 +2476,9 @@ export class RpcPreviewView {
     const heading = h_flex().w_full().min_w(0).items_center().gap(this.activityColumnGap()).child(leading);
     const usage = this.visibleUsage(row);
     const color = rpcReasoningColor(t, surface);
-    if (usage) heading.child(this.activityMetric(row, t, !open));
-    if (!open) heading.child(paintRole(div().min_w(0).truncate(), this.metaRole(column))
-      .text_color(color).child("Reasoning ›"));
+    if (usage) heading.child(this.activityMetric(row, t, true));
+    heading.child(paintRole(div().min_w(0).truncate(), this.metaRole(column))
+      .text_color(color).child(open ? "Reasoning ⌄" : "Reasoning ›"));
 
     const action = open ? "Show fewer lines" : "Show full text";
     const responseUsage = usage?.replace(/^Model usage:/, "Model usage for this response:");
@@ -2491,7 +2506,7 @@ export class RpcPreviewView {
         type: this.type, width, color, html: row.thoughtHtml,
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
-      card.child(div().w_full().min_w(0).px(BLOCK_INSET).pb(BLOCK_INSET).overflow_x_hidden().child(body));
+      card.child(div().w_full().min_w(0).pb(BLOCK_INSET).overflow_x_hidden().child(body));
     }
     return open ? this.watchTurnPointer(card, row, "header") : card;
   }
@@ -2528,10 +2543,10 @@ export class RpcPreviewView {
     const meta = this.metaRole(this.activity);
     const title = this.type.roles["chrome.title"];
     const toolHint = this.activity ? { ...meta, family: code.family } : code;
-    const toolName = this.activity ? { ...title, family: code.family } : code;
+    const toolName = this.activity ? title : code;
     return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
       monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
-      metaRole: meta, sectionRole: this.activity ? this.type.roles["activity.section"] : body,
+      metaRole: meta, sectionRole: this.activity ? title : body,
       boldWeight: this.activity ? title.weight : this.type.weights.label,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
@@ -2820,8 +2835,10 @@ export class RpcPreviewView {
     const overlap = joined ? TURN_JOIN_OVERLAP : 0;
     const paint = v_flex().id(`rpc-turn-part-${row.id}`).w_full().min_w(0).relative().h(paintHeight)
       .when(!!colors.fill, el => el.child(div().absolute()
-        .top_0().bottom(-overlap).left(contentLeft).right_0().bg(colors.fill)))
-      .when(!!fill && fill !== colors.fill, el => el.child(this.nestedRowPaint(fill, contentLeft + BLOCK_INSET, BLOCK_INSET,
+        .top_0().bottom(-overlap).left(contentLeft + (activityColumn ? BLOCK_INSET : 0))
+        .right(activityColumn ? BLOCK_INSET : 0).bg(colors.fill)))
+      .when(!!fill && fill !== colors.fill, el => el.child(this.nestedRowPaint(fill,
+        contentLeft + BLOCK_INSET + (activityColumn ? BLOCK_INSET : 0), BLOCK_INSET + (activityColumn ? BLOCK_INSET : 0),
         topPad, bottomPad + (joined ? this.rowGap(column, index) : 0))))
       .child(unifiedTypography
         ? v_flex().w_full().flex_none().pl(contentLeft + BLOCK_INSET).pr(BLOCK_INSET).pt(topPad).pb(bottomPad).child(content)
@@ -2927,7 +2944,8 @@ export class RpcPreviewView {
         this.setActivityOpen(!split.open);
       })
       .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
-    const box = div().absolute().top(SPLIT_TOGGLE_TOP_INSET).size(ACTION_HEIGHT).child(
+    const top = GAP + (this.display?.turns ? TURN_BLOCK_PAD : 0);
+    const box = div().absolute().top(top).size(ACTION_HEIGHT).child(
       this.keyboardFocus(button, SPLIT_TOGGLE, el => el.border_2().border_color(t.accent)));
     return split.open ? box.left(split.chatWidth + (DIVIDER_WIDTH - ACTION_HEIGHT) / 2) : box.right(2);
   }
@@ -2953,8 +2971,7 @@ export class RpcPreviewView {
 
   divider(t) {
     const active = !!(this.hoverDivider || this.drag);
-    const top = SPLIT_TOGGLE_TOP_INSET + ACTION_HEIGHT + DIVIDER_TOGGLE_CLEARANCE;
-    const rail = div().id("rpc-history-divider").absolute().inset_0().top(top)
+    const rail = div().id("rpc-history-divider").absolute().inset_0()
       .cursor_col_resize().accessibility_label("Resize conversation and activity")
       .on_hover(hovered => {
         if (this.hoverDivider === hovered) return;
@@ -3282,15 +3299,15 @@ export class RpcPreviewView {
       if (footer !== null && this.height > 0) {
         if (split.open) {
           area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
-          area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
+          if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
       // Paint the scrollbars above the content fades so their thumbs stay visible.
       if (this.chat.rows.length) area.child(div().absolute().top_0().left_0().w(chatWidth)
-        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("hover").absolute().inset_0()));
+        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
       if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
         .right_0().h(this.viewportHeight(this.activity))
-        .child(Scrollbar.vertical(this.activity.id).mode("hover").absolute().inset_0()));
+        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())

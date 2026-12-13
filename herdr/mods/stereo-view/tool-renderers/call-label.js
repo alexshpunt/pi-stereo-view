@@ -36,6 +36,7 @@ const HINT_MIN_CELLS = 3;
 const METRIC_SEPARATOR = " · ";
 const METRIC_LINE_GAP = 4;
 const NEXT_ROW_GAP = 8;
+const ACTIVITY_MONO_BASELINE_OFFSET = 1; // Align the monospace glyphs with the neighboring UI-font clock.
 
 function callLabelFit(row, ctx) {
   const monoSize = ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize;
@@ -100,7 +101,8 @@ export function paintCallLabel(gpui, row, ctx) {
       .child(div().size(queued ? 5 : 6).rounded_full().bg(strong ? color : ink));
   const mono = (height = nameHeight) => div().font_family(monoFamily).text_size(monoSize).line_height(`${height}px`);
   const name = () => ctx.toolName ? paintRole(div(), ctx.toolName).font_weight(ctx.boldWeight ?? ctx.toolName.weight) : mono();
-  const hint = () => ctx.toolHint ? paintRole(div(), ctx.toolHint) : mono();
+  const hint = () => ctx.toolHint ? paintRole(div(), ctx.toolHint)
+    .when(ctx.singleLine, el => el.relative().top(ACTIVITY_MONO_BASELINE_OFFSET)) : mono();
   const metadata = () => ctx.metaRole ? paintRole(div(), ctx.metaRole) : mono(metricHeight);
   const metric = (text, color = tint) => metadata().flex_none().whitespace_nowrap().text_color(color).child(text);
   // Leave the actions their own lane. At 280 DIP the remaining line may
@@ -122,7 +124,8 @@ export function paintCallLabel(gpui, row, ctx) {
       .child(name().min_w(0).truncate().text_color(t.foreground).child(label)))
     .when(!!metrics.metrics && !wrapped && !metricsHidden, el => el.child(askDone ? completedLine() : metricLine()))
     .when(showStatus, el => el.child(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status)))
-    .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)) ??
+    .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)
+      ?.when(ctx.singleLine, summary => summary.relative().top(ACTIVITY_MONO_BASELINE_OFFSET))) ??
       hint().min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
   return v_flex().flex_1().min_w(0).child(line)
     .when(wrapped, el => el.child((askDone ? h_flex().h(metricHeight).child(completedLine()) : metricLine())
