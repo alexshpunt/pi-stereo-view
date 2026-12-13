@@ -69,7 +69,7 @@ export type ToolResult = { content?: ContentBlock[]; details?: unknown; structur
 type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
 /** `callId` is Pi's tool call id, set only when exactly one call in the branch has it: it links a row to its background terminal. */
 export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId?: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; callId?: string;
-  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree;
+  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; responseUsage?: string; durationMs?: number; nested?: ToolTree;
   /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
   terminals?: TerminalEnd[] };
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
@@ -232,9 +232,11 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       if (unique) calls.set(block.id, call);
       rows.push(call);
     }
+    // A response without visible reasoning belongs to its first tool; text-only
+    // responses have no Activity row. Tool-result usage remains separate.
     if (usageInActivity) {
-      rows.push({ id: `${id}.usage`, kind: "reasoning", text: "Model usage", entryId, timestamp,
-        streaming: false, usage: usageInActivity });
+      const firstTool = rows.slice(startOfMessage).find((row): row is ToolRow & { turn?: number } => row.kind === "tool");
+      if (firstTool) firstTool.responseUsage = usageInActivity;
     }
     if (diagnostic || ["error", "aborted"].includes(stop ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
       text: stop === "length" ? "Response was truncated before completion."

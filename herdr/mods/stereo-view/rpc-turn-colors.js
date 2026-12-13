@@ -196,23 +196,14 @@ export function rpcActivityBandSurface(theme, parent = theme.background, onCard)
   return over(parent, rgb(theme.foreground), dark, dark ? INK_ACTIVITY_BAND_STEP : PAPER_ACTIVITY_BAND_STEP, true);
 }
 
-/** @param {NativeTheme} theme @param {RpcTurnColors} turn @param {string} [parent] @param {boolean} [rowHighlighted] */
-export function rpcClockLayers(theme, turn, parent = theme.background, rowHighlighted = false) {
-  const { clock } = turn;
-  if (!clock) return {};
-  const { hue, strength } = clock;
+/** @param {NativeTheme} theme @param {RpcTurnColors} _turn @param {string} [_parent] @param {boolean} [_rowHighlighted] */
+export function rpcClockLayers(theme, _turn, _parent = theme.background, _rowHighlighted = false) {
   const dark = darkPage(theme);
-  // A resting clock should just separate from its actual base. Neutralize
-  // some of the turn hue so a warm hue does not read as a highlight at rest.
-  const neutral = dark ? 255 : 0;
-  const quietHue = mix(hue, [neutral, neutral, neutral], 0.45);
-  const step = rowHighlighted ? (dark ? 0.078 : 0.058) : (dark ? 0.05 : 0.032);
-  const ceiling = rowHighlighted ? (dark ? 0.11 : 0.085) : (dark ? 0.065 : 0.045);
-  const rest = over(parent, quietHue, dark, Math.min(ceiling, strength * step));
-  // Use the surface the pill actually sits on, regardless of its resting tint.
-  const hotStep = dark ? 0.25 + 0.03 * strength : 0.15 + 0.02 * strength;
-  const hot = over(parent, hue, dark, hotStep);
-  const down = over(hot, hue, dark, strength * (dark ? 0.085 : 0.055));
+  const foreground = rgb(theme.foreground);
+  // Use one pill palette on every card and turn, including hover and press.
+  const rest = over(theme.background, foreground, dark, dark ? 0.05 : 0.032);
+  const hot = over(theme.background, foreground, dark, dark ? 0.12 : 0.08);
+  const down = over(theme.background, foreground, dark, dark ? 0.16 : 0.12);
   return { rest, hot, down };
 }
 
