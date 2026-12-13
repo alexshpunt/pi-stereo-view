@@ -1110,8 +1110,8 @@ export class RpcPreviewView {
   rowGap(column, index, activity = column === this.activity) {
     const row = column.rows[index];
     const next = column.rows[index + 1];
-    if (!next) return activity ? PART_GAP : this.activity
-      ? SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP + PART_GAP + 2 * Math.ceil(this.bodyRole(this.chat).lineHeightDip)
+    if (!next) return this.activity
+      ? Math.max(0, Math.ceil(this.bodyRole(this.chat).lineHeightDip) - this.turnBlockPadding(column, index).bottom)
       : TAIL_SPACE;
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
@@ -3432,7 +3432,7 @@ export class RpcPreviewView {
       area.child(history);
       if (footer !== null && this.height > 0) {
         if (split.open) {
-          area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
+          if (!this.chat.follow) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
           if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
