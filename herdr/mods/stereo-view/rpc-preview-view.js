@@ -45,7 +45,7 @@ import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
 import { paintRole, textTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
-import { thoughtMarkdown } from "./rpc-thought-markdown.js";
+import { thoughtMarkdown, thoughtPreviewParts } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
 import { rpcJumpLayout } from "./rpc-jump-layout.js";
 import { DIVIDER_WIDTH, readRpcSplitState, rpcSplitLayout, saveRpcSplitState } from "./rpc-split-layout.js";
@@ -953,7 +953,7 @@ export class RpcPreviewView {
     if (row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     if (row.kind === "reasoning") {
-      if (!this.activityExpanded(row)) return 2 * toolHeight;
+      if (!this.activityExpanded(row)) return toolHeight;
       const cols = Math.max(12, Math.floor(width / averageGlyph));
       const wraps = row.text.split("\n").reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
       return toolHeight + line * wraps;
@@ -2420,6 +2420,8 @@ export class RpcPreviewView {
     const clock = this.visibleClock(row);
     const timeLabel = clock ? `Message time ${clock}` : "Message time unknown";
     const open = !this.closedReasoning.has(row.id);
+    const bodyRole = this.bodyRole(this.activity);
+    const strong = { ...bodyRole, weight: this.type.weights.strong };
     const width = Math.max(1, this.bodyWidth(column) - 2 * BLOCK_INSET);
     const expanded = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, expanded);
@@ -2428,7 +2430,16 @@ export class RpcPreviewView {
     const heading = h_flex().w_full().min_w(0).items_center().gap(this.activityColumnGap()).child(leading);
     const usage = this.visibleUsage(row);
     const color = rpcReasoningColor(t, surface);
-    if (usage) heading.child(this.activityMetric(row, t));
+    if (!open) {
+      const { title, tail } = thoughtPreviewParts(row.text, row.thoughtHtml);
+      if (usage) heading.child(this.collapsedThoughtMetric(row, t, usage, title, tail));
+      const label = role => paintRole(div().min_w(0).truncate(), role);
+      heading.child(h_flex().min_w(0).flex_1().items_center().italic().text_color(color)
+        .when(!!title, preview => preview.child(label(strong).max_w("100%").flex_none().child(title)))
+        .when(!!tail, preview => preview.child(label(bodyRole).flex_1().child(tail))));
+    } else if (usage) {
+      heading.child(this.activityMetric(row, t));
+    }
 
     const action = open ? "Show fewer lines" : "Show full text";
     const responseUsage = usage?.replace(/^Model usage:/, "Model usage for this response:");
@@ -2457,13 +2468,6 @@ export class RpcPreviewView {
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
       card.child(div().w_full().min_w(0).pb(BLOCK_INSET).overflow_x_hidden().child(body));
-    } else {
-      card.child(this.toolFocus(Button.new(`rpc-open-reasoning-${row.id}`).h(this.toolHeight())
-        .w_full().min_w(0).justify_start().cursor_pointer().text_color(color)
-        .accessibility_label("Show full reasoning").on_click(() => {
-          this.toggleDisclosure(column, row);
-          this.wake();
-        }).child("Reasoning ›"), row, t));
     }
     return open ? this.watchTurnPointer(card, row, "header") : card;
   }
@@ -3124,8 +3128,7 @@ export class RpcPreviewView {
       if (!this.activity) viewport.child(window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
         Background.stop(`${t.background.slice(0, 7)}00`, HISTORY_FADE_START), t.background))
         .absolute().bottom_0().left_0().w_full().h(Math.min(HISTORY_FADE_HEIGHT, viewportHeight)));
-      const bar = Scrollbar.vertical(id);
-      viewport.child((this.activity ? bar.mode("hover") : bar).absolute().inset_0());
+      if (!this.activity) viewport.child(Scrollbar.vertical(id).absolute().inset_0());
       area.child(viewport);
       if (this.historyLoadError) {
         area.child(h_flex().absolute().top_0().left_0().w_full().h(BAR_HEIGHT).items_center().justify_center()
@@ -3243,6 +3246,12 @@ export class RpcPreviewView {
           area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
+      // Paint the scrollbars above the content fades so their thumbs stay visible.
+      if (this.chat.rows.length) area.child(div().absolute().top_0().left_0().w(chatWidth)
+        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("hover").absolute().inset_0()));
+      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
+        .right_0().h(this.viewportHeight(this.activity))
+        .child(Scrollbar.vertical(this.activity.id).mode("hover").absolute().inset_0()));
       if (chatJump) area.child(div().absolute().bottom_0().left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
