@@ -18,6 +18,7 @@ import { STARTUP_CONTEXT_STATUS, parseStartupContext, type StartupContext } from
 import { startupCatalogue } from "../src/rpc-startup-catalogue.ts";
 import { HistorySnapshot, type SessionBoundary } from "../src/rpc-history-jsonl.ts";
 import { readExactHistoryRecord } from "../src/rpc-history-record.ts";
+import { fullSavedHistoryRow } from "../src/rpc-history-full.ts";
 import { RpcHistoryImages, type HistoryBitmap } from "../src/rpc-history-images.ts";
 import { spoolToolCopy, type HistoryCopySpool } from "../src/rpc-history-copy.ts";
 import { MAX_TOOL_BLOCKS } from "../src/rpc-tool-payload.ts";
@@ -131,8 +132,19 @@ class HandoffRefusal extends Error {
   readonly code: string;
   constructor(code: string, message: string) { super(message); this.code = code; }
 }
+class HistoryTextChanged extends Error {
+  constructor() { super("The message changed while it was loading."); }
+}
+
+const HISTORY_TEXT_CHUNK = 64 * 1024;
+
+function historyTextChunk(text: string, offset: unknown) {
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 ||
+      (text.length ? offset >= text.length : offset !== 0)) throw new Error("Invalid history text offset.");
+  return { text: text.slice(offset, offset + HISTORY_TEXT_CHUNK), total: text.length };
+}
 type WireRow = {
-  id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
+  id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean; truncated?: boolean; textVersion?: number;
   timestamp?: number; clock?: string; usage?: string; responseUsage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true;
   title?: string; caption?: string; herdr?: true;
@@ -142,9 +154,9 @@ type WireRow = {
   callId?: string; terminals?: TerminalEnd[];
 } & Partial<ToolCallHeader>;
 
-function summarize(row: HistoryRow, version: number): WireRow {
+function summarize(row: HistoryRow, version: number, textVersion = 0): WireRow {
   if (row.kind === "extension-notice") return { id: row.id, kind: row.kind, lane: row.lane,
-    severity: row.severity, text: row.text, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), turn: row.turn };
+    severity: row.severity, text: row.text, truncated: false, textVersion, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), turn: row.turn };
   if (row.kind === "tool") {
     const owner = timestampLabel(row.ownerTimestamp);
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
@@ -154,16 +166,20 @@ function summarize(row: HistoryRow, version: number): WireRow {
       terminals: row.terminals, ...toolCallHeader(row), version };
   }
   if (row.kind === "reasoning") {
-    const text = historyExcerpt(stripTerminalSequences(row.text), 4096);
+    const original = stripTerminalSequences(row.text);
+    const clean = historyExcerpt(original, Number.MAX_SAFE_INTEGER);
+    const text = historyExcerpt(clean, 4096);
     return {
-      id: row.id, kind: row.kind, turn: row.turn, text, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
+      id: row.id, kind: row.kind, turn: row.turn, text, truncated: clean !== original || clean !== text || !!row.textSpans?.length, textVersion, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
       streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
       placeholder: row.placeholder, usagePending: row.usagePending, clockPending: row.clockPending, usageOnly: row.usageOnly,
     };
   }
   const { entryId, copyText: _copyText, textSpans: _textSpans, userImages, ...textRow } = row;
-  const clean = historyExcerpt(stripTerminalSequences(textRow.text), 16 * 1024);
-  return { ...textRow, text: clean, saved: !!entryId, ...(userImages?.length ? { imageCount: userImages.length } : {}),
+  const original = stripTerminalSequences(textRow.text);
+  const sanitized = historyExcerpt(original, Number.MAX_SAFE_INTEGER);
+  const clean = historyExcerpt(sanitized, 16 * 1024);
+  return { ...textRow, text: clean, truncated: sanitized !== original || sanitized !== clean || !!_textSpans?.length, textVersion, saved: !!entryId, ...(userImages?.length ? { imageCount: userImages.length } : {}),
     ...(row.sendReceipt ? { receiptClock: timestampLabel(row.sendReceipt.at) } : {}), ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
 }
 
@@ -176,7 +192,7 @@ function sameUserImages(a: import("../src/rpc-preview-history.ts").ContentBlock[
 }
 
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
-  if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn) return false;
+  if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn || !!a.textSpans?.length !== !!b.textSpans?.length) return false;
   if (a.kind === "tool" && b.kind === "tool") {
     return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId && a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
       a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
@@ -274,6 +290,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let wire: WireRow[] = [];
   let byId = new Map<string, HistoryRow>();
   let versions = new Map<string, number | undefined>();
+  let nextTextVersion = 0;
   let busy = false;
   let activityRevision = 0;
   let writer: Socket | undefined;
@@ -446,7 +463,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     for (let i = from; i < next.length; i++) {
       const row = next[i]!;
       const old = previous[i];
-      wire.push(sameRow(rows[i], row) && old ? old : summarize(row, (old?.version ?? 0) + 1));
+      wire.push(sameRow(rows[i], row) && old ? old : summarize(row, (old?.version ?? 0) + 1, ++nextTextVersion));
     }
     rows = next;
     byId = new Map(next.map(row => [row.id, row]));
@@ -818,6 +835,29 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return { entry: page.entries[0], pointer: page.pointers[0]!, captured };
   }
 
+  // Resolve by branch position rather than relying on the bounded page cache.
+  async function expandedHistoryRow(id: string, signal: AbortSignal) {
+    const saved = history.savedRowId(id);
+    const path = historyFile;
+    const source = dataSource;
+    const captured = activeHead;
+    const branch = branchRevision;
+    if (!saved.startsWith("e:") || !path || !source || !captured?.head.boundary) return;
+    const entryId = saved.slice(2);
+    const dot = entryId.lastIndexOf(".");
+    const current = () => source === dataSource && path === historyFile && branch === branchRevision &&
+      captured.head.sessionId === activeHead?.head.sessionId;
+    for (const candidate of dot < 0 ? [entryId] : [entryId, entryId.slice(0, dot)]) {
+      const page = await source.page(captured.head, { kind: "around", id: candidate, limit: 1 }, signal);
+      if (!current()) throw new HistoryTextChanged();
+      const entry = page?.entries[0];
+      if (!entry || entry.id !== candidate) continue;
+      const row = await fullSavedHistoryRow(path, captured.head.boundary, entry, saved, signal);
+      if (!current()) throw new HistoryTextChanged();
+      if (row) return row;
+    }
+  }
+
   async function exactCopyRow(row: HistoryRow, signal: AbortSignal) {
     if (!row.textSpans?.length) return row;
     const captured = activeHead;
@@ -909,6 +949,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     const captured = activeHead;
     if (!source || !captured || pageReaders >= 2) return { pending: true };
     const query = historyQuery(message);
+    const offset = message.rowOffset;
+    if (offset !== undefined && (query.kind !== "at" || !Number.isSafeInteger(offset) || typeof offset !== "number" || offset < 0)) {
+      throw new Error("Invalid history row offset.");
+    }
     historyMetric({ diagnostic: "stereo-history-page-start", kind: query.kind });
     pageReaders++;
     try {
@@ -917,7 +961,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
       const projected = history.projectWindow(window.entries, window.initialTurn, window.tools, window.start === 0);
       const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
-      const packet = packHistory(windowInfo(window, captured), projected.map(row => summarize(row, 1)), bias, 128);
+      if (typeof offset === "number" && offset > projected.length) throw new Error("History row offset is out of range.");
+      const metadata = { ...windowInfo(window, captured), ...(typeof offset === "number" ? { rowOffset: offset, projectedCount: projected.length } : {}) };
+      const selected = typeof offset === "number" ? projected.slice(offset, offset + MAX_HISTORY_ROWS) : projected;
+      const packet = packHistory(metadata, selected.map(row => summarize(row, 1)), bias, 128);
+      if (typeof offset === "number") packet.omitted += projected.length - offset - selected.length;
       if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-history-page", kind: query.kind, start: window.start, total: window.total,
         sourceCount: window.entries.length, rows: packet.rows.length, bytes: Buffer.byteLength(JSON.stringify(packet)), hasBefore: !!window.before });
       const visible = new Set(packet.rows.map(row => row.id));
@@ -1000,11 +1048,25 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       transferRevision++;
       void spool?.close().catch(() => undefined);
     };
+    // Expansion and tool-copy have independent lifetimes on each socket.
+    let fullTransfer: { row: string; text: string; next: number; sessionId: string; branch: number; version: number } | undefined;
+    let fullRevision = 0;
+    let fullTimer: ReturnType<typeof setTimeout> | undefined;
+    let fullLoad: AbortController | undefined;
+    const clearFullTransfer = () => {
+      fullLoad?.abort();
+      fullLoad = undefined;
+      clearTimeout(fullTimer);
+      fullTimer = undefined;
+      fullTransfer = undefined;
+      fullRevision++;
+    };
     socket.on("close", () => {
       search?.cancel.abort();
       closed.abort();
       clearTransfer();
       listeners.delete(socket);
+      clearFullTransfer();
       if (HISTORY_METRICS && live?.headless) setImmediate(() => historyMetric({ diagnostic: "stereo-headless-subscribers",
         history: listeners.size, processes: processHub?.subscriberCount ?? 0 }));
       clients.delete(socket);
@@ -1131,7 +1193,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (op === "ask-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
@@ -1340,6 +1402,49 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           result ??= { ok: true };
         } else if (op === "history-page") {
           result = await historyPage(message, closed.signal);
+        } else if (op === "history-full") {
+          if (typeof id !== "string" || id.length > 1024) throw new Error("This message is no longer available.");
+          const key = history.savedRowId(id);
+          if (message.offset === 0) {
+            if (typeof message.version !== "number" || !Number.isSafeInteger(message.version) || message.version < 0) {
+              throw new Error("Invalid history text version.");
+            }
+            clearFullTransfer();
+            const revision = fullRevision;
+            const version = message.version;
+            const currentWire = () => wire.find(row => row.id === id || row.id === key);
+            const currentRow = () => byId.get(id) ?? byId.get(key) ?? lookupRow(id);
+            if (version && currentWire()?.textVersion !== version) throw new HistoryTextChanged();
+            const load = fullLoad = new AbortController();
+            let row: HistoryRow | undefined;
+            try {
+              const current = currentRow();
+              row = key.startsWith("e:") && (version === 0 || (current && "textSpans" in current && current.textSpans?.length))
+                ? await expandedHistoryRow(key, AbortSignal.any([closed.signal, load.signal])) : current;
+            } finally { if (fullLoad === load) fullLoad = undefined; }
+            if (closed.signal.aborted || revision !== fullRevision) throw new Error("Loading the message was cancelled.");
+            if (version && currentWire()?.textVersion !== version) throw new HistoryTextChanged();
+            if (!row || row.kind === "tool") throw new Error("The complete message is not available.");
+            // Preserve message text while removing terminal control sequences, as the normal preview does.
+            const text = stripTerminalSequences(row.text);
+            if (!activeHead) throw new Error("The message is no longer available.");
+            fullTransfer = { row: key, text, next: 0, sessionId: activeHead.head.sessionId, branch: branchRevision, version };
+          }
+          if (!fullTransfer || fullTransfer.row !== key || message.offset !== fullTransfer.next ||
+              fullTransfer.sessionId !== activeHead?.head.sessionId || fullTransfer.branch !== branchRevision ||
+              message.version !== fullTransfer.version) {
+            clearFullTransfer();
+            throw new Error("Loading the message expired. Try again.");
+          }
+          const version = fullTransfer.version;
+          const chunk = historyTextChunk(fullTransfer.text, message.offset);
+          fullTransfer.next += chunk.text.length;
+          if (fullTransfer.next === chunk.total) clearFullTransfer();
+          else {
+            clearTimeout(fullTimer);
+            fullTimer = setTimeout(clearFullTransfer, TRANSFER_IDLE_MS).unref();
+          }
+          result = { ...chunk, version };
         } else if (op === "copy") {
           const projected = typeof id === "string" ? lookupRow(id) : undefined;
           const row = projected && await exactCopyRow(projected, closed.signal);
@@ -1404,7 +1509,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             ? error instanceof HandoffRefusal
               ? { outcome: "refused", code: error.code, error: "Pi refused to switch views." }
               : { outcome: "failed", error: "Pi could not switch views." }
-            : { error: errorMessage(error) };
+            : error instanceof HistoryTextChanged
+              ? { error: error.message, code: "changed" }
+              : { error: errorMessage(error) };
           send(socket, { type: "response", rq, result });
         }
       })

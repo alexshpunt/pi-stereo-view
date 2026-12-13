@@ -823,6 +823,9 @@ export class RpcPreviewView {
         previousHistory?.branch === history.branch;
       loader = new HistoryAll({
         request: query => client.historyPage(query),
+        requestFull: query => client.historyFull(query),
+        serializeFull: work => client.serializeHistoryFull(work),
+        failed: message => { this.historyLoadError = message; this.wake(); },
         wait: ms => new Promise(resolve => this.cx.timer.after(ms, resolve)),
         isCurrent: () => !this.closed && this.client === client && this.historyLoader === loader,
         changed: () => {
@@ -3150,6 +3153,10 @@ export class RpcPreviewView {
   saveSplit(state) {
     this.splitState = state;
     saveRpcSplitState(this.splitStorage, this.splitPane, state);
+    // Record the committed toggle immediately, even if reload wins the race
+    // against the next render or the host's shared storage is unavailable.
+    const picture = globalThis.__stereoReloadPictures?.get(this.reloadKey);
+    if (picture?.owner === this.reloadOwner) picture.splitState = { ...state };
   }
 
   setActivityOpen(open, restoreWidth = undefined) {
@@ -3298,7 +3305,13 @@ export class RpcPreviewView {
       })
       .child("Jump to latest");
     const ring = style => style.border_2().border_color(t.accent);
-    return h_flex().h(jump.band).w_full().pt(JUMP_GUTTER).pb(jump.gap).items_center().bg(t.background)
+    const fadeHeight = Math.min(this.viewportHeight(column), SHARED_HISTORY_FADE_HEIGHT + jump.band);
+    const transparent = `${t.background.slice(0, 7)}00`;
+    const background = Background.linear_gradient(HISTORY_FADE_ANGLE, transparent,
+      Background.stop(t.background, (fadeHeight - jump.band) / fadeHeight));
+    const fade = window.paint_path(RECT_SHAPE, background).absolute().bottom_0().left_0().w_full().h(fadeHeight);
+    return h_flex().relative().h(jump.band).w_full().pt(JUMP_GUTTER).pb(jump.gap).items_center()
+      .child(fade)
       .when(!!this.activity, band => band.justify_center())
       .when(!this.activity, band => band.justify_end().pr(Math.max(INSET, (column.width - this.bodyWidth(column)) / 2)))
       .child(typeof pill.focus_visible === "function" ? pill.focus_visible(ring) : pill.focus(ring));
@@ -3486,12 +3499,13 @@ export class RpcPreviewView {
   rememberReloadPicture() {
     if (!this.reloadKey || !this.ready || !this.historyWindow || !this.width || !this.height) return;
     const cache = globalThis.__stereoReloadPictures ??= new Map();
+    if (cache.has(this.reloadKey) && cache.get(this.reloadKey).owner !== this.reloadOwner) return;
     cache.delete(this.reloadKey);
     cache.set(this.reloadKey, {
       owner: this.reloadOwner, historyRows: this.historyRows, allHistoryRows: this.allHistoryRows,
       historyWindow: this.historyWindow, historyLoadComplete: this.historyLoadComplete,
       composer: this.composerState, display: this.display, busy: this.busy,
-      width: this.width, height: this.height,
+      width: this.width, height: this.height, splitState: { ...this.splitState },
       expanded: [...this.expanded], closedReasoning: [...this.closedReasoning],
       tools: [...this.tools].filter(([, slot]) => slot.data && !slot.data.error).map(([id, slot]) => [id, { key: slot.key, data: slot.data, pending: false }]),
       columns: this.columns.map(column => ({ follow: column.follow, offset: column.scroll.offset().y })),
@@ -3508,6 +3522,7 @@ export class RpcPreviewView {
     if (!picture?.historyWindow || !Array.isArray(picture.historyRows)) return;
     this.width = picture.width;
     this.height = picture.height;
+    if (picture.splitState && typeof picture.splitState.open === "boolean") this.splitState = { ...picture.splitState };
     this.historyRows = picture.historyRows;
     this.allHistoryRows = picture.allHistoryRows ?? picture.historyRows;
     this.historyWindow = picture.historyWindow;
@@ -3638,7 +3653,7 @@ export class RpcPreviewView {
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
-      // Keep scrollbars above both the fades and the opaque Jump to latest bands.
+      // Keep scrollbars above the fades and Jump to latest controls.
       if (this.chat.rows.length && this.viewportHeight(this.chat) > 0) area.child(div().absolute().top_0().left_0().w(chatWidth)
         .h(this.viewportHeight(this.chat)).child(paintLogicalScrollbar(this, this.chat, t, this.viewportHeight(this.chat))));
       if (split.open && this.activity.rows.length && this.viewportHeight(this.activity) > 0) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)

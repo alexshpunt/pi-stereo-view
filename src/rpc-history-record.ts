@@ -16,7 +16,7 @@ const content: Select = { preview: true, keepText: true, items: { fields: {
 const entryFields: Record<string, Select> = {
   ...identityFields, timestamp: scalar, customType: scalar, display: scalar, content, summary: historyText,
   firstKeptEntryId: scalar, tokensBefore: scalar, data: { fields: { toolCallId: scalar, time: scalar } },
-  message: { fields: { role: scalar, stopReason: scalar, errorMessage: preview, timestamp: scalar, durationMs: scalar,
+  message: { fields: { role: scalar, stopReason: scalar, errorMessage: historyText, timestamp: scalar, durationMs: scalar,
     toolCallId: scalar, toolName: scalar, isError: scalar, content } },
 };
 const RECORD_BYTES = 64 * 1024;
@@ -126,7 +126,7 @@ class SelectiveRecordReader {
     this.index++;
     if ((await this.token()) === "]") { this.index++; return result; }
     for (;;) {
-      const selected = select?.item?.(index) ?? (index < 128 ? select?.items : undefined);
+      const selected = select?.item ? select.item(index) : select?.items;
       const value = await this.value(depth, selected);
       index++;
       if (selected) result!.push(value);
@@ -264,10 +264,12 @@ export async function readHistoryRecord(snapshot: HistorySnapshot, span: History
         entry.message.content = body.text;
         entry.message.contentSpan = body.span;
       }
+      const error = excerpt(entry.message?.errorMessage);
+      if (error && entry.message) { entry.message.errorMessage = error.text; entry.message.errorMessageSpan = error.span; }
       const summary = excerpt(entry.summary);
       if (summary) { entry.summary = summary.text; entry.summarySpan = summary.span; }
       const custom = excerpt(entry.content);
-      if (custom) entry.content = custom.text;
+      if (custom) { entry.content = custom.text; entry.contentSpan = custom.span; }
       for (const blocks of [entry.message?.content, entry.content]) {
         if (!Array.isArray(blocks)) continue;
         for (const block of blocks) {
