@@ -379,6 +379,7 @@ export class RpcPreviewView {
     this.dockMeasuredChat = 0;
     this.dockWasShown = false;
     this.dockSecond = 0;
+    this.restoreReloadPicture();
     this.connect();
     if (!this.historyOnly) cx.spawn(async next => {
       try {
@@ -532,7 +533,9 @@ export class RpcPreviewView {
     this.composerClaimPending = true;
     this.composerClaimTimerStarted = false;
     this.ready = false;
-    this.composerState = undefined;
+    // Preserve the last read-only picture while reconnecting; ownership still
+    // requires a fresh writable snapshot from the current client.
+    if (this.composerState) this.composerState = { ...this.composerState, writable: false };
     this.connectedClient = undefined;
     this.reportConnection(false);
     this.failure = undefined;
@@ -590,6 +593,8 @@ export class RpcPreviewView {
     if (this.closed) return;
     this.closed = true;
     this.pendingReturn = undefined;
+    const cache = globalThis.__stereoReloadPictures;
+    if (cache?.get(this.reloadKey)?.owner === this.reloadOwner) cache.delete(this.reloadKey);
     // The host may have disposed the relay before it calls this hook.
     try { this.client?.close(); }
     finally { this.disposeView(); }
@@ -766,9 +771,10 @@ export class RpcPreviewView {
     // previous picture until the new head can replace it as one snapshot.
     if ((history || !this.historyWindow) && (this.historyRows !== rows || this.historyKey !== historyKey)) {
       for (const column of this.visibleColumns()) this.syncColumnScroll(column);
+      const previousHistory = this.historyWindow;
       this.historyRows = rows;
       this.historyWindow = history;
-      this.updateAllHistory(history, rows);
+      this.updateAllHistory(history, rows, previousHistory);
       for (const expanded of [this.expanded, this.closedReasoning]) for (const id of expanded) {
         const saved = this.savedRowId(id);
         if (saved !== id) { expanded.delete(id); expanded.add(saved); }
@@ -791,7 +797,7 @@ export class RpcPreviewView {
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
   }
 
-  updateAllHistory(history, rows) {
+  updateAllHistory(history, rows, previousHistory) {
     const client = this.client;
     if (!history || !client) {
       this.historyLoader = undefined;
@@ -800,12 +806,14 @@ export class RpcPreviewView {
     }
     let loader = this.historyLoader;
     if (!loader || loader.client !== client || loader.sessionId !== history.sessionId || loader.branch !== history.branch) {
+      const holdPicture = !!this.allHistoryRows?.length && previousHistory?.sessionId === history.sessionId &&
+        previousHistory?.branch === history.branch;
       loader = new HistoryAll({
         request: query => client.historyPage(query),
         wait: ms => new Promise(resolve => this.cx.timer.after(ms, resolve)),
         isCurrent: () => !this.closed && this.client === client && this.historyLoader === loader,
         changed: () => {
-          if (this.historyLoader !== loader) return;
+          if (this.historyLoader !== loader || loader.holdPicture) return;
           for (const column of this.visibleColumns()) this.syncColumnScroll(column);
           this.allHistoryRows = loader.rows();
           this.applyingHistoryPage = true;
@@ -814,14 +822,17 @@ export class RpcPreviewView {
           this.wake(true);
         },
       });
-      Object.assign(loader, { client, sessionId: history.sessionId, branch: history.branch });
+      Object.assign(loader, { client, sessionId: history.sessionId, branch: history.branch, holdPicture });
       this.historyLoader = loader;
       this.historyLoadComplete = false;
       this.historyLoadError = undefined;
-      this.allHistoryRows = loader.updateLive(history, rows);
+      const initialRows = loader.updateLive(history, rows);
+      if (!holdPicture) this.allHistoryRows = initialRows;
       void loader.start(history).then(() => {
         if (this.historyLoader !== loader || this.client !== client || this.closed) return;
         this.historyLoadComplete = true;
+        loader.holdPicture = false;
+        this.allHistoryRows = loader.rows();
         this.applyingHistoryPage = true;
         try { this.syncHistoryColumns(); }
         finally { this.applyingHistoryPage = false; }
@@ -832,7 +843,8 @@ export class RpcPreviewView {
         this.wake();
       });
     } else {
-      this.allHistoryRows = loader.updateLive(history, rows);
+      const updated = loader.updateLive(history, rows);
+      if (!loader.holdPicture) this.allHistoryRows = updated;
     }
   }
 
@@ -1338,6 +1350,11 @@ export class RpcPreviewView {
     // on the global pane visibility snapshot.
     this.cx.timer.after(0, () => {
       this.observeHistory("paint", column);
+      if (column.reloadOffset !== undefined && column.scroll.viewport_size().height > 0) {
+        const offset = column.reloadOffset;
+        column.reloadOffset = undefined;
+        this.scrollColumnTo(column, offset, "reload picture");
+      }
       try {
         this.observeHistory("scroll-start", column);
         this.syncColumnScroll(column);
@@ -3390,8 +3407,56 @@ export class RpcPreviewView {
     return area;
   }
 
+  rememberReloadPicture() {
+    if (!this.reloadKey || !this.ready || !this.historyWindow || !this.width || !this.height) return;
+    const cache = globalThis.__stereoReloadPictures ??= new Map();
+    cache.delete(this.reloadKey);
+    cache.set(this.reloadKey, {
+      owner: this.reloadOwner, historyRows: this.historyRows, allHistoryRows: this.allHistoryRows,
+      historyWindow: this.historyWindow, historyLoadComplete: this.historyLoadComplete,
+      composer: this.composerState, display: this.display, busy: this.busy,
+      width: this.width, height: this.height,
+      expanded: [...this.expanded], closedReasoning: [...this.closedReasoning],
+      columns: this.columns.map(column => ({ follow: column.follow, offset: column.scroll.offset().y })),
+    });
+  }
+
+  restoreReloadPicture() {
+    const p = props() ?? {};
+    if (!p.pane || !p.rpcSocket || this.peek) return;
+    this.reloadKey = JSON.stringify([p.pane, p.rpcMachine ?? "", p.rpcSocket, p.view]);
+    this.reloadOwner = {};
+    const cache = globalThis.__stereoReloadPictures;
+    const picture = cache?.get(this.reloadKey);
+    if (!picture?.historyWindow || !Array.isArray(picture.historyRows)) return;
+    this.width = picture.width;
+    this.height = picture.height;
+    this.historyRows = picture.historyRows;
+    this.allHistoryRows = picture.allHistoryRows ?? picture.historyRows;
+    this.historyWindow = picture.historyWindow;
+    this.historyLoadComplete = picture.historyLoadComplete;
+    this.display = picture.display;
+    this.displayKey = JSON.stringify(picture.display);
+    this.busy = picture.busy;
+    this.composerState = picture.composer && { ...picture.composer, writable: false };
+    this.expanded = new Set(picture.expanded);
+    this.closedReasoning = new Set(picture.closedReasoning);
+    this.reloadPicture = true;
+    this.syncHistoryColumns();
+    this.columns.forEach((column, i) => {
+      const saved = picture.columns[i];
+      if (!saved) return;
+      column.follow = saved.follow;
+      column.initialLanding = false;
+      column.reloadOffset = saved.offset;
+    });
+    // Transfer ownership: closing the retired instance must not erase the new one.
+    picture.owner = this.reloadOwner;
+  }
+
   render() {
     this.syncTypography();
+    this.rememberReloadPicture();
     const t = theme();
     const app = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
       .when(!!this.activity && !!this.historyWindow && !this.dialog.dialog, el => el.on_key_down((event, cx) => {
@@ -3424,7 +3489,7 @@ export class RpcPreviewView {
       this.wakeRow(this.detailResizeRow);
       if (!this.detailState.drag) this.detailResizeRow = undefined;
     });
-    const status = this.copyError ?? (this.retryAt ? "Reconnecting to Pi…" : this.failure) ?? this.notice ?? this.refreshFailure ?? (!this.ready ? "Connecting to Pi…" : null);
+    const status = this.copyError ?? (this.retryAt ? (this.historyWindow ? null : "Reconnecting to Pi…") : this.failure) ?? this.notice ?? this.refreshFailure ?? (!this.ready && !this.historyWindow ? "Connecting to Pi…" : null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().when(true, el => paintRole(el, this.metaRole())).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
