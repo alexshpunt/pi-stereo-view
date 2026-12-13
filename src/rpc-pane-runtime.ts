@@ -298,7 +298,7 @@ type TeleportHooks = {
   exited(reason?: string): boolean;
 };
 
-async function runBroker(plan: Plan, mode: string, supervision: Supervision, recovery?: RecoveredLaunch, teleport?: TeleportHooks): Promise<void> {
+async function runBroker(plan: Plan, mode: string, supervision: Supervision, file: string, recovery?: RecoveredLaunch, teleport?: TeleportHooks): Promise<void> {
   const boundary = plan.sessionBoundary;
   if (!boundary) throw new Error("Missing saved Pi history boundary.");
 
@@ -542,7 +542,7 @@ async function serveTeleportBroker(initial: Plan, file: string, mode: string, su
     plan = next;
     attempt = current;
     const token = channel.rotateToken();
-    await runBroker(plan, mode, supervision, recovered, {
+    await runBroker(plan, mode, supervision, file, recovered, {
       // Herdr App resolves the broker and escape sockets in the supervision directory.
       directory: supervision.directory,
       holdWritesUntilReady: !!current,

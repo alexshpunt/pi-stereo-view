@@ -14,7 +14,7 @@ const content: Select = { preview: true, keepText: true, items: { fields: {
   arguments: { fields: { path: preview, command: preview, cwd: preview, code: preview, query: preview, url: preview } },
 } } };
 const entryFields: Record<string, Select> = {
-  ...identityFields, timestamp: scalar, customType: scalar, display: scalar, content, summary: preview,
+  ...identityFields, timestamp: scalar, customType: scalar, display: scalar, content, summary: historyText,
   firstKeptEntryId: scalar, tokensBefore: scalar, data: { fields: { toolCallId: scalar, time: scalar } },
   message: { fields: { role: scalar, stopReason: scalar, errorMessage: preview, timestamp: scalar, durationMs: scalar,
     toolCallId: scalar, toolName: scalar, isError: scalar, content } },
@@ -262,8 +262,10 @@ export async function readHistoryRecord(snapshot: HistorySnapshot, span: History
       const body = excerpt(entry.message?.content);
       if (body && entry.message) {
         entry.message.content = body.text;
-        entry.message.contentSpan = span.archive ? { ...body.span, archive: span.archive } : body.span;
+        entry.message.contentSpan = body.span;
       }
+      const summary = excerpt(entry.summary);
+      if (summary) { entry.summary = summary.text; entry.summarySpan = summary.span; }
       const custom = excerpt(entry.content);
       if (custom) entry.content = custom.text;
       for (const blocks of [entry.message?.content, entry.content]) {
@@ -272,10 +274,10 @@ export async function readHistoryRecord(snapshot: HistorySnapshot, span: History
           if (!block) continue;
           const text = excerpt(block.text);
           const thinking = excerpt(block.thinking);
-          if (text) { block.text = text.text; block.textSpan = span.archive ? { ...text.span, archive: span.archive } : text.span; }
-          if (thinking) { block.thinking = thinking.text; block.textSpan = span.archive ? { ...thinking.span, archive: span.archive } : thinking.span; }
+          if (text) { block.text = text.text; block.textSpan = text.span; }
+          if (thinking) { block.thinking = thinking.text; block.textSpan = thinking.span; }
           if (block.type !== "image" || !block.data || typeof block.data !== "object") continue;
-          block.imageSpan = span.archive ? { ...block.data as HistorySpan, archive: span.archive } : block.data as HistorySpan;
+          block.imageSpan = block.data as HistorySpan;
           delete block.data;
         }
       }

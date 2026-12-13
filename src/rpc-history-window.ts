@@ -1,7 +1,6 @@
 import { MAX_HISTORY_ENTRIES, RpcHistoryIndex, type HistoryPointer, type HistoryRange, type IndexPage, type IndexState, type ToolLink } from "./rpc-history-index.ts";
-import { HistorySnapshot, HistorySourceChanged, historyArchivePath, type SessionBoundary } from "./rpc-history-jsonl.ts";
+import { HistorySnapshot, HistorySourceChanged, type SessionBoundary } from "./rpc-history-jsonl.ts";
 import { readHistoryRecord } from "./rpc-history-record.ts";
-import { historyTail } from "./rpc-history-tail.ts";
 import type { HistoryHead } from "./rpc-history-head.ts";
 import type { Entry } from "./rpc-preview-history.ts";
 import type { TranscriptTurnState } from "./transcript-turn.ts";
@@ -76,30 +75,24 @@ export class RpcHistoryWindowSource {
     const entries: Entry[] = [];
     if (!pointers.length) return entries;
     const snapshot = await HistorySnapshot.open(this.file, { boundary, allowAppend: true });
-    let archive: HistorySnapshot | undefined;
     try {
       for (const pointer of pointers) {
-        if (pointer.archive && !archive) archive = await HistorySnapshot.open(historyArchivePath(this.file), { boundary: pointer.archive, allowAppend: true });
-        const entry = await readHistoryRecord(pointer.archive ? archive! : snapshot, pointer, signal);
-        if (!entry || entry.id !== (pointer.originalId ?? pointer.id) || entry.type !== pointer.type || entry.parentId !== pointer.parentId) throw new HistorySourceChanged();
-        entries.push(pointer.originalId && pointer.originalId !== pointer.id ? { ...entry, id: pointer.id } : entry);
+        const entry = await readHistoryRecord(snapshot, pointer, signal);
+        if (!entry || entry.id !== pointer.id || entry.type !== pointer.type || entry.parentId !== pointer.parentId) throw new HistorySourceChanged();
+        entries.push(entry);
       }
       await snapshot.verify();
-      await archive?.verify();
       return entries;
-    } finally { await archive?.close(); await snapshot.close(); }
+    } finally { await snapshot.close(); }
   }
 
   async tail(head: HistoryHead, signal?: AbortSignal, progress?: (n: number) => void): Promise<HistoryWindow> {
     if (!head.boundary) return { entries: [], pointers: [], before: head.leafId, complete: head.leafId === null };
-    const target = { leafId: head.leafId, boundary: head.boundary };
-    if (this.index && this.indexed && samePosition(this.indexed, target)) {
-      const page = await this.index.page({ kind: "tail", limit: MAX_HISTORY_ENTRIES });
-      if (page) return this.readRange(head.boundary, page, signal);
-    }
-    const { entries: pointers, before } = await historyTail(this.file, head.boundary, head.leafId, { signal, onProgress: progress });
-    const entries = await this.read(head.boundary, pointers, signal);
-    return { entries, pointers, before, complete: before === null, ...(before === null ? { start: 0, total: entries.length } : {}) };
+    // A raw tail can include messages hidden by the latest compaction; wait for its context-aware index.
+    await waitForIndex(this.indexHead(head, progress), signal);
+    const page = await this.page(head, { kind: "tail", limit: MAX_HISTORY_ENTRIES }, signal, progress);
+    if (!page) throw new HistorySourceChanged();
+    return page;
   }
 
   async page(head: HistoryHead, query: IndexPage, signal?: AbortSignal, progress?: (n: number) => void): Promise<HistoryWindow | null> {
@@ -118,7 +111,7 @@ export class RpcHistoryWindowSource {
 
   private async readRange(boundary: SessionBoundary, range: HistoryRange, signal?: AbortSignal): Promise<HistoryWindow> {
     return { entries: await this.read(boundary, range.entries, signal), pointers: range.entries,
-      before: range.entries[0]?.parentId ?? null, start: range.start, total: range.total, complete: range.complete,
+      before: range.start > 0 ? range.entries[0]?.id ?? null : null, start: range.start, total: range.total, complete: range.complete,
       initialTurn: range.initialTurn, tools: range.tools };
   }
 

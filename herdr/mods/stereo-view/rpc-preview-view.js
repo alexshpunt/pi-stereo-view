@@ -93,7 +93,8 @@ const TURN_JOIN_OVERLAP = 1; // Cover subpixel raster seams between virtual rows
 const CLOCK_BUTTON_HEIGHT = 24;
 const CLOCK_APPROXIMATE_WIDTH = 6;
 const RICH_PART_GAP = 14;
-const BLOCK_INSET = 12; // Inset content inside the highlight, not the stripe gap.
+const BLOCK_INSET = 6; // Inset content inside the highlight, not the stripe gap.
+const SPLIT_CHAT_INSET = 4; // Keep a small clearance at the pane edge.
 const ACTIVITY_DIVIDER_GAP = 8;
 const ACTIVITY_SCROLL_GUTTER = 16; // Thumb up to 8 DIP wide, with 8 DIP clear before content.
 const INSET = 20; // Shared side gutter for history and the composer.
@@ -241,7 +242,7 @@ export class RpcPreviewView {
     this.copies = new Map();
     this.turnHover = new RpcTurnHover();
     this.expanded = new Set();
-    this.openReasoning = new Set();
+    this.closedReasoning = new Set();
     /** @type {Map<string, number>} */
     /** @type {WeakMap<object, Map<string, {fit: SummaryFit, key: number}>>} */
     this.summaryFits = new WeakMap();
@@ -726,7 +727,7 @@ export class RpcPreviewView {
       this.historyRows = rows;
       this.historyWindow = history;
       this.updateAllHistory(history, rows);
-      for (const expanded of [this.expanded, this.openReasoning]) for (const id of expanded) {
+      for (const expanded of [this.expanded, this.closedReasoning]) for (const id of expanded) {
         const saved = this.savedRowId(id);
         if (saved !== id) { expanded.delete(id); expanded.add(saved); }
       }
@@ -946,8 +947,14 @@ export class RpcPreviewView {
 
   estimate(row, column, { width, uiSize, line, toolHeight, headerHeight }) {
     if (row.kind === "startup") return 240;
-    if (row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
+    if (row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
+    if (row.kind === "reasoning") {
+      if (!this.activityExpanded(row)) return toolHeight;
+      const cols = Math.max(12, Math.floor(width / averageGlyph));
+      const wraps = row.text.split("\n").reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
+      return toolHeight + line * wraps;
+    }
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(),
       !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : ACTION_HEIGHT);
@@ -974,8 +981,9 @@ export class RpcPreviewView {
       return Math.max(1, current - 2 * this.activityGap() -
         this.turnInset() - ACTIVITY_SCROLL_GUTTER - 2 * BLOCK_INSET);
     }
-    const blockInset = this.activity && column ? BLOCK_INSET : 0;
-    return width > 0 ? Math.max(1, Math.min(MAX_TRANSCRIPT_WIDTH, width - 2 * (INSET + blockInset))) : MAX_TRANSCRIPT_WIDTH;
+    if (this.activity && column) return width > 0
+      ? Math.max(1, width - this.chatSideInset() - SPLIT_CHAT_INSET - 2 * BLOCK_INSET) : MAX_TRANSCRIPT_WIDTH;
+    return width > 0 ? Math.max(1, Math.min(MAX_TRANSCRIPT_WIDTH, width - 2 * INSET)) : MAX_TRANSCRIPT_WIDTH;
   }
 
   bubbleWidth(row, width) {
@@ -988,6 +996,11 @@ export class RpcPreviewView {
     const requested = this.display?.activitySideGap ?? DEFAULT_ACTIVITY_GAP;
     return Math.max(ACTIVITY_DIVIDER_GAP, fitActivityGap(requested, this.splitLayout().activityWidth,
       MIN_ACTIVITY_HEADER_BODY + this.turnInset() + ACTIVITY_SCROLL_GUTTER + 2 * BLOCK_INSET));
+  }
+
+  chatSideInset() {
+    const { stripeLeft } = rpcTurnStripeGeometry(this.turnStripeWidth(), false);
+    return Math.max(SPLIT_CHAT_INSET, -stripeLeft);
   }
 
   turnInset() {
@@ -2037,7 +2050,7 @@ export class RpcPreviewView {
     return this.activity && ((this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
   }
 
-  /** Bleed halfway into the 12-DIP block padding, leaving room around the controls. */
+  /** Bleed into the block padding, leaving room around the controls. */
   nestedRowPaint(color, left = 0, right = 0, top = 0, bottom = 0) {
     return div().absolute().left(left - NESTED_ROW_BLEED).right(right - NESTED_ROW_BLEED)
       .top(top - ROW_VERTICAL_BLEED).bottom(bottom - ROW_VERTICAL_BLEED).rounded(TOOL_RADIUS).bg(color);
@@ -2403,7 +2416,7 @@ export class RpcPreviewView {
   reasoningCard(column, row, t, fill, restingTint) {
     const clock = this.visibleClock(row);
     const timeLabel = clock ? `Message time ${clock}` : "Message time unknown";
-    const open = this.openReasoning.has(row.id);
+    const open = !this.closedReasoning.has(row.id);
     const bodyRole = this.bodyRole(this.activity);
     const strong = { ...bodyRole, weight: this.type.weights.strong };
     const width = this.bodyWidth(column);
@@ -2445,24 +2458,22 @@ export class RpcPreviewView {
     if (controls) firstLine.child(controls);
     card.child(open ? firstLine : this.watchTurnPointer(firstLine, row, "header", row.id, true));
     if (open) {
-      const indentedWidth = this.activityTextWidth(width, false);
-      const indent = indentedWidth >= NARROW_ACTIVITY_BODY_MIN;
       const codeSurface = rpcMarkdownCodeSurface(t, expanded ?? t.background);
       const body = thoughtMarkdown(TextView, `rpc-thought-markdown-${row.id}`, row.text, {
-        type: this.type, width: indent ? indentedWidth : width, color, html: row.thoughtHtml,
+        type: this.type, width, color, html: row.thoughtHtml,
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
-      card.child(indent ? this.activityContinuation(body, t) : body);
+      card.child(body);
     }
     return open ? this.watchTurnPointer(card, row, "header") : card;
   }
 
   activityExpanded(row) {
-    return (row.kind === "reasoning" ? this.openReasoning : this.expanded).has(row.id);
+    return row.kind === "reasoning" ? !this.closedReasoning.has(row.id) : this.expanded.has(row.id);
   }
 
   toggleDisclosure(column, row) {
-    const section = row.kind === "reasoning" ? this.openReasoning : this.expanded;
+    const section = row.kind === "reasoning" ? this.closedReasoning : this.expanded;
     column.anchor = undefined;
     column.follow = false;
     column.pendingScroll = true;
@@ -2781,7 +2792,7 @@ export class RpcPreviewView {
       this.watchTurnPointer(paint, row, "block");
     }
     const slot = v_flex().relative().flex_none().w_full().min_w(0).h(rowHeight)
-      .when(!activityColumn, el => el.max_w(MAX_TRANSCRIPT_WIDTH + (unifiedTypography ? 2 * BLOCK_INSET : 0)))
+      .when(!activityColumn && !unifiedTypography, el => el.max_w(MAX_TRANSCRIPT_WIDTH))
       .when(rule > 0, el => el.child(div().w_full().h(rule).relative().flex_none()
         .child(div().absolute().left(ruleLeft).right_0().top((rule - TURN_SEPARATOR_THICKNESS) / 2)
           .h(TURN_SEPARATOR_THICKNESS).bg(colors.rule || t.border))))
@@ -2800,8 +2811,8 @@ export class RpcPreviewView {
       addStripe(stripe, mark);
     }
     return v_flex().w_full().h(column.sizes[index])
-      .pl(activityColumn ? this.activityGap() : INSET)
-      .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : INSET)
+      .pl(activityColumn ? this.activityGap() : unifiedTypography ? this.chatSideInset() : INSET)
+      .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : unifiedTypography ? SPLIT_CHAT_INSET : INSET)
       .when(index === 0, el => el.pt(GAP)).when(!activityColumn, el => el.items_center())
       .when(unifiedTypography, el => el.overflow_x_hidden()).when(!unifiedTypography, el => el.overflow_hidden())
       .child(slot);
