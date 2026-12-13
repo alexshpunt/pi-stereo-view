@@ -387,7 +387,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       while (listener.dirty && !socket.destroyed) {
         listener.dirty = false;
         const snapshot = wire;
-        const writable = writer === socket && !failure && !attachmentFailure;
+        const writable = writer === socket && readyForWrites && !failure && !attachmentFailure;
         const ready = { type: "ready", count: snapshot.length, busy, failure, refreshFailure: attachmentFailure ?? historyFailure ?? composerFailure, display,
           history: activeHead && loadedWindow ? { ...windowInfo(loadedWindow, activeHead), aliases: history.aliases } : undefined,
           dialog: writer === socket ? dialogs.current : undefined,
@@ -873,9 +873,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     } finally { pageReaders--; }
   }
 
-  // A relocating child must not accept mutations until the durable commit has
-  // completed, even though its read-only route is already visible to Core.
-  let readyForWrites = !live?.holdWritesUntilReady;
+  // The route is visible during startup; mutations wait until history and any relocation commit are ready.
+  let readyForWrites = !live;
   const server = createServer(socket => {
     clients.add(socket);
     const closed = new AbortController();
@@ -1456,10 +1455,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
     const writerOpening = "opening the saved session in Pi RPC";
     let earlyRoute: Promise<{ error?: unknown }> | undefined;
-    if (live?.headless) {
+    if (live) {
       server.listen(path);
       await once(server, "listening");
-      if (HISTORY_METRICS) historyMetric({ diagnostic: "stereo-headless-subscribers", history: 0, processes: 0 });
+      if (HISTORY_METRICS && live.headless) historyMetric({ diagnostic: "stereo-headless-subscribers", history: 0, processes: 0 });
       if (!pi.pid) await once(pi, "spawn");
       if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
       // Publish as soon as the child's identity is authenticated, while the rest of startup continues.
@@ -1493,7 +1492,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     startupPhase = "socket";
     advanceStartup("opening the private GUI v2 connection");
     publish();
-    if (!live?.headless) {
+    if (!live) {
       server.listen(path);
       await once(server, "listening");
     }
