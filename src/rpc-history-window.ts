@@ -81,8 +81,8 @@ export class RpcHistoryWindowSource {
       for (const pointer of pointers) {
         if (pointer.archive && !archive) archive = await HistorySnapshot.open(historyArchivePath(this.file), { boundary: pointer.archive, allowAppend: true });
         const entry = await readHistoryRecord(pointer.archive ? archive! : snapshot, pointer, signal);
-        if (!entry || entry.id !== pointer.id || entry.type !== pointer.type || entry.parentId !== pointer.parentId) throw new HistorySourceChanged();
-        entries.push(entry);
+        if (!entry || entry.id !== (pointer.originalId ?? pointer.id) || entry.type !== pointer.type || entry.parentId !== pointer.parentId) throw new HistorySourceChanged();
+        entries.push(pointer.originalId && pointer.originalId !== pointer.id ? { ...entry, id: pointer.id } : entry);
       }
       await snapshot.verify();
       await archive?.verify();

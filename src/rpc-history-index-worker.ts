@@ -22,7 +22,7 @@ async function openIndex() {
     throw new Error("The history index directory is not private.");
   }
   const key = createHash("sha256").update(await realpath(file)).digest("hex");
-  const path = join(root, `history-v3-${key}.sqlite`);
+  const path = join(root, `history-v5-${key}.sqlite`);
   const existing = await lstat(path).catch(error => {
     if (error.code !== "ENOENT") throw error;
     return null;
@@ -35,9 +35,10 @@ async function openIndex() {
     PRAGMA temp_store = FILE;
     PRAGMA temp.cache_size = -1024;
     CREATE TABLE IF NOT EXISTS records(start INTEGER NOT NULL, end INTEGER NOT NULL, type TEXT NOT NULL,
-      id TEXT PRIMARY KEY, parentId TEXT, source INTEGER NOT NULL, event TEXT NOT NULL,
-      beforeTurn INTEGER NOT NULL, beforeWork INTEGER NOT NULL);
+      id TEXT PRIMARY KEY, originalId TEXT NOT NULL, parentId TEXT, source INTEGER NOT NULL, event TEXT NOT NULL,
+      beforeTurn INTEGER NOT NULL, beforeWork INTEGER NOT NULL, timestamp REAL, fingerprint TEXT);
     CREATE INDEX IF NOT EXISTS record_source_start ON records(source, start);
+    CREATE INDEX IF NOT EXISTS record_original ON records(originalId, source, start);
     CREATE TABLE IF NOT EXISTS calls(callId TEXT NOT NULL, entryId TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS call_entry ON calls(entryId);
     CREATE INDEX IF NOT EXISTS call_id ON calls(callId);
@@ -51,21 +52,26 @@ async function openIndex() {
 }
 
 const db = await openIndex();
-const insertRecord = db.prepare("INSERT OR IGNORE INTO records VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)");
+const insertRecord = db.prepare("INSERT OR IGNORE INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)");
 const insertCall = db.prepare("INSERT INTO calls VALUES (?, ?)");
 const insertResult = db.prepare("INSERT INTO results VALUES (?, ?, ?)");
 const removeAfter = db.prepare("DELETE FROM records WHERE source = 0 AND start >= ?");
 const savedMeta = db.prepare("SELECT dev, ino, size, resume, anchors, mtime, ctime, archive FROM saved WHERE singleton = 1");
 const save = db.prepare("INSERT OR REPLACE INTO saved VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)");
 const locate = db.prepare("SELECT position FROM spine WHERE id = ?");
-const pageRows = db.prepare("SELECT id, parentId, start, end, type, source, beforeTurn, beforeWork FROM spine JOIN records USING (id) WHERE position >= ? ORDER BY position LIMIT ?");
+const pageRows = db.prepare("SELECT id, originalId, parentId, start, end, type, source, beforeTurn, beforeWork FROM spine JOIN records USING (id) WHERE position >= ? ORDER BY position LIMIT ?");
 const pageCalls = db.prepare("SELECT callId, entryId FROM calls JOIN spine ON spine.id = calls.entryId WHERE position >= ? AND position < ? LIMIT 256");
 const callCount = db.prepare("SELECT count(*) AS count FROM calls JOIN spine ON spine.id = calls.entryId WHERE callId = ?");
 const resultMatches = db.prepare("SELECT entryId, isError FROM results JOIN spine ON spine.id = results.entryId WHERE callId = ? LIMIT 2");
-const rebuildSpine = db.prepare(`WITH RECURSIVE chain(id, parentId, distance) AS (
-    SELECT id, parentId, 0 FROM records WHERE id = ?
-    UNION ALL SELECT parent.id, parent.parentId, chain.distance + 1
-    FROM chain JOIN records AS parent ON parent.id = chain.parentId
+const rebuildSpine = db.prepare(`WITH RECURSIVE chain(id, parentId, source, distance) AS (
+    SELECT id, parentId, source, 0 FROM records WHERE id = (
+      SELECT id FROM records WHERE originalId = ? ORDER BY source, start DESC LIMIT 1
+    )
+    UNION ALL SELECT parent.id, parent.parentId, parent.source, chain.distance + 1
+    FROM chain JOIN records AS parent ON parent.id = coalesce(
+      (SELECT id FROM records WHERE originalId = chain.parentId AND source = 0 ORDER BY start DESC LIMIT 1),
+      (SELECT id FROM records WHERE originalId = chain.parentId ORDER BY source, start DESC LIMIT 1)
+    )
     WHERE chain.distance < (SELECT count(*) FROM records)
   ) INSERT INTO spine SELECT row_number() OVER (ORDER BY distance DESC) - 1, id FROM chain`);
 const spineEvents = db.prepare("SELECT records.id, event FROM spine JOIN records USING (id) ORDER BY position");
@@ -106,15 +112,21 @@ function turnEvent(entry: Entry): TranscriptTurnEvent {
 }
 
 function record(entry: Entry, start: number, end: number, source: number) {
-  // The earliest archived variant retains the original parent and content.
-  if (!insertRecord.run(start, end, entry.type, entry.id, entry.parentId, source, turnEvent(entry)).changes) return;
+  const time = typeof entry.message?.timestamp === "number" ? entry.message.timestamp : Date.parse(entry.timestamp ?? "");
+  const timestamp = Number.isFinite(time) ? time : null;
+  // Only complete records have an exact content value; previews of oversized records must never deduplicate.
   const message = entry.type === "message" ? entry.message : undefined;
+  const fingerprint = end - start <= 64 * 1024 && message && timestamp !== null && message.content !== undefined
+    ? createHash("sha256").update(JSON.stringify([message.role, timestamp, message.content])).digest("hex") : null;
+  // Archive offsets remain stable in a snapshot and distinguish repeated IDs without changing live IDs.
+  const id = source === 1 ? `archive:${start}:${createHash("sha256").update(entry.id).digest("hex")}` : entry.id;
+  if (!insertRecord.run(start, end, entry.type, id, entry.id, entry.parentId, source, turnEvent(entry), timestamp, fingerprint).changes) return;
   if (message?.role === "assistant" && Array.isArray(message.content)) {
     for (const block of message.content) {
-      if (block?.type === "toolCall" && typeof block.id === "string" && block.id.length <= 512) insertCall.run(block.id, entry.id);
+      if (block?.type === "toolCall" && typeof block.id === "string" && block.id.length <= 512) insertCall.run(block.id, id);
     }
   } else if (message?.role === "toolResult" && typeof message.toolCallId === "string" && message.toolCallId.length <= 512) {
-    insertResult.run(message.toolCallId, entry.id, typeof message.isError === "boolean" ? Number(message.isError) : null);
+    insertResult.run(message.toolCallId, id, typeof message.isError === "boolean" ? Number(message.isError) : null);
   }
 }
 
@@ -181,7 +193,24 @@ async function ensure({ id, leafId, boundary }: Extract<IndexRequest, { type: "e
     archiveBoundary = archive?.boundary;
     if (indexedLeaf !== leafId) {
       db.exec("DELETE FROM spine");
-      const count = leafId === null ? 0 : Number(rebuildSpine.run(leafId).changes);
+      if (leafId !== null) rebuildSpine.run(leafId);
+      const complete = leafId === null || firstParent.get()?.parentId === null;
+      // Preserve the active branch's non-message metadata, while merging all saved messages in time order.
+      // Prefer active messages when an exact content/timestamp duplicate occurs elsewhere.
+      db.exec(`CREATE TEMP TABLE active AS SELECT id FROM spine;
+        DELETE FROM spine;
+        INSERT INTO spine
+        WITH candidates AS (
+          SELECT records.*, active.id IS NOT NULL AS linked FROM records LEFT JOIN active USING (id)
+          WHERE records.type = 'message' OR active.id IS NOT NULL
+        ), ranked AS (
+          SELECT *, row_number() OVER (PARTITION BY coalesce(fingerprint, id || ':unique')
+            ORDER BY linked DESC, source DESC, start) AS duplicate FROM candidates
+        )
+        SELECT row_number() OVER (ORDER BY timestamp IS NOT NULL, timestamp, source DESC, start) - 1, id
+        FROM ranked WHERE duplicate = 1;
+        DROP TABLE active;`);
+      const count = Number(db.prepare("SELECT count(*) AS count FROM spine").get()?.count);
       transaction(() => {
         let turn = INITIAL_TRANSCRIPT_TURN;
         let completed = 0;
@@ -191,7 +220,7 @@ async function ensure({ id, leafId, boundary }: Extract<IndexRequest, { type: "e
           if (++completed % 128 === 0) post({ id, progress: boundary.size + (archive?.boundary.size ?? 0) + completed });
         }
       });
-      state = { count, complete: leafId === null || firstParent.get()?.parentId === null };
+      state = { count, complete };
       indexedLeaf = leafId;
     }
     return state;
