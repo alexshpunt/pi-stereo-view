@@ -4,7 +4,7 @@ import type { HistoryIdentity } from "./rpc-history-record.ts";
 import type { TranscriptTurnState } from "./transcript-turn.ts";
 
 export const MAX_HISTORY_ENTRIES = 128;
-export type HistoryPointer = HistoryIdentity & HistorySpan & { beforeTurn?: number; beforeWork?: number };
+export type HistoryPointer = HistoryIdentity & HistorySpan & { originalId?: string; beforeTurn?: number; beforeWork?: number };
 export type ToolLink = { callId: string; entryId: string; resultEntryId?: string; isError?: number; ambiguous: boolean };
 export type HistoryRange = {
   entries: HistoryPointer[]; start: number; total: number; complete: boolean; initialTurn?: TranscriptTurnState; tools?: ToolLink[];

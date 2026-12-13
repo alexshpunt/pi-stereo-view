@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { open, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { HistorySnapshot, type HistorySpan, type SessionBoundary } from "./rpc-history-jsonl.ts";
+import { HistorySnapshot, historyArchivePath, type HistorySpan, type SessionBoundary } from "./rpc-history-jsonl.ts";
 import { savedToolCopyFields } from "./rpc-history-record.ts";
 
 const CHUNK = 64 * 1024;
@@ -47,9 +47,17 @@ export async function spoolToolCopy(directory: string, file: string, boundary: S
   const snapshot = await HistorySnapshot.open(file, { boundary, allowAppend: true });
   const path = join(directory, `${randomUUID()}.copy`);
   let handle: FileHandle | undefined;
+  let archive: HistorySnapshot | undefined;
   try {
-    const inputs = call && await savedToolCopyFields(snapshot, call.span, call.part, signal);
-    const outputs = result && await savedToolCopyFields(snapshot, result, undefined, signal);
+    const archiveBoundary = call?.span.archive ?? result?.archive;
+    if (archiveBoundary) archive = await HistorySnapshot.open(historyArchivePath(file), { boundary: archiveBoundary, allowAppend: true });
+    const inputs = call && await savedToolCopyFields(call.span.archive ? archive! : snapshot, call.span, call.part, signal);
+    const outputs = result && await savedToolCopyFields(result.archive ? archive! : snapshot, result, undefined, signal);
+    if (inputs?.args && call?.span.archive) inputs.args.archive = call.span.archive;
+    if (outputs && result?.archive) {
+      if (outputs.content) outputs.content.archive = result.archive;
+      if (outputs.details) outputs.details.archive = result.archive;
+    }
     const segments: (string | HistorySpan)[] = [];
     if (field === undefined) {
       segments.push('{"args":', inputs?.args ?? "{}");
@@ -79,15 +87,16 @@ export async function spoolToolCopy(directory: string, file: string, boundary: S
       if (typeof segment === "string") await write(Buffer.from(segment));
       else for (let start = segment.start; start < segment.end;) {
         const end = Math.min(segment.end, start + CHUNK);
-        await write((await snapshot.read({ start, end }, CHUNK, signal))!);
+        await write((await (segment.archive ? archive! : snapshot).read({ start, end }, CHUNK, signal))!);
         start = end;
       }
     }
     await snapshot.verify();
+    await archive?.verify();
     return new HistoryCopySpool(path, handle, length + decoder.end().length);
   } catch (error) {
     await handle?.close().catch(() => undefined);
     if (handle) await unlink(path).catch(() => undefined);
     throw error;
-  } finally { await snapshot.close(); }
+  } finally { await archive?.close(); await snapshot.close(); }
 }

@@ -60,7 +60,7 @@ type BrokerNotice =
   | { type: "startup-progress"; phase: number; value: number }
   | { type: "fallback"; cwd: string; args: string[]; sessionId: string }
   | { type: "returning"; args: string[]; attempt?: string }
-  | { type: "exit"; mode: string; args: string[]; reason?: string }
+  | { type: "exit"; mode: string; args: string[]; reason?: string; runtime?: string }
   | { type: "failed"; reason: string };
 
 type RecoveredLaunch = { position: Awaited<ReturnType<typeof savedSessionPosition>>; note: string };
@@ -125,7 +125,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   const lock = join(top, `${createHash("sha256").update(sessionFile).digest("hex")}.lock`);
   const file = join(top, `${terminal}-${randomUUID()}.json`);
   const env = launchEnvironment(process.env, input.args);
-  const plan: Plan = { ...input, version: PLAN_VERSION, env, lock, cwd: process.cwd(), terminal, hc, fence,
+  const plan: Plan = { ...input, version: PLAN_VERSION, env, lock, cwd: process.cwd(), terminal, hc, fence, agentDir,
     sessionBoundary: sessionBoundary(sessionFile) };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const fallback: Fallback = { hc, cwd: plan.cwd, entry: input.entry, args: input.args, env };
@@ -344,6 +344,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
   let desired = mode;
   let resumeArgs = plan.args;
   let status: string | undefined;
+  let restartRuntime: string | undefined;
   await serveRpcPane([], {
     identity: plan,
     sessionBoundary: boundary,
@@ -356,6 +357,20 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
     relocation: teleport?.relocation,
     holdWritesUntilReady: teleport?.holdWritesUntilReady,
     headless: plan.headless,
+    updateRuntime() {
+      try {
+        const installed = installedRuntime(import.meta.url, plan.agentDir ?? effectiveAgentDir(process.env.PI_CODING_AGENT_DIR, plan.cwd));
+        return installed.runtime !== import.meta.url ? installed.runtime : undefined;
+      } catch { return undefined; }
+    },
+    restart(runtime, selection) {
+      const args = selectionArgs(plan.args, selection);
+      savePlan(file, { ...plan, ...selection, args, ...(plan.resumeArgs ? { resumeArgs: selectionArgs(plan.resumeArgs, selection) } : {}) });
+      resumeArgs = args;
+      restartRuntime = runtime;
+      desired = "restart";
+      supervision.notify({ type: "returning", args });
+    },
     spawn: (program, args, env) => new RpcPaneProcess(supervision.port, program, args, env, plan.cwd),
     // The shell keeps flock's descriptor when it execs Pi. PDEATHSIG
     // follows the kept root, which spawns Pi and owns its pipes.
@@ -398,7 +413,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
       if (teleport?.exited(reason)) return;
       // If the return falls back to the terminal, the next Core recovery should open the plain Pi too.
       if (!plan.teleport && !plan.headless && (desired === "tui" || reason)) await keepPlainPi(plan, resumeArgs).catch(() => { /* The returning Pi can re-arm recovery. */ });
-      supervision.notify({ type: "exit", mode: desired, args: resumeArgs, reason });
+      supervision.notify({ type: "exit", mode: desired, args: resumeArgs, reason, runtime: restartRuntime });
     },
     stop(next, selection, deadline, attempt) {
       // An expired or rejected return leaves the running writer's recovery mode alone.
@@ -815,7 +830,17 @@ async function main([action, ...rest]: string[]): Promise<void> {
   const [file, option, extra] = rest;
   if (!file || !option) throw new Error("Invalid managed Pi pane launch.");
   if (action === "recover") await recoverPane(file, option, extra);
-  else if (action === "broker") {
+  else if (action === "refresh") {
+    const plan = loadPlan(file);
+    try {
+      const position = await savedSessionPosition(plan.sessionFile);
+      const next = { ...plan, ...position };
+      savePlan(file, next);
+      await keepPaneRecovery(next.terminal, { command: recoverCommand(file, option, extra ?? ""), folder: next.cwd,
+        env: storedLaunchEnvironment(next.env) ?? {} });
+      stageSupervisor(next, file, option)();
+    } catch { reopen(plan, "GUI v2 could not restart after an update. Reopening the saved Pi session in the terminal."); }
+  } else if (action === "broker") {
     // A Pi that loaded the previous release before an update still uses this command.
     const plan = loadPlan(file);
     try { stageSupervisor(plan, file, option)(); }
