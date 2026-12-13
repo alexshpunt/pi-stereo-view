@@ -24,6 +24,7 @@ export class HistoryAll {
     // The broker's live snapshot is a rolling tail. Preserve saved rows that
     // leave it after loading started, but never retain provisional messages.
     this.aliases = { ...this.aliases, ...window?.aliases };
+    if (this.startAt === undefined && Number.isSafeInteger(window?.start)) this.startAt = window.start;
     const present = new Set(rows.map(row => this.rowKey(row)));
     for (const row of this.liveRows) {
       const id = this.rowKey(row);
@@ -84,6 +85,7 @@ export class HistoryAll {
     const first = await this.readSinglePage(start, window);
     if (!this.isCurrent()) return;
     this.pages.unshift(first.rows);
+    this.startAt = first.start;
     this.changed();
     if (!first.omitted) return first;
     const rows = new Map(first.rows.map(row => [row.id, row]));
