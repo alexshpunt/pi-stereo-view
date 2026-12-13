@@ -1,4 +1,5 @@
-import { accessSync, constants, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -8,6 +9,31 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const CONTRACT = 1;
 const RELOAD = "Reload Pi to update GUI v2: run /reload in the terminal.";
 
+/** Hash runtime inputs, not the independently hot-reloaded Herdr mod or snapshot metadata. */
+export function runtimeFingerprint(runtimeUrl: string): string {
+  const root = dirname(dirname(fileURLToPath(runtimeUrl)));
+  const hash = createHash("sha256");
+  const visit = (relative: string): void => {
+    const path = join(root, relative);
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(path).sort()) visit(`${relative}/${name}`);
+    } else if (stat.isFile()) {
+      const bytes = readFileSync(path);
+      hash.update(`${relative}\0${bytes.length}\0`);
+      hash.update(bytes);
+    } else {
+      throw new Error(`Unsupported runtime input: ${relative}`);
+    }
+  };
+  visit("src");
+  visit("scripts/serve-herdr-rpc-preview.ts");
+  visit("package.json");
+  // Published packages may not contain the lockfile; record absence distinctly.
+  if (lstatSync(join(root, "package-lock.json"), { throwIfNoEntry: false })) visit("package-lock.json");
+  else hash.update("package-lock.json\0absent\0");
+  return hash.digest("hex");
+}
 /** Resolve the active profile's managed snapshot at switch time, even from a checkout. */
 export function installedRuntime(loadedUrl: string, agentDir: string): { runtime: string; supervisor: URL; watchdog: URL } {
   let selected: string;

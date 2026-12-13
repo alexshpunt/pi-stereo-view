@@ -13,7 +13,7 @@ import { effectiveAgentDir, launchEnvironment, restoreLaunchEnvironment, storedL
 import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-pane-keep.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { historyMetric } from "./rpc-history-telemetry.ts";
-import { installedRuntime } from "./rpc-installed.ts";
+import { installedRuntime, runtimeFingerprint } from "./rpc-installed.ts";
 import { WAIT_LIMIT_MS } from "./rpc-wait-limit.mjs";
 import { HeadlessLaunchError, checkHeadlessArgs, findHc, findPiEntry, headlessChildArgs, headlessResumeArgs, loadPiPackage, openSession, splitAgentDir } from "./rpc-headless-launch.ts";
 import { listenTeleportChannel } from "./rpc-pane-teleport-channel.ts";
@@ -338,6 +338,12 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, fil
   // Use the launched Pi's own parser: a literal --verbose may be another flag's value.
   let verboseStartup: boolean | undefined;
   try { verboseStartup = parseArgs(plan.args).verbose === true; } catch { /* Leave the launch override unknown. */ }
+  // Capture the running code before watching installed immutable revisions. If
+  // the source cannot be read, skip auto-restart rather than risk a false one.
+  let runningFingerprint: string | undefined;
+  try { runningFingerprint = runtimeFingerprint(import.meta.url); } catch { /* No safe comparison. */ }
+  let fingerprintedRuntime: string | undefined;
+  let installedFingerprint: string | undefined;
   const { serveRpcPane } = await import("../scripts/serve-herdr-rpc-preview.ts").catch(() => {
     throw new PaneError("The GUI v2 broker could not load.");
   });
@@ -360,7 +366,12 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, fil
     updateRuntime() {
       try {
         const installed = installedRuntime(import.meta.url, plan.agentDir ?? effectiveAgentDir(process.env.PI_CODING_AGENT_DIR, plan.cwd));
-        return installed.runtime !== import.meta.url ? installed.runtime : undefined;
+        if (!runningFingerprint || installed.runtime === import.meta.url) return undefined;
+        if (fingerprintedRuntime !== installed.runtime) {
+          installedFingerprint = runtimeFingerprint(installed.runtime);
+          fingerprintedRuntime = installed.runtime;
+        }
+        return installedFingerprint !== runningFingerprint ? installed.runtime : undefined;
       } catch { return undefined; }
     },
     restart(runtime, selection) {

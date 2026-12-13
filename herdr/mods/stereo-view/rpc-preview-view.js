@@ -410,8 +410,9 @@ export class RpcPreviewView {
               if (draft && draft.session === session && draft.text === fields.message && draft.revision === revision) {
                 this.reconnectDraft = undefined;
               }
-              if (composer && composer.rpcDraftRevision === revision && composer.input.value() === fields.message) {
-                composer.input.set_value("");
+              if (composer && composer.rpcDraftRevision === revision &&
+                  (composer.rpcClosed || composer.input.value() === fields.message)) {
+                if (!composer.rpcClosed) composer.input.set_value("");
                 // The relay can lose writability before its acknowledgement.
                 // Clear the accepted draft even when persistRpcDraft refuses writes.
                 try {
