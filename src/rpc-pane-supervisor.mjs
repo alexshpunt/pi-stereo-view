@@ -5,6 +5,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, read
 import { createServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 
 const ESCAPE_REQUEST_BYTES = 1024;
 const launch = JSON.parse(process.argv[1]);
@@ -225,7 +226,7 @@ async function waitForStoppedWorker() {
   }
 }
 
-async function reopen(mode, reason = "") {
+async function reopen(mode, reason = "", runtime) {
   if (closing) return;
   closing = true;
   clearStartupTimer();
@@ -239,6 +240,12 @@ async function reopen(mode, reason = "") {
     publishWait("waiting for the writer lock");
     await run("/usr/bin/flock", ["-x", launch.lock, "/usr/bin/true"], "the writer lock");
     waitLabel?.abort();
+    if (mode === "restart" && typeof runtime === "string" && runtime.startsWith("file://")) {
+      process.chdir(launch.cwd);
+      const fallback = JSON.stringify({ hc: launch.hc, cwd: launch.cwd, entry: launch.entry, args, env: {} });
+      process.execve(process.execPath, [process.execPath, fileURLToPath(runtime), "refresh", launch.file, launch.view, fallback], process.env);
+      throw new Error("Could not restart GUI v2.");
+    }
     if (launch.headless) {
       // A headless pane has no terminal Pi to return to. Say why and end; the Core decides about another recovery.
       try {
@@ -341,7 +348,7 @@ function handle(message) {
     case "exit":
       args = message.args;
       if (message.reason) failed(message.reason);
-      else void reopen(message.mode);
+      else void reopen(message.mode, "", message.runtime);
       break;
     case "failed":
       lostBroker(message.reason);

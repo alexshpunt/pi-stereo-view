@@ -96,6 +96,9 @@ export class AskBridgeHub {
 
   get connected(): boolean { return this.plugin !== undefined; }
 
+  /** A form or pending operation must survive a broker replacement. */
+  get hasWork(): boolean { return this.flows.size > 0 || this.pending.size > 0 || !!this.waitId; }
+
   /** Present only while a connected extension has an explicit answer wait. */
   get answerWaitId(): string | undefined { return this.waitId; }
 
