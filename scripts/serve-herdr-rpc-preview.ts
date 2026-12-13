@@ -15,7 +15,7 @@ import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory
 import { STARTUP_STATUS, parseStartupState, type StartupState } from "../src/rpc-startup-state.ts";
 import { STARTUP_CONTEXT_STATUS, parseStartupContext, type StartupContext } from "../src/rpc-startup-context.ts";
 import { startupCatalogue } from "../src/rpc-startup-catalogue.ts";
-import { HistorySnapshot, type SessionBoundary } from "../src/rpc-history-jsonl.ts";
+import { HistorySnapshot, historyArchivePath, type SessionBoundary } from "../src/rpc-history-jsonl.ts";
 import { readExactHistoryRecord } from "../src/rpc-history-record.ts";
 import { RpcHistoryImages, type HistoryBitmap } from "../src/rpc-history-images.ts";
 import { spoolToolCopy, type HistoryCopySpool } from "../src/rpc-history-copy.ts";
@@ -783,7 +783,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       (await savedEntryFor(row.entryId, signal))?.pointer;
     if (!pointer || captured !== activeHead) throw new Error("The original message is no longer available.");
     if (pointer.end - pointer.start >= MAX_RECORD - 256) throw new Error("This saved message is too large to copy in one request.");
-    const snapshot = await HistorySnapshot.open(path, { boundary, allowAppend: true });
+    const snapshot = await HistorySnapshot.open(pointer.archive ? historyArchivePath(path) : path,
+      { boundary: pointer.archive ?? boundary, allowAppend: true });
     try {
       const entry = await readExactHistoryRecord(snapshot, pointer, MAX_RECORD - 256, signal);
       await snapshot.verify();
@@ -900,17 +901,25 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         const match = historyMatch(query);
         const sourceFile = historyFile;
         const snapshot = sourceFile && captured.head.boundary ? await HistorySnapshot.open(sourceFile, { boundary: captured.head.boundary, allowAppend: true }) : undefined;
+        let archiveSnapshot: HistorySnapshot | undefined;
         let progress = captured.head.boundary?.size ?? 0;
         try {
-          let window: HistoryWindow | null = initial.pointers.length ? initial : await source.page(captured.head,
-            { kind: "tail", limit: MAX_HISTORY_ENTRIES }, signal, advance);
+          const indexProgress = (value: number) => { progress = Math.max(progress, value); advance(progress); };
+          void source.indexHead(captured.head).catch(() => undefined);
+          let window: HistoryWindow | null = await source.page(captured.head,
+            { kind: "tail", limit: MAX_HISTORY_ENTRIES }, signal, indexProgress);
+          if (!window && captured.head.leafId !== null) throw new Error("The saved history is not available yet. Search again when indexing finishes.");
           let count = 0;
           let scanned = 0;
           let emitted = 0;
           while (window) {
             signal.throwIfAborted();
             if (captured !== activeHead || source !== dataSource) throw new Error("History changed. Search again to include the new branch.");
-            const { hits, count: found } = await searchHistoryWindow(window, lane, match, snapshot, signal, () => advance(++progress));
+            const { hits, count: found } = await searchHistoryWindow(window, lane, match, snapshot, signal, () => advance(++progress), async span => {
+              if (!sourceFile || !span.archive) throw new Error("Archived history is unavailable.");
+              archiveSnapshot ??= await HistorySnapshot.open(historyArchivePath(sourceFile), { boundary: span.archive, allowAppend: true });
+              return archiveSnapshot;
+            });
             count += found;
             scanned += window.pointers.length;
             advance(++progress);
@@ -924,8 +933,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             if (!window) throw new Error("The older history range is not available yet. Search again when indexing finishes.");
           }
           await snapshot?.verify();
+          await archiveSnapshot?.verify();
           send(socket, { type: "history-search", token, count, scanned, done: true });
-        } finally { await snapshot?.close(); }
+        } finally { await archiveSnapshot?.close(); await snapshot?.close(); }
       }, undefined, AbortSignal.any([closed.signal, sessionSearch.cancel.signal]))).catch(error => {
         if (search === sessionSearch && !sessionSearch.cancel.signal.aborted && !closed.signal.aborted) {
           send(socket, { type: "history-search", token, done: true, error: errorMessage(error) });

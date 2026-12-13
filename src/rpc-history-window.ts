@@ -1,5 +1,5 @@
 import { MAX_HISTORY_ENTRIES, RpcHistoryIndex, type HistoryPointer, type HistoryRange, type IndexPage, type IndexState, type ToolLink } from "./rpc-history-index.ts";
-import { HistorySnapshot, HistorySourceChanged, type SessionBoundary } from "./rpc-history-jsonl.ts";
+import { HistorySnapshot, HistorySourceChanged, historyArchivePath, type SessionBoundary } from "./rpc-history-jsonl.ts";
 import { readHistoryRecord } from "./rpc-history-record.ts";
 import { historyTail } from "./rpc-history-tail.ts";
 import type { HistoryHead } from "./rpc-history-head.ts";
@@ -76,15 +76,18 @@ export class RpcHistoryWindowSource {
     const entries: Entry[] = [];
     if (!pointers.length) return entries;
     const snapshot = await HistorySnapshot.open(this.file, { boundary, allowAppend: true });
+    let archive: HistorySnapshot | undefined;
     try {
       for (const pointer of pointers) {
-        const entry = await readHistoryRecord(snapshot, pointer, signal);
+        if (pointer.archive && !archive) archive = await HistorySnapshot.open(historyArchivePath(this.file), { boundary: pointer.archive, allowAppend: true });
+        const entry = await readHistoryRecord(pointer.archive ? archive! : snapshot, pointer, signal);
         if (!entry || entry.id !== pointer.id || entry.type !== pointer.type || entry.parentId !== pointer.parentId) throw new HistorySourceChanged();
         entries.push(entry);
       }
       await snapshot.verify();
+      await archive?.verify();
       return entries;
-    } finally { await snapshot.close(); }
+    } finally { await archive?.close(); await snapshot.close(); }
   }
 
   async tail(head: HistoryHead, signal?: AbortSignal, progress?: (n: number) => void): Promise<HistoryWindow> {

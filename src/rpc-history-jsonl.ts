@@ -1,7 +1,12 @@
 import { open, stat, type FileHandle } from "node:fs/promises";
 
 export type SessionBoundary = { dev: number; ino: number; size: number };
-export type HistorySpan = { start: number; end: number };
+export type HistorySpan = { start: number; end: number; archive?: SessionBoundary };
+
+/** pi-compact keeps the archived records beside the live session. */
+export function historyArchivePath(file: string) {
+  return file.endsWith(".jsonl") ? `${file.slice(0, -6)}.archive.jsonl` : `${file}.archive.jsonl`;
+}
 type SnapshotOptions = { boundary?: SessionBoundary; allowAppend?: boolean };
 type ScanOptions = {
   direction: "forward" | "reverse";

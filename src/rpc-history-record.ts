@@ -262,7 +262,7 @@ export async function readHistoryRecord(snapshot: HistorySnapshot, span: History
       const body = excerpt(entry.message?.content);
       if (body && entry.message) {
         entry.message.content = body.text;
-        entry.message.contentSpan = body.span;
+        entry.message.contentSpan = span.archive ? { ...body.span, archive: span.archive } : body.span;
       }
       const custom = excerpt(entry.content);
       if (custom) entry.content = custom.text;
@@ -272,10 +272,10 @@ export async function readHistoryRecord(snapshot: HistorySnapshot, span: History
           if (!block) continue;
           const text = excerpt(block.text);
           const thinking = excerpt(block.thinking);
-          if (text) { block.text = text.text; block.textSpan = text.span; }
-          if (thinking) { block.thinking = thinking.text; block.textSpan = thinking.span; }
+          if (text) { block.text = text.text; block.textSpan = span.archive ? { ...text.span, archive: span.archive } : text.span; }
+          if (thinking) { block.thinking = thinking.text; block.textSpan = span.archive ? { ...thinking.span, archive: span.archive } : thinking.span; }
           if (block.type !== "image" || !block.data || typeof block.data !== "object") continue;
-          block.imageSpan = block.data as HistorySpan;
+          block.imageSpan = span.archive ? { ...block.data as HistorySpan, archive: span.archive } : block.data as HistorySpan;
           delete block.data;
         }
       }
