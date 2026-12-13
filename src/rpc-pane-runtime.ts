@@ -292,6 +292,7 @@ export function rpcChildArgs(plan: { args: string[] }, recovered: boolean): stri
 type TeleportHooks = {
   directory: string;
   env: NodeJS.ProcessEnv;
+  holdWritesUntilReady: boolean;
   relocation(stop: () => Promise<void>, selection: () => Promise<{ model: string; thinking: string }>): void;
   ready(): Promise<void>;
   exited(reason?: string): boolean;
@@ -353,6 +354,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, rec
     directory: teleport?.directory ?? supervision.directory,
     cwd: plan.cwd,
     relocation: teleport?.relocation,
+    holdWritesUntilReady: teleport?.holdWritesUntilReady,
     headless: plan.headless,
     spawn: (program, args, env) => new RpcPaneProcess(supervision.port, program, args, env, plan.cwd),
     // The shell keeps flock's descriptor when it execs Pi. PDEATHSIG
@@ -443,7 +445,6 @@ async function serveTeleportBroker(initial: Plan, file: string, mode: string, su
   let plan = initial;
   let stop: (() => Promise<void>) | undefined;
   let selection: (() => Promise<{ model: string; thinking: string }>) | undefined;
-  let childDirectory: string | undefined;
   let attempt: TeleportAttempt | undefined;
   let moving = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -508,8 +509,6 @@ async function serveTeleportBroker(initial: Plan, file: string, mode: string, su
     if (!close) throw new Error("The Pi process has not become stoppable.");
     stop = undefined;
     await close();
-    if (childDirectory) rmSync(childDirectory, { recursive: true, force: true });
-    childDirectory = undefined;
   }
 
   async function saveRecovery(next: Plan): Promise<void> {
@@ -527,10 +526,11 @@ async function serveTeleportBroker(initial: Plan, file: string, mode: string, su
   async function start(next: Plan, current?: TeleportAttempt, recovered?: RecoveredLaunch): Promise<void> {
     plan = next;
     attempt = current;
-    childDirectory = mkdtempSync(join(supervision.directory, "r-"));
     const token = channel.rotateToken();
     await runBroker(plan, mode, supervision, recovered, {
-      directory: childDirectory,
+      // Herdr App resolves the broker and escape sockets in the supervision directory.
+      directory: supervision.directory,
+      holdWritesUntilReady: !!current,
       env: { PI_HERDR_TELEPORT_SOCKET: channel.socket, PI_HERDR_TELEPORT_TOKEN: token,
         PI_HERDR_TELEPORT_RECORD: current?.file },
       relocation(close, currentSelection) { stop = close; selection = currentSelection; },

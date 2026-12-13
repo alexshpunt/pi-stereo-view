@@ -8,6 +8,7 @@ type Pending = { resolve(value: unknown): void; timer: ReturnType<typeof setTime
 /** Broker-owned authenticated channel for Pi's process registry and mini-GUI actions. */
 export class ProcessBridgeHub {
   private readonly server: Server;
+  private readonly connections = new Set<Socket>();
   private plugin?: Socket;
   private snapshot?: unknown[];
   private readonly views = new Set<Socket>();
@@ -20,7 +21,11 @@ export class ProcessBridgeHub {
   private readonly path: string;
   private constructor(path: string) {
     this.path = path;
-    this.server = createServer(socket => this.accept(socket));
+    this.server = createServer(socket => {
+      this.connections.add(socket);
+      socket.once("close", () => this.connections.delete(socket));
+      this.accept(socket);
+    });
   }
   static async listen(directory: string): Promise<ProcessBridgeHub> {
     const hub = new ProcessBridgeHub(join(directory, "p"));
@@ -115,10 +120,12 @@ export class ProcessBridgeHub {
       this.write(this.plugin!, { type: "kill", id, address });
     });
   }
-  close(): void {
-    this.server.close(); this.plugin?.destroy();
+  close(): Promise<void> {
+    const closed = new Promise<void>(resolve => this.server.close(() => resolve()));
+    for (const socket of this.connections) socket.destroy();
     for (const item of this.pending.values()) { clearTimeout(item.timer); item.resolve({ outcome: "failed", message: "Process control closed; the outcome is unknown." }); }
     this.pending.clear(); this.views.clear();
     this.failActions();
+    return closed;
   }
 }

@@ -153,6 +153,8 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     const header = JSON.parse(readFileSync(session!, "utf8").trim());
     expect(header).toMatchObject({ type: "session", cwd: current.work });
     expect(route).toMatchObject({ version: 1, owner: child.pid, session: header.id, agentDir: current.agentDir });
+    // Herdr App validates this path in herdr-app/src/agents.rs:123-134.
+    expect(route.socket).toMatch(/^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/);
     const record = current.readCore()!;
     expect(record).toMatchObject({ pid: child.pid, state: "live", labels: { "herdr.view": "gui-v2", "herdr.rpc.transition": "", "herdr.rpc.error": "" },
       child: { cwd: current.work, sessionFile: session }, recovered: false });
