@@ -233,6 +233,20 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
       ...(hasMessages ? [] : ["--provider", "new", "--model", "second", "--thinking", "high"]), "--herdr-workflow-recovery"]);
   });
 
+  it("publishes the early route when the Pi label arrives after five seconds", async () => {
+    const current = await setup("delayed-label");
+    current.start(["--no-tools"]);
+    expect((await current.route()).pid).toBeGreaterThan(0);
+  }, 20_000);
+
+  it("ends promptly if Pi exits while the early route waits for its label", async () => {
+    const current = await setup("exit-before-label");
+    const child = current.start(["--no-tools"]);
+    const [code] = await once(child, "exit");
+    expect(code).toBe(1);
+    expect(current.readCore()!.labels["herdr.rpc.error"]).toMatch(/Pi RPC exited during startup/i);
+  }, 10_000);
+
   it("ends with the reason and no TUI when its Pi RPC child cannot start", async () => {
     const current = await setup("child");
     const child = current.start(["--no-tools"]);
