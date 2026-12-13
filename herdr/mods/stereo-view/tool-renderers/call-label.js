@@ -121,7 +121,7 @@ export function paintCallLabel(gpui, row, ctx) {
     .when(firstLineEndInset > 0, el => el.pr(firstLineEndInset))
     .child(h_flex().min_w(0).items_center().gap(DOT_GAP)
       .child(dot)
-      .child(name().min_w(0).truncate().text_color(t.foreground).child(label)))
+      .child(ctx.paintCallNamePlaceholder ? ctx.paintCallNamePlaceholder() : name().min_w(0).truncate().text_color(t.foreground).child(label)))
     .when(!!metrics.metrics && !wrapped && !metricsHidden, el => el.child(askDone ? completedLine() : metricLine()))
     .when(showStatus, el => el.child(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status)))
     .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)

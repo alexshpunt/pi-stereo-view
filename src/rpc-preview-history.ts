@@ -212,10 +212,10 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
           ...(block.textSpan ? { textSpans: [block.textSpan] } : {}) });
         firstText = false;
       }
-      if (block.type === "thinking" && block.redacted !== true && typeof block.thinking === "string" && (stripTerminalSequences(block.thinking).trim() || streaming)) {
+      if (block.type === "thinking" && block.redacted !== true && (typeof block.thinking === "string" || streaming) && (stripTerminalSequences(block.thinking ?? "").trim() || streaming)) {
         const growing = !!streaming && part === content.length - 1 && !finishedThinking?.has(part);
-        rows.push({ id: rowId, kind: "reasoning", text: block.thinking, entryId, timestamp, streaming: growing, usage: usageInActivity,
-          ...(!stripTerminalSequences(block.thinking).trim() ? { placeholder: true as const } : {}),
+        rows.push({ id: rowId, kind: "reasoning", text: block.thinking ?? "", entryId, timestamp, streaming: growing, usage: usageInActivity,
+          ...(!stripTerminalSequences(block.thinking ?? "").trim() ? { placeholder: true as const } : {}),
           ...(streaming && firstReasoning && !usageInActivity ? { usagePending: true as const } : {}),
           ...(block.textSpan ? { textSpans: [block.textSpan] } : {}) });
         firstReasoning = false;
@@ -531,7 +531,14 @@ export class RpcPreviewHistory {
       // Pi can send the cumulative message and its delta together. Never add that delta twice.
       const cumulative = message ?? update?.partial;
       if (cumulative) {
-        this.partial.message = { ...cumulative, content: Array.isArray(cumulative.content) ? [...cumulative.content] : cumulative.content };
+        const content = Array.isArray(cumulative.content) ? [...cumulative.content] : cumulative.content;
+        // Some providers announce a block before including it in the cumulative snapshot.
+        if (validIndex && Array.isArray(content) && !content[i]) {
+          if (update?.type === "text_start") content[i] = { type: "text", text: "" };
+          else if (update?.type === "thinking_start") content[i] = { type: "thinking", thinking: "" };
+          else if (update?.type === "toolcall_start") content[i] = { type: "toolCall", id: update.id, name: update.toolName };
+        }
+        this.partial.message = { ...cumulative, content };
         return true;
       }
       const usageChanged = event.usage !== undefined && this.partial.message.usage !== event.usage;

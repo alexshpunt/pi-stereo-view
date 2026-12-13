@@ -301,6 +301,17 @@ describe("RPC tool activity", () => {
     ]));
   });
 
+  it("does not invent Activity rows before a block is announced, including cumulative updates", () => {
+    const history = new RpcPreviewHistory();
+    const assistant = { role: "assistant", content: [] };
+    history.receive({ type: "message_start", message: assistant });
+    expect(history.rows().map(row => row.kind)).toEqual(["assistant"]);
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, partial: assistant } });
+    expect(history.rows()).toEqual([expect.objectContaining({ kind: "tool", placeholder: true, usagePending: true })]);
+    history.receive({ type: "message_end", message: { ...assistant, stopReason: "stop" } });
+    expect(history.rows().some(row => row.kind === "reasoning")).toBe(false);
+  });
+
   it("distinguishes generation, queueing, execution, and a final failure without changing the row ID", () => {
     const history = new RpcPreviewHistory(() => 5_000);
     const block = call("live", "read");
