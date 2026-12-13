@@ -758,7 +758,10 @@ export class RpcPreviewView {
       for (const column of this.visibleColumns()) this.observeHistory("ready", column);
     }
     if (composerChanged && this.activity) changed = this.syncChatRows() || changed;
-    if (displayChanged) for (const column of this.columns) this.rebuildPositions(column);
+    if (displayChanged) {
+      changed = this.syncHistoryColumns() || changed;
+      for (const column of this.columns) this.rebuildPositions(column);
+    }
     this.advancePendingReturn();
     if (changed || stateChanged || composerChanged || dialogChanged || displayChanged) this.wake(changed || displayChanged);
   }
@@ -893,10 +896,16 @@ export class RpcPreviewView {
   /** Keep completed questions readable when Activity is hidden. */
   syncChatRows() { return this.paintHistoryRows(this.chat); }
 
+  // Older brokers identify the synthetic response-usage row by this reserved id and text.
+  usageOnlyRow(row) {
+    return row.kind === "reasoning" && (row.usageOnly === true || (row.id.endsWith(".usage") && row.text === "Model usage"));
+  }
+
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
     const hidden = this.activity && !this.splitLayout().open;
     const lane = projected.filter(row => {
+      if (this.usageOnlyRow(row) && !this.visibleUsage(row)) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
       if (!this.activity) return row.kind !== "reasoning" && !row.pendingSend;
@@ -973,7 +982,7 @@ export class RpcPreviewView {
     if (row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     if (row.kind === "reasoning") {
-      if (!this.activityExpanded(row)) return toolHeight;
+      if (this.usageOnlyRow(row) || !this.activityExpanded(row)) return toolHeight;
       const cols = Math.max(12, Math.floor(width / averageGlyph));
       const wraps = row.text.split("\n").reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
       return toolHeight + line * wraps;
@@ -2745,7 +2754,15 @@ export class RpcPreviewView {
       }
       content.child(card);
     } else if (row.kind === "reasoning") {
-      content.child(this.reasoningCard(column, row, t, fill, restingTint));
+      if (this.usageOnlyRow(row)) {
+        const clock = this.visibleClock(row);
+        const jump = this.canGoTo(row, "clock");
+        content.child(h_flex().relative().h(this.toolHeight()).w_full().min_w(0).items_center().gap(this.activityColumnGap())
+          .child(this.activityLeading(clock, undefined, t, jump ? undefined : row, fill, row.id))
+          .child(this.activityMetric(row, t))
+          .when(jump, el => el.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
+            .items_center().child(this.activityClock(clock, t, row, true, fill)))));
+      } else content.child(this.reasoningCard(column, row, t, fill, restingTint));
     } else if (row.kind === "extension-notice") {
       const firstLine = this.noticeLineHeight();
       const clock = this.visibleClock(row);
