@@ -1135,20 +1135,33 @@ export class RpcPreviewView {
     }
   }
 
+  setColumnFollow(column, follow) {
+    if (column.follow === follow) return;
+    column.follow = follow;
+    this.logScroll(column, follow ? "follow-on" : "follow-off", 0);
+  }
+
+  logScroll(column, reason, delta, target = column.scroll.offset().y) {
+    try {
+      this.client?.stream.write(JSON.stringify({ op: "scroll-diagnostic", lane: column === this.activity ? "activity" : "chat",
+        delta: Math.round(delta), reason, follow: column.follow, before: Math.round(column.scroll.content_size().height),
+        after: Math.round(column.starts.at(-1)), target: Math.round(target) }));
+    } catch { /* Diagnostics must not interrupt scrolling. */ }
+  }
+
   scrollColumnTo(column, offset, reason = "adjust") {
     const current = column.scroll.offset().y;
-    const maximum = Math.max(0, column.scroll.content_size().height - column.scroll.viewport_size().height);
+    const extent = column.scroll.content_size().height;
+    const maximum = Math.max(0, extent - column.scroll.viewport_size().height);
     const delta = Math.max(0, Math.min(offset, maximum)) - current;
     if (Math.abs(delta) >= 1) {
       const time = new Date().toLocaleTimeString();
       (column.scrollLog ??= []).push(`${time} ${delta > 0 ? "+" : ""}${Math.round(delta)} ${reason}`);
       if (column.scrollLog.length > 10) column.scrollLog.shift();
     }
-    try {
-      this.client?.stream.write(JSON.stringify({ op: "scroll-diagnostic", lane: column === this.activity ? "activity" : "chat",
-        delta: Math.round(delta), reason, follow: column.follow, before: Math.round(column.scroll.content_size().height),
-        after: Math.round(column.starts.at(-1)), target: Math.round(offset) }));
-    } catch { /* Diagnostics must not interrupt scrolling. */ }
+    this.logScroll(column, reason, delta, offset);
+    column.scrollRequestExtent = extent;
+    column.scrollWaitForExtent = reason === "history anchor" && Math.abs(column.starts.at(-1) - extent) >= 1;
     column.scrollTarget = offset;
     column.pendingScroll = true;
     column.scroll.scroll_to_offset(offset);
@@ -1185,7 +1198,7 @@ export class RpcPreviewView {
   }
 
   followTail(column) {
-    column.follow = true;
+    this.setColumnFollow(column, true);
     this.syncHistoryColumns();
     this.scrollEnd(column);
   }
@@ -1215,7 +1228,7 @@ export class RpcPreviewView {
       this.cx.timer.after(0, () => {
         const index = column.index.get(row.id);
         if (gesture !== column.scrollGesture || revision !== this.type.revision || column.rows[index] !== row) return;
-        column.follow = false;
+        this.setColumnFollow(column, false);
         this.scrollColumnTo(column, Math.max(0, column.starts[index] + reveal.at));
         this.wake();
       });
@@ -1228,8 +1241,17 @@ export class RpcPreviewView {
     if (this.closed || !column.rows.length || column.scroll.viewport_size().height <= 0) return;
     const offset = column.scroll.offset().y;
     const sample = { offset, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height };
+    const previous = column.scrollSample;
+    if (!column.follow && column.pendingScroll && !column.gliding && previous &&
+        previous.extent === sample.extent && previous.height === sample.height &&
+        offset < previous.offset && (column.scrollTarget ?? offset) >= previous.offset) {
+      column.pendingScroll = false;
+      column.scrollTarget = undefined;
+      column.reflowAnchor = undefined;
+    }
     const target = Math.max(0, Math.min(column.scrollTarget ?? offset, sample.extent - sample.height));
-    const settling = column.pendingScroll && Math.abs(sample.extent - column.starts.at(-1)) < 1 && Math.abs(offset - target) < 1;
+    const extentReady = !column.scrollWaitForExtent || Math.abs(sample.extent - column.scrollRequestExtent) >= 1;
+    const settling = column.pendingScroll && extentReady && Math.abs(offset - target) < 1;
     const mayBeGesture = column.wheelIntent || (!column.pendingScroll && !column.gliding);
     const direction = mayBeGesture ? historyScrollDirection(column.scrollSample, sample, settling) : null;
     if (direction) column.wheelIntent = false;
@@ -1268,10 +1290,10 @@ export class RpcPreviewView {
     if (direction === "earlier") {
       // Moving away from the tail is intent even within the end tolerance.
       // A page or measurement reflow must not switch following back on.
-      column.follow = false;
+      this.setColumnFollow(column, false);
     } else if (atEnd && (direction === "newer" || column.anchor)) {
       column.anchor = undefined;
-      column.follow = true;
+      this.setColumnFollow(column, true);
     }
   }
 
@@ -1670,7 +1692,7 @@ export class RpcPreviewView {
       if (!this.splitLayout().canOpen) return;
       this.setActivityOpen(true);
     }
-    column.follow = false;
+    this.setColumnFollow(column, false);
     column.anchor = { id, offset: undefined };
     this.rebuildPositions(column);
     const destination = this.goToFlash = { id, turn: column.rows[index].turn };
@@ -2567,7 +2589,7 @@ export class RpcPreviewView {
   toggleDisclosure(column, row) {
     const section = row.kind === "reasoning" ? this.closedReasoning : this.expanded;
     column.anchor = undefined;
-    column.follow = false;
+    this.setColumnFollow(column, false);
     column.pendingScroll = true;
     if (section.has(row.id)) section.delete(row.id); else section.add(row.id);
     if (column !== this.activity) return;
@@ -2759,7 +2781,7 @@ export class RpcPreviewView {
         monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wakeRow(row),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
-          column.follow = false;
+          this.setColumnFollow(column, false);
           column.pendingScroll = true;
           const i = column.index.get(row.id);
           const reveal = { id: row.id, at: column.scroll.offset().y - column.starts[i], before: column.measured[i] };
@@ -2776,7 +2798,7 @@ export class RpcPreviewView {
           const { hot, down } = rpcActionLayers(t, surface, true);
           return { ink: rpcPlatedActionColor(t, hot, false, true), fill: phase === "drag" ? down : hot };
         },
-        beforeDetailResize: () => { column.follow = false; column.pendingScroll = true; this.detailResizeRow = row; },
+        beforeDetailResize: () => { this.setColumnFollow(column, false); column.pendingScroll = true; this.detailResizeRow = row; },
         focusDetailGrip: (grip, id, ring) => this.trackActivityControl(this.keyboardFocus(grip, id, ring), id),
         paintOverflowFade,
         imageFocus: this.toolImageFocus,
@@ -3200,6 +3222,7 @@ export class RpcPreviewView {
     const area = div().id(`${id}-viewport`).role("list")
       .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
+        this.logScroll(column, "wheel", event.delta?.y ?? 0);
         column.scrollGesture = (column.scrollGesture ?? 0) + 1;
         column.glideToken = (column.glideToken ?? 0) + 1;
         column.gliding = false;
@@ -3211,7 +3234,7 @@ export class RpcPreviewView {
         column.reflowAnchor = undefined;
         column.pendingScroll = false;
         column.scrollTarget = undefined;
-        if (event.delta?.y > 0) column.follow = false;
+        if (event.delta?.y > 0) this.setColumnFollow(column, false);
         else if (column.follow) this.glideToEnd(column);
       })
       .on_size_change(size => {

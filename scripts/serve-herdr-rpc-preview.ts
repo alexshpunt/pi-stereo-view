@@ -1047,17 +1047,17 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         const numbers = [message.delta, message.before, message.after, message.target];
         if ((message.lane !== "chat" && message.lane !== "activity") ||
             !numbers.every(value => typeof value === "number" && Number.isFinite(value)) ||
-            !["adjust", "follow-end", "history anchor", "jump anchor", "re-measure"].includes(String(message.reason))) return;
+            !["adjust", "follow-end", "history anchor", "jump anchor", "re-measure", "wheel", "follow-on", "follow-off"].includes(String(message.reason))) return;
         try {
           scrollDiagnosticFile ??= join(mkdtempSync("/tmp/stereo-scroll-"), "events.jsonl");
           scrollDiagnostics.push(JSON.stringify({ at: Date.now(), lane: message.lane, delta: message.delta,
             reason: message.reason, follow: message.follow === true, before: message.before, after: message.after, target: message.target }));
-          if (scrollDiagnostics.length > 200) scrollDiagnostics.shift();
+          if (scrollDiagnostics.length > 3000) scrollDiagnostics.shift();
           if (!scrollDiagnosticTimer) scrollDiagnosticTimer = setTimeout(() => {
             scrollDiagnosticTimer = undefined;
             try { if (scrollDiagnosticFile) writeFileSync(scrollDiagnosticFile, scrollDiagnostics.join("\n") + "\n", { mode: 0o600 }); }
             catch { /* Diagnostics never affect the session. */ }
-          }, 100);
+          }, 500);
         } catch { /* Diagnostics never affect the session. */ }
         return;
       }
