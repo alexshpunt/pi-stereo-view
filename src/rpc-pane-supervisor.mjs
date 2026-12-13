@@ -36,7 +36,10 @@ function publishWait(label) {
   waitLabel?.abort();
   waitLabel = new AbortController();
   const since = new Date().toISOString();
-  execFile(launch.hc, ["label", launch.terminal, "--json", `herdr.rpc.transition=Waiting: ${label} (since ${since})`],
+  const value = label ? `Waiting: ${label} (since ${since})` : "";
+  // transition is an ownership fence, not a progress indicator: keeping it set
+  // after route publication prevents other agents from reading this session.
+  execFile(launch.hc, ["label", launch.terminal, "--json", `herdr.rpc.wait=${value}`],
     { timeout: WAIT_LIMIT_MS, signal: waitLabel.signal, killSignal: "SIGKILL" }, () => { /* Core may be unavailable. */ });
 }
 
@@ -117,7 +120,7 @@ async function reopen(mode, reason = "") {
     if (launch.headless) {
       // A headless pane has no terminal Pi to return to. Say why and end; the Core decides about another recovery.
       try {
-        await run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=", "herdr.rpc.transition=",
+        await run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=", "herdr.rpc.transition=", "herdr.rpc.wait=",
           `herdr.rpc.error=${reason || "The headless Pi pane stopped."}`], "the Core label update");
       } catch { /* Core may be restarting. */ }
       cleanSocketDirectory();
@@ -125,7 +128,7 @@ async function reopen(mode, reason = "") {
     }
     try {
       await run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=",
-        "herdr.rpc.transition=", `herdr.view=${mode}`, `herdr.rpc.error=${reason}`, `herdr.rpc.attempt=${attempt ?? ""}`], "the Core label update");
+        "herdr.rpc.transition=", "herdr.rpc.wait=", `herdr.view=${mode}`, `herdr.rpc.error=${reason}`, `herdr.rpc.attempt=${attempt ?? ""}`], "the Core label update");
     } catch { /* The returning Pi publishes its own labels and acknowledges the fence. */ }
     cleanSocketDirectory();
     process.chdir(launch.cwd);
@@ -193,7 +196,7 @@ function handle(message) {
     case "ready":
       ready = true;
       clearStartupTimer();
-      waitLabel?.abort();
+      publishWait("");
       break;
     case "returning":
       args = message.args;
