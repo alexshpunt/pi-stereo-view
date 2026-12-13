@@ -51,7 +51,8 @@ function callLabelFit(row, ctx) {
   // but the name and metrics need a clear lane even when those actions appear.
   const actionOverlay = ctx.firstLineActionOverlay ?? 0;
   const span = text => CALL_LABEL_GAP + stringWidth(text) * metricAdvance;
-  const remaining = ctx.width - firstLineEndInset - actionOverlay - DOT_SLOT - DOT_GAP - stringWidth(label) * nameAdvance;
+  const markerWidth = ctx.hideCallStatus ? 0 : DOT_SLOT + DOT_GAP;
+  const remaining = ctx.width - firstLineEndInset - actionOverlay - markerWidth - stringWidth(label) * nameAdvance;
   const hintWidth = row.hint ? CALL_LABEL_GAP + Math.min(HINT_MIN_CELLS, stringWidth(row.hint)) * advance : 0;
   const metricText = finishedAsk(row) ? [metrics.duration, metrics.exit].filter(Boolean).join(" ")
     : row.askStatus && row.hint ? metrics.metrics + " ·" : metrics.metrics;
@@ -62,7 +63,7 @@ function callLabelFit(row, ctx) {
   const tail = remaining - (wrapped || metricsHidden ? 0 : metricsWidth);
   const status = row.status !== "completed" && !(row.status === "failed" && metrics.exit) && !row.terminal && !row.askStatus
     ? STATUS[row.status] : undefined;
-  const showStatus = !!status && tail >= span(status) + hintWidth;
+  const showStatus = !ctx.hideCallStatus && !!status && tail >= span(status) + hintWidth;
   const showHint = !!row.hint && !(row.askStatus && wrapped) && tail + actionOverlay - (showStatus ? span(status) : 0) >= hintWidth;
   const callHeight = ctx.callHeight ?? 26;
   const nameHeight = Math.min(callHeight, Math.ceil(ctx.toolName?.lineHeightDip ?? monoSize * 1.618));
@@ -121,7 +122,7 @@ export function paintCallLabel(gpui, row, ctx) {
   const line = h_flex().w_full().min_w(0).items_center().gap(CALL_LABEL_GAP).h(callHeight).flex_none()
     .when(firstLineEndInset > 0, el => el.pr(firstLineEndInset))
     .child(h_flex().flex_none().items_center().gap(DOT_GAP)
-      .child(dot)
+      .when(!ctx.hideCallStatus, el => el.child(dot))
       .child(ctx.paintCallNamePlaceholder ? ctx.paintCallNamePlaceholder() : name().flex_none().text_color(t.foreground).child(label)))
     .when(!!metrics.metrics && !wrapped && !metricsHidden, el => el.child(askDone ? completedLine() : metricLine()))
     .when(showStatus, el => el.child(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status)))
@@ -131,5 +132,5 @@ export function paintCallLabel(gpui, row, ctx) {
     .when(!!ctx.paintResponseUsage, el => el.child(h_flex().flex_none().child(ctx.paintResponseUsage())));
   return v_flex().flex_1().min_w(0).child(line)
     .when(wrapped, el => el.child((askDone ? h_flex().h(metricHeight).child(completedLine()) : metricLine())
-      .w_full().min_w(0).pl(DOT_SLOT + DOT_GAP).mt(beforeMetric).mb(afterMetric).overflow_hidden()));
+      .w_full().min_w(0).pl(ctx.hideCallStatus ? 0 : DOT_SLOT + DOT_GAP).mt(beforeMetric).mb(afterMetric).overflow_hidden()));
 }

@@ -10,6 +10,7 @@ import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnStat
 import type { ToolLink } from "./rpc-history-index.ts";
 import type { HistorySpan } from "./rpc-history-jsonl.ts";
 import { RpcNoticeReplay, type ExtensionNoticeRow } from "./rpc-f-notices.ts";
+import { displayPasteAttachments } from "./rpc-paste-attachments.ts";
 
 export type ContentBlock = {
   type: string;
@@ -75,7 +76,7 @@ export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true;
   /** Internal image sources; the wire projection exposes only their count. */
-  userImages?: ContentBlock[] };
+  userImages?: ContentBlock[]; fileAttachments?: string[] };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string;
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
@@ -182,13 +183,15 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     if (message.role === "user") {
       const content = message.content ?? "";
       const copyText = typeof content === "string" ? content : content.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
-      const text = copyText;
+      const truncated = !!message.contentSpan || Array.isArray(content) && content.some(block => !!block.textSpan);
       const userImages = Array.isArray(content) ? content.filter(block => block?.type === "image") : [];
-      if (text || userImages.length) {
+      const { text, fileAttachments } = displayPasteAttachments(copyText, userImages.length, truncated);
+      if (text || userImages.length || fileAttachments?.length) {
         if (sendReceipt?.mode !== "steer" || !turn.turn) turn = advanceTranscriptTurn(turn, "input");
         const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(content) ? content.flatMap(block => block.textSpan ? [block.textSpan] : []) : [];
         rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}),
-          ...(userImages.length ? { userImages } : {}), ...(textSpans.length ? { textSpans } : {}), ...(sendReceipt ? { sendReceipt } : {}) });
+          ...(userImages.length ? { userImages } : {}), ...(fileAttachments?.length ? { fileAttachments } : {}),
+          ...(textSpans.length ? { textSpans } : {}), ...(sendReceipt ? { sendReceipt } : {}) });
       }
       continue;
     }
