@@ -201,6 +201,8 @@ function describeWork(rows: WireRow[]): string {
 export type LivePane = {
   directory?: string;
   cwd?: string;
+  /** Keep writes blocked until a pending session relocation is settled. */
+  holdWritesUntilReady?: boolean;
   /** Supplies a graceful stop used when the kept pane changes its Pi session. */
   relocation?(stop: () => Promise<void>, selection: () => Promise<{ model: string; thinking: string }>): void;
   identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
@@ -1306,9 +1308,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       dialogs.close();
       assets.close();
       historyImages.clear();
-      hub.close();
-      processHub?.close();
-      askHub.close();
+      const hubsClosed = Promise.all([hub.close(), processHub?.close(), askHub.close()]);
       await dataSource?.close().catch(() => undefined);
       for (const socket of clients) socket.destroy();
       if (publishTimer) clearTimeout(publishTimer);
@@ -1316,6 +1316,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       // A replacement uses this same Unix socket path. Wait until Node has
       // closed the listener and removed its filesystem entry before rebinding.
       if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+      await hubsClosed;
       for (const { signal, handler } of signalHandlers) process.off(signal, handler);
       if (!live?.directory) await rm(directory, { recursive: true, force: true });
     })();
@@ -1426,7 +1427,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
     attached = true;
     if (askCheckpointPending) scheduleAskCheckpoint();
-    // Only confirm readiness once the published route can answer live requests.
+    // Ordinary panes remain usable while Core recovery readiness retries; a relocation
+    // must not accept writes until its arrival has committed.
+    if (!live?.holdWritesUntilReady) readyForWrites = true;
     if (live) await visibleWait("Core recovery readiness", () => live.ready(readiness.signal));
     readyForWrites = true;
     if (live?.headless) headlessMessages.start();

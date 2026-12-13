@@ -41,6 +41,7 @@ export type HubEvent =
  */
 export class TerminalBridgeHub {
   private readonly server: Server;
+  private readonly connections = new Set<Socket>();
   private plugin: Socket | undefined;
   private generation = "";
   private seq = 0;
@@ -56,7 +57,11 @@ export class TerminalBridgeHub {
 
   private constructor(path: string) {
     this.path = path;
-    this.server = createServer(socket => this.accept(socket));
+    this.server = createServer(socket => {
+      this.connections.add(socket);
+      socket.once("close", () => this.connections.delete(socket));
+      this.accept(socket);
+    });
   }
 
   /** Listen inside `directory`, which the caller created with mode 0700. */
@@ -82,12 +87,13 @@ export class TerminalBridgeHub {
   /** Drop the plugin's connection; it reconnects by itself. */
   disconnectPlugin(): void { this.plugin?.destroy(); }
 
-  close(): void {
-    this.server.close();
-    this.plugin?.destroy();
+  close(): Promise<void> {
+    const closed = new Promise<void>(resolve => this.server.close(() => resolve()));
+    for (const socket of this.connections) socket.destroy();
     for (const view of this.views.keys()) this.views.delete(view);
     for (const item of this.pending.values()) { clearTimeout(item.timer); item.resolve({ error: { code: "failed", message: "The terminal channel closed" } }); }
     this.pending.clear();
+    return closed;
   }
 
   // Plugin side ---------------------------------------------------------------------------
