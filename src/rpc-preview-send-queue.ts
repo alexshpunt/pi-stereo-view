@@ -2,7 +2,7 @@ import type { Message, TextRow } from "./rpc-preview-history.ts";
 
 export type SendMode = "steer" | "followUp";
 export type PendingSend = { mode: SendMode; state: "sending" | "queued" };
-export type SendReceipt = { mode: SendMode; at: number };
+export type SendReceipt = { mode: SendMode; at: number; pendingId?: string };
 type Item = { id: string; text: string; mode: SendMode };
 
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(text => typeof text === "string");
@@ -78,7 +78,7 @@ export class RpcPreviewSendQueue {
     const text = typeof content === "string" ? content : content?.find(block => block.type === "text")?.text;
     // Pi can append resize hints when it normalizes a queued image at delivery.
     if (text === candidate.text || (Array.isArray(content) && content.some(block => block.type === "image") && text?.startsWith(`${candidate.text}\n\n`))) {
-      return { mode: candidate.mode, at };
+      return { mode: candidate.mode, at, pendingId: candidate.id };
     }
   }
 
