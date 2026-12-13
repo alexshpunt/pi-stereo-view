@@ -54,8 +54,10 @@ function callLabelFit(row, ctx) {
   const metricText = finishedAsk(row) ? [metrics.duration, metrics.exit].filter(Boolean).join(" ")
     : row.askStatus && row.hint ? metrics.metrics + " ·" : metrics.metrics;
   const metricsWidth = metricText ? span(metricText) : 0;
-  const wrapped = metricsWidth > 0 && remaining < metricsWidth + hintWidth;
-  const tail = remaining - (wrapped ? 0 : metricsWidth);
+  const doesNotFit = metricsWidth > 0 && remaining < metricsWidth + hintWidth;
+  const wrapped = !ctx.singleLine && doesNotFit;
+  const metricsHidden = !!ctx.singleLine && doesNotFit;
+  const tail = remaining - (wrapped || metricsHidden ? 0 : metricsWidth);
   const status = row.status !== "completed" && !(row.status === "failed" && metrics.exit) && !row.terminal && !row.askStatus
     ? STATUS[row.status] : undefined;
   const showStatus = !!status && tail >= span(status) + hintWidth;
@@ -66,7 +68,7 @@ function callLabelFit(row, ctx) {
   // The name is centered in its fixed-height row; its trailing whitespace
   // already supplies part of the gap both above and below a wrapped line.
   const nameInset = (callHeight - nameHeight) / 2;
-  return { label, metrics, showHint, status, showStatus, wrapped, firstLineEndInset, monoSize, callHeight, nameHeight, metricHeight,
+  return { label, metrics, showHint, status, showStatus, wrapped, metricsHidden, firstLineEndInset, monoSize, callHeight, nameHeight, metricHeight,
     beforeMetric: Math.max(0, METRIC_LINE_GAP - nameInset), afterMetric: Math.max(0, NEXT_ROW_GAP - nameInset) };
 }
 
@@ -80,7 +82,7 @@ export function callLabelHeight(row, ctx) {
 export function paintCallLabel(gpui, row, ctx) {
   const { div, h_flex, v_flex } = gpui;
   const { theme: t, monoFamily = ctx.fontFamily } = ctx;
-  const { label, metrics, showHint, status, showStatus, wrapped, firstLineEndInset, monoSize, callHeight, nameHeight,
+  const { label, metrics, showHint, status, showStatus, wrapped, metricsHidden, firstLineEndInset, monoSize, callHeight, nameHeight,
     metricHeight, beforeMetric, afterMetric } = callLabelFit(row, ctx);
   const waiting = WAITING.has(row.status);
   const queued = row.status === "queued" || row.status === "generating";
@@ -118,9 +120,9 @@ export function paintCallLabel(gpui, row, ctx) {
     .child(h_flex().min_w(0).items_center().gap(DOT_GAP)
       .child(dot)
       .child(name().min_w(0).truncate().text_color(t.foreground).child(label)))
-    .when(!!metrics.metrics && !wrapped, el => el.child(askDone ? completedLine() : metricLine()))
+    .when(!!metrics.metrics && !wrapped && !metricsHidden, el => el.child(askDone ? completedLine() : metricLine()))
     .when(showStatus, el => el.child(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status)))
-    .when(showHint && !askDone, el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)) ??
+    .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)) ??
       hint().min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
   return v_flex().flex_1().min_w(0).child(line)
     .when(wrapped, el => el.child((askDone ? h_flex().h(metricHeight).child(completedLine()) : metricLine())
