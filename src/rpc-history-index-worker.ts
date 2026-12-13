@@ -22,7 +22,7 @@ async function openIndex() {
     throw new Error("The history index directory is not private.");
   }
   const key = createHash("sha256").update(await realpath(file)).digest("hex");
-  const path = join(root, `history-v6-${key}.sqlite`);
+  const path = join(root, `history-v7-${key}.sqlite`);
   const existing = await lstat(path).catch(error => {
     if (error.code !== "ENOENT") throw error;
     return null;
@@ -58,7 +58,7 @@ const savedMeta = db.prepare("SELECT dev, ino, size, resume, anchors, mtime, cti
 const save = db.prepare("INSERT OR REPLACE INTO saved VALUES (1, ?, ?, ?, ?, ?, ?, ?)");
 const locate = db.prepare("SELECT position FROM spine WHERE id = ?");
 const pageRows = db.prepare("SELECT id, parentId, start, end, type, beforeTurn, beforeWork FROM spine JOIN records USING (id) WHERE position >= ? ORDER BY position LIMIT ?");
-const pageCalls = db.prepare("SELECT callId, entryId FROM calls JOIN spine ON spine.id = calls.entryId WHERE position >= ? AND position < ? LIMIT 256");
+const pageCalls = db.prepare("SELECT callId, entryId FROM calls JOIN spine ON spine.id = calls.entryId WHERE position >= ? AND position < ?");
 const callCount = db.prepare("SELECT count(*) AS count FROM calls JOIN spine ON spine.id = calls.entryId WHERE callId = ?");
 const resultMatches = db.prepare("SELECT entryId, isError FROM results JOIN spine ON spine.id = results.entryId WHERE callId = ? LIMIT 2");
 const rebuildSpine = db.prepare(`WITH RECURSIVE chain(id, parentId, start, distance) AS (

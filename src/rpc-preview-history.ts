@@ -39,6 +39,7 @@ export type Message = {
   details?: unknown;
   structuredContent?: unknown;
   errorMessage?: string;
+  errorMessageSpan?: HistorySpan;
   stopReason?: string;
   timestamp?: number;
   durationMs?: number;
@@ -47,7 +48,7 @@ export type Message = {
 };
 
 export type Entry = { id: string; parentId: string | null; type: string; timestamp?: string; message?: Message;
-  customType?: string; data?: unknown; display?: boolean; details?: unknown; content?: Message["content"];
+  customType?: string; data?: unknown; display?: boolean; details?: unknown; content?: Message["content"]; contentSpan?: HistorySpan;
   summary?: string; summarySpan?: HistorySpan; tokensBefore?: number; firstKeptEntryId?: string };
 export type Entries = { entries: Entry[]; leafId: string | null };
 export type RpcEvent = {
@@ -137,8 +138,10 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       if (card) {
         turn = advanceTranscriptTurn(turn, "work");
         const cardId = options.cardStart + cardCount++;
+        const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(message.content)
+          ? message.content.flatMap(block => block?.type === "text" && block.textSpan ? [block.textSpan] : []) : [];
         rows.push({ ...card, id: stableId ?? `s${cardId}`, kind: "session-card", entryId,
-          timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn });
+          timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn, ...(textSpans.length ? { textSpans } : {}) });
       }
       continue;
     }
@@ -261,6 +264,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     if (diagnostic || ["error", "aborted"].includes(stop ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
       text: stop === "length" ? "Response was truncated before completion."
         : message.errorMessage || (stop === "aborted" ? "Turn stopped." : "The reply failed."),
+      ...(stop !== "length" && message.errorMessageSpan ? { textSpans: [message.errorMessageSpan] } : {}),
       usage: diagnostic && firstText ? responseUsage || undefined : undefined });
     if (rows.length > startOfMessage || responseUsage) {
       turn = advanceTranscriptTurn(turn, "work");
@@ -285,8 +289,8 @@ function activeBranch(leafId: string | null, lookup: (id: string) => Entry | und
 
 function savedCustomMessage(entry: Entry): Message | undefined {
   if (entry.type !== "custom_message" || entry.display !== true) return;
-  const { customType, display, content, details } = entry;
-  return { role: "custom", customType, display, content, details };
+  const { customType, display, content, contentSpan, details } = entry;
+  return { role: "custom", customType, display, content, contentSpan, details };
 }
 
 function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState, stableIds: boolean,
