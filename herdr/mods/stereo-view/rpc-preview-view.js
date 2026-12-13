@@ -2338,7 +2338,7 @@ export class RpcPreviewView {
       slot: (height, sizingInk, overlay) => {
         const slot = h_flex().flex_none().relative().h(height).items_center().child(sizingInk);
         if (overlay) return slot.child(overlay);
-        const pending = row && (row.streaming || ["generating", "queued", "running"].includes(row.status));
+        const pending = row && (row.streaming || row.clockPending || ["generating", "queued", "running"].includes(row.status));
         return pending && this.display?.showTimestamps !== false
           ? slot.child(this.skeleton(t, SKELETON_CLOCK_WIDTH).absolute().right_0().top_0()) : slot;
       },

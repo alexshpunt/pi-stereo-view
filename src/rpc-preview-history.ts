@@ -75,7 +75,7 @@ export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string;
-  placeholder?: true; usagePending?: true; usageOnly?: true };
+  placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
 export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & { turn?: number; textSpans?: HistorySpan[] };
 
@@ -217,6 +217,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         rows.push({ id: rowId, kind: "reasoning", text: block.thinking ?? "", entryId, timestamp, streaming: growing, usage: usageInActivity,
           ...(!stripTerminalSequences(block.thinking ?? "").trim() ? { placeholder: true as const } : {}),
           ...(streaming && firstReasoning && !usageInActivity ? { usagePending: true as const } : {}),
+          ...(streaming && timestamp === undefined ? { clockPending: true as const } : {}),
           ...(block.textSpan ? { textSpans: [block.textSpan] } : {}) });
         firstReasoning = false;
         usageInActivity = undefined;

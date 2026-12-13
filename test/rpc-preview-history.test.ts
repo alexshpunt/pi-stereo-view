@@ -301,6 +301,15 @@ describe("RPC tool activity", () => {
     ]));
   });
 
+  it("keeps the pending clock after thinking ends while the response is still streaming", () => {
+    const history = new RpcPreviewHistory();
+    history.receive({ type: "message_start", message: { role: "assistant", content: [] } });
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "Thinking" } });
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } });
+    expect(history.rows()).toEqual([expect.objectContaining({ kind: "reasoning", streaming: false, clockPending: true })]);
+  });
+
   it("does not invent Activity rows before a block is announced, including cumulative updates", () => {
     const history = new RpcPreviewHistory();
     const assistant = { role: "assistant", content: [] };
