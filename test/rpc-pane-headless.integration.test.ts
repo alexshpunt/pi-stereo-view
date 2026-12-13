@@ -52,6 +52,7 @@ async function setup(failure = "normal") {
   const work = join(dir, "work");
   const marker = file + ".tui";
   const keepRequests: Array<{ recover: { command: string[]; folder: string; env: Record<string, string> } }> = [];
+  let helloCount = 0;
   mkdirSync(work, { recursive: true });
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(dir, "pi-package/dist/bundle"), { recursive: true });
@@ -63,8 +64,12 @@ async function setup(failure = "normal") {
   writeFileSync(hc, `#!${process.execPath}
 const fs = require("node:fs");
 const path = process.env.CASE_FILE;
+if (process.argv[2] !== "locked") {
+  const result = require("node:child_process").spawnSync("/usr/bin/flock", ["-x", path + ".lock", process.execPath, __filename, "locked", ...process.argv.slice(2)], { stdio: "inherit" });
+  process.exit(result.status ?? 1);
+}
 const record = JSON.parse(fs.readFileSync(path));
-const [operation, terminal, , ...fields] = process.argv.slice(2);
+const [operation, terminal, , ...fields] = process.argv.slice(3);
 if (terminal !== record.terminal) process.exit(2);
 if (operation === "label") {
   for (const field of fields) {
@@ -89,6 +94,7 @@ console.log(JSON.stringify(record));
       const { method, params, id } = JSON.parse(input.slice(0, end));
       input = input.slice(end + 1);
       if (method === "terminal.keep") keepRequests.push(params);
+      if (method === "hello") helloCount++;
       const result = method === "hello" ? { features: ["recovery_record"] }
         : method === "terminal.get" ? { ...readCore(), keep: true, recovery: { revision: 1 } } : {};
       connection.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
@@ -129,7 +135,7 @@ console.log(JSON.stringify(record));
     const label = readCore()?.labels["herdr.rpc"];
     return label ? JSON.parse(label) as { version: number; owner: number; pid: number; session: string; socket: string; agentDir: string } : undefined;
   });
-  return { env, work, agentDir, marker, keepRequests, readCore, spawnPane, start, until, route, file };
+  return { env, work, agentDir, marker, keepRequests, readCore, spawnPane, start, until, route, file, helloCount: () => helloCount };
 }
 
 function sessionFiles(agentDir: string): string[] {
@@ -165,6 +171,13 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
       resumeArgs: ["--session", session, "--no-tools", "--model", "offline/fixture", "--thinking", "off"] });
   });
 
+  it("keeps the published route readable after startup is ready", async () => {
+    const current = await setup();
+    current.start(["--no-tools", "--model", "offline/fixture", "--thinking", "off"]);
+    await current.route();
+    await current.until(() => current.helloCount() >= 2 ? true : undefined);
+    expect(current.readCore()!.labels["herdr.rpc.transition"]).toBe("");
+  });
   it.each(["empty", "custom"])("reopens a lost %s session with its launch selection, never in a TUI", async kind => {
     const current = await setup();
     current.start(["--no-tools", "--model", "offline/fixture", "--thinking", "off", "--name", "helper", "--herdr-depth", "1"]);
