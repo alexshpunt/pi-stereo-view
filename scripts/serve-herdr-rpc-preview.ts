@@ -134,6 +134,7 @@ class HandoffRefusal extends Error {
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
   timestamp?: number; clock?: string; usage?: string; responseUsage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
+  placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true;
   title?: string; caption?: string; herdr?: true;
   lane?: "chat"; severity?: import("../src/rpc-f-notices.ts").NoticeSeverity;
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; receiptClock?: string;
@@ -149,6 +150,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
     return { id: row.id, kind: row.kind, name: row.name, turn: row.turn, callId: row.callId,
       startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage, responseUsage: row.responseUsage,
+      placeholder: row.placeholder, usagePending: row.usagePending,
       terminals: row.terminals, ...toolCallHeader(row), version };
   }
   if (row.kind === "reasoning") {
@@ -156,6 +158,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
     return {
       id: row.id, kind: row.kind, turn: row.turn, text, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
       streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
+      placeholder: row.placeholder, usagePending: row.usagePending, clockPending: row.clockPending, usageOnly: row.usageOnly,
     };
   }
   const { entryId, copyText: _copyText, textSpans: _textSpans, ...textRow } = row;
@@ -167,7 +170,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn) return false;
   if (a.kind === "tool" && b.kind === "tool") {
-    return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId &&
+    return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId && a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
       a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
       a.usage === b.usage && a.responseUsage === b.responseUsage && a.originalArgs === b.originalArgs && a.callId === b.callId &&
       JSON.stringify(a.terminals) === JSON.stringify(b.terminals) &&
@@ -179,13 +182,15 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   }
   if (a.kind === "reasoning" && b.kind === "reasoning") {
     return a.text === b.text && a.streaming === b.streaming &&
-      a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage;
+      a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage &&
+      a.placeholder === b.placeholder && a.usagePending === b.usagePending && a.clockPending === b.clockPending && a.usageOnly === b.usageOnly;
   }
   if (a.kind === "session-card" && b.kind === "session-card" &&
       (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr)) return false;
   return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
     a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming &&
     a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage &&
+    a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
     a.pendingSend?.state === b.pendingSend?.state && a.pendingSend?.mode === b.pendingSend?.mode &&
     a.sendReceipt === b.sendReceipt;
 }
