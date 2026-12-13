@@ -1,7 +1,5 @@
 const PAGE_ENTRIES = 128;
 const PENDING_RETRY_MS = 250;
-const REASONING_EXCERPT_LENGTH = 4096;
-const TEXT_EXCERPT_LENGTH = 16 * 1024;
 
 /**
  * Loads saved pages newest first while keeping the broker's live snapshot authoritative.
@@ -43,11 +41,12 @@ export class HistoryAll {
 
   markExcerpt(row) {
     if (row.kind === "extension-notice" || typeof row.text !== "string") return row;
-    const limit = row.kind === "reasoning" ? REASONING_EXCERPT_LENGTH : TEXT_EXCERPT_LENGTH;
-    if (row.text.length < limit || !row.text.endsWith("…")) return row;
+    // Older brokers do not send a truncation flag. The wire budget can trim
+    // below any fixed length, so an ellipsis is only a possible indication.
+    if (!row.text.endsWith("…")) return row;
     let marked = this.excerpts.get(row);
     if (!marked) {
-      marked = { ...row, text: `${row.text} [truncated]`, thoughtHtml: undefined };
+      marked = { ...row, text: `${row.text} [possibly truncated]`, thoughtHtml: undefined };
       this.excerpts.set(row, marked);
     }
     return marked;
