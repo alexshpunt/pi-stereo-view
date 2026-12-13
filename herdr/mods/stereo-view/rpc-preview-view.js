@@ -110,6 +110,9 @@ const USER_IMAGE_WIDTH = 200; // Maximum thumbnail extent inside a message bubbl
 const USER_IMAGE_HEIGHT = 140;
 const USER_IMAGE_GAP = 6;
 const USER_IMAGE_RADIUS = 6;
+const USER_FILE_HEIGHT = 28; // A compact, single-line attachment chip.
+const USER_FILE_INSET = 8;
+const USER_FILE_RADIUS = 6;
 const AVERAGE_GLYPH_RATIO = 0.56; // Estimate the width of short bubbles; the text view wraps normally.
 const TOOL_INSET = 18;
 const ACTIVITY_ACTION_FADE = 7; // Blend the text into the action wells.
@@ -1052,8 +1055,10 @@ export class RpcPreviewView {
     const actions = row.kind === "notice" || row.pendingSend ? 0 : ACTION_HEIGHT + PART_GAP;
     const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
     const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) : 0;
-    return line * (row.text || !imageCount ? wraps : 0) + header + actions + receipt +
-      (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) : 0);
+    const fileCount = row.kind === "user" ? row.fileAttachments?.length || 0 : 0;
+    return line * (row.text || !(imageCount + fileCount) ? wraps : 0) + header + actions + receipt +
+      (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) +
+        fileCount * (USER_FILE_HEIGHT + USER_IMAGE_GAP) : 0);
   }
 
   bodyWidth(column) {
@@ -2989,9 +2994,15 @@ export class RpcPreviewView {
           .when(!!pending, el => this.sendPendingOutline(row, el, t, zoom))
           .px(CARD_INSET).py(CARD_INSET);
         const count = Math.max(0, row.imageCount || 0);
-        if (this.messageText(row) || !count) bubble.child(pending ? text.text_color(t.muted) : text);
+        const files = row.fileAttachments || [];
+        if (this.messageText(row) || !(count + files.length)) bubble.child(pending ? text.text_color(t.muted) : text);
         for (let index = 0; index < count; index++) {
           bubble.child(this.userImage(row, index, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET, t));
+        }
+        for (const name of files) {
+          bubble.child(h_flex().h(USER_FILE_HEIGHT).max_w(width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET)
+            .items_center().px(USER_FILE_INSET).rounded(USER_FILE_RADIUS).bg(t.surface)
+            .child(div().min_w(0).truncate().tooltip(name).child(name)));
         }
         content.items_end().child(bubble);
         if (unifiedTypography && (pending || row.sendReceipt)) content.child(this.sendMetadata(row, t));
