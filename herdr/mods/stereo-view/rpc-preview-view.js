@@ -45,7 +45,7 @@ import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
 import { paintRole, textTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
-import { thoughtMarkdown, thoughtPreviewParts } from "./rpc-thought-markdown.js";
+import { thoughtMarkdown } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
 import { rpcJumpLayout } from "./rpc-jump-layout.js";
 import { DIVIDER_WIDTH, readRpcSplitState, rpcSplitLayout, saveRpcSplitState } from "./rpc-split-layout.js";
@@ -1942,8 +1942,8 @@ export class RpcPreviewView {
     const surface = this.headerSurface(row, t, base);
     const jump = this.canGoTo(row, "clock");
     const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
-    const card = v_flex().w_full().min_w(0).relative()
-      .when(open, el => el.child(this.expandedCardPaint(base)));
+    const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
+      .when(open, el => el.px(BLOCK_INSET).bg(base).rounded(TOOL_RADIUS));
     const header = h_flex().w_full().relative().items_center();
     if (surface && surface !== base) {
       // Use the card's top edge and radius; the band ends before the body.
@@ -2420,8 +2420,6 @@ export class RpcPreviewView {
     const clock = this.visibleClock(row);
     const timeLabel = clock ? `Message time ${clock}` : "Message time unknown";
     const open = !this.closedReasoning.has(row.id);
-    const bodyRole = this.bodyRole(this.activity);
-    const strong = { ...bodyRole, weight: this.type.weights.strong };
     const width = Math.max(1, this.bodyWidth(column) - 2 * BLOCK_INSET);
     const expanded = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, expanded);
@@ -2430,16 +2428,9 @@ export class RpcPreviewView {
     const heading = h_flex().w_full().min_w(0).items_center().gap(this.activityColumnGap()).child(leading);
     const usage = this.visibleUsage(row);
     const color = rpcReasoningColor(t, surface);
-    if (!open) {
-      const { title, tail } = thoughtPreviewParts(row.text, row.thoughtHtml);
-      if (usage) heading.child(this.collapsedThoughtMetric(row, t, usage, title, tail));
-      const label = role => paintRole(div().min_w(0).truncate(), role);
-      heading.child(h_flex().min_w(0).flex_1().items_center().italic().text_color(color)
-        .when(!!title, preview => preview.child(label(strong).max_w("100%").flex_none().child(title)))
-        .when(!!tail, preview => preview.child(label(bodyRole).flex_1().child(tail))));
-    } else if (usage) {
-      heading.child(this.activityMetric(row, t));
-    }
+    if (usage) heading.child(this.activityMetric(row, t));
+    if (!open) heading.child(paintRole(div().min_w(0).truncate(), this.metaRole(column))
+      .text_color(color).child("Reasoning ›"));
 
     const action = open ? "Show fewer lines" : "Show full text";
     const responseUsage = usage?.replace(/^Model usage:/, "Model usage for this response:");
@@ -2587,7 +2578,7 @@ export class RpcPreviewView {
       .on_size_change(size => {
         if (width === this.bodyWidth(column)) this.measure(column, row, size.height / zoom, revision);
       });
-    const content = this.paintBody(v_flex().relative().w_full().flex_none().gap(PART_GAP), column)
+    const content = this.paintBody(v_flex().relative().w_full().min_w(0).overflow_x_hidden().flex_none().gap(PART_GAP), column)
       .child(probe);
     const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" ||
       row.kind === "send-receipt" || row.kind === "extension-notice" ? 0 : this.messageHeaderHeight(row);
@@ -2612,7 +2603,8 @@ export class RpcPreviewView {
       const expandedSurface = typed ? toolCardSurface(t, base) : base;
       const headerBase = open ? expandedSurface : fill;
       const typedHeader = typed && activityRow;
-      const compactToolCard = activityRow && this.activityTextWidth(width, true) < NARROW_ACTIVITY_BODY_MIN;
+      const cardWidth = Math.max(1, width - (open && activityRow ? 2 * BLOCK_INSET : 0));
+      const compactToolCard = activityRow && this.activityTextWidth(cardWidth, true) < NARROW_ACTIVITY_BODY_MIN;
       const copyEnd = detailActionEnd(compactToolCard);
       const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
       const actionInset = bodyEndInset + copyEnd;
@@ -2623,12 +2615,12 @@ export class RpcPreviewView {
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
       const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
-      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
+      const activity = activityRow ? this.activityHeader(row, open, cardWidth, t, headerSurface, actionInset, shown) : undefined;
       const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface,
         width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0));
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
-      const card = v_flex().w_full().relative().when(open, el => activityRow
-        ? el.child(this.expandedCardPaint(expandedSurface, typed)) : el.bg(expandedSurface).rounded(TOOL_RADIUS));
+      const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden().when(open, el => el
+        .when(activityRow, item => item.px(BLOCK_INSET)).bg(expandedSurface).rounded(TOOL_RADIUS));
       const header = h_flex().w_full().min_w(0).items_start().relative();
       if (!typedHeader && headerHot) {
         header.child(open
@@ -2723,7 +2715,7 @@ export class RpcPreviewView {
           { AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool,
           { ...typedCtx, width: Math.max(1, detailWidth) });
         if (activity) {
-          card.child(paintActivityToolBody({ div }, width, bodyEndInset, TOOL_BODY_END_INSET, paintBody));
+          card.child(paintActivityToolBody({ div }, cardWidth, bodyEndInset, TOOL_BODY_END_INSET, paintBody));
         } else {
           card.child(div().pl(TOOL_INSET).pr(CARD_INSET).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP)
             .child(paintBody(width - TOOL_INSET - CARD_INSET)));
