@@ -54,6 +54,7 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { HistoryAll } from "./rpc-history-all.js";
+import { paintLogicalScrollbar } from "./rpc-logical-scroll.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
@@ -3251,6 +3252,7 @@ export class RpcPreviewView {
       .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
         this.logScroll(column, "wheel", event.delta?.y ?? 0);
+        column.logicalWheel = { direction: Math.sign(event.delta?.y ?? 0), until: Date.now() + 250 };
         column.scrollGesture = (column.scrollGesture ?? 0) + 1;
         column.glideToken = (column.glideToken ?? 0) + 1;
         column.gliding = false;
@@ -3423,11 +3425,11 @@ export class RpcPreviewView {
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
       // Keep scrollbars above both the fades and the opaque Jump to latest bands.
-      if (this.chat.rows.length) area.child(div().absolute().top_0().left(Math.max(0, chatWidth - ACTIVITY_SCROLL_GUTTER)).w(ACTIVITY_SCROLL_GUTTER)
-        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
-      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().right_0().w(ACTIVITY_SCROLL_GUTTER)
-        .h(this.viewportHeight(this.activity))
-        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
+      if (this.chat.rows.length && this.viewportHeight(this.chat) > 0) area.child(div().absolute().top_0().left_0().w(chatWidth)
+        .h(this.viewportHeight(this.chat)).child(paintLogicalScrollbar(this, this.chat, t, this.viewportHeight(this.chat))));
+      if (split.open && this.activity.rows.length && this.viewportHeight(this.activity) > 0) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
+        .right_0().h(this.viewportHeight(this.activity))
+        .child(paintLogicalScrollbar(this, this.activity, t, this.viewportHeight(this.activity))));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
       // and its jump control, and moves nothing under it: it takes no room in the dock and the history keeps its size.
       if (this.dockHost.overlayShown) {
