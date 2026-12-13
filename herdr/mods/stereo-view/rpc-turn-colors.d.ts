@@ -28,6 +28,11 @@ interface NativeTheme {
   background: string;
 }
 
+/** Theme-aware or configured Chat bubble, tinted with the same hue as its turn stripe. */
+export function rpcBubbleSurface(
+  theme: NativeTheme & { foreground: string; accent?: string }, turn: number, role: "user" | "assistant",
+  preferences: { turns?: boolean; userBubbleColor?: string; agentBubbleColor?: string },
+): string;
 export function rpcRowSurface(theme: NativeTheme & { foreground: string }, parent?: string): string;
 export function rpcReplySurface(theme: NativeTheme & { foreground: string }, parent?: string): string;
 export function rpcActivityBandSurface(

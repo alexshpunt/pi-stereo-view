@@ -58,7 +58,7 @@ import { paintLogicalScrollbar } from "./rpc-logical-scroll.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
-  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
+  rpcBubbleSurface, rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
 
 // Tab window placement persists across view remounts for the App session.
 // A transient peek has its own memory and cannot overwrite the tab placement.
@@ -1050,7 +1050,7 @@ export class RpcPreviewView {
     const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
     const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) : 0;
     return line * (row.text || !imageCount ? wraps : 0) + header + actions + receipt +
-      (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) : 0);
+      (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) : this.activity && row.kind === "assistant" ? 2 * CARD_INSET : 0);
   }
 
   bodyWidth(column) {
@@ -1628,7 +1628,7 @@ export class RpcPreviewView {
       const row = this.chat.rows[index];
       if (!chat.includes(id) || this.replies.get(id)?.data !== reply) return null;
       return { top: this.chat.starts[index] + this.turnGap(this.chat, index) + this.turnBlockPadding(this.chat, index).top +
-        (index === 0 ? GAP : 0), streaming: !!row.streaming || !row.saved };
+        (index === 0 ? GAP : 0) + (this.activity ? CARD_INSET : 0), streaming: !!row.streaming || !row.saved };
     })) this.wakeRich();
   }
 
@@ -2782,9 +2782,10 @@ export class RpcPreviewView {
         fill = row.kind === "user" ? rpcRowSurface(t, fill) : rpcReplySurface(t, fill);
       }
     }
+    const bubbleColor = unifiedTypography && onMessage ? rpcBubbleSurface(t, row.turn ?? 0, row.kind, this.display ?? {}) : undefined;
     const ctx = { theme: t, scale: zoom, fontSize: uiSize, fontFamily: ui,
       ...(unifiedTypography ? { type: this.type, markdownCategory: column === this.activity ? "activity" : "chat" } : {}),
-      unifiedTypography, inlineCode: unifiedTypography, codeRole: code, monoSize, codeSize: monoSize, markdownParent: fill ?? t.background,
+      unifiedTypography, inlineCode: unifiedTypography, codeRole: code, monoSize, codeSize: monoSize, markdownParent: bubbleColor ?? fill ?? t.background,
       width, gap: GAP, toolGap: unifiedTypography ? TOOL_SECTION_GAP : GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
       replyImage: (bitmap, w, h, alt, tooltip) => this.image(bitmap, w, h, alt, t, tooltip),
       drawDiagram: (path, w, h, label) => div().w(w).h(h).flex_none().role("image").accessibility_label(label).child(image(path).size_full()) };
@@ -2960,13 +2961,16 @@ export class RpcPreviewView {
     } else if (row.kind === "assistant") {
       const data = this.replies.get(row.id)?.data;
       const reply = typeof data?.markdown === "string" && (data.markdown === row.text || !row.streaming) ? data : { markdown: row.text };
-      if (row.placeholder) content.child(this.skeleton(t, SKELETON_BODY_WIDTH));
-      else content.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.rich && (!!row.streaming || !row.saved) } }, reply, width, ctx, {
+      const body = v_flex().w_full().min_w(0)
+        .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
+      if (row.placeholder) body.child(this.skeleton(t, SKELETON_BODY_WIDTH));
+      else body.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.rich && (!!row.streaming || !row.saved) } }, reply, Math.max(1, width - (bubbleColor ? 2 * CARD_INSET : 0)), ctx, {
         pages: this.livePages && typeof data?.markdown === "string" && reply === data ? this.livePages : undefined,
         headerHeight,
         textKey: row.finishedText ? "finished" : undefined,
         onSize: () => {},
       }));
+      content.child(body);
       if (actions) content.child(actions);
     } else {
       const key = `rpc-${row.id}`;
@@ -2976,7 +2980,7 @@ export class RpcPreviewView {
         const raised = t.raised ?? t.surface;
         const pending = row.pendingSend;
         const bubble = v_flex().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS).gap(USER_IMAGE_GAP)
-          .when(!pending, el => el.bg(unifiedTypography ? rpcCardSurface(t, raised, fill) : raised))
+          .when(!pending, el => el.bg(bubbleColor ?? (unifiedTypography ? rpcCardSurface(t, raised, fill) : raised)))
           .when(!!pending, el => this.sendPendingOutline(row, el, t, zoom))
           .px(CARD_INSET).py(CARD_INSET);
         const count = Math.max(0, row.imageCount || 0);
