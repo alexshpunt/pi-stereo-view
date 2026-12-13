@@ -234,16 +234,7 @@ describe("GUI turn colors", () => {
               const bubble = rpcCardSurface(theme, card, row);
               separate(row, bubble);
               for (const parent of [row, bubble]) {
-                const { rest } = rpcClockLayers(theme, block, parent);
-                expect(contrast(parent, rest!)).toBeGreaterThanOrEqual(dark ? 1.05 : 1.029);
-                expect(contrast(parent, rest!)).toBeLessThanOrEqual(dark ? 1.07 : 1.046);
-                const elevatedRest = rpcClockLayers(theme, block, parent, true).rest!;
-                expect(contrast(parent, elevatedRest)).toBeGreaterThanOrEqual(dark ? 1.075 : 1.055);
-                expect(contrast(parent, elevatedRest)).toBeGreaterThan(contrast(parent, rest!));
-                const { hot, down } = rpcClockLayers(theme, block, parent, hovered);
-                expect(contrast(parent, hot!)).toBeGreaterThanOrEqual(dark ? 1.25 : 1.15);
-                expect(contrast(parent, hot!)).toBeLessThanOrEqual(dark ? 1.45 : 1.30);
-                separate(hot!, down!);
+                expect(rpcClockLayers(theme, block, parent, hovered)).toEqual(rpcClockLayers(theme, {}, background));
                 const action = rpcActionLayers(theme, parent);
                 expect(contrast(parent, action.hot)).toBeGreaterThanOrEqual(dark ? 1.14 : 1.10);
                 expect(contrast(action.hot, action.down)).toBeGreaterThanOrEqual(dark ? 1.115 : 1.13);
@@ -259,19 +250,19 @@ describe("GUI turn colors", () => {
     expect(ruleColors.size).toBe(16);
   });
 
-  test.each(themes)("keeps the $name hot pill within range as clock strength changes", ({ background, foreground }) => {
+  test.each(themes)("keeps the $name clock palette neutral regardless of turn and clock settings", ({ background, foreground }) => {
     const theme = { background, foreground };
-    const dark = background === "#111720";
-    const turn = rpcTurnColors(3, theme, defaults, true);
-    const parent = rpcRowSurface(theme, turn.fill);
-    const ratios = [1, 10, 100].map(turnClockMix => {
-      const colors = rpcTurnColors(3, theme, { ...defaults, turnClockMix }, true);
-      return contrast(parent, rpcClockLayers(theme, colors, parent).hot!);
-    });
-    expect(ratios[0]).toBeGreaterThanOrEqual(dark ? 1.25 : 1.15);
-    expect(ratios[2]).toBeLessThanOrEqual(dark ? 1.45 : 1.30);
-    expect(ratios[2]).toBeGreaterThan(ratios[1]!);
-    expect(ratios[1]).toBeGreaterThan(ratios[0]!);
+    const neutral = rpcClockLayers(theme, {});
+    expect(contrast(neutral.rest!, neutral.hot!)).toBeGreaterThan(1);
+    expect(contrast(neutral.hot!, neutral.down!)).toBeGreaterThan(1);
+    for (const turn of [1, 2, 6]) {
+      for (const turnClock of [false, true]) {
+        for (const turnClockMix of [1, 10, 100]) {
+          const colors = rpcTurnColors(turn, theme, { ...defaults, turnClock, turnClockMix });
+          expect(rpcClockLayers(theme, colors)).toEqual(neutral);
+        }
+      }
+    }
   });
 
   test.each(themes)("gives the $name Shadow core one quiet contrast step", ({ background }) => {
@@ -314,7 +305,7 @@ describe("GUI turn colors", () => {
     const delta = channels(colors.fill!).map((color, i) => color - channels(background)[i]!);
     expect(delta[0]).toBeGreaterThan(delta[2]!);
     expect(rpcClockLayers(theme, rpcTurnColors(1, theme, preferences)).rest)
-      .not.toBe(rpcClockLayers(theme, rpcTurnColors(2, theme, preferences)).rest);
+      .toBe(rpcClockLayers(theme, rpcTurnColors(2, theme, preferences)).rest);
   });
 
   test("layer strengths keep their effect but cannot turn GUI blocks into solid fills", () => {
@@ -335,6 +326,6 @@ describe("GUI turn colors", () => {
       turnSeparator: false, turnHover: false, turnBackground: true };
     const colors = rpcTurnColors(1, theme, preferences, true);
     expect(colors).toEqual({ tint: colors.fill, fill: rpcTurnColors(1, theme, preferences).fill });
-    expect(rpcClockLayers(theme, colors, colors.fill)).toEqual({});
+    expect(rpcClockLayers(theme, colors, colors.fill)).toEqual(rpcClockLayers(theme, {}, colors.fill));
   });
 });

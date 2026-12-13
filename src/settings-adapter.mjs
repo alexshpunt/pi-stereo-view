@@ -58,8 +58,8 @@ const GROUPS = [
   ] },
   { id: "turns", title: "Turns", advanced: true, rows: [
     bool("turns", "Color each turn", "Use a distinct soft tint for each turn.", true),
-    bool("turnClock", "Tint clocks", "Use the turn's color behind its clock.", true),
-    percent("turnClockMix", "Clock tint strength", "Blend the turn color into the clock pill.", 10),
+    bool("turnClock", "Tint clocks", "Use the turn's color behind its clock in the terminal view only. GUI v2 time pills are neutral.", true),
+    percent("turnClockMix", "Clock tint strength", "Blend the turn color into the clock in the terminal view only. GUI v2 time pills are neutral.", 10),
     bool("guiTurnStripe", "Show left stripe in GUI v2", "Show the turn marker in GUI v2.", false),
     option("turnStripe", "Left stripe", "Choose the shape of the turn marker.", "block", [choice("block", "Block"), choice("line", "Line"), choice("off", "Off")]),
     option("turnStripeWidth", "Block stripe width", "Set the width of the block marker in GUI v2.", "7", [2, 3, 4, 5, 6, 7, 8].map(width => choice(String(width), `${width} DIP`)), {

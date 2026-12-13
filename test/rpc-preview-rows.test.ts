@@ -13,9 +13,11 @@ test("publishes changed final text once and reuses the visible rows at the check
   expect(reconcilePreviewRows(rendered, saved, collapsed)).toBe(rendered);
 });
 
-test("keeps the native text state when streaming already supplied the complete source", () => {
+test("publishes the end of streaming even when the complete text already arrived", () => {
   const previous = [streamed];
-  expect(reconcilePreviewRows(previous, [{ ...streamed, streaming: false }], collapsed)).toBe(previous);
+  const result = reconcilePreviewRows(previous, [{ ...streamed, streaming: false }], collapsed);
+  expect(result[0]).toEqual({ ...streamed, streaming: false });
+  expect(reconcilePreviewRows(result, [{ ...streamed, streaming: false }], collapsed)).toBe(result);
 });
 
 test("persistence can enable rich assets or refresh an expanded tool", () => {

@@ -39,8 +39,8 @@ export function settingGroups(p) {
     ] },
     { title: "Turns", rows: [
       row("turns", "Color each turn", bool),
-      row("turnClock", "Tint clocks", bool),
-      row("turnClockMix", "Clock tint strength", mix(p.turnClockMix)),
+      row("turnClock", "Tint clocks (terminal only)", bool),
+      row("turnClockMix", "Clock tint strength (terminal only)", mix(p.turnClockMix)),
       { ...row("guiTurnStripe", "Show left stripe (GUI v2)", bool), value: p.guiTurnStripe ?? false },
       row("turnStripe", "Left stripe", ["block", "line", "off"]),
       { ...row("turnStripeWidth", "Block stripe width (GUI v2)", TURN_STRIPE_WIDTHS), value: p.turnStripeWidth ?? DEFAULT_TURN_STRIPE_WIDTH },

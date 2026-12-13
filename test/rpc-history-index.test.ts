@@ -54,9 +54,15 @@ it("reuses the byte index after reopen and follows a different active branch aft
 it("never guesses the current position when Pi's leaf or its parent is not on disk", async () => {
   await writeFile(file, record("unrelated", null) + record("orphan", "missing"));
   const boundary = sessionBoundary(file);
+  expect(await index.ensure(boundary, "unrelated")).toEqual({ count: 1, complete: true });
+  expect(await index.ensure(boundary, "unsaved")).toEqual({ count: 0, complete: false });
+  expect(await index.page({ kind: "tail", limit: 2 })).toMatchObject({ entries: [], total: 0, complete: false });
   expect(await index.ensure(boundary, "unsaved")).toEqual({ count: 0, complete: false });
   expect(await index.ensure(boundary, "orphan")).toEqual({ count: 1, complete: false });
   expect(await index.page({ kind: "tail", limit: 2 })).toMatchObject({ entries: [{ id: "orphan" }], complete: false });
+  await appendFile(file, record("unsaved", "orphan"));
+  expect(await index.ensure(sessionBoundary(file), "unsaved")).toEqual({ count: 2, complete: false });
+  expect(await index.page({ kind: "tail", limit: 2 })).toMatchObject({ entries: [{ id: "orphan" }, { id: "unsaved" }], complete: false });
 });
 
 it("retains turn and tool links across separate older windows without using an abandoned result", async () => {

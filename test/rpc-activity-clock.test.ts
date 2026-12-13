@@ -19,7 +19,7 @@ test("Activity clock rounds the same trailing field at both widths", () => {
 
 test.each([
   { compact: true, sample: "00:00", visible: "18:01" },
-  { compact: false, sample: "00:00:00", visible: "18:01:38" },
+  { compact: false, sample: "Sep 30 00:00:00", visible: "18:01:38" },
 ])("Activity time stays tight at compact=$compact", ({ compact, sample, visible }) => {
   for (const height of [24, 27, 40]) {
     const render = {

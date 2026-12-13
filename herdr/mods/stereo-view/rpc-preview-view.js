@@ -605,7 +605,7 @@ export class RpcPreviewView {
     this.closed = true;
     this.pendingReturn = undefined;
     const cache = globalThis.__stereoReloadPictures;
-    if (cache?.get(this.reloadKey)?.owner === this.reloadOwner) cache.delete(this.reloadKey);
+    if (cache && cache.get(this.reloadKey)?.owner === this.reloadOwner) cache.delete(this.reloadKey);
     // The host may have disposed the relay before it calls this hook.
     try { this.client?.close(); }
     finally { this.disposeView(); }
@@ -3156,7 +3156,7 @@ export class RpcPreviewView {
     // Record the committed toggle immediately, even if reload wins the race
     // against the next render or the host's shared storage is unavailable.
     const picture = globalThis.__stereoReloadPictures?.get(this.reloadKey);
-    if (picture?.owner === this.reloadOwner) picture.splitState = { ...state };
+    if (picture && picture.owner === this.reloadOwner) picture.splitState = { ...state };
   }
 
   setActivityOpen(open, restoreWidth = undefined) {

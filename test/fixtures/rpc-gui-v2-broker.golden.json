@@ -6,6 +6,8 @@
       "text": "Check the greenhouse inventory before opening the east bench.",
       "timestamp": 1796552061000,
       "turn": 1,
+      "truncated": false,
+      "textVersion": 1,
       "saved": true
     },
     {
@@ -13,6 +15,8 @@
       "kind": "reasoning",
       "turn": 1,
       "text": "**Check the inventory**\n\nCompare the recorded capacity with the labels on the trays.",
+      "truncated": false,
+      "textVersion": 2,
       "thoughtHtml": "<p><strong>Check the inventory</strong></p>\n<p>Compare the recorded capacity with the labels on the trays.</p>\n",
       "saved": true,
       "streaming": false,
@@ -40,6 +44,8 @@
       "text": "<hc from=\"workstation/t1 report\">The labels are ready for a second check.</hc>",
       "timestamp": 1796552066000,
       "turn": 2,
+      "truncated": false,
+      "textVersion": 4,
       "saved": true
     },
     {
@@ -51,6 +57,7 @@
       "startedAt": 1796552068000,
       "startSource": "recorded",
       "clock": "10:14:28",
+      "responseUsage": "Model usage: ↑231 ↓15 R32 W0 $0.0031",
       "status": "failed",
       "hint": "npm run check:inventory",
       "durationMs": 812,
@@ -64,6 +71,8 @@
       "timestamp": 1796552070000,
       "usage": "↑282 ↓32 R32 W0 $0.0031",
       "turn": 2,
+      "truncated": false,
+      "textVersion": 6,
       "saved": true,
       "rich": false
     },
@@ -73,6 +82,8 @@
       "text": "Save the capacity report and show the tray chart.",
       "timestamp": 1796552071000,
       "turn": 3,
+      "truncated": false,
+      "textVersion": 7,
       "saved": true
     },
     {
@@ -84,6 +95,7 @@
       "startedAt": 1796552073000,
       "startSource": "recorded",
       "clock": "10:14:33",
+      "responseUsage": "Model usage: ↑311 ↓54 R32 W0 $0.0031",
       "status": "completed",
       "hint": "offset: 1 · limit: 12 · capacity.ts",
       "durationMs": 480,
@@ -152,6 +164,8 @@
       "timestamp": 1796552083000,
       "usage": "↑365 ↓31 R32 W0 $0.0031",
       "turn": 3,
+      "truncated": false,
+      "textVersion": 13,
       "saved": true,
       "rich": false
     }
@@ -207,6 +221,8 @@
       "text": "<hc from=\"workstation/t1 report\">The labels are ready for a second check.</hc>",
       "timestamp": 1796552066000,
       "turn": 1,
+      "truncated": false,
+      "textVersion": 4,
       "saved": true,
       "delivery": {
         "address": "workstation/t1",

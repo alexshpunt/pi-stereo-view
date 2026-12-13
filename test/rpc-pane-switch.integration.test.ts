@@ -242,17 +242,25 @@ process.once("exit", () => {
 
 async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
   const socket = traceErrors(createConnection(route.socket), "GUI route client");
+  const lines = createInterface({ input: socket });
+  let requested = false;
   try {
     await once(socket, "connect");
     socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
-    socket.write(JSON.stringify({ op: "handoff", rq: 1, mode, draft: false,
-      owner: route.owner, session: route.session }) + "\n");
-    await expect(once(socket, "data").then(async ([first]) => {
-      let output = String(first);
-      for await (const chunk of socket) output += String(chunk);
-      return output.split("\n").filter(Boolean).map(line => JSON.parse(line)).find(item => item.rq === 1)?.result;
-    })).resolves.toEqual({ outcome: "switching" });
-  } finally { socket.destroy(); }
+    for await (const line of lines) {
+      const packet = JSON.parse(line);
+      if (!requested && packet.type === "ready" && packet.composer?.writable === true) {
+        requested = true;
+        socket.write(JSON.stringify({ op: "handoff", rq: 1, mode, draft: false,
+          owner: route.owner, session: route.session }) + "\n");
+      }
+      if (packet.rq === 1) {
+        expect(packet.result).toEqual({ outcome: "switching" });
+        return;
+      }
+    }
+    throw new Error("GUI route closed before handoff completed");
+  } finally { lines.close(); socket.destroy(); }
 }
 
 describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI and GUI v2", () => {
@@ -265,11 +273,15 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     try {
       await once(socket, "connect");
       socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
-      socket.write(JSON.stringify({ op: "prompt", rq: 1, message: "!ls" }) + "\n");
+      let requested = false;
       for (;;) {
         const line = await incoming.next();
         if (line.done) throw new Error("GUI v2 relay closed before replying");
         const packet = JSON.parse(line.value);
+        if (!requested && packet.type === "ready" && packet.composer?.writable === true) {
+          requested = true;
+          socket.write(JSON.stringify({ op: "prompt", rq: 1, message: "!ls" }) + "\n");
+        }
         if (packet.rq === 1) {
           expect(packet).not.toHaveProperty("error");
           break;
@@ -432,20 +444,38 @@ describe.skipIf(process.platform !== "linux")("switching an App login-launched p
 
   it("cancels a pending readiness request as soon as the GUI route closes", async () => {
     const current = await launch("recovered-return-timeout", "tui", "cold", "cancel");
+    let stopping = false;
     try {
       const retry = await current.waitForReadinessRetry();
-      await handoff(await current.waitForRoute(), "tui");
-
-      // The RPC child ignores stdin EOF, keeping the worker up until the return watchdog.
-      // The readiness socket must close before that watchdog or the socket's own deadline.
-      await current.until(() => retry.closed || undefined, 3000);
-      expect(current.readCore()?.labels["herdr.rpc"]).toBeTruthy();
-      expect(current.readyRequests).toHaveLength(2);
+      const route = await current.waitForRoute();
+      const socket = traceErrors(createConnection(route.socket), "GUI route client");
+      const lines = createInterface({ input: socket });
+      try {
+        await once(socket, "connect");
+        socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
+        socket.write(JSON.stringify({ op: "handoff", rq: 1, mode: "tui", draft: false,
+          owner: route.owner, session: route.session }) + "\n");
+        let rejected = false;
+        for await (const line of lines) {
+          const packet = JSON.parse(line);
+          if (packet.rq === 1) {
+            expect(packet.result).toHaveProperty("error");
+            rejected = true;
+            break;
+          }
+        }
+        expect(rejected).toBe(true);
+        const routeClosed = once(socket, "close");
+        stopping = true;
+        pane!.kill("SIGTERM");
+        await Promise.all([routeClosed, expect.poll(() => retry.closed, { timeout: 3000 }).toBe(true)]);
+        expect(current.readyRequests).toHaveLength(2);
+      } finally { lines.close(); socket.destroy(); }
     } finally {
       // Let the supervisor remove the GUI socket directory even if the assertion fails.
       if (pane && pane.exitCode === null && pane.signalCode === null) {
         const closed = once(pane, "exit");
-        pane.kill("SIGTERM");
+        if (!stopping) pane.kill("SIGTERM");
         await closed;
       }
     }

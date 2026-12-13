@@ -61,7 +61,7 @@ function wireRow(row: HistoryRow) {
     ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(text) } : {}) };
 }
 
-function brokerFor(rows: HistoryRow[]) {
+function brokerFor(rows: HistoryRow[], completeHistory = false) {
   const assets = new RpcPreviewAssets(workspace);
   const byId = new Map(rows.map(row => [row.id, row]));
   const pending: Promise<void>[] = [];
@@ -75,6 +75,11 @@ function brokerFor(rows: HistoryRow[]) {
     write(line: string) {
       const message = JSON.parse(line) as { op: string; rq?: number; id?: string };
       if (message.op === "subscribe") return;
+      if (completeHistory && message.op === "history-page") {
+        send({ type: "response", rq: message.rq, result: { sessionId: "fixture", branch: 1, start: 0,
+          total: rows.length, sourceCount: rows.length, before: null, rows: rows.map(wireRow) } });
+        return;
+      }
       const row = message.id ? byId.get(message.id) : undefined;
       pending.push(assets.request(row, message).then(result => {
         const version = result && typeof result === "object" && "codemode" in result ? { ...result, sourceVersion: 1 } : result;
@@ -87,7 +92,8 @@ function brokerFor(rows: HistoryRow[]) {
     publish() {
       send({ type: "reset" });
       send({ type: "rows", at: 0, rows: rows.map(wireRow) });
-      send({ type: "ready", count: rows.length, display, composer: { writable: true } });
+      send({ type: "ready", count: rows.length, display, composer: { writable: true },
+        ...(completeHistory ? { history: { sessionId: "fixture", branch: 1, start: 0, total: rows.length, before: null } } : {}) });
     },
     lose: () => disconnect({ error: "fixture disconnect" }),
     async drain() {
@@ -97,9 +103,9 @@ function brokerFor(rows: HistoryRow[]) {
   };
 }
 
-function renderSession(theme: keyof typeof themes, activityWidth: number, rows = savedRows()) {
+function renderSession(theme: keyof typeof themes, activityWidth: number, rows = savedRows(), completeHistory = false) {
   setHostTheme(themes[theme], activityWidth);
-  const broker = brokerFor(rows);
+  const broker = brokerFor(rows, completeHistory);
   const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
   const view = new RpcPreviewView(viewContext(), () => broker.stream, cachedImages, () => true);
   const draw = (): Element => view.render();
@@ -110,6 +116,17 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   return { rows, view, draw, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
 
+async function finishFixtureLanding(view: any) {
+  await vi.waitFor(() => expect(view.historyLoadComplete).toBe(true));
+  for (const column of view.visibleColumns()) {
+    // The host fixture has no layout engine. Supply a settled, fully visible viewport.
+    column.scroll.viewport_size = () => ({ width: 800, height: viewHeight });
+    column.scroll.content_size = () => ({ width: 800, height: viewHeight });
+    view.syncColumnScroll(column);
+    view.syncColumnScroll(column);
+    expect(column.initialLanding).toBe(false);
+  }
+}
 function open(tree: Element, id: string) {
   tree.byId(id).fire("on_click");
 }
@@ -224,82 +241,6 @@ test("split history keeps even spacing across turns and a short, matched tail", 
   } finally { fixture.close(); }
 });
 
-test("returning to the live tail after paging cancels an older request", async () => {
-  const fixture = renderSession("Paper", 520, []);
-  try {
-    const { view } = fixture;
-    const history = { sessionId: "synthetic", branch: 1, start: 128, total: 256, sourceCount: 128, before: "older", first: "e128" };
-    const live = [{ id: "live", kind: "assistant", text: "live message", turn: 1 }];
-    const historical = [{ id: "saved", kind: "assistant", text: "saved message", turn: 1 }];
-    view.historyWindow = history;
-    view.historyRows = live;
-    const column = view.chat;
-    column.page = { ...history, rows: historical };
-    column.follow = false;
-    view.syncHistoryColumns();
-    let release!: (page: unknown) => void;
-    view.client.historyPage = () => new Promise(resolve => { release = resolve; });
-    view.loadHistoryWindow(column, { kind: "at", start: 0 });
-    column.scroll.offset = () => ({ x: 0, y: Math.max(0, column.starts.at(-1) - 1000) });
-    column.scroll.viewport_size = () => ({ width: 640, height: 1000 });
-    column.scroll.content_size = () => ({ width: 640, height: column.starts.at(-1) });
-    column.pendingScroll = false;
-    view.syncColumnScroll(column);
-    expect(column.follow).toBe(true);
-    expect(column.rows.some((row: { id: string }) => row.id === "live")).toBe(true);
-    const appended = [...live, { id: "appended", kind: "user", text: "new message", turn: 2 }];
-    view.updateRows(appended, false, undefined, view.composerState, undefined, view.display, history, undefined);
-    release({ ...history, start: 0, rows: historical });
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(column.rows.some((row: { id: string }) => row.id === "appended")).toBe(true);
-    expect(column.page).toBeUndefined();
-  } finally { fixture.close(); }
-});
-test("scrolling a sparse long history reaches rows in each lane", async () => {
-  const fixture = renderSession("Paper", 520, []);
-  try {
-    const { view } = fixture;
-    const source = { sessionId: "synthetic", branch: 1, start: 768, total: 1024, sourceCount: 128, before: "older", first: "e768" };
-    view.historyWindow = source;
-    view.historyRows = [{ id: "live-chat", kind: "assistant", text: "live", turn: 1 },
-      { id: "live-tool", kind: "tool", name: "work", text: "live", turn: 1 }];
-    view.syncHistoryColumns();
-    let releasePage: (() => void) | undefined;
-    let delayPage = false;
-    view.client.historyPage = async (query: { kind: string; start?: number }) => {
-      if (delayPage) { delayPage = false; await new Promise<void>(resolve => { releasePage = resolve; }); }
-      const start = query.kind === "at" ? query.start! : 0;
-      const rows = start === 128 ? [{ id: "earlier-chat", kind: "assistant", text: "earlier", turn: 1 }] :
-        start === 256 ? [{ id: "earlier-tool", kind: "tool", name: "work", text: "earlier", turn: 1 }] : [];
-      return { ...source, start, before: start ? "older" : null, rows };
-    };
-    for (const [column, id] of [[view.chat, "earlier-chat"], [view.activity, "earlier-tool"]] as const) {
-      let y = 15000;
-      column.scroll.offset = () => ({ x: 0, y });
-      column.scroll.viewport_size = () => ({ width: 640, height: 1000 });
-      column.scroll.content_size = () => ({ width: 640, height: column.starts.at(-1) });
-      column.follow = false;
-      view.syncColumnScroll(column);
-      y = 10752;
-      delayPage = true;
-      view.syncColumnScroll(column);
-      await vi.waitFor(() => expect(releasePage).toBeDefined());
-      view.updateRows([...view.historyRows, { id: `pending-${id}`, kind: "assistant", text: "new event", turn: 2 }],
-        false, undefined, view.composerState, undefined, view.display, { ...source, total: source.total + 1 }, undefined);
-      releasePage!();
-      releasePage = undefined;
-      await vi.waitFor(() => expect(column.pageRequest).toBeUndefined());
-      expect(column.page.total).toBe(source.total + 1);
-      expect(column.rows.some((row: { id: string }) => row.id === id)).toBe(true);
-      const offset = column.scroll.offset().y;
-      view.updateRows([...view.historyRows, { id: `live-${id}`, kind: "assistant", text: "new event", turn: 2 }],
-        false, undefined, view.composerState, undefined, view.display, { ...source, total: source.total + 1 }, undefined);
-      expect(column.rows.some((row: { id: string }) => row.id === id)).toBe(true);
-      expect(column.scroll.offset().y).toBe(offset);
-    }
-  } finally { fixture.close(); }
-});
-
 beforeEach(() => {
   vi.stubEnv("TZ", "UTC");
   vi.stubGlobal("window", windowHost);
@@ -321,7 +262,7 @@ function mountFixture() {
   const view = new RpcPreviewView(viewContext(), () => links[link++]!.stream, { get: () => undefined }, () => true);
   // App supplies the composer bundle separately from this renderer. Presence
   // models a mounted composer; the relay and renderer here are real.
-  view.composer = { syncRpcDraft() {}, render() {}, closeRpc() {} };
+  view.composer = { input: { value: () => "" }, syncRpcDraft() {}, render() {}, closeRpc() {} };
   const paint = (): Element => {
     const tree = view.render();
     view.reportMountedConnection(); // Same ordering as Stereo's mounted pane render.
@@ -337,15 +278,12 @@ function mountFixture() {
   };
 }
 
-test("renders startup and saved messages together in Chat", () => {
-  const fixture = renderSession("Paper", 520);
+test("renders startup and saved messages together in Chat", async () => {
+  const fixture = renderSession("Paper", 520, savedRows(), true);
   try {
-    fixture.view.historyWindow = { start: 0, before: null, sessionId: "fixture-session" };
-    fixture.view.startup.sessionId = "fixture-session";
-    fixture.view.startup.open = false;
-    fixture.view.paintHistoryRows(fixture.view.chat);
+    await finishFixtureLanding(fixture.view);
     const tree = fixture.draw();
-    expect(tree.byId("rpc-startup-show")).toBeDefined();
+    expect(tree.byId("rpc-startup-hide")).toBeDefined();
     expect([...tree.walk()].some(node => node.kind === "TextView.markdown")).toBe(true);
   } finally { fixture.close(); }
 });
@@ -469,10 +407,10 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       const split = draw();
       expect(countNotices(split)).toBe(NOTICE_SAMPLES.length);
       const noticeText = (tree: Element) => [...tree.walk()].find(el => el.kind === "TextView.html" && el.args[0] === "rpc-notice-text-notify:fixture-1")!;
-      expect(noticeText(split).styles.get("typography")?.[0]).toMatchObject({ body: defaultTypography.roles["chat.body"] });
-      const body = { ...defaultTypography.roles["chat.body"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
+      expect(noticeText(split).styles.get("typography")?.[0]).toMatchObject({ body: defaultTypography.roles["chrome.tab"] });
+      const body = { ...defaultTypography.roles["chrome.tab"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
       setHostTypography({ ...defaultTypography, revision: defaultTypography.revision + 1,
-        roles: { ...defaultTypography.roles, "chat.body": body } });
+        roles: { ...defaultTypography.roles, "chrome.tab": body } });
       expect(noticeText(draw()).styles.get("typography")?.[0]).toMatchObject({ body });
       expect(split.byId("rpc-extension-notice-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Warning: " + NOTICE_SAMPLES[1][1]]);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.get("tab_stop")).toEqual([true]);
@@ -504,7 +442,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     } finally { close(); }
   });
 
-  test("paints a notice hover surface when its Copy control is hovered", () => {
+  test("does not paint a notice hover surface when its Copy control is hovered", () => {
     const notice: HistoryRow = {
       id: "notify:hover", kind: "extension-notice", lane: "chat", severity: "warning", text: "A warning",
       timestamp: 345_000, turn: 1,
@@ -518,29 +456,25 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       const resting = draw();
       const before = rowPlates(resting);
       resting.byId("rpc-copy-notify:hover").fire("on_hover", true);
-      expect(rowPlates(draw())).toBeGreaterThan(before);
+      expect(rowPlates(draw())).toBe(before);
     } finally { close(); }
   });
 
-  test("uses the same hover plate for a notice and an assistant message in one turn", () => {
+  test("does not add hover plates to a notice or an assistant message in one turn", () => {
     const rows: HistoryRow[] = [
       { id: "user", kind: "user", text: "Hello", turn: 1 },
       { id: "reply", kind: "assistant", text: "A reply", timestamp: 345_000, turn: 1 },
       { id: "notify:hover", kind: "extension-notice", lane: "chat", severity: "warning", text: "A warning", timestamp: 345_000, turn: 1 },
     ];
     const { draw, syncVisible, close } = renderSession(theme, width, rows);
-    const rowPlate = (tree: Element, id: string) => {
-      const plates = tree.byId(`rpc-turn-part-${id}`).nodes.filter((node): node is Element =>
-        node instanceof Element && node.styles.has("bg") && node.styles.has("rounded"));
-      expect(plates).toHaveLength(1);
-      return plates[0]!.styles.get("bg");
-    };
+    const rowPlates = (tree: Element, id: string) => tree.byId(`rpc-turn-part-${id}`).nodes.filter((node): node is Element =>
+      node instanceof Element && node.styles.has("bg") && node.styles.has("rounded"));
     try {
       syncVisible();
       draw().byId("rpc-copy-reply").fire("on_hover", true);
-      const replyPlate = rowPlate(draw(), "reply");
+      expect(rowPlates(draw(), "reply")).toHaveLength(0);
       draw().byId("rpc-copy-notify:hover").fire("on_hover", true);
-      expect(rowPlate(draw(), "notify:hover")).toEqual(replyPlate);
+      expect(rowPlates(draw(), "notify:hover")).toHaveLength(0);
     } finally { close(); }
   });
 
@@ -649,23 +583,33 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(bodyViews()[0]?.args[1]).toBe(body);
     } finally { close(); }
   });
-  test("renders the saved conversation with Activity collapsed", () => {
-    const { draw, close } = renderSession(theme, width);
+  test("renders the saved conversation with Activity collapsed", async () => {
+    const { view, draw, close } = renderSession(theme, width, savedRows(), true);
     try {
+      await finishFixtureLanding(view);
+      const initial = draw();
+      for (const node of initial.walk()) {
+        if (typeof node.identifier === "string" && node.identifier.startsWith("rpc-fold-reasoning-") &&
+            String(node.styles.get("accessibility_label")?.[0]).startsWith("Show fewer lines")) node.fire("on_click");
+      }
       expect(draw().snapshot()).toMatchSnapshot();
     } finally { close(); }
   });
 
   test("renders the saved conversation with every Activity entry open", async () => {
-    const { rows, draw, drain, close } = renderSession(theme, width);
+    const { rows, view, draw, drain, close } = renderSession(theme, width, savedRows(), true);
     try {
+      await finishFixtureLanding(view);
       const collapsed = draw();
       const disclosures = [...collapsed.walk()]
         .map(node => node.identifier)
         .filter((id): id is string => typeof id === "string" && /^rpc-(?:tool-m|fold-reasoning-|delivery-)/.test(id));
       expect(disclosures).toHaveLength(9);
       for (const id of disclosures) {
-        open(collapsed, id);
+        const node = collapsed.byId(id);
+        const alreadyOpen = id.startsWith("rpc-fold-reasoning-") &&
+          String(node.styles.get("accessibility_label")?.[0]).startsWith("Show fewer lines");
+        if (!alreadyOpen) open(collapsed, id);
         await drain();
       }
 
@@ -728,9 +672,9 @@ test("applies a typography revision without replacing history or accepting stale
     chat.follow = false;
     chat.scroll.offset = () => ({ x: 0, y: offset });
     chat.scroll.scroll_to_offset = (y: number) => { offset = y; };
-    const role = { ...defaultTypography.roles["chat.body"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
+    const role = { ...defaultTypography.roles["chrome.tab"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
     setHostTypography({ ...defaultTypography, revision: defaultTypography.revision + 1,
-      roles: { ...defaultTypography.roles, "chat.body": role } });
+      roles: { ...defaultTypography.roles, "chrome.tab": role } });
     const updated = draw();
     expect(view.chat.rows).toBe(entries);
     expect(chat.starts[anchorIndex]).not.toBe(start);

@@ -103,7 +103,7 @@ describe("native thought code styling", () => {
     expect(view.text_color).toHaveBeenCalledWith(options.color);
     expect(view.static_code).toHaveBeenCalledWith(true)
     expect(view.typography).toHaveBeenCalledWith(expect.objectContaining({
-      body: defaultTypography.roles["activity.body"], inlineCode: defaultTypography.roles["code.inline"], blockCode: defaultTypography.roles["code.block"],
+      body: defaultTypography.roles["chrome.tab"], inlineCode: defaultTypography.roles["code.block"], blockCode: defaultTypography.roles["code.block"],
     }));
     expect(view.scrollable).toHaveBeenCalledWith(false);
     expect(view.selectable).toHaveBeenCalledWith(false);

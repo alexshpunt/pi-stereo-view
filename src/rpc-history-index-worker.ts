@@ -168,9 +168,7 @@ async function ensure({ id, leafId, boundary }: Extract<IndexRequest, { type: "e
     } else post({ id, progress: boundary.size });
     if (indexedLeaf !== leafId) {
       db.exec("DELETE FROM spine");
-      if (leafId !== null && Number(rebuildSpine.run(leafId).changes) === 0) {
-        throw new Error("The saved history leaf is unavailable.");
-      }
+      if (leafId !== null) rebuildSpine.run(leafId);
       const complete = leafId === null || firstParent.get()?.parentId === null;
       const compaction = latestCompaction.get();
       if (compaction) {

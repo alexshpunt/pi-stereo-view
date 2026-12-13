@@ -19,13 +19,13 @@ import { scriptResult, scriptSource, shellCommand, shellOutput, specialtiesDeliv
   toolSpecialtiesSession } from "./fixtures/rpc-tool-specialties-session.ts";
 import { RpcGuiHistory, type RpcPreviewRow } from "../herdr/mods/stereo-view/rpc-gui-history.js";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
+import { NOTICE_SAMPLES, WRAPPING_NOTICE } from "./fixtures/rpc-notice-extension.ts";
 
 const broker = fileURLToPath(new URL("../scripts/serve-herdr-rpc-preview.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/rpc-preview-provider.ts", import.meta.url));
 
 type Row = {
-  id: string; kind: RpcPreviewRow["kind"]; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number;
+  id: string; kind: RpcPreviewRow["kind"]; name?: string; text?: string; status?: string; saved?: boolean; streaming?: boolean; version?: number; textVersion?: number;
   hidden?: boolean; assistantId?: string; timestamp?: number;
   lane?: "chat"; severity?: "info" | "warning" | "error";
   pendingSend?: RpcPreviewRow["pendingSend"]; sendReceipt?: RpcPreviewRow["sendReceipt"];
@@ -155,6 +155,15 @@ async function previewFixture(options: { startDelay?: number; savedText?: string
 }
 
 const settled = (count: number) => (rows: Row[], busy: boolean) => !busy && rows.length === count;
+
+// Text versions identify revisions within one broker, not across broker restarts.
+function withoutBrokerTextVersions(rows: Row[]) {
+  return rows.map(({ textVersion, ...row }) => {
+    if (textVersion !== undefined) expect(Number.isSafeInteger(textVersion) && textVersion > 0).toBe(true);
+    if (row.text !== undefined) expect(textVersion).toBeDefined();
+    return row;
+  });
+}
 
 it("projects startup metadata only to the current session's writer", async () => {
   const preview = await previewFixture({ startup: true });
@@ -312,7 +321,7 @@ it("streams and reopens actual reasoning in tool order without exposing redacted
     let client = open(owner.socket, inspectLine);
     await client.until(settled(0));
     client.send({ op: "prompt", rq: 1, message: REASONING_PROMPT });
-    const first = await client.until((rows, busy) => busy && rows.some(row => row.kind === "reasoning" && row.streaming));
+    const first = await client.until((rows, busy) => busy && rows.some(row => row.kind === "reasoning" && row.streaming && !!row.text));
     const partial = first.find(row => row.kind === "reasoning")!;
     expect(REASONING_SOURCE.startsWith(partial.text!)).toBe(true);
     expect(partial.text!.length).toBeGreaterThan(0);
@@ -339,7 +348,8 @@ it("streams and reopens actual reasoning in tool order without exposing redacted
     owner = await start();
     client = open(owner.socket, inspectLine);
     const reloaded = await client.until(settled(4));
-    expect(reloaded.filter(row => row.kind === "reasoning")).toEqual(activity.filter(row => row.kind === "reasoning"));
+    expect(withoutBrokerTextVersions(reloaded.filter(row => row.kind === "reasoning")))
+      .toEqual(withoutBrokerTextVersions(activity.filter(row => row.kind === "reasoning")));
   } finally { await close(); }
 });
 
@@ -355,34 +365,42 @@ it("keeps stock Pi notifications once in story order across a checkpoint and a n
   try {
     let owner = await start();
     let client = open(owner.socket, quiet);
-    await client.until((_rows, busy) => !busy);
+    await client.until((_rows, busy, composer) => !busy && (composer as { writable?: boolean })?.writable === true);
     client.send({ op: "prompt", rq: 1, message: before });
+    expect(await client.result(1)).not.toHaveProperty("error");
     await client.until(saved(before));
     client.send({ op: "prompt", rq: 2, message: "/fixture-notices" });
-    const first = notices(await client.until(rows => notices(rows).length === NOTICE_SAMPLES.length));
-    expect(first.map(({ severity, text }) => [severity, text])).toEqual(NOTICE_SAMPLES);
+    const status = (composer: unknown) => (composer as { workingMessage?: string })?.workingMessage;
+    const firstRows = await client.until((rows, _busy, composer) =>
+      notices(rows).length === 2 && status(composer) === NOTICE_SAMPLES[0][1]);
+    const first = notices(firstRows);
+    expect(first.map(({ severity, text }) => [severity, text])).toEqual(NOTICE_SAMPLES.slice(1));
     for (const row of first) {
       expect(row).toMatchObject({ lane: "chat", id: expect.stringMatching(/^notify:/), timestamp: expect.any(Number) });
       expect(row).not.toHaveProperty("detail");
     }
     expect(await client.result(2)).not.toHaveProperty("error");
+    await client.until((_rows, _busy, composer) => status(composer) === undefined);
     client.send({ op: "prompt", rq: 3, message: after });
     await client.until(saved(after));
     client.send({ op: "prompt", rq: 4, message: "/fixture-notice-repeat" });
-    const withRepeats = await client.until(rows => notices(rows).length === 6);
+    const withRepeats = await client.until((rows, _busy, composer) =>
+      notices(rows).length === 3 && status(composer) === NOTICE_SAMPLES[0][1]);
     const ref = notices(withRepeats);
-    expect(new Set(ref.map(row => row.id)).size).toBe(6);
-    expect(ref.slice(3, 5).map(row => [row.severity, row.text])).toEqual([NOTICE_SAMPLES[0], NOTICE_SAMPLES[0]]);
+    expect(new Set(ref.map(row => row.id)).size).toBe(3);
+    expect(ref[2]).toMatchObject({ severity: "warning", text: WRAPPING_NOTICE });
+    expect(await client.result(4)).not.toHaveProperty("error");
     expect(withRepeats.findIndex(row => row.text === before)).toBeLessThan(withRepeats.indexOf(ref[0]!));
     const afterIndex = withRepeats.findIndex(row => row.text === after);
-    expect(withRepeats.indexOf(ref[2]!)).toBeLessThan(afterIndex);
-    expect(afterIndex).toBeLessThan(withRepeats.indexOf(ref[3]!));
+    expect(withRepeats.indexOf(ref[1]!)).toBeLessThan(afterIndex);
+    expect(afterIndex).toBeLessThan(withRepeats.indexOf(ref[2]!));
+    await client.until((_rows, _busy, composer) => status(composer) === undefined);
 
     client.close();
     client = open(owner.socket, quiet);
-    expect(notices(await client.until(rows => notices(rows).length === 6))).toEqual(ref);
+    expect(notices(await client.until(rows => notices(rows).length === 3))).toEqual(ref);
     client.send({ op: "copy", id: first[0]!.id, rq: 5 });
-    expect(await client.result(5)).toEqual({ text: NOTICE_SAMPLES[0][1] });
+    expect(await client.result(5)).toEqual({ text: NOTICE_SAMPLES[1][1] });
 
     // Broker-only shell feedback still uses the transient packet.
     client.close();
@@ -391,7 +409,7 @@ it("keeps stock Pi notifications once in story order across a checkpoint and a n
       const packet = JSON.parse(line);
       if (packet.type === "notice") feedback.push(packet.message);
     });
-    await client.until(rows => notices(rows).length === 6);
+    await client.until((rows, _busy, composer) => notices(rows).length === 3 && (composer as { writable?: boolean })?.writable === true);
     client.send({ op: "prompt", rq: 6, message: "!printf 'transient fixture feedback'" });
     expect(await client.result(6)).not.toHaveProperty("error");
     expect(feedback).toEqual(["transient fixture feedback"]);
@@ -435,7 +453,7 @@ it("publishes Pi's visible custom messages in order, and reopens them without du
     await stop(owner.child);
     owner = await start();
     client = open(owner.socket, inspectLine);
-    expect(await client.until(settled(5))).toEqual(finished);
+    expect(withoutBrokerTextVersions(await client.until(settled(5)))).toEqual(withoutBrokerTextVersions(finished));
   } finally { await close(); }
 }, 20_000);
 
@@ -631,7 +649,7 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
 
     owner = await start();
     client = open(owner.socket);
-    compare(seed, await client.until(settled(2)));
+    compare(withoutBrokerTextVersions(seed), withoutBrokerTextVersions(await client.until(settled(2))));
     const detached = open(owner.socket);
     await detached.until(settled(2));
     detached.send({ op: "prompt", rq: 20, message: "Must not enter Pi" });
@@ -652,7 +670,7 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
 
     owner = await start();
     client = open(owner.socket);
-    compare(after, await client.until(settled(8)));
+    compare(withoutBrokerTextVersions(after), withoutBrokerTextVersions(await client.until(settled(8))));
     client.send({ op: "control", rq: 40, request: { action: "model", model: "rpc-preview-fixture/fixture-thinking" } });
     expect(await client.result(40)).toMatchObject({ id: "fixture-thinking" });
     client.send({ op: "control", rq: 41, request: { action: "thinking", level: "high" } });
