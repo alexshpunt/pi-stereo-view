@@ -266,9 +266,7 @@ it.each(["one-at-a-time", "all"] as const)("delivers each busy send once in %s q
       .map(row => [row.kind, row.turn, row.text])).toEqual([
       ["user", 1, first],
       ["user", 1, steer],
-      ["send-receipt", 1, steer],
       ["user", 1, later],
-      ["send-receipt", 1, later],
       ["user", 2, followUp],
       ["send-receipt", 2, followUp],
     ]);

@@ -2887,11 +2887,11 @@ export class RpcPreviewView {
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
       const typed = tool?.originalCopy === true;
-      const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
-      const failed = activityRow && (row.status === "failed" || shown.status === "failed");
+      const shown = (activityRow && this.shownAskRow(row)) || shownRow(row, this.terminals);
+      const failed = row.status === "failed" || shown.status === "failed";
       const base = activityRow ? fill ?? t.background : t.surface;
-      const expandedSurface = activityRow ? failed ? rpcToolErrorSurface(t, base) : base
-        : typed ? toolCardSurface(t, base) : base;
+      const expandedSurface = failed ? rpcToolErrorSurface(t, base)
+        : activityRow ? base : typed ? toolCardSurface(t, base) : base;
       const headerBase = open || failed ? expandedSurface : fill;
       const typedHeader = typed && activityRow;
       const compactToolCard = activityRow && this.activityTextWidth(width, false) < NARROW_ACTIVITY_BODY_MIN;
@@ -2905,8 +2905,8 @@ export class RpcPreviewView {
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
       const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
-      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface,
-        width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0));
+      const legacyLabel = activity ? undefined : { ...this.callLabelContext(t, headerSurface,
+        width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0)), hideCallStatus: true };
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
         .when(open || failed, el => el.rounded(TOOL_RADIUS))
@@ -2941,8 +2941,8 @@ export class RpcPreviewView {
         .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
       const typedCtx = {
         ...ctx, ...this.callLabelContext(t, expandedSurface, width),
-        markdownParent: activityRow ? expandedSurface : ctx.markdownParent,
-        hideCallStatus: activityRow, narrowSpecialty: compactToolCard, copyEnd,
+        markdownParent: activityRow || failed ? expandedSurface : ctx.markdownParent,
+        hideCallStatus: true, narrowSpecialty: compactToolCard, copyEnd,
         paintSpecialtyFold: (expanded, hot, surface) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1)
           .items_center().justify_center()
           .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)
@@ -3305,7 +3305,13 @@ export class RpcPreviewView {
       })
       .child("Jump to latest");
     const ring = style => style.border_2().border_color(t.accent);
-    return h_flex().h(jump.band).w_full().pt(JUMP_GUTTER).pb(jump.gap).items_center().bg(t.background)
+    const fadeHeight = Math.min(this.viewportHeight(column), SHARED_HISTORY_FADE_HEIGHT + jump.band);
+    const transparent = `${t.background.slice(0, 7)}00`;
+    const background = Background.linear_gradient(HISTORY_FADE_ANGLE, transparent,
+      Background.stop(t.background, (fadeHeight - jump.band) / fadeHeight));
+    const fade = window.paint_path(RECT_SHAPE, background).absolute().bottom_0().left_0().w_full().h(fadeHeight);
+    return h_flex().relative().h(jump.band).w_full().pt(JUMP_GUTTER).pb(jump.gap).items_center()
+      .child(fade)
       .when(!!this.activity, band => band.justify_center())
       .when(!this.activity, band => band.justify_end().pr(Math.max(INSET, (column.width - this.bodyWidth(column)) / 2)))
       .child(typeof pill.focus_visible === "function" ? pill.focus_visible(ring) : pill.focus(ring));
@@ -3647,7 +3653,7 @@ export class RpcPreviewView {
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
-      // Keep scrollbars above both the fades and the opaque Jump to latest bands.
+      // Keep scrollbars above the fades and Jump to latest controls.
       if (this.chat.rows.length && this.viewportHeight(this.chat) > 0) area.child(div().absolute().top_0().left_0().w(chatWidth)
         .h(this.viewportHeight(this.chat)).child(paintLogicalScrollbar(this, this.chat, t, this.viewportHeight(this.chat))));
       if (split.open && this.activity.rows.length && this.viewportHeight(this.activity) > 0) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
