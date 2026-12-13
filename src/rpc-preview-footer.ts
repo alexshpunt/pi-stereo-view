@@ -111,7 +111,6 @@ export class RpcPreviewFooter {
       }
       return result;
     };
-    return { footer: this.transientNotice ? [{ id: "notice:info", text: this.transientNotice }] : expand(footer),
-      footerRight: expand(footerRight), context, session };
+    return { footer: expand(footer), footerRight: expand(footerRight), context, session };
   }
 }
