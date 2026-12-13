@@ -123,7 +123,8 @@ export class RpcPreviewClient {
     return new Promise(resolve => {
       const finish = result => { if (this.pending.delete(rq)) resolve(result); };
       this.pending.set(rq, finish);
-      if (op !== "history-page") this.cx.timer.after(ASSET_TIMEOUT_MS, () => finish(null));
+      // Composer commands may run indefinitely; the broker bounds ordinary prompt validation itself.
+      if (op !== "history-page" && op !== "prompt") this.cx.timer.after(ASSET_TIMEOUT_MS, () => finish(null));
       try { this.stream.write(line); }
       catch { finish(null); }
     });
