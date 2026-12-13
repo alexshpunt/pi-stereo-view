@@ -1161,17 +1161,18 @@ export class RpcPreviewView {
       column.pastTop = pastTop;
       this.wake();
     }
-    if (column.pendingScroll) {
+    const wasPending = column.pendingScroll;
+    if (wasPending) {
       column.pendingScroll = false;
       column.scrollTarget = undefined;
-    } else if (atEnd && column.anchor) {
-      // A clamped Go to is a real bottom landing. Return to tail
-      // following now, so a later reflow cannot drop that landing.
+    }
+    if (direction === "earlier" || (!wasPending && !atEnd && !column.anchor && column.follow)) {
+      // Moving away from the tail is intent even within the end tolerance.
+      // A page or measurement reflow must not switch following back on.
+      column.follow = false;
+    } else if (atEnd && (direction === "newer" || column.anchor)) {
       column.anchor = undefined;
       column.follow = true;
-    } else if (!column.anchor && atEnd !== column.follow) {
-      column.follow = atEnd;
-      this.wake();
     }
     if (column.follow && column.page) {
       this.followTail(column);
@@ -2967,9 +2968,10 @@ export class RpcPreviewView {
 
   jumpState(column) {
     if (!column.rows.length || (!this.activity && column.follow)) return undefined;
-    const atEnd = column.pendingScroll && column.anchor?.offset !== undefined
-      ? column.anchor.offset + this.viewportHeight(column) >= column.starts.at(-1) - END_SLOP
-      : nearEnd(column.scroll);
+    const atEnd = column.follow || (column.rows.at(-1)?.kind !== "history-gap" &&
+      (column.pendingScroll && column.anchor?.offset !== undefined
+        ? column.anchor.offset + this.viewportHeight(column) >= column.starts.at(-1) - END_SLOP
+        : nearEnd(column.scroll)));
     if (atEnd) return undefined;
     const height = Math.max(JUMP_HEIGHT, (this.metaRole(column).lineHeightDip ?? this.metaRole(column).sizeDip) + JUMP_GUTTER * 2);
     const gap = this.activity ? JUMP_COMPOSER_GAP : JUMP_GUTTER;
