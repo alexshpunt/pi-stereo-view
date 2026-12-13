@@ -2,17 +2,17 @@ import type { Message, TextRow } from "./rpc-preview-history.ts";
 
 export type SendMode = "steer" | "followUp";
 export type PendingSend = { mode: SendMode; state: "sending" | "queued" };
-export type SendReceipt = { mode: SendMode; at: number };
+export type SendReceipt = { mode: SendMode; at: number; pendingId?: string };
 type Item = { id: string; text: string; mode: SendMode };
 
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(text => typeof text === "string");
 
-/** Pi's queue snapshots are authoritative; the outstanding request is not a queue item. */
+/** Queue snapshots track pending sends; a removed item remains visible until delivery or settlement. */
 export class RpcPreviewSendQueue {
   private queues: Record<SendMode, Item[]> = { steer: [], followUp: [] };
   private nextId = 0;
   private sending?: Item;
-  private delivering?: Item;
+  private delivering: Item[] = [];
 
   begin(text: string, mode: SendMode): void {
     this.sending = this.item(text, mode);
@@ -23,12 +23,12 @@ export class RpcPreviewSendQueue {
   }
 
   settle(): void {
-    this.delivering = undefined;
+    this.delivering = [];
   }
 
   clear(): void {
     this.finish();
-    this.delivering = undefined;
+    this.delivering = [];
     this.queues = { steer: [], followUp: [] };
   }
 
@@ -65,21 +65,21 @@ export class RpcPreviewSendQueue {
       });
       for (const { items, used } of byText.values()) removed.push(...items.slice(used));
     }
-    if (removed.length) this.delivering = removed.length === 1 ? removed[0] : undefined;
+    this.delivering.push(...removed);
     return true;
   }
 
   /** A dequeue alone is not delivery (for example after clearing the queue). */
   messageStarted(message: Message, at: number): SendReceipt | undefined {
-    const candidate = this.delivering;
-    this.delivering = undefined;
-    if (!candidate || message.role !== "user") return;
+    if (message.role !== "user") return;
     const content = message.content;
     const text = typeof content === "string" ? content : content?.find(block => block.type === "text")?.text;
     // Pi can append resize hints when it normalizes a queued image at delivery.
-    if (text === candidate.text || (Array.isArray(content) && content.some(block => block.type === "image") && text?.startsWith(`${candidate.text}\n\n`))) {
-      return { mode: candidate.mode, at };
-    }
+    const index = this.delivering.findIndex(candidate => text === candidate.text ||
+      (Array.isArray(content) && content.some(block => block.type === "image") && text?.startsWith(`${candidate.text}\n\n`)));
+    if (index < 0) return;
+    const [candidate] = this.delivering.splice(index, 1);
+    return { mode: candidate!.mode, at, pendingId: candidate!.id };
   }
 
   rows(): TextRow[] {
@@ -89,8 +89,10 @@ export class RpcPreviewSendQueue {
     });
     const pending = this.sending;
     return [
+      ...this.delivering.filter(item => item.mode === "steer").map(item => make(item, "queued")),
       ...steer.map(item => make(item, "queued")),
       ...(pending?.mode === "steer" ? [make(pending, "sending")] : []),
+      ...this.delivering.filter(item => item.mode === "followUp").map(item => make(item, "queued")),
       ...followUp.map(item => make(item, "queued")),
       ...(pending?.mode === "followUp" ? [make(pending, "sending")] : []),
     ];

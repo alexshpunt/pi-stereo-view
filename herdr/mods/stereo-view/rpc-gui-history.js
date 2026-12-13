@@ -22,7 +22,11 @@ export class RpcGuiHistory {
     /** @type {(RpcPreviewRow | RpcDeliveryRow | RpcSendActivityRow)[]} */
     const result = [];
     for (const row of rows) {
-      if (row.pendingSend) { result.push(row); continue; }
+      if (row.pendingSend) {
+        const delivery = row.kind === "user" ? this.#delivery(row) : null;
+        result.push(delivery ? { ...row, kind: "delivery", turn, delivery } : row);
+        continue;
+      }
       // An ephemeral notice belongs to the current turn without creating a turn boundary.
       if (row.kind === "extension-notice") {
         result.push(row.turn === turn ? row : { ...row, turn });
@@ -50,7 +54,8 @@ export class RpcGuiHistory {
       if (!delivery && turn === current) projected = row;
       else if (!projected || projected.turn !== turn) {
         projected = delivery
-          ? { ...row, kind: "delivery", turn, delivery }
+          ? { ...row, kind: "delivery", turn, delivery,
+            ...(row.sendReceipt?.pendingId ? { id: row.sendReceipt.pendingId, sourceId: row.id } : {}) }
           : { ...row, turn };
         this.#projected.set(row, projected);
       }

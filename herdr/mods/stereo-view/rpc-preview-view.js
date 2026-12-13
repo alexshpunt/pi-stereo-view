@@ -933,7 +933,7 @@ export class RpcPreviewView {
       if (this.usageOnlyRow(row)) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
-      if (!this.activity) return row.kind !== "reasoning" && !row.pendingSend;
+      if (!this.activity) return row.kind !== "reasoning" && (!row.pendingSend || row.kind === "delivery");
       if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
       if (row.kind === "delivery") return false;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
@@ -2027,7 +2027,8 @@ export class RpcPreviewView {
     if (row.kind === "tool") {
       return collectToolCopy(offset => this.client.request("copy-tool", { id: row.id, offset }));
     }
-    const result = await this.client.request("copy", { id: row.id });
+    if (row.pendingSend) return row.copyText ?? row.text;
+    const result = await this.client.request("copy", { id: row.sourceId ?? row.id });
     if (typeof result?.text !== "string") throw new Error(result?.error ?? "Could not copy this message.");
     return result.text;
   }
@@ -2119,7 +2120,8 @@ export class RpcPreviewView {
     const caption = delivery.caption ?? sender;
     const tooltip = delivery.title ? [title, caption].filter(Boolean).join(" · ")
       : `${sender} · Sender unavailable: unverified delivery in saved history`;
-    const description = delivery.title ? tooltip : `Herdr message · ${tooltip}`;
+    const status = row.pendingSend ? (row.pendingSend.state === "sending" ? "Sending…" : "Queued") : "";
+    const description = [delivery.title ? tooltip : `Herdr message · ${tooltip}`, status].filter(Boolean).join(" · ");
 
     const compact = this.activityTextWidth(this.bodyWidth(column), false) < NARROW_ACTIVITY_BODY_MIN;
     const base = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
@@ -2145,7 +2147,8 @@ export class RpcPreviewView {
           .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate()), this.type.roles["chrome.title"]).tooltip(tooltip))
         .when(!!caption && (open || !compact || !delivery.title || delivery.herdr), el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
           .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
-        .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))), row, t));
+        .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))
+        .when(!!status, el => el.child(this.deliveryLabel(status, div().flex_none().text_color(t.muted))))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface)));
     const actions = this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr);
