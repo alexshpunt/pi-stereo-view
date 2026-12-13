@@ -35,7 +35,7 @@ afterEach(async () => {
     await closed;
   }
   core = undefined;
-  if (directory) rmSync(directory, { recursive: true, force: true });
+  if (directory) rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   if (socketDirectory) rmSync(socketDirectory, { recursive: true, force: true });
 });
 
@@ -83,8 +83,13 @@ async function setup() {
   writeFileSync(hc, `#!${process.execPath}
 const fs = require("node:fs");
 const path = process.env.CASE_FILE;
+// Core serializes label mutations; preserve that guarantee across hc processes.
+if (process.argv[2] !== "locked") {
+  const result = require("node:child_process").spawnSync("/usr/bin/flock", ["-x", path + ".lock", process.execPath, __filename, "locked", ...process.argv.slice(2)], { stdio: "inherit" });
+  process.exit(result.status ?? 1);
+}
 const record = JSON.parse(fs.readFileSync(path));
-const [operation, terminal, , ...fields] = process.argv.slice(2);
+const [operation, terminal, , ...fields] = process.argv.slice(3);
 if (terminal !== record.terminal) process.exit(2);
 if (operation === "label") {
   for (const field of fields) { const i = field.indexOf("="); record.labels[field.slice(0, i)] = field.slice(i + 1); }
@@ -124,8 +129,8 @@ console.log(JSON.stringify(record));
   }
   const child = start([process.execPath, runtime, "launch", "--no-tools", "--model", "offline/fixture", "--thinking", "off"], work, env);
   writeFileSync(stateFile, JSON.stringify({ pid: child.pid, terminal: "t9", keep: true, state: "live", labels: {} }));
-  async function until<T>(check: () => T | undefined): Promise<T> {
-    const deadline = performance.now() + 38_000;
+  async function until<T>(check: () => T | undefined, timeout = 38_000): Promise<T> {
+    const deadline = performance.now() + timeout;
     do {
       const result = check();
       if (result !== undefined) return result;
@@ -134,12 +139,12 @@ console.log(JSON.stringify(record));
       }
       await sleep(20);
     } while (performance.now() < deadline);
-    throw new Error(`Timed out: ${stderr}`);
+    throw new Error(`Timed out; Core state: ${JSON.stringify(state())}; pane exit: ${pane?.exitCode}/${pane?.signalCode}; stderr: ${stderr}`);
   }
   const route = () => until(() => {
     const label = state().labels["herdr.rpc"];
     return label ? JSON.parse(label) as Route : undefined;
-  });
+  }, 70_000); // Startup can consume the production 60-second wait limit.
   const requests = () => existsSync(promptsFile)
     ? readFileSync(promptsFile, "utf8").trim().split("\n").map(line => JSON.parse(line) as { type: string; message?: string; streamingBehavior?: string }) : [];
   const events = (): Array<{ event: string; value: Record<string, unknown> }> => existsSync(stateFile + ".events")

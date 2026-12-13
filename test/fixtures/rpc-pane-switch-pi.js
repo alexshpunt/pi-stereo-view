@@ -25,14 +25,18 @@ if (args[0] !== "--mode") {
       if (process.env.PI_HERDR_TEST_HC) {
         execFileSync(process.env.PI_HERDR_TEST_HC, ["label", HC_TERMINAL_ID, "--json", `herdr.pi=${label}`]);
       } else {
-        const record = JSON.parse(readFileSync(CASE_FILE));
-        record.labels["herdr.pi"] = label;
-        record.parent = process.ppid;
-        record.recovered = args.includes("--herdr-workflow-recovery");
-        record.childArgs = args;
-        record.child = { cwd: process.cwd(), sessionFile, ...login };
-        writeFileSync(CASE_FILE + ".next", JSON.stringify(record));
-        renameSync(CASE_FILE + ".next", CASE_FILE);
+        // Match Core's serialized label updates when the supervisor publishes progress concurrently.
+        const child = { parent: process.ppid, recovered: args.includes("--herdr-workflow-recovery"),
+          childArgs: args, child: { cwd: process.cwd(), sessionFile, ...login } };
+        execFileSync("/usr/bin/flock", ["-x", CASE_FILE + ".lock", process.execPath, "-e", `
+          const fs = require("node:fs");
+          const [path, label, child] = process.argv.slice(1);
+          const record = JSON.parse(fs.readFileSync(path));
+          Object.assign(record, JSON.parse(child));
+          record.labels["herdr.pi"] = label;
+          fs.writeFileSync(path + ".next", JSON.stringify(record));
+          fs.renameSync(path + ".next", path);
+        `, CASE_FILE, label, JSON.stringify(child)]);
       }
     };
     if (CASE_FAILURE === "delayed-label" || CASE_FAILURE === "cold-delayed-label") setTimeout(publishLabel, 13_000);
