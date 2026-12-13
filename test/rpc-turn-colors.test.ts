@@ -1,6 +1,9 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { rpcActivityBandSurface, rpcReplySurface, rpcActionColor, rpcActionLayers, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor, rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcRowSurface, rpcTurnColors } from "../herdr/mods/stereo-view/rpc-turn-colors.js";
-import { defaults } from "../src/preferences.ts";
+import { rpcActivityBandSurface, rpcBubbleSurface, rpcReplySurface, rpcActionColor, rpcActionLayers, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor, rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcRowSurface, rpcTurnColors } from "../herdr/mods/stereo-view/rpc-turn-colors.js";
+import { defaults, loadPreferences, savePreferences } from "../src/preferences.ts";
 
 const channels = (color: string) => color.slice(1).match(/../g)!.map(part => parseInt(part, 16));
 const distance = (a: string, b: string) => Math.max(...channels(a).map((part, i) => Math.abs(part - channels(b)[i]!)));
@@ -30,6 +33,75 @@ const themes = [
   { name: "Paper", background: "#ffffff", foreground: "#1b1b1e", card: "#f6f6f6", min: 1.05, max: 1.11 },
   { name: "Ink", background: "#111720", foreground: "#eeeeef", card: "#202630", min: 1.07, max: 1.16 },
 ];
+
+describe("GUI chat bubble colors", () => {
+  test("restores independent user and agent color settings and defaults missing choices to Auto", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "stereo-bubble-colors-"));
+    const file = path.join(directory, "preferences.json");
+    try {
+      await writeFile(file, JSON.stringify({ side: "left", chatWidth: null }));
+      expect(await loadPreferences(file)).toMatchObject({ userBubbleColor: "auto", agentBubbleColor: "auto" });
+      const colors = { userBubbleColor: "#314159", agentBubbleColor: "#abcdef" };
+      await savePreferences(file, { ...defaults, ...colors });
+      expect(await loadPreferences(file)).toMatchObject(colors);
+      await writeFile(file, JSON.stringify({ side: "left", chatWidth: null, userBubbleColor: "not-a-color" }));
+      await expect(loadPreferences(file)).rejects.toThrow();
+      await writeFile(file, JSON.stringify({ side: "left", chatWidth: null, agentBubbleColor: "#12345" }));
+      await expect(loadPreferences(file)).rejects.toThrow();
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+  test.each(themes)("keeps user and assistant defaults distinct and equally light in $name", ({ background, foreground }) => {
+    const theme = { background, foreground };
+    expect(defaults.userBubbleColor).toBe("auto");
+    expect(defaults.agentBubbleColor).toBe("auto");
+    for (let turn = 0; turn <= 16; turn++) {
+      const user = rpcBubbleSurface(theme, turn, "user", defaults);
+      const agent = rpcBubbleSurface(theme, turn, "assistant", defaults);
+      expect(user).not.toBe(agent);
+      expect(contrast(user, agent)).toBeLessThan(1.01);
+      expect(rpcBubbleSurface(theme, turn, "user", {})).toBe(user);
+      expect(rpcBubbleSurface(theme, turn, "assistant", {})).toBe(agent);
+    }
+  });
+
+  test("keeps Ink user bubbles visibly blue while assistant bubbles stay neutral", () => {
+    const theme = { background: "#111720", foreground: "#eeeeef" };
+    for (let turn = 0; turn <= 16; turn++) {
+      const user = channels(rpcBubbleSurface(theme, turn, "user", defaults));
+      const agent = channels(rpcBubbleSurface(theme, turn, "assistant", defaults));
+      expect(user[2]! - user[0]!).toBeGreaterThanOrEqual(12);
+      expect(user[2]! - agent[2]!).toBeGreaterThanOrEqual(12);
+      expect(Math.max(...agent) - Math.min(...agent)).toBeLessThanOrEqual(2);
+    }
+  });
+
+  test.each(themes)("applies independent configured colors in $name", ({ background, foreground }) => {
+    const theme = { background, foreground };
+    const settings = { userBubbleColor: "#314159", agentBubbleColor: "#abcdef", turns: false };
+    expect(rpcBubbleSurface(theme, 1, "user", settings)).toBe(settings.userBubbleColor);
+    expect(rpcBubbleSurface(theme, 1, "assistant", settings)).toBe(settings.agentBubbleColor);
+    expect(rpcBubbleSurface(theme, 1, "user", { ...settings, agentBubbleColor: "#125724" })).toBe(settings.userBubbleColor);
+    expect(rpcBubbleSurface(theme, 1, "assistant", { ...settings, userBubbleColor: "#125724" })).toBe(settings.agentBubbleColor);
+  });
+
+  test.each(themes)("tints each turn subtly without overwhelming configured colors in $name", ({ background, foreground }) => {
+    const theme = { background, foreground };
+    const base = "#b0b0b0";
+    const settings = { userBubbleColor: base, agentBubbleColor: base };
+    for (const role of ["user", "assistant"] as const) {
+      const colors = new Set<string>();
+      for (let turn = 1; turn <= 16; turn++) {
+        const tinted = rpcBubbleSurface(theme, turn, role, settings);
+        colors.add(tinted);
+        // A hint, not a solid turn color: even at full strength the hue only
+        // changes a few byte values of a mid-gray configured surface.
+        expect(distance(tinted, base)).toBeLessThanOrEqual(5);
+        expect(rpcBubbleSurface(theme, turn, role, { ...settings, turns: false })).toBe(base);
+      }
+      expect(colors.size).toBeGreaterThan(1);
+    }
+  });
+});
 
 describe("GUI hover hierarchy", () => {
   test.each(themes)("keeps a quiet $name reply without flattening its chip or action", ({ name, background, foreground }) => {

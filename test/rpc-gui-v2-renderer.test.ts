@@ -114,6 +114,67 @@ function open(tree: Element, id: string) {
   tree.byId(id).fire("on_click");
 }
 
+test("keeps consecutive replies in one bubble until the next visible user message", () => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "First request", turn: 1 },
+    { id: "first", kind: "assistant", text: "First answer", timestamp: 345_000, turn: 1 },
+    { id: "delivery", kind: "user", text: '<hc from="t1">Background update</hc>', turn: 2 },
+    { id: "second", kind: "assistant", text: "Second answer", timestamp: 346_000, turn: 2 },
+    { id: "third", kind: "assistant", text: "Third answer", timestamp: 347_000, turn: 3 },
+    { id: "next-human", kind: "user", text: "Next request", turn: 4 },
+    { id: "next-reply", kind: "assistant", text: "Next answer", timestamp: 348_000, turn: 4 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const tree = draw();
+    const chat = [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
+    const nodes = [...chat.walk()];
+    for (const id of ["first", "second", "third", "next-reply"]) expect(nodes.some(node => node.identifier === `rpc-reply-part-${id}`)).toBe(true);
+    expect(nodes.filter(node => String(node.identifier).startsWith("rpc-copy-")).map(node => node.identifier)).toEqual([
+      "rpc-copy-human", "rpc-copy-first", "rpc-copy-next-human", "rpc-copy-next-reply",
+    ]);
+    expect(nodes.filter(node => String(node.identifier).startsWith("rpc-clock-")).map(node => node.identifier)).toEqual([
+      "rpc-clock-first", "rpc-clock-next-reply",
+    ]);
+  } finally { close(); }
+});
+
+test("GUI bubbles have radius 8 and do not draw turn separators", () => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "First request", turn: 1 },
+    { id: "first", kind: "assistant", text: "First answer", turn: 1 },
+    { id: "next-human", kind: "user", text: "Next request", turn: 2 },
+    { id: "next-reply", kind: "assistant", text: "Next answer", turn: 2 },
+  ];
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const tree = draw();
+    for (const id of ["human", "first", "next-human", "next-reply"]) {
+      const part = tree.byId(`rpc-turn-part-${id}`);
+      expect([...part.walk()].some(node => node.styles.get("rounded")?.[0] === 8 && node.styles.has("bg"))).toBe(true);
+    }
+    for (const column of [view.chat, view.activity]) for (let i = 0; i < column.rows.length; i++) expect(view.turnGap(column, i)).toBe(0);
+  } finally { close(); }
+});
+
+test("usage and the GUI stripe default off, including absent settings", () => {
+  expect(defaults.showModelUsage).toBe(false);
+  expect(defaults.guiTurnStripe).toBe(false);
+  const { view, close } = renderSession("Paper", 520, []);
+  try {
+    const row = { usage: { input: 123, output: 45 } };
+    for (const settings of [{}, { showModelUsage: false }]) {
+      view.display = settings;
+      expect(view.visibleUsage(row)).toBeUndefined();
+      expect(view.turnStripeWidth()).toBe(0);
+    }
+    view.display = { showModelUsage: true };
+    expect(view.visibleUsage(row)).toEqual(row.usage);
+  } finally { close(); }
+});
+
 test("agent deliveries appear only in Activity after delivery while user sends stay in Chat", () => {
   const fixture = renderSession("Paper", 520, []);
   try {
@@ -140,6 +201,7 @@ test("agent deliveries appear only in Activity after delivery while user sends s
     expect(view.activity.rows.find((row: { id: string }) => row.id === "agent")).toMatchObject({ kind: "delivery", delivery: { body: "A progress update" } });
   } finally { fixture.close(); }
 });
+
 test("returning to the live tail after paging cancels an older request", async () => {
   const fixture = renderSession("Paper", 520, []);
   try {
