@@ -102,6 +102,26 @@ describe("RPC reasoning", () => {
     expect(tools.every(row => row.ownerTimestamp === 1200 && row.startedAt === undefined)).toBe(true);
   });
 
+  it("attaches response usage to reasoning or the first tool, never a stats-only Activity row", () => {
+    const history = new RpcPreviewHistory();
+    const usage = { input: 42, output: 7, cost: { total: 0.01 } };
+    const call = (id: string) => ({ type: "toolCall", id, name: "test_tool" });
+    history.commit({ leafId: "c", entries: [
+      { type: "message", id: "a", parentId: null, message: { role: "assistant", usage,
+        content: [call("first"), call("second")] } },
+      { type: "message", id: "b", parentId: "a", message: { role: "assistant", usage,
+        content: [call("before-thought"), thinking("Reasoning"), call("after-thought")] } },
+      { type: "message", id: "c", parentId: "b", message: { role: "assistant", usage, content: [t("Answer")] } },
+    ] });
+    const rows = history.rows();
+    const tools = rows.filter(row => row.kind === "tool");
+    expect(tools[0]?.responseUsage).toContain("↑42");
+    expect(tools.slice(1).every(row => row.responseUsage === undefined)).toBe(true);
+    expect(rows.filter(row => row.kind === "reasoning")).toHaveLength(1);
+    expect(rows.find(row => row.kind === "reasoning")?.usage).toContain("↑42");
+    expect(rows.find(row => row.kind === "assistant")?.usage).toContain("↑42");
+  });
+
   it("keeps a blank reasoning block out of the timeline before and after it ends", () => {
     const history = new RpcPreviewHistory();
     const assistant = (content: Message["content"]): Message => ({ role: "assistant", content });

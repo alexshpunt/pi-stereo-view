@@ -133,7 +133,7 @@ class HandoffRefusal extends Error {
 }
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
-  timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
+  timestamp?: number; clock?: string; usage?: string; responseUsage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
   title?: string; caption?: string; herdr?: true;
   lane?: "chat"; severity?: import("../src/rpc-f-notices.ts").NoticeSeverity;
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; receiptClock?: string;
@@ -148,7 +148,7 @@ function summarize(row: HistoryRow, version: number): WireRow {
     const owner = timestampLabel(row.ownerTimestamp);
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
     return { id: row.id, kind: row.kind, name: row.name, turn: row.turn, callId: row.callId,
-      startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage,
+      startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage, responseUsage: row.responseUsage,
       terminals: row.terminals, ...toolCallHeader(row), version };
   }
   if (row.kind === "reasoning") {
@@ -169,7 +169,7 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (a.kind === "tool" && b.kind === "tool") {
     return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId &&
       a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
-      a.usage === b.usage && a.originalArgs === b.originalArgs && a.callId === b.callId &&
+      a.usage === b.usage && a.responseUsage === b.responseUsage && a.originalArgs === b.originalArgs && a.callId === b.callId &&
       JSON.stringify(a.terminals) === JSON.stringify(b.terminals) &&
       a.result?.content === b.result?.content && a.result?.details === b.result?.details &&
       a.result?.structuredContent === b.result?.structuredContent && a.durationMs === b.durationMs && a.nested === b.nested;
