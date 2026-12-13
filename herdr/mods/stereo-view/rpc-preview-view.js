@@ -1978,7 +1978,7 @@ export class RpcPreviewView {
       }).child(h_flex().w_full().min_w(0).h(this.toolHeight()).items_center().gap(this.activityColumnGap())
         .child(leading)
         .child(this.deliveryLabel(title, div().flex_none().text_color(t.foreground)
-          .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate()), this.type.roles["activity.section"]).tooltip(tooltip))
+          .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate()), this.type.roles["chrome.title"]).tooltip(tooltip))
         .when(!!caption && (open || !compact || !delivery.title || delivery.herdr), el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
           .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
         .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))), row, t));
@@ -2137,7 +2137,7 @@ export class RpcPreviewView {
   }
 
   metaRole(column = this.chat) {
-    return this.type.roles[this.activity ? column === this.activity ? "activity.meta" : "chat.meta" : "legacy.stereoPreviewMeta"];
+    return this.type.roles[this.activity ? column === this.activity ? "chrome.tab" : "chat.meta" : "legacy.stereoPreviewMeta"];
   }
 
   codeRole() { return this.type.roles[this.activity ? "code.block" : "legacy.stereoPreviewCode"]; }
@@ -2156,9 +2156,7 @@ export class RpcPreviewView {
 
   toolHeight() {
     if (!this.activity) return Math.max(TOOL_HEIGHT, this.metaRole().sizeDip + LEGACY_TOOL_VERTICAL_ROOM);
-    const { roles } = this.type;
-    const line = Math.ceil(Math.max(roles["activity.section"].lineHeightDip, roles["activity.meta"].lineHeightDip,
-      roles["code.toolName"].lineHeightDip, roles["code.toolHint"].lineHeightDip));
+    const line = Math.ceil(this.metaRole(this.activity).lineHeightDip);
     return Math.max(this.clockInkHeight(this.activity) + 2 * CLOCK_OUTSET, line + TOOL_VERTICAL_ROOM);
   }
 
@@ -2513,13 +2511,13 @@ export class RpcPreviewView {
   callLabelContext(t, surface, width) {
     const body = this.bodyRole(this.activity), code = this.codeRole();
     const meta = this.metaRole(this.activity);
-    const headerRole = role => ({ ...role, lineHeight: meta.lineHeight, lineHeightDip: meta.lineHeightDip });
-    const toolHint = this.activity ? headerRole(this.type.roles["code.toolHint"]) : code;
-    const toolName = this.activity ? headerRole(this.type.roles["code.toolName"]) : code;
+    const title = this.type.roles["chrome.title"];
+    const toolHint = this.activity ? { ...meta, family: code.family } : code;
+    const toolName = this.activity ? { ...title, family: code.family } : code;
     return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
       monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
       metaRole: meta, sectionRole: this.activity ? this.type.roles["activity.section"] : body,
-      boldWeight: this.type.weights.label,
+      boldWeight: this.activity ? title.weight : this.type.weights.label,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
       paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
@@ -2552,7 +2550,7 @@ export class RpcPreviewView {
     const firstLineEndInset = showActions ? reserved : 0;
     const firstLineActionOverlay = showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false);
-    const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay };
+    const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay, singleLine: true };
     const height = callLabelHeight(shown, ctx);
     const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
       .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
@@ -2658,7 +2656,7 @@ export class RpcPreviewView {
           row.id, style => style.border_2().border_color(t.accent)))
         .when(!activity && !chatAsk, button => button.focus(style => style.border_2().border_color(t.accent)))
         .accessibility_label(label)
-        .when(!activity, button => button.tooltip(label))
+        .tooltip(label)
         .on_click(() => {
           this.toggleDisclosure(column, row);
           if (!open && this.client && !this.client.closed) this.fetch(this.tools, row, "tool");
