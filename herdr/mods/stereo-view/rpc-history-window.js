@@ -20,7 +20,7 @@ export async function seekOldestHistory(request, hasLaneRows, isCurrent, enough 
   return seekLaneHistory(request, { kind: "oldest" }, "newer", hasLaneRows, isCurrent, enough);
 }
 
-function joinPages(earlier, later) {
+export function joinPages(earlier, later) {
   const rows = new Map();
   for (const row of [...earlier.rows, ...later.rows]) rows.set(row.id ?? row, row);
   return { ...later, start: earlier.start, before: earlier.before, first: earlier.first,

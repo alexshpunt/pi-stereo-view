@@ -54,7 +54,7 @@ import { rpcTurnStripeGeometry, rpcTurnStripeSpans, rpcTurnStripeWidth } from ".
 import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
-import { historyGaps, historyRequest, historyScrollDirection, seekOldestHistory, seekLaneHistory } from "./rpc-history-window.js";
+import { historyGaps, historyRequest, historyScrollDirection, joinPages, seekOldestHistory, seekLaneHistory } from "./rpc-history-window.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
@@ -869,8 +869,21 @@ export class RpcPreviewView {
         return;
       }
       const offset = column.scroll.offset().y;
-      const at = column.starts.findIndex(y => y > offset) - 1;
-      const anchor = column.rows[at];
+      const at = Math.max(0, column.starts.findIndex(y => y > offset) - 1);
+      const anchorAt = column.rows.findIndex((row, i) => i >= at && row.kind !== "history-gap" &&
+        row.kind !== "startup" && column.starts[i] < offset + this.viewportHeight(column));
+      const anchor = column.rows[anchorAt];
+      const anchorOffset = anchor ? offset - column.starts[anchorAt] : 0;
+      // A boundary request replaces the window. Keep the adjacent old window
+      // until the visible row can be carried across that replacement.
+      if (direction && anchor && Number.isSafeInteger(source?.start) && Number.isSafeInteger(page.start) &&
+          Number.isSafeInteger(source.sourceCount) && Number.isSafeInteger(page.sourceCount)) {
+        const current = { ...source, rows: column.page?.rows ?? this.historyRows };
+        const [earlier, later] = page.start < current.start ? [page, current] : [current, page];
+        if (earlier.start + earlier.sourceCount >= later.start) {
+          page = { ...joinPages(earlier, later), firstInLane: earlier.firstInLane, lastInLane: later.lastInLane };
+        }
+      }
       column.follow = false;
       const latestTotal = this.historyWindow?.total;
       if (latestTotal !== undefined && (page.total === undefined || latestTotal > page.total)) {
@@ -884,7 +897,10 @@ export class RpcPreviewView {
       else if (query.kind === "tail") {
         column.follow = true;
         this.scrollEnd(column);
-      } else if (!anchor || anchor.kind === "history-gap" || !column.index.has(anchor.id)) {
+      } else if (anchor && column.index.has(this.savedRowId(anchor.id))) {
+        const index = column.index.get(this.savedRowId(anchor.id));
+        this.scrollColumnTo(column, Math.max(0, column.starts[index] + anchorOffset), "page anchor");
+      } else {
         const startOfLoaded = column.rows[0]?.kind === "history-gap" ? column.starts[1] : 0;
         const endOfLoaded = column.rows.at(-1)?.kind === "history-gap" ? column.starts.at(-2) : column.starts.at(-1);
         this.scrollColumnTo(column, query.kind === "before"
