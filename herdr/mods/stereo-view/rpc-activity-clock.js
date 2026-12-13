@@ -1,4 +1,4 @@
-const LONG_CLOCK = "00:00:00";
+const LONG_CLOCK = "Sep 30 00:00:00";
 const SHORT_CLOCK = "00:00";
 
 export const CLOCK_INK_PAD = 2;

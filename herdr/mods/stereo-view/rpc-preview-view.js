@@ -1179,6 +1179,17 @@ export class RpcPreviewView {
       return;
     }
     this.trackHistoryWindow(column, offset, direction);
+    // Do not leave the reader inside an estimated, unloaded range while a
+    // page is in flight: keep the nearest loaded rows on screen instead.
+    if (column.pageRequest || column.historyRetry) {
+      const first = column.rows[0];
+      const last = column.rows.at(-1);
+      if (first?.kind === "history-gap" && offset < first.height) {
+        this.scrollColumnTo(column, first.height);
+      } else if (last?.kind === "history-gap" && offset + sample.height > sample.extent - last.height) {
+        this.scrollColumnTo(column, Math.max(0, sample.extent - last.height - sample.height));
+      }
+    }
   }
 
   afterHistoryLayout(column) {
@@ -1537,7 +1548,14 @@ export class RpcPreviewView {
 
   visibleClock(row) {
     if (this.activity && this.display?.showTimestamps === false) return "";
-    return row.clock ?? messageClock(row.kind === "tool" ? row.startedAt : row.timestamp);
+    const timestamp = row.kind === "tool" ? row.startedAt : row.timestamp;
+    const clock = row.clock ?? messageClock(timestamp);
+    if (!clock || !Number.isFinite(timestamp)) return clock;
+    const date = new Date(timestamp);
+    const today = new Date();
+    if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()) return clock;
+    const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()];
+    return `${month} ${date.getDate()} ${clock}`;
   }
 
   visibleUsage(row) { return this.display?.showModelUsage === false ? undefined : row.usage; }
