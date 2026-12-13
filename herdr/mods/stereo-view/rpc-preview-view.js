@@ -3090,7 +3090,7 @@ export class RpcPreviewView {
   }
 
   scrollDebug(column, t) {
-    try { if (globalThis.localStorage?.getItem("stereo-view.scrollDebug") === "off") return null; } catch { /* use the default */ }
+    try { if (globalThis.localStorage?.getItem("stereo-view.scrollDebug") !== "on") return null; } catch { return null; }
     const source = this.historyWindow;
     const lines = [
       `${column.follow ? "following end" : "free"} | y ${Math.round(column.scroll.offset().y)} h ${Math.round(column.scroll.viewport_size().height)}`,
