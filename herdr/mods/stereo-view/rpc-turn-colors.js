@@ -336,8 +336,7 @@ export function rpcCardSurface(theme, color, parent = theme.background) {
   return over(parent, color && rgb(color), dark, dark ? 0.13 : 0.075);
 }
 
-// HSV lets a configured surface keep its brightness and saturation while the turn
-// changes its hue. The short circular interpolation avoids crossing the color wheel.
+// HSV supplies a low-saturation turn tint at the surface's brightness.
 /** @param {RGB} color @returns {[number, number, number]} */
 function toHsv([r, g, b]) {
   r /= 255; g /= 255; b /= 255;
@@ -360,10 +359,14 @@ function fromHsv(hue, saturation, value) {
   return /** @type {RGB} */ (colors[sector % 6].map(channel => channel * 255));
 }
 
+// Keep role identity in the base, and the turn hue a hint rather than a fill.
+const BUBBLE_USER_HUE = 0.59;
+const BUBBLE_USER_SATURATION = 0.16;
+const BUBBLE_TURN_SATURATION = 0.18;
+const BUBBLE_TURN_SHARE = 0.10;
+
 /**
- * A role-specific theme-derived surface or an explicit color, tinted by the
- * same turn hue as the stripe. Configured colors retain their value and nearly
- * all their saturation; a gray gains a little saturation so the hue is visible.
+ * A role-specific theme-derived or configured surface with a subtle turn tint.
  * @param {NativeTheme & {foreground: string, accent?: string}} theme
  * @param {number} turn @param {"user" | "assistant"} role
  * @param {{turns?: boolean, userBubbleColor?: string, agentBubbleColor?: string}} preferences
@@ -375,22 +378,16 @@ export function rpcBubbleSurface(theme, turn, role, preferences) {
   const dark = isDark(background);
   const configured = role === "user" ? preferences.userBubbleColor : preferences.agentBubbleColor;
   const custom = configured && configured !== "auto" ? rgb(configured) : undefined;
-  const themeHue = toHsv(rgb(theme.accent) ?? rgb(theme.foreground) ?? background)[0];
+  const value = toHsv(background)[2];
+  const userValue = dark ? Math.min(1, value + 0.12) : Math.max(0, value - 0.12);
+  const neutral = mix(background, rgb(theme.foreground) ?? (dark ? [255, 255, 255] : [0, 0, 0]), 0.065);
+  const base = custom ?? (role === "user" ? fromHsv(BUBBLE_USER_HUE, BUBBLE_USER_SATURATION, userValue) : neutral);
   const hueColor = turn > 0 && preferences.turns !== false
     ? (dark ? DARK_HUES : LIGHT_HUES)[((turn - 1) * TURN_STRIDE) % DARK_HUES.length] : undefined;
-  const turnHue = hueColor ? toHsv(hueColor)[0] : themeHue;
-  if (custom) {
-    const [baseHue, saturation, value] = toHsv(custom);
-    if (!hueColor) return hex(custom);
-    const delta = ((turnHue - baseHue + 1.5) % 1) - 0.5;
-    const hue = saturation < 0.01 ? turnHue : (baseHue + delta * 0.35 + 1) % 1;
-    return hex(fromHsv(hue, Math.max(saturation, 0.06), value));
-  }
-  const value = toHsv(background)[2];
-  const step = role === "user" ? 0.12 : 0.065;
-  const surfaceValue = dark ? Math.min(1, value + step) : Math.max(0, value - step);
-  const saturation = role === "user" ? 0.23 : 0.10;
-  return hex(fromHsv(turnHue, saturation, surfaceValue));
+  if (!hueColor) return hex(base);
+  const hue = toHsv(hueColor)[0];
+  const tint = fromHsv(hue, BUBBLE_TURN_SATURATION, toHsv(base)[2]);
+  return hex(mix(base, tint, BUBBLE_TURN_SHARE));
 }
 
 /** Compose the native tint layers against the active Herdr theme.

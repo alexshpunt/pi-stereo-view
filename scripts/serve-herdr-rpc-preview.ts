@@ -299,6 +299,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let scrollDiagnosticFile: string | undefined;
   let scrollDiagnosticTimer: ReturnType<typeof setTimeout> | undefined;
   let pasteState: { attached: number; staged: unknown[]; followUpKeys?: string[] } = { attached: 0, staged: [] };
+  const attachmentEpoch = randomUUID();
+  // IDs accepted by Pi but not yet confirmed removed from Paste. Never submit
+  // another message until cleanup succeeds, or they could be sent twice.
+  const acceptedAttachments = new Set<number>();
   let failure: string | undefined;
   let historyFailure: string | undefined;
   let composerFailure: string | undefined;
@@ -411,7 +415,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         const ready = { type: "ready", count: snapshot.length, busy, failure, refreshFailure: attachmentFailure ?? historyFailure ?? composerFailure, display,
           history: activeHead && loadedWindow ? { ...windowInfo(loadedWindow, activeHead), aliases: history.aliases } : undefined,
           dialog: writer === socket ? dialogs.current : undefined,
-          composer: { ...composer, ...pasteState, ...footer.snapshot(), busy,
+          composer: { ...composer, ...pasteState, ...footer.snapshot(), busy, attachmentEpoch,
             ...(startup && startup.sessionId === session?.sessionId
               ? { startup: { ...startup, ...(live?.piVersion ? { piVersion: live.piVersion } : {}),
                 ...(live?.verboseStartup !== undefined ? { verbose: live.verboseStartup } : {}) } } : {}),
@@ -737,7 +741,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
-  async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void): Promise<unknown> {
+  async function clearAcceptedAttachments(): Promise<void> {
+    for (const id of acceptedAttachments) {
+      const result = await rpc("prompt", { message: `/${COMPOSER_COMMAND} ${JSON.stringify({ action: "unstage", id })}` });
+      if ((result as { disposition?: string })?.disposition !== "handled") throw new Error("Pi did not clear a sent attachment.");
+      acceptedAttachments.delete(id);
+    }
+  }
+
+  async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void, accepted: () => Promise<void>): Promise<unknown> {
     const input = live?.headless ? { type: "prompt" as const, fields: { message: text }, command: undefined } : routeRpcInput(text, commands);
     if (input.type !== "prompt" || input.command) throw new Error("Send a message, or put the questions aside before running a command.");
     // Pi runs input hooks and validates the real prompt before reporting that it was queued. Never release the wait for
@@ -748,6 +760,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       acknowledge();
       const deferred = await askHub.deferAnswerWait(waitId) as { error?: unknown };
       if (deferred.error) notice("Message queued. Put the questions aside to release the wait.");
+      await accepted();
     }
     return result;
   }
@@ -1250,6 +1263,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             mutation = true;
             try {
               if (op === "prompt") {
+                // A previous prompt may already have reached Pi even if clearing its
+                // chips failed. Refuse a new send until those exact IDs are gone.
+                await clearAcceptedAttachments();
                 const behavior = message.streamingBehavior ?? "steer";
                 if (behavior !== "steer" && behavior !== "followUp") throw new Error("Unknown message delivery mode.");
                 const answerWait = busy ? askHub.answerWaitId : undefined;
@@ -1258,6 +1274,20 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                 if (typeof message.message !== "string") throw new Error("A prompt is required");
                 const text = message.message.trim() ? message.message : pasteState.staged.length ? "See attached files." : "";
                 if (!text) throw new Error("A prompt is required");
+                // Paste attaches the staged set only to normal messages, not shell
+                // lines or slash commands. Preserve newly staged IDs on cleanup.
+                const sentIds = /^[/!]/.test(text.trim()) ? [] : pasteState.staged.flatMap(item => {
+                  const id = (item as { id?: unknown } | null)?.id;
+                  return Number.isSafeInteger(id) ? [id as number] : [];
+                });
+                let cleaned = false;
+                const accepted = async () => {
+                  if (cleaned) return;
+                  cleaned = true;
+                  for (const id of sentIds) acceptedAttachments.add(id);
+                  try { await clearAcceptedAttachments(); }
+                  catch { notice("Message sent, but its attachments could not be cleared. The next send will retry."); }
+                };
                 let actionNotice: Promise<void> | undefined;
                 const notifySend = () => actionNotice ??= processHub!.action("send", { text });
                 const acknowledge = () => {
@@ -1272,7 +1302,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                     error => send(socket, { type: "response", rq, result: { error: errorMessage(error) } }),
                   );
                 };
-                const deliver = () => waitId ? submitDuringAnswerWait(text, waitId, acknowledge) : submit(text, behavior, acknowledge);
+                const deliver = async () => {
+                  const delivered = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge, accepted) : await submit(text, behavior, acknowledge);
+                  const disposition = (delivered as { disposition?: string })?.disposition;
+                  if (disposition === "started" || disposition === "queued") await accepted();
+                  return delivered;
+                };
                 if (live?.headless) {
                   const entry = headlessMessages.send(randomUUID(), text, deliver);
                   await entry.done;

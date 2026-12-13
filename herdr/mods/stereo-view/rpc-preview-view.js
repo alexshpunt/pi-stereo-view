@@ -58,7 +58,7 @@ import { paintLogicalScrollbar } from "./rpc-logical-scroll.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
-  rpcBubbleSurface, rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcToolErrorSurface, rpcTurnColors } from "./rpc-turn-colors.js";
+  rpcBubbleSurface, rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcSignalColor, rpcStatusColor, rpcToolErrorSurface, rpcTurnColors } from "./rpc-turn-colors.js";
 
 // Tab window placement persists across view remounts for the App session.
 // A transient peek has its own memory and cannot overwrite the tab placement.
@@ -1127,8 +1127,7 @@ export class RpcPreviewView {
 
   turnColors(row, t) {
     if (!this.activity || !this.display || !row.turn) return {};
-    return rpcTurnColors(row.turn, t, this.display,
-      this.turnHover.highlightsTurn(row.turn) || this.goToFlash?.turn === row.turn);
+    return rpcTurnColors(row.turn, t, this.display, this.goToFlash?.turn === row.turn);
   }
 
   rowGap(column, index, activity = column === this.activity) {
@@ -2804,9 +2803,6 @@ export class RpcPreviewView {
     let fill = colors.fill;
     if (onMessage || row.kind === "extension-notice") {
       if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
-      else if (this.turnHover.highlightsRow(row) && this.display?.turns && this.display.turnHover && row.turn) {
-        fill = row.kind === "user" ? rpcRowSurface(t, fill) : rpcReplySurface(t, fill);
-      }
     }
     const bubbleColor = unifiedTypography && onMessage ? rpcBubbleSurface(t, row.turn ?? 0, row.kind, this.display ?? {}) : undefined;
     const ctx = { theme: t, scale: zoom, fontSize: uiSize, fontFamily: ui,
