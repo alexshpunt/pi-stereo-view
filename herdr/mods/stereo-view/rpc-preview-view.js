@@ -3017,10 +3017,10 @@ export class RpcPreviewView {
         this.setActivityOpen(!split.open);
       })
       .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
-    const top = GAP + (this.display?.turns ? TURN_BLOCK_PAD : 0);
-    const box = div().absolute().top(top).size(ACTION_HEIGHT).child(
+    // The control belongs to the divider, not to a scrolling message.
+    const box = div().absolute().top_0().size(ACTION_HEIGHT).child(
       this.keyboardFocus(button, SPLIT_TOGGLE, el => el.border_2().border_color(t.accent)));
-    return split.open ? box.left(split.chatWidth - ACTION_HEIGHT - 2) : box.right(2);
+    return split.open ? box.left(split.chatWidth + (DIVIDER_WIDTH - ACTION_HEIGHT) / 2) : box.right(2);
   }
 
   dividerPaint(t, active) {
@@ -3382,16 +3382,16 @@ export class RpcPreviewView {
           if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
-      // Paint the scrollbars above the content fades so their thumbs stay visible.
-      if (this.chat.rows.length) area.child(div().absolute().top_0().left(Math.max(0, chatWidth - ACTIVITY_SCROLL_GUTTER)).w(ACTIVITY_SCROLL_GUTTER)
-        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
-      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
-        .right_0().h(this.viewportHeight(this.activity))
-        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
+      // Keep scrollbars above both the fades and the opaque Jump to latest bands.
+      if (this.chat.rows.length) area.child(div().absolute().top_0().left(Math.max(0, chatWidth - ACTIVITY_SCROLL_GUTTER)).w(ACTIVITY_SCROLL_GUTTER)
+        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
+      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().right_0().w(ACTIVITY_SCROLL_GUTTER)
+        .h(this.viewportHeight(this.activity))
+        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
       // and its jump control, and moves nothing under it: it takes no room in the dock and the history keeps its size.
       if (this.dockHost.overlayShown) {
