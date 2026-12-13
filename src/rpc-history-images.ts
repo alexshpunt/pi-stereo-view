@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { imageSize } from "./gui-images.ts";
-import { HistorySnapshot, historyArchivePath, type HistorySpan, type SessionBoundary } from "./rpc-history-jsonl.ts";
+import { HistorySnapshot, type HistorySpan, type SessionBoundary } from "./rpc-history-jsonl.ts";
 
 const MAX_ENCODED = 22_369_624; // Same 16 MiB decoded limit as the RPC image transport.
 const MAX_PIXELS = 4_194_304; // Bound one native RGBA decode to 16 MiB.
@@ -23,7 +23,6 @@ export class RpcHistoryImages {
   clear() { this.ids.clear(); this.seen.clear(); }
 
   async register(file: string, boundary: SessionBoundary, span: HistorySpan, signal?: AbortSignal): Promise<HistoryBitmap | undefined> {
-    if (span.archive) { file = historyArchivePath(file); boundary = span.archive; }
     const length = span.end - span.start;
     if (length <= 0 || length > MAX_ENCODED || length % 4 !== 0) return;
     const key = `${file}:${boundary.dev}:${boundary.ino}:${span.start}:${span.end}`;
