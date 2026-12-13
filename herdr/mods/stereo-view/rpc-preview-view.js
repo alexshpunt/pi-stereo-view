@@ -43,7 +43,7 @@ import { collectImage, publishImage } from "./publish-image.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-text.js";
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
-import { paintRole, textTypography } from "./rpc-typography.js";
+import { guiTypography, paintRole, textTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
 import { thoughtMarkdown } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
@@ -2193,8 +2193,9 @@ export class RpcPreviewView {
 
   syncTypography() {
     const next = typography();
-    if (this.type.revision === next.revision) return;
-    this.type = next;
+    if (this.type.revision === next.revision && (!this.activity || this.guiTypeReady)) return;
+    this.type = this.activity ? guiTypography(next, globalThis.window) : next;
+    this.guiTypeReady = !!this.activity;
     this.activityMetricGutters.clear();
     for (const column of this.columns) {
       // For an ordinary scroll, keep the same top item and offset within it.
@@ -2227,8 +2228,7 @@ export class RpcPreviewView {
   }
 
   codeRole() {
-    return this.activity ? { ...this.type.roles["chrome.tab"], family: this.type.roles["code.block"].family }
-      : this.type.roles["legacy.stereoPreviewCode"];
+    return this.type.roles[this.activity ? "code.block" : "legacy.stereoPreviewCode"];
   }
 
   paintBody(el, column = this.chat) {
@@ -2612,8 +2612,8 @@ export class RpcPreviewView {
   callLabelContext(t, surface, width) {
     const body = this.bodyRole(this.activity), code = this.codeRole();
     const meta = this.metaRole(this.activity);
-    const title = this.type.roles["chrome.title"];
-    const toolHint = this.activity ? { ...meta, family: code.family } : code;
+    const title = { ...body, weight: this.type.weights.strong };
+    const toolHint = code;
     const toolName = this.activity ? title : code;
     return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
       monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
@@ -3209,7 +3209,7 @@ export class RpcPreviewView {
       `history ${this.historyLoadError ? "error" : this.historyLoadComplete ? "complete" : "loading"}`,
       ...(column.scrollLog ?? []),
     ];
-    const role = { ...this.metaRole(column), family: this.codeRole().family };
+    const role = this.codeRole();
     const panel = paintRole(v_flex().absolute().top_0().right_0().px(4).py(4).bg(t.surface), role)
       .text_color(t.foreground);
     for (const line of lines) panel.child(div().whitespace_nowrap().child(line));
