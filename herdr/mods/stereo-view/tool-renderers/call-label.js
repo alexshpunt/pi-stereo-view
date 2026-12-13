@@ -21,13 +21,14 @@ export function callMetrics(row, showDuration = true) {
 }
 
 function callName(row) {
-  const name = /^remote_(?:bash|powershell)$/.test(row.name) ? row.name.slice(7) : row.name;
+  const name = /^remote_(?:bash|powershell)$/.test(row.name) ? row.name.slice(7)
+    : /^mcp__.+__ask_user$/.test(row.name) ? "ask_user" : row.name;
   return row.count ? name + " ×" + row.count : name;
 }
 
 export function callDisclosureLabel(row, open, showDuration = true) {
   const { metrics } = callMetrics(row, showDuration);
-  const label = row.count ? row.name + " ×" + row.count : row.name;
+  const label = callName(row);
   return [`${open ? "Collapse" : "Expand"} ${label}`, row.terminal || row.askStatus ? undefined : STATUS[row.status], metrics, row.hint]
     .filter(Boolean).join(" · ");
 }
@@ -119,9 +120,9 @@ export function paintCallLabel(gpui, row, ctx) {
       hint().pl(CALL_LABEL_GAP).min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
   const line = h_flex().w_full().min_w(0).items_center().gap(CALL_LABEL_GAP).h(callHeight).flex_none()
     .when(firstLineEndInset > 0, el => el.pr(firstLineEndInset))
-    .child(h_flex().min_w(0).items_center().gap(DOT_GAP)
+    .child(h_flex().flex_none().items_center().gap(DOT_GAP)
       .child(dot)
-      .child(ctx.paintCallNamePlaceholder ? ctx.paintCallNamePlaceholder() : name().min_w(0).truncate().text_color(t.foreground).child(label)))
+      .child(ctx.paintCallNamePlaceholder ? ctx.paintCallNamePlaceholder() : name().flex_none().text_color(t.foreground).child(label)))
     .when(!!metrics.metrics && !wrapped && !metricsHidden, el => el.child(askDone ? completedLine() : metricLine()))
     .when(showStatus, el => el.child(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status)))
     .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset, !!ctx.paintResponseUsage)
