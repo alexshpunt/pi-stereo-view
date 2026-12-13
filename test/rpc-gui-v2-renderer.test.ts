@@ -201,6 +201,28 @@ test("agent deliveries appear only in Activity after delivery while user sends s
     expect(view.activity.rows.find((row: { id: string }) => row.id === "agent")).toMatchObject({ kind: "delivery", delivery: { body: "A progress update" } });
   } finally { fixture.close(); }
 });
+test("split history keeps even spacing across turns and a short, matched tail", () => {
+  const fixture = renderSession("Paper", 520, []);
+  try {
+    const { view } = fixture;
+    for (const column of [view.chat, view.activity]) {
+      const kind = column === view.chat ? "assistant" : "reasoning";
+      view.updateColumn(column, [1, 1, 2, 2, 3].map((turn, index) => ({
+        id: `${kind}-${index}`, kind, turn, text: "A line of history",
+      })));
+    }
+    const extra = (column: typeof view.chat, index: number) => column.sizes[index] - column.measured[index];
+    for (const column of [view.chat, view.activity]) {
+      // Compare interior rows: one joins a turn, the other crosses a turn boundary.
+      expect(extra(column, 1)).toBe(extra(column, 2));
+      expect(extra(column, 2)).toBe(extra(column, 3));
+      const tail = extra(column, column.rows.length - 1);
+      expect(tail).toBeGreaterThan(0);
+      expect(tail).toBeLessThanOrEqual(Math.ceil(view.bodyRole(view.chat).lineHeightDip));
+    }
+    expect(extra(view.chat, 4)).toBe(extra(view.activity, 4));
+  } finally { fixture.close(); }
+});
 
 test("returning to the live tail after paging cancels an older request", async () => {
   const fixture = renderSession("Paper", 520, []);
