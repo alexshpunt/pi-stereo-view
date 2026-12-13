@@ -2420,7 +2420,7 @@ export class RpcPreviewView {
     const clock = this.visibleClock(row);
     const timeLabel = clock ? `Message time ${clock}` : "Message time unknown";
     const open = !this.closedReasoning.has(row.id);
-    const width = this.bodyWidth(column);
+    const width = Math.max(1, this.bodyWidth(column) - 2 * BLOCK_INSET);
     const expanded = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, expanded);
     const jump = this.canGoTo(row, "clock");
@@ -2440,7 +2440,8 @@ export class RpcPreviewView {
         this.toggleDisclosure(column, row);
         this.wake();
       }).child(heading), row, t);
-    const card = v_flex().relative().w_full().min_w(0).when(open, el => el.child(this.expandedCardPaint(expanded)));
+    const card = v_flex().relative().w_full().min_w(0).px(BLOCK_INSET).overflow_x_hidden()
+      .when(open, el => el.bg(expanded).rounded(TOOL_RADIUS));
     const firstLine = h_flex().relative().w_full().min_w(0).items_center();
     if (surface && surface !== expanded) firstLine.child(this.activityBand(surface));
     firstLine.child(header);
@@ -2455,8 +2456,7 @@ export class RpcPreviewView {
         type: this.type, width, color, html: row.thoughtHtml,
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
-      card.child(div().w_full().min_w(0).pb(CARD_INSET).overflow_x_hidden()
-        .child(body));
+      card.child(div().w_full().min_w(0).pb(BLOCK_INSET).overflow_x_hidden().child(body));
     } else {
       card.child(this.toolFocus(Button.new(`rpc-open-reasoning-${row.id}`).h(this.toolHeight())
         .w_full().min_w(0).justify_start().cursor_pointer().text_color(color)
