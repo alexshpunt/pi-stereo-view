@@ -1265,7 +1265,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     exited(error.message);
   });
   pi.once("close", (code, signal) => {
-    if (!attached) startupFault ??= new RpcPaneStartupError("exited");
+    if (!attached) {
+      startupFault ??= new RpcPaneStartupError("exited");
+      readiness.abort();
+    }
     const reason = `Pi RPC exited (${code ?? signal ?? "unknown"}).`;
     exited(reason);
     if (attached && live && !receivedSignal) {
