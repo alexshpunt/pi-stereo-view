@@ -193,9 +193,8 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     const content = Array.isArray(message.content) ? message.content : [];
     const stop = message.stopReason;
     const diagnostic = stop === "length" || (["aborted", "error"].includes(stop ?? "") && !content.some(block => block?.type === "toolCall"));
-    const hasChat = diagnostic || content.some(block => block?.type === "text" && block.text?.trim());
     const responseUsage = stop === "pending" ? "" : usageLabel(message.usage, "response");
-    let usageInActivity = !hasChat && responseUsage ? `Model usage: ${responseUsage}` : undefined;
+    let usageInActivity = responseUsage ? `Model usage: ${responseUsage}` : undefined;
     const startOfMessage = rows.length;
     let firstText = true;
     for (const [part, block] of content.entries()) {
@@ -232,6 +231,10 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         usage: status === "completed" || status === "failed" ? usageLabel(execution?.result?.usage, "tool") || undefined : undefined };
       if (unique) calls.set(block.id, call);
       rows.push(call);
+    }
+    if (usageInActivity) {
+      rows.push({ id: `${id}.usage`, kind: "reasoning", text: "Model usage", entryId, timestamp,
+        streaming: false, usage: usageInActivity });
     }
     if (diagnostic || ["error", "aborted"].includes(stop ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
       text: stop === "length" ? "Response was truncated before completion."
