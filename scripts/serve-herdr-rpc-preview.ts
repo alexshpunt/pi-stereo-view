@@ -133,7 +133,7 @@ class HandoffRefusal extends Error {
 }
 type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean;
-  timestamp?: number; clock?: string; usage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
+  timestamp?: number; clock?: string; usage?: string; responseUsage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
   placeholder?: true; usagePending?: true; usageOnly?: true;
   title?: string; caption?: string; herdr?: true;
   lane?: "chat"; severity?: import("../src/rpc-f-notices.ts").NoticeSeverity;
@@ -149,7 +149,8 @@ function summarize(row: HistoryRow, version: number): WireRow {
     const owner = timestampLabel(row.ownerTimestamp);
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
     return { id: row.id, kind: row.kind, name: row.name, turn: row.turn, callId: row.callId,
-      startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage, placeholder: row.placeholder,
+      startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage, responseUsage: row.responseUsage,
+      placeholder: row.placeholder, usagePending: row.usagePending,
       terminals: row.terminals, ...toolCallHeader(row), version };
   }
   if (row.kind === "reasoning") {
@@ -169,9 +170,9 @@ function summarize(row: HistoryRow, version: number): WireRow {
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn) return false;
   if (a.kind === "tool" && b.kind === "tool") {
-    return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId && a.placeholder === b.placeholder &&
+    return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId && a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
       a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
-      a.usage === b.usage && a.originalArgs === b.originalArgs && a.callId === b.callId &&
+      a.usage === b.usage && a.responseUsage === b.responseUsage && a.originalArgs === b.originalArgs && a.callId === b.callId &&
       JSON.stringify(a.terminals) === JSON.stringify(b.terminals) &&
       a.result?.content === b.result?.content && a.result?.details === b.result?.details &&
       a.result?.structuredContent === b.result?.structuredContent && a.durationMs === b.durationMs && a.nested === b.nested;
@@ -210,7 +211,7 @@ export type LivePane = {
   holdWritesUntilReady?: boolean;
   /** Supplies a graceful stop used when the kept pane changes its Pi session. */
   relocation?(stop: () => Promise<void>, selection: () => Promise<{ model: string; thinking: string }>): void;
-  identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
+  identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string; terminal?: string };
   /**
    * The pane started straight in Pi RPC (LPT-2655) and has no terminal Pi to return to: `identity.model` and
    * `identity.thinking` are not checked against the child, and a switch to the terminal or GUI v1 is refused.
