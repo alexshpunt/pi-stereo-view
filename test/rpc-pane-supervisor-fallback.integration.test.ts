@@ -87,6 +87,7 @@ export function serveStagedPane(file, _view, _directory, port) {
 
 test.skipIf(process.platform !== "linux").each([
   { state: "committed", planSide: "target", marker: "active", expected: "target" },
+  { state: "committed", planSide: "target", marker: "active", expected: "target", returnThinking: "high" },
   { state: "committed", planSide: "target", marker: "missing", expected: null },
   { state: "committed", planSide: "target", marker: "other-branch", expected: null },
   { state: "failed", planSide: "source", marker: "active", expected: "source" },
@@ -96,7 +97,7 @@ test.skipIf(process.platform !== "linux").each([
   { state: "prepared", planSide: "target", expected: null },
   { state: "committed", planSide: "source", expected: null },
   { state: "failed", planSide: "target", expected: null },
-])("reconciles persisted $state operation with $planSide plan ($marker)", async ({ state, planSide, expected, marker }) => {
+])("reconciles persisted $state operation with $planSide plan ($marker, thinking $returnThinking)", async ({ state, planSide, expected, marker, returnThinking }) => {
   const work = await mkdtemp(join(tmpdir(), "rpc-settled-"));
   const runtime = join(work, "worker.mjs");
   const planFile = join(work, "plan.json");
@@ -112,10 +113,10 @@ test.skipIf(process.platform !== "linux").each([
   export default function(pi) {
     const faux = createFauxCore({});
     pi.registerProvider('faux', { baseUrl: 'http://localhost:0', apiKey: 'test', api: faux.api,
-      models: faux.models, streamSimple: faux.streamSimple });
+      models: faux.models.map(model => ({ ...model, reasoning: true })), streamSimple: faux.streamSimple });
   }`);
   const extraArgs = ["--mode", "rpc", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
-    "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), "-e", provider, "--provider", "faux", "--model", "faux-1"];
+    "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), "-e", provider, "--provider", "faux", "--model", "faux-1", "--thinking", "low"];
   const location = planSide === "target" ? target : source;
   const launch = { version: 2, terminal: "fixture", entry, cwd: source.cwd, sessionFile: source.session,
     hc: "/usr/bin/true", lock: join(work, "session.lock"), fence: "fixture", sessionId: "fixture", args: ["--session", source.session, ...extraArgs] };
@@ -139,7 +140,8 @@ test.skipIf(process.platform !== "linux").each([
 import { writeFileSync } from 'node:fs';
 export function serveStagedPane(file, _view, _directory, port) {
   writeFileSync(file, JSON.stringify(${JSON.stringify(plan)}), { mode: 0o600 });
-  port.postMessage({ type: 'failed', reason: 'Broker failed before the fallback notice.' });
+  ${returnThinking ? `port.postMessage({ type: 'returning', args: ${JSON.stringify([...plan.args.slice(0,-1), returnThinking])} });
+  port.postMessage({ type: 'exit', mode: 'tui', args: ${JSON.stringify([...plan.args.slice(0,-1), returnThinking])} });` : `port.postMessage({ type: 'failed', reason: 'Broker failed before the fallback notice.' });`}
 }
 `);
   const root = spawn(process.execPath, ["--input-type=module", "--eval", stagedSupervisorSource(), "--", JSON.stringify({
@@ -156,6 +158,7 @@ export function serveStagedPane(file, _view, _directory, port) {
       expect(response.success).toBe(true);
       expect(response.data.sessionFile).toBe(chosen.session);
       expect(response.data.sessionId).toBe("fixture");
+      if (returnThinking) expect(response.data.thinkingLevel).toBe(returnThinking);
       expect(commands.success).toBe(true);
       expect(commands.data.commands).toEqual(expect.arrayContaining([expect.objectContaining({ name: "stereo-view" })]));
       expect(await readlink(`/proc/${root.pid}/cwd`)).toBe(chosen.cwd);

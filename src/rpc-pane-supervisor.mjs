@@ -199,7 +199,18 @@ function reconcileFallback() {
     throw new Error("Teleport continuation is not in the active session branch");
   }
   launch.cwd = plan.cwd;
-  args = plan.args;
+  // A normal view switch carries the live model and thinking selection. Keep
+  // those arguments only when they still identify the reconciled session;
+  // after broker failure, the durable plan is the only trusted fallback.
+  if (returning) {
+    if (args[0] !== "--session" || args[1] !== selected.session ||
+        args.slice(2).some(arg => arg === "--session" || arg.startsWith("--session=") ||
+          arg === "--resume" || arg === "-r" || arg === "--continue" || arg === "-c")) {
+      throw new Error("Return arguments do not match the settled operation");
+    }
+  } else {
+    args = plan.args;
+  }
 }
 
 async function waitForStoppedWorker() {
