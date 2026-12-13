@@ -26,20 +26,23 @@ export function logicalScrollbar({ starts, offset, viewport, average, totalEntri
   const count = starts.length - 1;
   const total = complete ? count : (totalEntries > 0 ? totalEntries : count);
   if (!count || !total || viewport <= 0) return null;
-  const page = Math.max(1, viewport / average);
-  const size = Math.min(viewport, Math.max(8, viewport * Math.min(1, page / total)));
+  const page = Math.min(Math.max(1, viewport / average), total - 0.5);
+  const size = Math.min(viewport, Math.max(8, viewport * page / total));
   const row = visibleRow(starts, offset);
   const first = complete ? 0 : Math.max(0, Math.min(total, firstEntry || 0));
   const position = complete ? row : first + (total - first) * row / count;
-  const fraction = following ? 1 : Math.max(0, Math.min(1, position / Math.max(1, total - page)));
-  return { size, top: (viewport - size) * fraction, total, page, first, count };
+  // The estimated page length controls thumb size, not the last reachable row:
+  // the last row can be taller than the viewport by itself.
+  const end = complete ? visibleRow(starts, Math.max(0, starts.at(-1) - viewport)) : Math.max(0, total - page);
+  const fraction = following ? 1 : end > 0 ? Math.max(0, Math.min(1, position / end)) : 0;
+  return { size, top: (viewport - size) * fraction, total, page, first, count, end, complete };
 }
 
 export function logicalScrollOffset(starts, model, fraction) {
-  const position = Math.max(0, Math.min(1, fraction)) * Math.max(0, model.total - model.page);
-  const row = model.first ? (position - model.first) * model.count / Math.max(1, model.total - model.first) : position;
-  const clamped = Math.max(0, Math.min(model.count - 1, row));
-  const index = Math.floor(clamped);
+  const position = Math.max(0, Math.min(1, fraction)) * model.end;
+  const row = model.complete ? position : (position - model.first) * model.count / Math.max(1, model.total - model.first);
+  const clamped = Math.max(0, Math.min(model.count, row));
+  const index = Math.min(model.count - 1, Math.floor(clamped));
   return starts[index] + (starts[index + 1] - starts[index]) * (clamped - index);
 }
 
