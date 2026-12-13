@@ -206,7 +206,7 @@ export type LivePane = {
   holdWritesUntilReady?: boolean;
   /** Supplies a graceful stop used when the kept pane changes its Pi session. */
   relocation?(stop: () => Promise<void>, selection: () => Promise<{ model: string; thinking: string }>): void;
-  identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string };
+  identity: { sessionId: string; sessionFile: string; leafId: string | null; model: string; thinking: string; terminal?: string };
   /**
    * The pane started straight in Pi RPC (LPT-2655) and has no terminal Pi to return to: `identity.model` and
    * `identity.thinking` are not checked against the child, and a switch to the terminal or GUI v1 is refused.

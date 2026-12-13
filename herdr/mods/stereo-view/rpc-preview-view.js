@@ -961,7 +961,8 @@ export class RpcPreviewView {
     if (column.anchor) column.anchor.id = this.savedRowId(column.anchor.id);
     this.restoreColumnScroll(column);
     const nextAnchor = stable && index.get(this.savedRowId(stable.id));
-    if (column.follow && (this.applyingLiveRows || (this.applyingHistoryPage && nextAnchor === undefined))) this.scrollEnd(column);
+    if (column.follow && this.applyingLiveRows) this.glideToEnd(column);
+    else if (column.follow && this.applyingHistoryPage && nextAnchor === undefined) this.scrollEnd(column);
     if (nextAnchor !== undefined && preserveVisible) {
       const target = Math.max(0, starts[nextAnchor] + stable.within);
       if (column.reflowAnchor || Math.abs(target - offset) >= 1) {
@@ -1141,6 +1142,36 @@ export class RpcPreviewView {
     column.scroll.scroll_to_offset(offset);
   }
 
+  glideToEnd(column) {
+    if (column.gliding || !column.follow) return;
+    column.gliding = true;
+    const token = column.glideToken = (column.glideToken ?? 0) + 1;
+    let lastOffset;
+    let stalled = 0;
+    const step = () => {
+      if (token !== column.glideToken) return;
+      if (this.closed || !column.gliding || !column.follow) {
+        column.gliding = false;
+        return;
+      }
+      const current = column.scroll.offset().y;
+      const end = Math.max(0, column.scroll.content_size().height - column.scroll.viewport_size().height);
+      const distance = end - current;
+      stalled = lastOffset === current ? stalled + 1 : 0;
+      lastOffset = current;
+      if (Math.abs(distance) < 1 || stalled >= 5) {
+        column.gliding = false;
+        column.pendingScroll = false;
+        column.scrollTarget = undefined;
+        return;
+      }
+      this.scrollColumnTo(column, Math.abs(distance) <= 2 ? end : current + distance * 0.25, "follow-end");
+      this.wake();
+      this.cx.timer.after(16, step);
+    };
+    this.cx.timer.after(16, step);
+  }
+
   followTail(column) {
     column.follow = true;
     this.syncHistoryColumns();
@@ -1177,6 +1208,7 @@ export class RpcPreviewView {
         this.wake();
       });
     } else if (shift && (!column.follow || column.reflowAnchor) && !column.anchor) this.scrollColumnTo(column, offset + shift, "re-measure");
+    if (column.follow && this.historyLoadComplete && !column.reflowAnchor) this.glideToEnd(column);
     this.wake();
   }
 
@@ -1186,7 +1218,9 @@ export class RpcPreviewView {
     const sample = { offset, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height };
     const target = Math.max(0, Math.min(column.scrollTarget ?? offset, sample.extent - sample.height));
     const settling = column.pendingScroll && Math.abs(sample.extent - column.starts.at(-1)) < 1 && Math.abs(offset - target) < 1;
-    const direction = historyScrollDirection(column.scrollSample, sample, settling);
+    const mayBeGesture = column.wheelIntent || (!column.pendingScroll && !column.gliding);
+    const direction = mayBeGesture ? historyScrollDirection(column.scrollSample, sample, settling) : null;
+    if (direction) column.wheelIntent = false;
     const debugChanged = !column.scrollSample || Math.round(column.scrollSample.offset) !== Math.round(offset) ||
       Math.round(column.scrollSample.height) !== Math.round(sample.height);
     column.scrollSample = sample;
@@ -1219,7 +1253,7 @@ export class RpcPreviewView {
       column.scrollTarget = undefined;
       column.reflowAnchor = undefined;
     }
-    if (direction === "earlier" || (!wasPending && !atEnd && !column.anchor && column.follow)) {
+    if (direction === "earlier") {
       // Moving away from the tail is intent even within the end tolerance.
       // A page or measurement reflow must not switch following back on.
       column.follow = false;
@@ -3136,12 +3170,18 @@ export class RpcPreviewView {
       .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
         column.scrollGesture = (column.scrollGesture ?? 0) + 1;
+        column.glideToken = (column.glideToken ?? 0) + 1;
+        column.gliding = false;
+        column.wheelIntent = true;
+        const gesture = column.scrollGesture;
+        this.cx.timer.after(250, () => { if (column.scrollGesture === gesture) column.wheelIntent = false; });
         column.toolReveal = undefined;
         column.anchor = undefined;
         column.reflowAnchor = undefined;
         column.pendingScroll = false;
         column.scrollTarget = undefined;
         if (event.delta?.y > 0) column.follow = false;
+        else if (column.follow) this.glideToEnd(column);
       })
       .on_size_change(size => {
         const width = size.width / (this.type.zoom);
