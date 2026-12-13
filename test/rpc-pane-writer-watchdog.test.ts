@@ -65,15 +65,19 @@ export function serveStagedPane(_file, _view, directory, port) {
 `);
     const tui = join(dir, "tui.mjs");
     await writeFile(tui, 'process.stdout.write(JSON.stringify({ returned: true, reason: process.env.PI_HERDR_PANE_ERROR }) + "\\n");');
+    const planFile = join(dir, "plan.json");
+    const plan = { version: 2, cwd: dir, lock: join(dir, "lock"), entry: tui, sessionFile: join(dir, "session"),
+      args: [], hc: "/usr/bin/true", terminal: "isolated" };
+    await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
     root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + stagedSupervisorSource(), "--", JSON.stringify({
-      runtime: pathToFileURL(broker).href, view: "tui", cwd: dir, lock: join(dir, "lock"), entry: tui,
-      args: [], hc: "/usr/bin/true", terminal: "isolated", fence: "", sessionId: "session",
+      ...plan, runtime: pathToFileURL(broker).href, file: planFile, view: "tui", fence: "", sessionId: "session",
     })], { stdio: ["ignore", "pipe", "pipe"] });
-    root.stderr!.resume();
+    let stderr = "";
+    root.stderr!.on("data", chunk => { stderr += String(chunk); });
     const lines = createInterface({ input: root.stdout! })[Symbol.asyncIterator]();
     const next = async () => {
       const line = await lines.next();
-      if (line.done) throw new Error("Supervisor exited before the expected event");
+      if (line.done) throw new Error(`Supervisor exited before the expected event: ${stderr}`);
       return line.value;
     };
     const record = JSON.parse(await next()) as { child: number; escape: string };
