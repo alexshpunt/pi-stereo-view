@@ -148,9 +148,9 @@ const HISTORY_FADE_HEIGHT = 32; // About one and a half body lines; separate fro
 const HISTORY_FADE_ANGLE = 180;
 const HISTORY_FADE_START = 0.125; // Leave the upper edge untouched before approaching the composer.
 const TAIL_SPACE = HISTORY_FADE_HEIGHT + PART_GAP;
-// The final row's own line box and action controls already leave clearance below their visible ink.
+// Adjust for the final row's line box and action controls relative to visible ink.
 const CHAT_TAIL_INK_CLEARANCE = 6;
-const ACTIVITY_TAIL_INK_CLEARANCE = 4;
+const ACTIVITY_TAIL_EXTRA = 4;
 const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
   .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
@@ -1135,7 +1135,7 @@ export class RpcPreviewView {
     const next = column.rows[index + 1];
     if (!next) return this.activity
       ? Math.max(0, Math.ceil(this.bodyRole(this.chat).lineHeightDip) - this.turnBlockPadding(column, index).bottom
-        - (activity ? ACTIVITY_TAIL_INK_CLEARANCE : CHAT_TAIL_INK_CLEARANCE))
+        + (activity ? ACTIVITY_TAIL_EXTRA : -CHAT_TAIL_INK_CLEARANCE))
       : TAIL_SPACE;
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
