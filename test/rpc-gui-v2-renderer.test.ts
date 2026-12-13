@@ -114,6 +114,37 @@ function open(tree: Element, id: string) {
   tree.byId(id).fire("on_click");
 }
 
+test("returning to the live tail after paging cancels an older request", async () => {
+  const fixture = renderSession("Paper", 520, []);
+  try {
+    const { view } = fixture;
+    const history = { sessionId: "synthetic", branch: 1, start: 128, total: 256, sourceCount: 128, before: "older", first: "e128" };
+    const live = [{ id: "live", kind: "assistant", text: "live message", turn: 1 }];
+    const historical = [{ id: "saved", kind: "assistant", text: "saved message", turn: 1 }];
+    view.historyWindow = history;
+    view.historyRows = live;
+    const column = view.chat;
+    column.page = { ...history, rows: historical };
+    column.follow = false;
+    view.syncHistoryColumns();
+    let release!: (page: unknown) => void;
+    view.client.historyPage = () => new Promise(resolve => { release = resolve; });
+    view.loadHistoryWindow(column, { kind: "at", start: 0 });
+    column.scroll.offset = () => ({ x: 0, y: Math.max(0, column.starts.at(-1) - 1000) });
+    column.scroll.viewport_size = () => ({ width: 640, height: 1000 });
+    column.scroll.content_size = () => ({ width: 640, height: column.starts.at(-1) });
+    column.pendingScroll = false;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(true);
+    expect(column.rows.some((row: { id: string }) => row.id === "live")).toBe(true);
+    const appended = [...live, { id: "appended", kind: "user", text: "new message", turn: 2 }];
+    view.updateRows(appended, false, undefined, view.composerState, undefined, view.display, history, undefined);
+    release({ ...history, start: 0, rows: historical });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(column.rows.some((row: { id: string }) => row.id === "appended")).toBe(true);
+    expect(column.page).toBeUndefined();
+  } finally { fixture.close(); }
+});
 test("scrolling a sparse long history reaches rows in each lane", async () => {
   const fixture = renderSession("Paper", 520, []);
   try {

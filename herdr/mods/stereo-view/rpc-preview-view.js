@@ -67,6 +67,7 @@ const tabWindowMemory = {};
 const TRANSCRIPT_LIST = "rpc-preview-history";
 const ACTIVITY_LIST = "rpc-preview-activity";
 const HISTORY_PAGE_RETRY_MS = 250; // Keep loading feedback visible without polling the index at frame rate.
+const HISTORY_PAGE_VIEWPORTS = 1.5; // Keep a margin of real rows around a landing.
 const PREVIEW_TAB_CONTEXT = "StereoPreviewFocus";
 const NEXT_CONTROL = "stereo_preview_focus_next";
 const PREVIOUS_CONTROL = "stereo_preview_focus_previous";
@@ -396,10 +397,7 @@ export class RpcPreviewView {
             if (response?.error) throw new Error(response.error);
             if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
             if (op === "prompt") {
-              for (const column of this.columns) {
-                column.follow = true;
-                this.scrollEnd(column);
-              }
+              for (const column of this.columns) this.followTail(column);
               this.wake();
             }
             return response;
@@ -833,12 +831,23 @@ export class RpcPreviewView {
     const splitOpen = this.splitLayout().open;
     const isCurrent = () => !this.closed && this.client === client && column.pageRequest === token &&
       source?.sessionId === this.historyWindow?.sessionId && source?.branch === this.historyWindow?.branch;
+    const laneRows = rows => this.historyLane(column, rows).lane;
+    const hasLaneRows = rows => laneRows(rows).length > 0;
+    const edgeRows = column.rows.filter(row => row.kind !== "history-gap" && row.kind !== "startup");
+    const edgeId = direction === "newer" ? edgeRows.at(-1)?.id : direction === "earlier" ? edgeRows[0]?.id : undefined;
+    const enoughLaneRows = rows => {
+      let lane = laneRows(rows);
+      const edge = lane.findIndex(row => row.id === edgeId);
+      if (edge >= 0) lane = direction === "newer" ? lane.slice(edge + 1) : lane.slice(0, edge);
+      const geometry = this.estimateGeometry(column);
+      const height = lane.reduce((sum, row) => sum + this.estimate(row, column, geometry), 0);
+      return height >= this.viewportHeight(column) * HISTORY_PAGE_VIEWPORTS;
+    };
+    const seekCurrent = () => isCurrent() && splitOpen === this.splitLayout().open;
     const request = query.kind === "oldest"
-      ? seekOldestHistory(query => client.historyPage(query), rows => !!this.historyLane(column, rows).lane.length,
-        () => isCurrent() && splitOpen === this.splitLayout().open)
+      ? seekOldestHistory(query => client.historyPage(query), hasLaneRows, seekCurrent, enoughLaneRows)
       : direction && (query.kind === "at" || query.kind === "before")
-        ? seekLaneHistory(query => client.historyPage(query), query, direction, rows => !!this.historyLane(column, rows).lane.length,
-          () => isCurrent() && splitOpen === this.splitLayout().open)
+        ? seekLaneHistory(query => client.historyPage(query), query, direction, hasLaneRows, seekCurrent, enoughLaneRows)
         : client.historyPage(query);
     void request.then(page => {
       if (!isCurrent()) return;
@@ -877,10 +886,11 @@ export class RpcPreviewView {
         column.follow = true;
         this.scrollEnd(column);
       } else if (!anchor || anchor.kind === "history-gap" || !column.index.has(anchor.id)) {
-        const [earlier] = historyGaps(this.historyViewport(column));
+        const startOfLoaded = column.rows[0]?.kind === "history-gap" ? column.starts[1] : 0;
         const endOfLoaded = column.rows.at(-1)?.kind === "history-gap" ? column.starts.at(-2) : column.starts.at(-1);
         this.scrollColumnTo(column, query.kind === "before"
-          ? Math.max(0, endOfLoaded - this.viewportHeight(column)) : earlier?.height ?? 0);
+          ? Math.max(startOfLoaded, endOfLoaded - this.viewportHeight(column) * HISTORY_PAGE_VIEWPORTS)
+          : startOfLoaded);
       }
       this.wake(true);
     }).catch(() => {
@@ -1083,6 +1093,14 @@ export class RpcPreviewView {
     column.scroll.scroll_to_offset(offset);
   }
 
+  followTail(column) {
+    column.page = undefined;
+    column.pageRequest = undefined;
+    column.historyRetry = undefined;
+    column.follow = true;
+    this.syncHistoryColumns();
+    this.scrollEnd(column);
+  }
   scrollEnd(column) {
     column.anchor = undefined;
     this.scrollColumnTo(column, column.starts.at(-1));
@@ -1154,6 +1172,11 @@ export class RpcPreviewView {
     } else if (!column.anchor && atEnd !== column.follow) {
       column.follow = atEnd;
       this.wake();
+    }
+    if (column.follow && column.page) {
+      this.followTail(column);
+      this.wake(true);
+      return;
     }
     this.trackHistoryWindow(column, offset, direction);
   }
@@ -2823,9 +2846,8 @@ export class RpcPreviewView {
   preserveSplitScroll(column) {
     // At the real bottom, preserve follow across the remount. Otherwise
     // retain the current offset while the virtual rows reflow.
-    if (column.follow || nearEnd(column.scroll)) {
-      column.follow = true;
-      this.scrollEnd(column);
+    if (column.follow || (column.rows.at(-1)?.kind !== "history-gap" && nearEnd(column.scroll))) {
+      this.followTail(column);
     } else {
       this.scrollColumnTo(column, column.scroll.offset().y);
     }
@@ -2945,12 +2967,7 @@ export class RpcPreviewView {
       .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
       .on_click((_event, cx) => {
         cx.stop_propagation();
-        column.pageRequest = undefined;
-        column.page = undefined;
-        column.follow = true;
-        column.historyRetry = undefined;
-        this.syncHistoryColumns();
-        this.scrollEnd(column);
+        this.followTail(column);
         this.wake();
       })
       .child("Jump to latest");

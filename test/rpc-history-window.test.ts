@@ -21,6 +21,15 @@ it("requests the oldest range before an index exists and returns straight to the
   expect(historyRequest(oldest, undefined, after!, 220_100, 500, 220_600, "newer")).toEqual({ kind: "tail" });
 });
 
+it("prefetches a newer page before the viewport reaches the gap", () => {
+  const page = { start: 128, sourceCount: 128, total: 1024, before: "older" };
+  const [, after] = historyGaps(page);
+  const extent = 20_000;
+  const gapStart = extent - after!.height;
+  expect(historyRequest(page, undefined, after!, gapStart - 600 - 250, 600, extent, "newer"))
+    .toEqual({ kind: "at", start: 192 });
+});
+
 it("does not fetch an opposite page when a sparse replacement reflows into both range gaps", () => {
   const oldest = { start: 0, before: null, total: 7000, sourceCount: 128 };
   const [, after] = historyGaps(oldest);
@@ -59,6 +68,45 @@ it("finds the nearest lane rows in either direction and handles an entirely empt
   expect(newer).toMatchObject({ start: 128, lastInLane: true, rows: ["visible"] });
   const empty = await seekLaneHistory(request, { kind: "at", start: 256 }, "earlier", () => false, () => true);
   expect(empty).toMatchObject({ firstInLane: true, lastInLane: true });
+});
+
+it("fills a lane from adjacent pages without counting rows belonging to the other lane", async () => {
+  const calls: HistoryWindowQuery[] = [];
+  const page = await seekLaneHistory(async query => {
+    calls.push(query);
+    const start = query.kind === "at" ? query.start : 0;
+    return { start, sourceCount: 128, total: 1024, before: start ? `e${start - 1}` : null,
+      first: `e${start}`, last: `e${start + 127}`,
+      rows: [{ id: `other-${start}`, lane: "other" }, { id: `visible-${start}`, lane: "chat" }] };
+  }, { kind: "at", start: 512 }, "earlier", rows => rows.some(row => row.lane === "chat"), () => true,
+  rows => rows.filter(row => row.lane === "chat").length >= 3);
+  expect(calls).toEqual([{ kind: "at", start: 512 }, { kind: "at", start: 384 }, { kind: "at", start: 256 }]);
+  expect(page).toMatchObject({ start: 256, sourceCount: 384, before: "e255", first: "e256", last: "e639",
+    rows: [{ id: "other-256" }, { id: "visible-256" }, { id: "other-384" }, { id: "visible-384" },
+      { id: "other-512" }, { id: "visible-512" }] });
+});
+
+it("keeps a short lane when an accumulated window spans the whole history", async () => {
+  const calls: number[] = [];
+  const page = await seekLaneHistory(async query => {
+    const start = query.kind === "at" ? query.start : 0;
+    calls.push(start);
+    return { start, sourceCount: 128, total: 256, before: start ? "older" : null,
+      rows: [{ id: `row-${start}` }] };
+  }, { kind: "at", start: 0 }, "newer", rows => rows.length > 0, () => true, () => false);
+  expect(calls).toEqual([0, 128]);
+  expect(page).toMatchObject({ start: 0, sourceCount: 256, rows: [{ id: "row-0" }, { id: "row-128" }] });
+});
+
+it("bounds sparse page searches even when the lane has no rows", async () => {
+  let calls = 0;
+  const page = await seekLaneHistory(async query => {
+    calls++;
+    const start = query.kind === "at" ? query.start : 0;
+    return { start, sourceCount: 128, total: 12800, before: start ? "older" : null, rows: [] as string[] };
+  }, { kind: "oldest" }, "newer", rows => rows.length > 0, () => true, () => false);
+  expect(calls).toBeLessThan(100);
+  expect(page).toHaveProperty("rows");
 });
 
 it("stops a sparse search when the request becomes stale or the broker cannot advance", async () => {
