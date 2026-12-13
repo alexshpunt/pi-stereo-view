@@ -28,7 +28,7 @@ export class HistoryAll {
     const present = new Set(rows.map(row => this.rowKey(row)));
     for (const row of this.liveRows) {
       const id = this.rowKey(row);
-      if (id.startsWith("e:") && !present.has(id)) this.retiredRows.set(id, id === row.id ? row : { ...row, id });
+      if (id.startsWith("e:") && !row.placeholder && !present.has(id)) this.retiredRows.set(id, id === row.id ? row : { ...row, id });
     }
     this.liveRows = rows;
     return this.rows();
