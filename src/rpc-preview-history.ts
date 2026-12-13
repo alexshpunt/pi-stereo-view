@@ -201,9 +201,6 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     const startOfMessage = rows.length;
     let firstText = true;
     let firstReasoning = true;
-    if (streaming && content.length === 0) {
-      rows.push({ id: `${id}.pending-chat`, kind: "assistant", text: "", entryId, timestamp, streaming: true, placeholder: true, usagePending: true });
-    }
     for (const [part, block] of content.entries()) {
       if (!block) continue;
       const rowId = `${id}.${part}`;
@@ -360,6 +357,7 @@ export class RpcPreviewHistory {
   private entries = new Map<string, Entry>();
   private live: EventMessage[] = [];
   private partial?: EventMessage;
+  private pendingChat?: string;
   private executions = new Map<string, Execution>();
   private nested = new LiveNested();
   private savedRows: HistoryRow[] = [];
@@ -517,11 +515,18 @@ export class RpcPreviewHistory {
     return true;
   }
 
+  /** Drop an unfulfilled reply placeholder once Pi has settled without a text reply. */
+  settlePendingChat() { this.pendingChat = undefined; }
+
   receive(event: RpcEvent, sendReceipt?: SendReceipt): boolean {
     const { message, type, toolCallId, toolName } = event;
     if (type === "message_start" && message && message.role !== "toolResult") {
       this.partial = { serial: ++this.serial, message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content },
         streaming: message.role === "assistant", sendReceipt, generating: new Set(), finishedThinking: new Set() };
+      if (message.role === "assistant") {
+        if (Array.isArray(message.content) && message.content.some(block => block?.type === "text")) this.pendingChat = undefined;
+        else this.pendingChat ??= `p:${this.partial.serial}.pending-chat`;
+      }
       return true;
     }
     if (type === "message_update" && this.partial) {
@@ -542,6 +547,7 @@ export class RpcPreviewHistory {
           else if (update?.type === "toolcall_start") content[i] = { type: "toolCall", id: update.id, name: update.toolName };
         }
         this.partial.message = { ...cumulative, content };
+        if (Array.isArray(content) && content.some(block => block?.type === "text")) this.pendingChat = undefined;
         return true;
       }
       const usageChanged = event.usage !== undefined && this.partial.message.usage !== event.usage;
@@ -567,12 +573,16 @@ export class RpcPreviewHistory {
         blocks[i] = update.toolCall;
         this.partial.generating?.delete(i);
       } else return usageChanged;
+      if (blocks.some(block => block?.type === "text")) this.pendingChat = undefined;
       return true;
     }
     if (type === "message_end" && message) {
       const serial = ++this.serial;
       this.live.push({ message, serial, sendReceipt: message.role === "user" ? this.partial?.sendReceipt : undefined, ...(message.role !== "toolResult" && this.partial ? { rowSerial: this.partial.serial } : {}) });
       if (message.role !== "toolResult") this.partial = undefined;
+      if (message.role === "assistant" && (!Array.isArray(message.content) || !message.content.some(block => block?.type === "toolCall"))) {
+        this.pendingChat = undefined;
+      }
       return true;
     }
     if (toolCallId && toolName && ["tool_execution_start", "tool_execution_update", "tool_execution_end"].includes(type)) {
@@ -599,6 +609,10 @@ export class RpcPreviewHistory {
     const rows = this.notices.merge([...this.savedRows, ...liveRows],
       [...this.savedPositions, ...liveMessages.map(message => `p:${message.rowSerial ?? message.serial}`)],
       this.savedRoot);
+    // Reasoning and tool-only messages precede the answer. Keep its Chat slot
+    // across tool execution instead of removing it when each message ends.
+    if (this.pendingChat) rows.push({ id: this.pendingChat, kind: "assistant", text: "", streaming: true,
+      placeholder: true, usagePending: true, turn: rows.at(-1)?.turn });
     // The saved and the live part are projected apart: a call id that shows up in both belongs to no row.
     const seen = new Map<string, ToolRow>();
     const shared = new Set<string>();
