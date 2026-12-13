@@ -10,9 +10,9 @@ import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
 
 // The repository's development dependency may be older than the installed Pi.
 // This integration test must exercise the actual Pi selected by the test runner.
-const pi = process.env.PI_STEREO_TEST_PI;
+const pi = process.env.PI_STEREO_TEST_PI ?? "pi";
 
-test.skipIf(!pi)("supervisor restarts a real Pi in the requested cwd and ignores stale control messages", async () => {
+test("supervisor restarts a real Pi in the requested cwd and ignores stale control messages", async () => {
   const work = await mkdtemp(join(tmpdir(), "rpc-restart-"));
   const first = join(work, "first");
   const second = join(work, "second");

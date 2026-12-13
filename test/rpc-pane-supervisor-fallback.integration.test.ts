@@ -106,15 +106,16 @@ test.skipIf(process.platform !== "linux").each([
   const target = { cwd: join(work, "target"), session: join(work, "target.jsonl") };
   await mkdir(source.cwd);
   await mkdir(target.cwd);
-  const provider = join(work, "provider.mjs");
+  const provider = join(work, "provider.ts");
   // No network access or model response is needed to inspect the resumed session.
-  await writeFile(provider, `export default function(pi) {
-    pi.registerProvider('fallback-test', { baseUrl: 'http://127.0.0.1:1', apiKey: 'fixture', api: 'openai-completions',
-      models: [{ id: 'fixture', name: 'Fixture', reasoning: false, input: ['text'],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 4096, maxTokens: 1024 }] });
+  await writeFile(provider, `import { createFauxCore } from '@earendil-works/pi-ai';
+  export default function(pi) {
+    const faux = createFauxCore({});
+    pi.registerProvider('faux', { baseUrl: 'http://localhost:0', apiKey: 'test', api: faux.api,
+      models: faux.models, streamSimple: faux.streamSimple });
   }`);
   const extraArgs = ["--mode", "rpc", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
-    "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), "-e", provider, "--provider", "fallback-test", "--model", "fixture"];
+    "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), "-e", provider, "--provider", "faux", "--model", "faux-1"];
   const location = planSide === "target" ? target : source;
   const launch = { version: 2, terminal: "fixture", entry, cwd: source.cwd, sessionFile: source.session,
     hc: "/usr/bin/true", lock: join(work, "session.lock"), fence: "fixture", sessionId: "fixture", args: ["--session", source.session, ...extraArgs] };
