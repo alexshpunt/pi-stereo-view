@@ -24,7 +24,7 @@ export class RpcGuiHistory {
     for (const row of rows) {
       if (row.pendingSend) {
         const delivery = row.kind === "user" ? this.#delivery(row) : null;
-        result.push(delivery ? { ...row, kind: "delivery", turn, delivery } : row);
+        if (!delivery) result.push(row);
         continue;
       }
       // An ephemeral notice belongs to the current turn without creating a turn boundary.
@@ -60,7 +60,7 @@ export class RpcGuiHistory {
         this.#projected.set(row, projected);
       }
       result.push(projected);
-      if (row.sendReceipt && row.kind === "user" && !delivery) {
+      if (row.sendReceipt && row.sendReceipt.mode !== "steer" && row.kind === "user" && !delivery) {
         let marker = this.#sendActivity.get(row);
         if (marker?.turn !== turn) {
           marker = { id: `${row.id}.send-receipt`, kind: "send-receipt", turn,

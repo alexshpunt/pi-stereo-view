@@ -27,8 +27,15 @@ export class RpcPreviewFooter {
   private statuses = new Map<string, string>();
   private speedReported = false;
   private fallback: FooterItem | undefined;
+  private transientNotice: string | undefined;
   private turnStart: number | undefined;
   private firstContent: number | undefined;
+
+  notice(text: string | undefined): void {
+    this.transientNotice = text;
+  }
+
+  noticeText(): string | undefined { return this.transientNotice; }
 
   configure(raw: string): void {
     if (Buffer.byteLength(raw) > FOOTER_BUDGET) return;

@@ -58,7 +58,7 @@ import { paintLogicalScrollbar } from "./rpc-logical-scroll.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
-  rpcBubbleSurface, rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcToolErrorSurface, rpcTurnColors } from "./rpc-turn-colors.js";
+  rpcBubbleSurface, rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcSignalColor, rpcStatusColor, rpcToolErrorSurface, rpcTurnColors } from "./rpc-turn-colors.js";
 
 // Tab window placement persists across view remounts for the App session.
 // A transient peek has its own memory and cannot overwrite the tab placement.
@@ -103,7 +103,7 @@ const TOOL_HEADER_RING_GUTTER = 4; // Two-DIP stroke and two-DIP clearance befor
 const NARROW_ACTIVITY_BODY_MIN = 160; // Use the full card when alignment with its label would crowd the body.
 const TOOL_HEADER_FOCUS_INSET = 2; // Leave room between the focus stroke and header paint.
 const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
-const BUBBLE_RADIUS = 16;
+const BUBBLE_RADIUS = 8; // Shared radius for user and assistant chat bubbles, in DIP.
 const BUBBLE_MAX_FRACTION = 0.78;
 const BUBBLE_MIN_WIDTH = 48;
 const USER_IMAGE_WIDTH = 200; // Maximum thumbnail extent inside a message bubble.
@@ -148,9 +148,9 @@ const HISTORY_FADE_HEIGHT = 32; // About one and a half body lines; separate fro
 const HISTORY_FADE_ANGLE = 180;
 const HISTORY_FADE_START = 0.125; // Leave the upper edge untouched before approaching the composer.
 const TAIL_SPACE = HISTORY_FADE_HEIGHT + PART_GAP;
-// The final row's own line box and action controls already leave clearance below their visible ink.
+// Adjust for the final row's line box and action controls relative to visible ink.
 const CHAT_TAIL_INK_CLEARANCE = 6;
-const ACTIVITY_TAIL_INK_CLEARANCE = 4;
+const ACTIVITY_TAIL_INK_CLEARANCE = 6;
 const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
   .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
@@ -957,7 +957,7 @@ export class RpcPreviewView {
       if (this.usageOnlyRow(row)) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
-      if (!this.activity) return row.kind !== "reasoning" && (!row.pendingSend || row.kind === "delivery");
+      if (!this.activity) return row.kind !== "reasoning" && row.kind !== "delivery" && !row.pendingSend;
       if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
       if (row.kind === "delivery") return false;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
@@ -1133,8 +1133,7 @@ export class RpcPreviewView {
 
   turnColors(row, t) {
     if (!this.activity || !this.display || !row.turn) return {};
-    return rpcTurnColors(row.turn, t, this.display,
-      this.turnHover.highlightsTurn(row.turn) || this.goToFlash?.turn === row.turn);
+    return rpcTurnColors(row.turn, t, this.display, this.goToFlash?.turn === row.turn);
   }
 
   rowGap(column, index, activity = column === this.activity) {
@@ -2811,9 +2810,6 @@ export class RpcPreviewView {
     let fill = colors.fill;
     if (onMessage || row.kind === "extension-notice") {
       if (this.rowIsLanding(row)) fill = rpcReplySurface(t, fill);
-      else if (this.turnHover.highlightsRow(row) && this.display?.turns && this.display.turnHover && row.turn) {
-        fill = row.kind === "user" ? rpcRowSurface(t, fill) : rpcReplySurface(t, fill);
-      }
     }
     const bubbleColor = unifiedTypography && onMessage ? rpcBubbleSurface(t, row.turn ?? 0, row.kind, this.display ?? {}) : undefined;
     const ctx = { theme: t, scale: zoom, fontSize: uiSize, fontFamily: ui,

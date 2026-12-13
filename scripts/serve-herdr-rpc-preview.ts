@@ -291,6 +291,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let startup: StartupState | undefined;
   let composer: Record<string, unknown> = {};
   const footer = new RpcPreviewFooter();
+  let infoNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   const sendQueue = new RpcPreviewSendQueue();
   const headlessMessages = new HeadlessMessageQueue(text => messagePrompt({ message: text }, "steer", 0));
   // Temporary bounded scroll diagnostics; no message text is recorded.
@@ -419,7 +420,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
               ? { startup: { ...startup, ...(live?.piVersion ? { piVersion: live.piVersion } : {}),
                 ...(live?.verboseStartup !== undefined ? { verbose: live.verboseStartup } : {}) } } : {}),
             ...(busy && writable && askHub.answerWaitId && !shuttingDown && !dialogs.current ? { canDeferAnswerWait: true } : {}),
-            workingMessage: waitStatus.current() ?? (busy ? describeWork(snapshot) : undefined),
+            workingMessage: waitStatus.current() ?? footer.noticeText() ?? (busy ? describeWork(snapshot) : undefined),
             writable } };
         const { rows, ...framing } = packHistory({ type: "rows", at: 0, ready }, snapshot);
         let from = 0;
@@ -670,7 +671,17 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       } else if (dialogs.add(event as Record<string, unknown>)) {
         acknowledgeDialog?.();
       } else if (event.method === "notify") {
-        if (history.receiveNotice(event)) wake();
+        if (event.notifyType === undefined || event.notifyType === "info") {
+          const text = typeof event.message === "string"
+            ? stripTerminalSequences(event.message).replace(/\s+/g, " ").trim().slice(0, 1024) : "";
+          if (text) {
+            if (infoNoticeTimer) clearTimeout(infoNoticeTimer);
+            footer.notice(text);
+            infoNoticeTimer = setTimeout(() => { footer.notice(undefined); infoNoticeTimer = undefined; wake(); }, 4000);
+            infoNoticeTimer.unref();
+            wake();
+          }
+        } else if (history.receiveNotice(event)) wake();
       }
     } else if (event.type === "response" && event.id) {
       pending.respond(event.id, event);
@@ -1463,6 +1474,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       await dataSource?.close().catch(() => undefined);
       for (const socket of clients) socket.destroy();
       if (publishTimer) clearTimeout(publishTimer);
+      if (infoNoticeTimer) clearTimeout(infoNoticeTimer);
       if (pi.stdin.writable) pi.stdin.end();
       // A replacement uses this same Unix socket path. Wait until Node has
       // closed the listener and removed its filesystem entry before rebinding.
