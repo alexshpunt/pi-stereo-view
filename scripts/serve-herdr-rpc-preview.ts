@@ -239,6 +239,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const env = { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env(), ...(processHub?.env() ?? {}) };
   const pi = live?.spawn ? live.spawn(program, childArgs, env)
     : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
+  // Output can fail while preferences are loading, before the broker is initialized.
+  pi.stdout.on("error", error => channelFailed(`Pi RPC output failed: ${error.message}`));
   const history = new RpcPreviewHistory(Date.now, true);
   const assets = new RpcPreviewAssets(live?.cwd ?? process.cwd());
   const historyImages = new RpcHistoryImages();
@@ -1371,7 +1373,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       void close().finally(() => live?.exit(reason));
     }
   };
-  pi.stdout.on("error", error => channelFailed(`Pi RPC output failed: ${error.message}`));
   server.on("error", error => channelFailed(`GUI v2 server failed: ${error.message}`));
   pi.once("error", error => {
     if (!attached) startupFault ??= new RpcPaneStartupError("spawn");
