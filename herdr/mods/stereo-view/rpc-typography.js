@@ -1,9 +1,21 @@
+/** Resolve the GUI code role against the actual x-heights of the configured fonts. */
+export function guiTypography(type, host) {
+  const body = type.roles["chrome.tab"];
+  const family = type.roles["code.block"].family;
+  const uiHeight = host?.font_metrics?.(body.family)?.x_height;
+  const monoHeight = host?.font_metrics?.(family)?.x_height;
+  const scale = Number.isFinite(uiHeight) && uiHeight > 0 && Number.isFinite(monoHeight) && monoHeight > 0
+    ? uiHeight / monoHeight : 1;
+  const code = { ...body, family, sizeDip: body.sizeDip * scale };
+  return { ...type, roles: { ...type.roles, "code.block": code } };
+}
+
 /** A2's native TextView uses one resolved role set for layout and paint. */
 export function markdownTypography(type, _category) {
   const { roles, weights } = type;
   const body = roles["chrome.tab"];
-  const title = roles["chrome.title"];
-  const code = { ...body, family: roles["code.block"].family };
+  const title = { ...body, weight: weights.strong };
+  const code = roles["code.block"];
   return {
     body,
     h1: title,

@@ -43,7 +43,7 @@ import { collectImage, publishImage } from "./publish-image.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-text.js";
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
-import { paintRole, textTypography } from "./rpc-typography.js";
+import { guiTypography, paintRole, textTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
 import { thoughtMarkdown } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
@@ -2221,8 +2221,9 @@ export class RpcPreviewView {
 
   syncTypography() {
     const next = typography();
-    if (this.type.revision === next.revision) return;
-    this.type = next;
+    if (this.type.revision === next.revision && (!this.activity || this.guiTypeReady)) return;
+    this.type = this.activity ? guiTypography(next, globalThis.window) : next;
+    this.guiTypeReady = !!this.activity;
     this.activityMetricGutters.clear();
     for (const column of this.columns) {
       // For an ordinary scroll, keep the same top item and offset within it.
@@ -2255,8 +2256,7 @@ export class RpcPreviewView {
   }
 
   codeRole() {
-    return this.activity ? { ...this.type.roles["chrome.tab"], family: this.type.roles["code.block"].family }
-      : this.type.roles["legacy.stereoPreviewCode"];
+    return this.type.roles[this.activity ? "code.block" : "legacy.stereoPreviewCode"];
   }
 
   paintBody(el, column = this.chat) {
@@ -2640,8 +2640,8 @@ export class RpcPreviewView {
   callLabelContext(t, surface, width) {
     const body = this.bodyRole(this.activity), code = this.codeRole();
     const meta = this.metaRole(this.activity);
-    const title = this.type.roles["chrome.title"];
-    const toolHint = this.activity ? { ...meta, family: code.family } : code;
+    const title = { ...body, weight: this.type.weights.strong };
+    const toolHint = code;
     const toolName = this.activity ? title : code;
     return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
       monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
@@ -3045,10 +3045,10 @@ export class RpcPreviewView {
         this.setActivityOpen(!split.open);
       })
       .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
-    const top = GAP + (this.display?.turns ? TURN_BLOCK_PAD : 0);
-    const box = div().absolute().top(top).size(ACTION_HEIGHT).child(
+    // The control belongs to the divider, not to a scrolling message.
+    const box = div().absolute().top_0().size(ACTION_HEIGHT).child(
       this.keyboardFocus(button, SPLIT_TOGGLE, el => el.border_2().border_color(t.accent)));
-    return split.open ? box.left(split.chatWidth - ACTION_HEIGHT - 2) : box.right(2);
+    return split.open ? box.left(split.chatWidth + (DIVIDER_WIDTH - ACTION_HEIGHT) / 2) : box.right(2);
   }
 
   dividerPaint(t, active) {
@@ -3237,7 +3237,7 @@ export class RpcPreviewView {
       `history ${this.historyLoadError ? "error" : this.historyLoadComplete ? "complete" : "loading"}`,
       ...(column.scrollLog ?? []),
     ];
-    const role = { ...this.metaRole(column), family: this.codeRole().family };
+    const role = this.codeRole();
     const panel = paintRole(v_flex().absolute().top_0().right_0().px(4).py(4).bg(t.surface), role)
       .text_color(t.foreground);
     for (const line of lines) panel.child(div().whitespace_nowrap().child(line));
@@ -3418,16 +3418,16 @@ export class RpcPreviewView {
           if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
-      // Paint the scrollbars above the content fades so their thumbs stay visible.
-      if (this.chat.rows.length) area.child(div().absolute().top_0().left(Math.max(0, chatWidth - ACTIVITY_SCROLL_GUTTER)).w(ACTIVITY_SCROLL_GUTTER)
-        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
-      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
-        .right_0().h(this.viewportHeight(this.activity))
-        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
+      // Keep scrollbars above both the fades and the opaque Jump to latest bands.
+      if (this.chat.rows.length) area.child(div().absolute().top_0().left(Math.max(0, chatWidth - ACTIVITY_SCROLL_GUTTER)).w(ACTIVITY_SCROLL_GUTTER)
+        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
+      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().right_0().w(ACTIVITY_SCROLL_GUTTER)
+        .h(this.viewportHeight(this.activity))
+        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
       // and its jump control, and moves nothing under it: it takes no room in the dock and the history keeps its size.
       if (this.dockHost.overlayShown) {
