@@ -43,7 +43,7 @@ import { collectImage, publishImage } from "./publish-image.js";
 import { copyMessageText, COPY_FEEDBACK_MS } from "./copy-message.js";
 import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-text.js";
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
-import { paintRole, textTypography } from "./rpc-typography.js";
+import { guiTypography, paintRole, textTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
 import { thoughtMarkdown } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
@@ -1137,20 +1137,33 @@ export class RpcPreviewView {
     }
   }
 
+  setColumnFollow(column, follow) {
+    if (column.follow === follow) return;
+    column.follow = follow;
+    this.logScroll(column, follow ? "follow-on" : "follow-off", 0);
+  }
+
+  logScroll(column, reason, delta, target = column.scroll.offset().y) {
+    try {
+      this.client?.stream.write(JSON.stringify({ op: "scroll-diagnostic", lane: column === this.activity ? "activity" : "chat",
+        delta: Math.round(delta), reason, follow: column.follow, before: Math.round(column.scroll.content_size().height),
+        after: Math.round(column.starts.at(-1)), target: Math.round(target) }));
+    } catch { /* Diagnostics must not interrupt scrolling. */ }
+  }
+
   scrollColumnTo(column, offset, reason = "adjust") {
     const current = column.scroll.offset().y;
-    const maximum = Math.max(0, column.scroll.content_size().height - column.scroll.viewport_size().height);
+    const extent = column.scroll.content_size().height;
+    const maximum = Math.max(0, extent - column.scroll.viewport_size().height);
     const delta = Math.max(0, Math.min(offset, maximum)) - current;
     if (Math.abs(delta) >= 1) {
       const time = new Date().toLocaleTimeString();
       (column.scrollLog ??= []).push(`${time} ${delta > 0 ? "+" : ""}${Math.round(delta)} ${reason}`);
       if (column.scrollLog.length > 10) column.scrollLog.shift();
     }
-    try {
-      this.client?.stream.write(JSON.stringify({ op: "scroll-diagnostic", lane: column === this.activity ? "activity" : "chat",
-        delta: Math.round(delta), reason, follow: column.follow, before: Math.round(column.scroll.content_size().height),
-        after: Math.round(column.starts.at(-1)), target: Math.round(offset) }));
-    } catch { /* Diagnostics must not interrupt scrolling. */ }
+    this.logScroll(column, reason, delta, offset);
+    column.scrollRequestExtent = extent;
+    column.scrollWaitForExtent = reason === "history anchor" && Math.abs(column.starts.at(-1) - extent) >= 1;
     column.scrollTarget = offset;
     column.pendingScroll = true;
     column.scroll.scroll_to_offset(offset);
@@ -1187,7 +1200,7 @@ export class RpcPreviewView {
   }
 
   followTail(column) {
-    column.follow = true;
+    this.setColumnFollow(column, true);
     this.syncHistoryColumns();
     this.scrollEnd(column);
   }
@@ -1217,7 +1230,7 @@ export class RpcPreviewView {
       this.cx.timer.after(0, () => {
         const index = column.index.get(row.id);
         if (gesture !== column.scrollGesture || revision !== this.type.revision || column.rows[index] !== row) return;
-        column.follow = false;
+        this.setColumnFollow(column, false);
         this.scrollColumnTo(column, Math.max(0, column.starts[index] + reveal.at));
         this.wake();
       });
@@ -1230,8 +1243,17 @@ export class RpcPreviewView {
     if (this.closed || !column.rows.length || column.scroll.viewport_size().height <= 0) return;
     const offset = column.scroll.offset().y;
     const sample = { offset, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height };
+    const previous = column.scrollSample;
+    if (!column.follow && column.pendingScroll && !column.gliding && previous &&
+        previous.extent === sample.extent && previous.height === sample.height &&
+        offset < previous.offset && (column.scrollTarget ?? offset) >= previous.offset) {
+      column.pendingScroll = false;
+      column.scrollTarget = undefined;
+      column.reflowAnchor = undefined;
+    }
     const target = Math.max(0, Math.min(column.scrollTarget ?? offset, sample.extent - sample.height));
-    const settling = column.pendingScroll && Math.abs(sample.extent - column.starts.at(-1)) < 1 && Math.abs(offset - target) < 1;
+    const extentReady = !column.scrollWaitForExtent || Math.abs(sample.extent - column.scrollRequestExtent) >= 1;
+    const settling = column.pendingScroll && extentReady && Math.abs(offset - target) < 1;
     const mayBeGesture = column.wheelIntent || (!column.pendingScroll && !column.gliding);
     const direction = mayBeGesture ? historyScrollDirection(column.scrollSample, sample, settling) : null;
     if (direction) column.wheelIntent = false;
@@ -1270,10 +1292,10 @@ export class RpcPreviewView {
     if (direction === "earlier") {
       // Moving away from the tail is intent even within the end tolerance.
       // A page or measurement reflow must not switch following back on.
-      column.follow = false;
+      this.setColumnFollow(column, false);
     } else if (atEnd && (direction === "newer" || column.anchor)) {
       column.anchor = undefined;
-      column.follow = true;
+      this.setColumnFollow(column, true);
     }
   }
 
@@ -1672,7 +1694,7 @@ export class RpcPreviewView {
       if (!this.splitLayout().canOpen) return;
       this.setActivityOpen(true);
     }
-    column.follow = false;
+    this.setColumnFollow(column, false);
     column.anchor = { id, offset: undefined };
     this.rebuildPositions(column);
     const destination = this.goToFlash = { id, turn: column.rows[index].turn };
@@ -2182,8 +2204,9 @@ export class RpcPreviewView {
 
   syncTypography() {
     const next = typography();
-    if (this.type.revision === next.revision) return;
-    this.type = next;
+    if (this.type.revision === next.revision && (!this.activity || this.guiTypeReady)) return;
+    this.type = this.activity ? guiTypography(next, globalThis.window) : next;
+    this.guiTypeReady = !!this.activity;
     this.activityMetricGutters.clear();
     for (const column of this.columns) {
       // For an ordinary scroll, keep the same top item and offset within it.
@@ -2216,8 +2239,7 @@ export class RpcPreviewView {
   }
 
   codeRole() {
-    return this.activity ? { ...this.type.roles["chrome.tab"], family: this.type.roles["code.block"].family }
-      : this.type.roles["legacy.stereoPreviewCode"];
+    return this.type.roles[this.activity ? "code.block" : "legacy.stereoPreviewCode"];
   }
 
   paintBody(el, column = this.chat) {
@@ -2583,7 +2605,7 @@ export class RpcPreviewView {
   toggleDisclosure(column, row) {
     const section = row.kind === "reasoning" ? this.closedReasoning : this.expanded;
     column.anchor = undefined;
-    column.follow = false;
+    this.setColumnFollow(column, false);
     column.pendingScroll = true;
     if (section.has(row.id)) section.delete(row.id); else section.add(row.id);
     if (column !== this.activity) return;
@@ -2606,8 +2628,8 @@ export class RpcPreviewView {
   callLabelContext(t, surface, width) {
     const body = this.bodyRole(this.activity), code = this.codeRole();
     const meta = this.metaRole(this.activity);
-    const title = this.type.roles["chrome.title"];
-    const toolHint = this.activity ? { ...meta, family: code.family } : code;
+    const title = { ...body, weight: this.type.weights.strong };
+    const toolHint = code;
     const toolName = this.activity ? title : code;
     return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
       monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
@@ -2776,7 +2798,7 @@ export class RpcPreviewView {
         monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wakeRow(row),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
-          column.follow = false;
+          this.setColumnFollow(column, false);
           column.pendingScroll = true;
           const i = column.index.get(row.id);
           const reveal = { id: row.id, at: column.scroll.offset().y - column.starts[i], before: column.measured[i] };
@@ -2793,7 +2815,7 @@ export class RpcPreviewView {
           const { hot, down } = rpcActionLayers(t, surface, true);
           return { ink: rpcPlatedActionColor(t, hot, false, true), fill: phase === "drag" ? down : hot };
         },
-        beforeDetailResize: () => { column.follow = false; column.pendingScroll = true; this.detailResizeRow = row; },
+        beforeDetailResize: () => { this.setColumnFollow(column, false); column.pendingScroll = true; this.detailResizeRow = row; },
         focusDetailGrip: (grip, id, ring) => this.trackActivityControl(this.keyboardFocus(grip, id, ring), id),
         paintOverflowFade,
         imageFocus: this.toolImageFocus,
@@ -3013,10 +3035,10 @@ export class RpcPreviewView {
         this.setActivityOpen(!split.open);
       })
       .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
-    const top = GAP + (this.display?.turns ? TURN_BLOCK_PAD : 0);
-    const box = div().absolute().top(top).size(ACTION_HEIGHT).child(
+    // The control belongs to the divider, not to a scrolling message.
+    const box = div().absolute().top_0().size(ACTION_HEIGHT).child(
       this.keyboardFocus(button, SPLIT_TOGGLE, el => el.border_2().border_color(t.accent)));
-    return split.open ? box.left(split.chatWidth - ACTION_HEIGHT - 2) : box.right(2);
+    return split.open ? box.left(split.chatWidth + (DIVIDER_WIDTH - ACTION_HEIGHT) / 2) : box.right(2);
   }
 
   dividerPaint(t, active) {
@@ -3205,7 +3227,7 @@ export class RpcPreviewView {
       `history ${this.historyLoadError ? "error" : this.historyLoadComplete ? "complete" : "loading"}`,
       ...(column.scrollLog ?? []),
     ];
-    const role = { ...this.metaRole(column), family: this.codeRole().family };
+    const role = this.codeRole();
     const panel = paintRole(v_flex().absolute().top_0().right_0().px(4).py(4).bg(t.surface), role)
       .text_color(t.foreground);
     for (const line of lines) panel.child(div().whitespace_nowrap().child(line));
@@ -3218,6 +3240,7 @@ export class RpcPreviewView {
     const area = div().id(`${id}-viewport`).role("list")
       .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
+        this.logScroll(column, "wheel", event.delta?.y ?? 0);
         column.scrollGesture = (column.scrollGesture ?? 0) + 1;
         column.glideToken = (column.glideToken ?? 0) + 1;
         column.gliding = false;
@@ -3229,7 +3252,7 @@ export class RpcPreviewView {
         column.reflowAnchor = undefined;
         column.pendingScroll = false;
         column.scrollTarget = undefined;
-        if (event.delta?.y > 0) column.follow = false;
+        if (event.delta?.y > 0) this.setColumnFollow(column, false);
         else if (column.follow) this.glideToEnd(column);
       })
       .on_size_change(size => {
@@ -3377,16 +3400,16 @@ export class RpcPreviewView {
           if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
-      // Paint the scrollbars above the content fades so their thumbs stay visible.
-      if (this.chat.rows.length) area.child(div().absolute().top_0().left(Math.max(0, chatWidth - ACTIVITY_SCROLL_GUTTER)).w(ACTIVITY_SCROLL_GUTTER)
-        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
-      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
-        .right_0().h(this.viewportHeight(this.activity))
-        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
+      // Keep scrollbars above both the fades and the opaque Jump to latest bands.
+      if (this.chat.rows.length) area.child(div().absolute().top_0().left(Math.max(0, chatWidth - ACTIVITY_SCROLL_GUTTER)).w(ACTIVITY_SCROLL_GUTTER)
+        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("always").absolute().inset_0().viewport_from_layout()));
+      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().right_0().w(ACTIVITY_SCROLL_GUTTER)
+        .h(this.viewportHeight(this.activity))
+        .child(Scrollbar.vertical(this.activity.id).mode("always").absolute().inset_0().viewport_from_layout()));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
       // and its jump control, and moves nothing under it: it takes no room in the dock and the history keeps its size.
       if (this.dockHost.overlayShown) {
