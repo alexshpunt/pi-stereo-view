@@ -1331,7 +1331,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   // A stale or absent composer report is never treated as permission to restart.
   const idleForUpdate = () => !!writer && composerState.get(writer)?.empty === true && composerState.get(writer)?.attachments === false && readyForWrites && attached &&
     !shuttingDown && !failure && !attachmentFailure && !busy && !mutation && !aborting && !directBash &&
-    !dialogs.current && !askHub.hasWork && pasteState.attached === 0 && pasteState.staged.length === 0 &&
+    !dialogs.current && !askHub.hasWork && pasteState.staged.length === 0 &&
     sendQueue.rows().length === 0 && runningBackground(hub.current()) === 0;
   let checkingUpdate = false;
   const updateTimer = setInterval(() => {
