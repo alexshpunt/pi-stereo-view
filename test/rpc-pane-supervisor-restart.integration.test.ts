@@ -1,19 +1,17 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
 
 test("supervisor starts a replacement child in its requested cwd and ignores stale control messages", async () => {
   const work = await mkdtemp(join(tmpdir(), "rpc-restart-"));
   const runtime = join(work, "worker.mjs");
-  const supervisor = (await Promise.all([
-    readFile(new URL("../src/rpc-pane-writer-watchdog.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../src/rpc-pane-supervisor.mjs", import.meta.url), "utf8"),
-  ])).join("\n");
+  const supervisor = stagedSupervisorSource();
   await writeFile(runtime, `
 export function serveStagedPane(_file, _view, directory, port) {
   let id = 'first';

@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
 
 test("supervisor fails closed when a teleport link was persisted before the broker failed", async () => {
   const work = await mkdtemp(join(tmpdir(), "rpc-fallback-"));
@@ -14,10 +15,7 @@ test("supervisor fails closed when a teleport link was persisted before the brok
   const lock = join(work, "session.lock");
   const plan = { version: 2, terminal: "fixture", entry, cwd: work, sessionFile: join(work, "session"),
     hc: "/usr/bin/true", lock, args: [] };
-  const supervisor = (await Promise.all([
-    readFile(new URL("../src/rpc-pane-writer-watchdog.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../src/rpc-pane-supervisor.mjs", import.meta.url), "utf8"),
-  ])).join("\n");
+  const supervisor = stagedSupervisorSource();
   await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
   await writeFile(entry, `process.stdout.write('STALE REOPEN\\n');`);
   await writeFile(runtime, `
@@ -68,10 +66,7 @@ test.each([
     hc: "/usr/bin/true", lock: join(work, "session.lock"), fence: "fixture", sessionId: "fixture", args: ["--session", source.session] };
   const plan = { ...launch, cwd: location.cwd, sessionFile: location.session, args: ["--session", location.session], teleport: recordFile };
   const record = { version: 1, id: "10f0e2ba-b544-4ea9-bfb6-0d1b84a1608e", state, source, target };
-  const supervisor = (await Promise.all([
-    readFile(new URL("../src/rpc-pane-writer-watchdog.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../src/rpc-pane-supervisor.mjs", import.meta.url), "utf8"),
-  ])).join("\n");
+  const supervisor = stagedSupervisorSource();
   await writeFile(planFile, JSON.stringify(launch), { mode: 0o600 });
   await writeFile(recordFile, JSON.stringify(record), { mode: 0o600 });
   const entries: object[] = [{ type: "session", id: "fixture", version: 3 },

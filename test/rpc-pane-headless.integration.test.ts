@@ -257,6 +257,7 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     pane = recovered;
     writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
     expect((await current.route()).agentDir).toBe(expected);
+    await current.until(() => current.keepRequests.length >= 2 ? true : undefined);
     expect(current.keepRequests[1]!.recover.env.PI_CODING_AGENT_DIR).toBe(expected);
   });
 
