@@ -72,11 +72,17 @@ export class AskBridgeHub {
   }
 
   /** Listen inside `directory`, which the caller created with mode 0700. */
-  static async listen(directory: string, onWaitChanged?: () => void, onClosed?: () => void): Promise<AskBridgeHub> {
+  static async listen(directory: string, onWaitChanged?: () => void, onClosed?: () => void,
+    onError?: (error: Error) => void): Promise<AskBridgeHub> {
     const hub = new AskBridgeHub(join(directory, "a"), onWaitChanged, onClosed);
     await new Promise<void>((resolve, reject) => {
-      hub.server.once("error", reject);
-      hub.server.listen(hub.path, () => resolve());
+      let listening = false;
+      hub.server.on("error", error => {
+        if (!listening) reject(error);
+        else if (onError) onError(error);
+        else { console.error("Ask bridge server failed:", error); hub.close(); }
+      });
+      hub.server.listen(hub.path, () => { listening = true; resolve(); });
     });
     // The directory is 0700 already; the socket itself must not be group or world accessible either.
     try { chmodSync(hub.path, 0o600); } catch { /* A platform without socket modes relies on the directory. */ }

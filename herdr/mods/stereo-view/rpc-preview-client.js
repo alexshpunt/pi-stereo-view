@@ -11,7 +11,11 @@ const socket=net.createConnection(path);
 process.stdin.pipe(socket);
 socket.pipe(process.stdout);
 socket.on('close',()=>process.stdin.pause());
-socket.on('error',error=>{console.error(error.message);process.exitCode=1;});`;
+socket.on('error',error=>{console.error(error.message);process.exitCode=1;});
+for(const [name,stream] of [['stdin',process.stdin],['stdout',process.stdout]])stream.on('error',error=>{
+  console.error('RPC relay '+name+' failed: '+error.message);
+  process.exitCode=1;process.stdin.pause();socket.destroy();
+});`;
 
 /** A view owns only its relay, never the Pi process or the session file. */
 export class RpcPreviewClient {

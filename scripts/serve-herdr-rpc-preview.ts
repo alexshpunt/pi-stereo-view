@@ -228,15 +228,21 @@ export type LivePane = {
 export async function serveRpcPane(args: string[], live?: LivePane): Promise<void> {
   const directory = live?.directory ?? await mkdtemp("/tmp/pi-rpc-preview-");
   const path = join(directory, "s");
+  // Hub errors can arrive while another hub is still starting, before the broker is initialized.
+  let earlyChannelFailure: string | undefined;
+  let channelFailed = (reason: string) => { earlyChannelFailure ??= reason; };
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
-  const hub = await TerminalBridgeHub.listen(directory);
+  const hub = await TerminalBridgeHub.listen(directory, error => channelFailed(`Terminal bridge server failed: ${error.message}`));
   const processHub = live?.headless ? await ProcessBridgeHub.listen(directory) : undefined;
-  const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint);
+  const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint,
+    error => channelFailed(`Ask bridge server failed: ${error.message}`));
   const program = live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi");
   const childArgs = live?.launch.args ?? ["--mode", "rpc", "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args];
   const env = { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env(), ...(processHub?.env() ?? {}) };
   const pi = live?.spawn ? live.spawn(program, childArgs, env)
     : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
+  // Output can fail while preferences are loading, before the broker is initialized.
+  pi.stdout.on("error", error => channelFailed(`Pi RPC output failed: ${error.message}`));
   const history = new RpcPreviewHistory(Date.now, true);
   const assets = new RpcPreviewAssets(live?.cwd ?? process.cwd());
   const historyImages = new RpcHistoryImages();
@@ -1356,6 +1362,19 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       publish();
     }
   };
+  channelFailed = reason => {
+    if (closing) return;
+    console.error(reason);
+    exited(reason);
+    if (!attached) {
+      startupFault ??= new RpcPaneStartupError("socket");
+      readiness.abort();
+      pi.kill();
+    } else {
+      void close().finally(() => live?.exit(reason));
+    }
+  };
+  server.on("error", error => channelFailed(`GUI v2 server failed: ${error.message}`));
   pi.once("error", error => {
     if (!attached) startupFault ??= new RpcPaneStartupError("spawn");
     exited(error.message);
@@ -1372,6 +1391,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   });
   try {
+    if (earlyChannelFailure) {
+      channelFailed(earlyChannelFailure);
+      throw startupFault;
+    }
     const writerOpening = "opening the saved session in Pi RPC";
     let earlyRoute: Promise<{ error?: unknown }> | undefined;
     if (live?.headless) {
@@ -1425,6 +1448,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       } else await live.start(path, pi.pid, readiness.signal);
       if (pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
+    if (startupFault) throw startupFault;
     attached = true;
     if (askCheckpointPending) scheduleAskCheckpoint();
     // Ordinary panes remain usable while Core recovery readiness retries; a relocation

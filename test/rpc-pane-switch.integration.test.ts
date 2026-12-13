@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { errorMonitor, EventEmitter, once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,6 +15,11 @@ let dir: string;
 let socketDir: string | undefined;
 let pane: ChildProcess | undefined;
 let core: Server | undefined;
+function traceErrors<T extends EventEmitter>(stream: T, source: string): T {
+  stream.on(errorMonitor, error => { console.error(`Test stream error (${source}):`, error); });
+  stream.on("error", error => { throw new Error(`Test stream error (${source})`, { cause: error }); });
+  return stream;
+}
 
 afterEach(async () => {
   if (pane && pane.exitCode === null && pane.signalCode === null) {
@@ -104,6 +109,7 @@ exec "$@"`);
     socketDir = mkdtempSync(join(tmpdir(), "stereo-switch-"));
     env.HC_TERMINAL_SOCKET = join(socketDir, "core.sock");
     core = createServer(socket => {
+      traceErrors(socket, "fake Core accepted connection");
       let input = "";
       socket.setEncoding("utf8");
       socket.on("data", chunk => {
@@ -139,6 +145,7 @@ exec "$@"`);
         socket.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
       });
     });
+    traceErrors(core, "fake Core server");
     const listening = once(core, "listening");
     core.listen(env.HC_TERMINAL_SOCKET);
     await listening;
@@ -173,6 +180,10 @@ process.once("exit", () => {
   let stderr = "";
   function spawnPane(command: string[], cwd: string, env: NodeJS.ProcessEnv) {
     const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ["pipe", "ignore", "pipe"] });
+    const source = env.CASE_COLD === "yes" ? "recovered pane" : "original pane";
+    traceErrors(child, source);
+    if (child.stdin) traceErrors(child.stdin, `${source} stdin`);
+    if (child.stderr) traceErrors(child.stderr, `${source} stderr`);
     child.stderr?.on("data", data => { stderr += String(data); });
     return child;
   }
@@ -230,7 +241,7 @@ process.once("exit", () => {
 }
 
 async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
-  const socket = createConnection(route.socket);
+  const socket = traceErrors(createConnection(route.socket), "GUI route client");
   try {
     await once(socket, "connect");
     socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
@@ -248,7 +259,7 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
   it("runs !ls as a shell command after switching a visible pane to GUI v2", async () => {
     const current = await launch("normal");
     const route = await current.waitForRoute();
-    const socket = createConnection(route.socket);
+    const socket = traceErrors(createConnection(route.socket), "GUI route client");
     const lines = createInterface({ input: socket });
     const incoming = lines[Symbol.asyncIterator]();
     try {
@@ -305,7 +316,7 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     "gracefully returns to the same TUI after a %s refresh failure on an open relay", async failure => {
       const current = await launch(failure);
       const route = await current.waitForRoute();
-      const socket = createConnection(route.socket);
+      const socket = traceErrors(createConnection(route.socket), "GUI route client");
       const lines = createInterface({ input: socket });
       const incoming = lines[Symbol.asyncIterator]();
       const send = (packet: object) => socket.write(JSON.stringify(packet) + "\n");

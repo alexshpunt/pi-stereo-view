@@ -65,11 +65,16 @@ export class TerminalBridgeHub {
   }
 
   /** Listen inside `directory`, which the caller created with mode 0700. */
-  static async listen(directory: string): Promise<TerminalBridgeHub> {
+  static async listen(directory: string, onError?: (error: Error) => void): Promise<TerminalBridgeHub> {
     const hub = new TerminalBridgeHub(join(directory, "t"));
     await new Promise<void>((resolve, reject) => {
-      hub.server.once("error", reject);
-      hub.server.listen(hub.path, () => resolve());
+      let listening = false;
+      hub.server.on("error", error => {
+        if (!listening) reject(error);
+        else if (onError) onError(error);
+        else { console.error("Terminal bridge server failed:", error); hub.close(); }
+      });
+      hub.server.listen(hub.path, () => { listening = true; resolve(); });
     });
     return hub;
   }
