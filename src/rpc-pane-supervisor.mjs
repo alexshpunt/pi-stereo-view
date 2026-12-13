@@ -1,10 +1,10 @@
 // Staged before Pi shuts down and passed to Node as source, not a file to load after exec.
 // This process must be able to reopen the TUI even when the GUI package cannot be loaded.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 
 const START_IDLE_MS = 10_000;
@@ -16,6 +16,7 @@ let args = launch.args;
 let attempt = launch.attempt;
 let worker;
 let child;
+let childId;
 let childClosed;
 let directory;
 let escape;
@@ -29,6 +30,7 @@ let startProgress = 0;
 let labelWaiting = false;
 let writerPhase = false;
 let writerWatchdog;
+let workerStopped;
 let startLabel = "starting the GUI v2 broker";
 
 function clearStartupTimers() {
@@ -71,21 +73,32 @@ function toBroker(message) {
 }
 
 function spawnPi(message) {
-  if (child) return;
-  child = spawn(message.program, message.args, { stdio: ["pipe", "pipe", "inherit"], env: message.env });
-  child.on("spawn", () => toBroker({ type: "pi-spawned", pid: child.pid }));
-  child.on("error", error => toBroker({ type: "pi-error", error: error.message }));
-  child.stdin.on("error", () => { /* The write callback reports errors to the broker. */ });
-  child.stdout.on("data", chunk => {
+  if (child) {
+    toBroker({ type: "pi-error", childId: message.childId, error: "A Pi RPC child is already running." });
+    toBroker({ type: "pi-closed", childId: message.childId, code: null, signal: null });
+    return;
+  }
+  const id = message.childId;
+  const launched = spawn(message.program, message.args, { stdio: ["pipe", "pipe", "inherit"], env: message.env, cwd: message.cwd });
+  child = launched;
+  childId = id;
+  launched.on("spawn", () => toBroker({ type: "pi-spawned", childId: id, pid: launched.pid }));
+  launched.on("error", error => toBroker({ type: "pi-error", childId: id, error: error.message }));
+  launched.stdin.on("error", () => { /* The write callback reports errors to the broker. */ });
+  launched.stdout.on("data", chunk => {
     if (brokerLost || closing) return;
     if (chunk.length > 0) writerWatchdog?.output();
     // At most one read is queued for the broker. When the broker goes away the
     // kept root resumes and drains stdout itself, without closing Pi's pipe.
-    child.stdout.pause();
-    toBroker({ type: "pi-output", chunk });
+    launched.stdout.pause();
+    toBroker({ type: "pi-output", childId: id, chunk });
   });
-  childClosed = new Promise(resolve => child.once("close", (code, signal) => {
-    toBroker({ type: "pi-closed", code, signal });
+  childClosed = new Promise(resolve => launched.once("close", (code, signal) => {
+    if (child === launched) {
+      child = undefined;
+      childId = undefined;
+    }
+    toBroker({ type: "pi-closed", childId: id, code, signal });
     resolve();
     if (brokerLost && !closing) failed("Pi RPC exited after losing its broker.");
   }));
@@ -95,12 +108,108 @@ async function stop() {
   child?.stdout.resume();
   // A wedged broker must not delay the explicit escape. It no longer owns
   // the Pi process; exec also ends any worker that is still unwinding.
-  void worker?.terminate().catch(() => {});
+  workerStopped = worker?.terminate().then(() => true, () => false);
   if (!child) return;
-  const kill = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
-  child.stdin.end();
+  const stopping = child;
+  const kill = setTimeout(() => stopping.kill("SIGKILL"), STOP_GRACE_MS);
+  stopping.stdin.end();
   await childClosed;
   clearTimeout(kill);
+}
+
+function readPrivateJson(file, checkDirectory = false) {
+  if (typeof file !== "string" || !isAbsolute(file) || resolve(file) !== file) throw new Error("Invalid private file path");
+  if (checkDirectory) {
+    const directory = dirname(file);
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || (stat.mode & 0o077) || stat.uid !== process.getuid?.() || realpathSync(directory) !== directory) {
+      throw new Error("Unsafe operation directory");
+    }
+  }
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o077) || stat.uid !== process.getuid?.() || stat.size > 1024 * 1024) {
+      throw new Error("Unsafe recovery file");
+    }
+    return JSON.parse(readFileSync(fd, "utf8"));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Pi reopens the last persisted entry as its leaf. Only an entry on that
+// branch proves that the operation's continuation will be visible.
+function hasContinuation(file, sessionId, operationId, customType) {
+  const text = readFileSync(file, "utf8");
+  if (!text.endsWith("\n")) return false;
+  const lines = text.slice(0, -1).split("\n");
+  const header = JSON.parse(lines.shift());
+  if (header?.type !== "session" || header.id !== sessionId) return false;
+  const entries = new Map();
+  let leaf = null;
+  for (const line of lines) {
+    const entry = JSON.parse(line);
+    if (!entry || typeof entry.id !== "string" || !entry.id || entries.has(entry.id) ||
+        (entry.parentId !== null && (typeof entry.parentId !== "string" || !entries.has(entry.parentId)))) return false;
+    entries.set(entry.id, entry);
+    leaf = entry.id;
+  }
+  let found = false;
+  while (leaf !== null) {
+    const entry = entries.get(leaf);
+    if (!entry) return false;
+    if (entry.type === "custom_message" && entry.customType === customType &&
+        entry.details?.brokerOperationId === operationId) found = true;
+    leaf = entry.parentId;
+  }
+  return found;
+}
+// The link is persisted before a Teleport begins. A settled operation and its
+// durable plan must agree before the saved side can be reopened; a crash can
+// happen after commit but before the broker sends its in-memory notice.
+function reconcileFallback() {
+  const plan = readPrivateJson(launch.file);
+  if (!plan || ![1, 2].includes(plan.version) || plan.terminal !== launch.terminal ||
+      plan.entry !== launch.entry || plan.lock !== launch.lock || dirname(plan.lock) !== dirname(launch.file) ||
+      !isAbsolute(plan.cwd) || !isAbsolute(plan.sessionFile) || !isAbsolute(plan.hc) ||
+      !Array.isArray(plan.args) || !plan.args.every(arg => typeof arg === "string")) {
+    throw new Error("Invalid recovery plan");
+  }
+  if (!Object.hasOwn(plan, "teleport")) return;
+  const op = readPrivateJson(plan.teleport, true);
+  const location = value => value && typeof value === "object" &&
+    typeof value.cwd === "string" && isAbsolute(value.cwd) && !value.cwd.includes("\0") &&
+    typeof value.session === "string" && isAbsolute(value.session) && !value.session.includes("\0");
+  if (!op || op.version !== 1 || typeof op.id !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(op.id) ||
+      !location(op.source) || !location(op.target) || !["committed", "failed"].includes(op.state)) {
+    throw new Error("Unsettled or invalid Teleport operation");
+  }
+  const selected = op.state === "committed" ? op.target : op.source;
+  if (plan.cwd !== selected.cwd || plan.sessionFile !== selected.session || plan.sessionId !== launch.sessionId ||
+      plan.args[0] !== "--session" || plan.args[1] !== selected.session ||
+      plan.args.slice(2).some(arg => arg === "--session" || arg.startsWith("--session=") ||
+        arg === "--resume" || arg === "-r" || arg === "--continue" || arg === "-c")) {
+    throw new Error("Teleport recovery plan does not match the settled operation");
+  }
+  const continuation = op.state === "failed" ? "pi-agent-teleport-failure" : "pi-agent-teleport-continuation";
+  if (!hasContinuation(selected.session, plan.sessionId, op.id, continuation)) {
+    throw new Error("Teleport continuation is not in the active session branch");
+  }
+  launch.cwd = plan.cwd;
+  args = plan.args;
+}
+
+async function waitForStoppedWorker() {
+  if (!workerStopped) throw new Error("Broker termination is unknown");
+  let timer;
+  const timedOut = new Promise(resolve => { timer = setTimeout(() => resolve(false), STOP_GRACE_MS); });
+  try {
+    if (!await Promise.race([workerStopped, timedOut])) throw new Error("Broker termination is unknown");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function reopen(mode, reason = "") {
@@ -110,6 +219,10 @@ async function reopen(mode, reason = "") {
   try {
     await stop();
     cleanSocketDirectory();
+    if (!launch.headless) {
+      await waitForStoppedWorker();
+      reconcileFallback();
+    }
     run("/usr/bin/flock", ["-x", "-w", "15", launch.lock, "/usr/bin/true"], 16_000);
     if (launch.headless) {
       // A headless pane has no terminal Pi to return to. Say why and end; the Core decides about another recovery.
@@ -131,7 +244,7 @@ async function reopen(mode, reason = "") {
     else delete env.PI_HERDR_PANE_RECOVERY;
     process.execve(process.execPath, [process.execPath, launch.entry, ...args], env);
   } catch {
-    console.error("Could not reopen the saved Pi terminal safely.");
+    console.error("Could not reopen the saved Pi terminal safely. Inspect the recovery plan and any Teleport operation before reopening.");
     process.exit(1);
   }
 }
@@ -190,16 +303,28 @@ function handle(message) {
       spawnPi(message);
       break;
     case "pi-input":
-      child?.stdin.write(message.chunk, error => toBroker({ type: "pi-written", error: error?.message }));
+      if (child && message.childId === childId) {
+        const id = childId;
+        child.stdin.write(message.chunk, error => toBroker({ type: "pi-written", childId: id, error: error?.message }));
+      }
       break;
     case "pi-drained":
-      child?.stdout.resume();
+      if (child && message.childId === childId) child.stdout.resume();
       break;
     case "pi-end":
-      child?.stdin.end();
+      if (child && message.childId === childId) child.stdin.end();
       break;
     case "pi-kill":
-      child?.kill(message.signal);
+      if (child && message.childId === childId) child.kill(message.signal);
+      break;
+    case "fallback":
+      if (typeof message.cwd === "string" && isAbsolute(message.cwd) &&
+          Array.isArray(message.args) && message.args.every(arg => typeof arg === "string") &&
+          typeof message.sessionId === "string" && message.sessionId) {
+        launch.cwd = message.cwd;
+        launch.sessionId = message.sessionId;
+        args = message.args;
+      }
       break;
     case "ready":
       ready = true;

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
@@ -138,6 +139,43 @@ function sessionFiles(agentDir: string): string[] {
 }
 
 describe.skipIf(process.platform !== "linux")("the headless entry", () => {
+  it.each([
+    { mode: "teleport", sameCwd: false }, { mode: "teleport", sameCwd: true },
+    { mode: "teleport-abort", sameCwd: false }, { mode: "teleport-exit", sameCwd: false },
+    { mode: "teleport-no-arrival", sameCwd: false },
+  ])("restarts the kept Pi for $mode (same cwd: $sameCwd)", async ({ mode, sameCwd }) => {
+    const current = await setup(mode);
+    const holder = current.start(["--no-tools", "--model", "offline/fixture", "--thinking", "off"]);
+    const first = await current.route();
+    const [source] = sessionFiles(current.agentDir);
+    expect(source).toBeDefined();
+    const targetCwd = sameCwd ? current.work : join(dir, "target");
+    if (!sameCwd) mkdirSync(targetCwd);
+    const targetSession = join(dir, "target.jsonl");
+    const lines = readFileSync(source!, "utf8").split("\n");
+    lines[0] = JSON.stringify({ ...JSON.parse(lines[0]!), cwd: targetCwd });
+    writeFileSync(targetSession, lines.join("\n"), { mode: 0o600 });
+    const operation = join(dir, "operation.json");
+    writeFileSync(operation, JSON.stringify({ version: 1, id: randomUUID(),
+      source: { cwd: current.work, session: source }, target: { cwd: targetCwd, session: targetSession }, state: "prepared" }), { mode: 0o600 });
+    writeFileSync(current.file + ".teleport-request", JSON.stringify({ record: operation }));
+
+    const succeeded = mode === "teleport";
+    const arrivalFile = current.file + (succeeded ? ".target-arrival" : ".source-arrival");
+    const arrival = await current.until(() => existsSync(arrivalFile) ? JSON.parse(readFileSync(arrivalFile, "utf8")) : undefined,
+      mode === "teleport-no-arrival" ? 80_000 : 38_000);
+    expect(arrival.committed).toBe(succeeded);
+    const saved = JSON.parse(readFileSync(operation, "utf8"));
+    expect(saved.state).toBe(succeeded ? "committed" : "failed");
+    if (!succeeded) expect(saved.error).toEqual(expect.any(String));
+    const final = current.readCore()!;
+    expect(final.child).toMatchObject({ cwd: succeeded ? targetCwd : current.work, sessionFile: succeeded ? targetSession : source });
+    expect(final.pid).toBe(holder.pid);
+    expect(final.childArgs).toContain("--session");
+    expect(JSON.parse(final.labels["herdr.rpc"]!).pid).not.toBe(first.pid);
+    expect(existsSync(source!)).toBe(true);
+    expect(current.keepRequests.at(-1)?.recover.folder).toBe(succeeded ? targetCwd : current.work);
+  }, 90_000);
   it("starts a kept pane straight in Pi RPC with the switched pane's route, labels and recovery record", async () => {
     const current = await setup();
     const child = current.start(["--no-tools", "--model", "offline/fixture", "--thinking", "off"]);

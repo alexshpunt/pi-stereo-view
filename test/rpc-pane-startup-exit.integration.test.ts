@@ -20,13 +20,13 @@ describe("RPC pane startup", () => {
 
     // Exercise the real broker and its MessagePort-backed child. The supervisor's write
     // callback may precede its close message even when the OS child has already exited.
-    port2.on("message", (message: { type: string; chunk?: Uint8Array }) => {
-      if (message.type === "pi-launch") port2.postMessage({ type: "pi-spawned", pid: child.pid });
+    port2.on("message", (message: { type: string; childId?: string; chunk?: Uint8Array }) => {
+      if (message.type === "pi-launch") port2.postMessage({ type: "pi-spawned", childId: message.childId, pid: child.pid });
       if (message.type === "pi-input") {
         child.stdin.write(message.chunk!, error => {
           inputFailed = !!error;
-          port2.postMessage({ type: "pi-written", error: error?.message });
-          setImmediate(() => port2.postMessage({ type: "pi-closed", code, signal }));
+          port2.postMessage({ type: "pi-written", childId: message.childId, error: error?.message });
+          setImmediate(() => port2.postMessage({ type: "pi-closed", childId: message.childId, code, signal }));
         });
       }
     });

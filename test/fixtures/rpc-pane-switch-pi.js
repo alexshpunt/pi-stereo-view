@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 
 const { CASE_FILE, CASE_FAILURE, HC_TERMINAL_ID, PI_HERDR_RPC_OWNER } = process.env;
@@ -17,6 +18,35 @@ if (args[0] !== "--mode") {
 } else {
   if (CASE_FAILURE === "child") process.exit(21);
   const sessionId = JSON.parse(readFileSync(sessionFile, "utf8").split("\n")[0]).id;
+  // The fixture stands in for Teleport's session_start hook and request sender.
+  if (CASE_FAILURE?.startsWith("teleport")) {
+    const request = (message, resultFile) => {
+      const socket = createConnection(process.env.PI_HERDR_TELEPORT_SOCKET);
+      let reply = "";
+      socket.on("connect", () => socket.write(JSON.stringify({ version: 1, token: process.env.PI_HERDR_TELEPORT_TOKEN, ...message }) + "\n"));
+      socket.on("data", chunk => { reply += chunk; if (reply.includes("\n")) writeFileSync(CASE_FILE + resultFile, reply); });
+      socket.on("error", error => writeFileSync(CASE_FILE + resultFile, JSON.stringify({ error: error.message })));
+    };
+    const record = process.env.PI_HERDR_TELEPORT_RECORD;
+    if (record) {
+      const operation = JSON.parse(readFileSync(record, "utf8"));
+      const isTarget = sessionFile === operation.target.session;
+      if (isTarget && CASE_FAILURE === "teleport-exit") process.exit(21);
+      const abort = isTarget && CASE_FAILURE === "teleport-abort";
+      if (!(isTarget && CASE_FAILURE === "teleport-no-arrival")) {
+        request({ op: abort ? "abort" : "arrived", record, id: operation.id, ...(abort ? { error: "fixture verification failed" } : {}) },
+          isTarget ? ".target-arrival" : ".source-arrival");
+      }
+    }
+    const input = CASE_FILE + ".teleport-request";
+    const watch = setInterval(() => {
+      if (!existsSync(input)) return;
+      const operation = JSON.parse(readFileSync(input, "utf8"));
+      unlinkSync(input);
+      request({ op: "restart", record: operation.record }, ".teleport-ack");
+    }, 20);
+    watch.unref();
+  }
   if (CASE_FAILURE === "exit-before-label") setTimeout(() => process.exit(21), 1_000);
   if (CASE_FAILURE !== "label" && CASE_FAILURE !== "exit-before-label") {
     const publishLabel = () => {

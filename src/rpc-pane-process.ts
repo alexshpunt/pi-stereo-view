@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import type { MessagePort } from "node:worker_threads";
@@ -11,33 +12,35 @@ export class RpcPaneProcess extends EventEmitter {
   signalCode: NodeJS.Signals | null = null;
   private written?: (error?: Error | null) => void;
   private readonly port: MessagePort;
+  private readonly childId = randomUUID();
 
-  constructor(port: MessagePort, program: string, args: string[], env: NodeJS.ProcessEnv) {
+  constructor(port: MessagePort, program: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string) {
     super();
     this.port = port;
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, done) => {
         this.written = done;
-        port.postMessage({ type: "pi-input", chunk });
+        port.postMessage({ type: "pi-input", childId: this.childId, chunk });
       },
       final: done => {
-        port.postMessage({ type: "pi-end" });
+        port.postMessage({ type: "pi-end", childId: this.childId });
         done();
       },
     });
     port.on("message", this.receive);
-    port.postMessage({ type: "pi-launch", program, args, env });
+    port.postMessage({ type: "pi-launch", childId: this.childId, program, args, env, cwd });
   }
 
-  private receive = (message: { type: string; pid?: number; chunk?: Uint8Array; error?: string;
+  private receive = (message: { type: string; childId?: string; pid?: number; chunk?: Uint8Array; error?: string;
     code?: number | null; signal?: NodeJS.Signals | null }): void => {
+    if (message.childId !== this.childId) return;
     switch (message.type) {
       case "pi-spawned":
         this.pid = message.pid;
         this.emit("spawn");
         break;
       case "pi-output":
-        this.stdout.write(message.chunk!, () => this.port.postMessage({ type: "pi-drained" }));
+        this.stdout.write(message.chunk!, () => this.port.postMessage({ type: "pi-drained", childId: this.childId }));
         break;
       case "pi-written": {
         const done = this.written;
@@ -61,6 +64,6 @@ export class RpcPaneProcess extends EventEmitter {
   };
 
   kill(signal: NodeJS.Signals = "SIGTERM"): void {
-    this.port.postMessage({ type: "pi-kill", signal });
+    this.port.postMessage({ type: "pi-kill", childId: this.childId, signal });
   }
 }
