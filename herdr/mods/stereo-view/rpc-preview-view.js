@@ -2326,7 +2326,10 @@ export class RpcPreviewView {
         fit.available = width;
         this.wakeRow(row);
       })
-      .child(label.whitespace_nowrap().child(text))
+      // Inline cells must keep their natural width even while the fitted text is
+      // short, otherwise measuring the fitted text prevents it growing again.
+      .when(inlineUsage, line => line.child(div().flex_none().opacity(0).whitespace_nowrap().child(row.hint)))
+      .child(label.when(inlineUsage, el => el.absolute().left_0().right_0().top_0()).whitespace_nowrap().child(text))
       .when(probe !== undefined && !fit.widths.has(probe), line => line.child(
         // Lay out the probe unconstrained, without changing the visible cell.
         h_flex().absolute().left_0().top_0().w(8192).opacity(0)
