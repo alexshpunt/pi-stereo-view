@@ -874,7 +874,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
 
   // A relocating child must not accept mutations until the durable commit has
   // completed, even though its read-only route is already visible to Core.
-  let readyForWrites = !live;
+  let readyForWrites = !live?.holdWritesUntilReady;
   const server = createServer(socket => {
     clients.add(socket);
     const closed = new AbortController();
@@ -1451,9 +1451,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (startupFault) throw startupFault;
     attached = true;
     if (askCheckpointPending) scheduleAskCheckpoint();
-    // Ordinary panes remain usable while Core recovery readiness retries; a relocation
-    // must not accept writes until its arrival has committed.
-    if (!live?.holdWritesUntilReady) readyForWrites = true;
     if (live) await visibleWait("Core recovery readiness", () => live.ready(readiness.signal));
     readyForWrites = true;
     if (live?.headless) headlessMessages.start();
