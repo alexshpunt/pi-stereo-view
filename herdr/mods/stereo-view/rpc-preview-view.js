@@ -1943,7 +1943,7 @@ export class RpcPreviewView {
     const jump = this.canGoTo(row, "clock");
     const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
     const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
-      .when(open, el => el.px(BLOCK_INSET).bg(base).rounded(TOOL_RADIUS));
+      .when(open, el => el.bg(base).rounded(TOOL_RADIUS));
     const header = h_flex().w_full().relative().items_center();
     if (surface && surface !== base) {
       // Use the card's top edge and radius; the band ends before the body.
@@ -2442,7 +2442,7 @@ export class RpcPreviewView {
         this.toggleDisclosure(column, row);
         this.wake();
       }).child(heading), row, t);
-    const card = v_flex().relative().w_full().min_w(0).px(BLOCK_INSET).overflow_x_hidden()
+    const card = v_flex().relative().w_full().min_w(0).overflow_x_hidden()
       .when(open, el => el.bg(expanded).rounded(TOOL_RADIUS));
     const firstLine = h_flex().relative().w_full().min_w(0).items_center();
     if (surface && surface !== expanded) firstLine.child(this.activityBand(surface));
@@ -2458,7 +2458,7 @@ export class RpcPreviewView {
         type: this.type, width, color, html: row.thoughtHtml,
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
-      card.child(div().w_full().min_w(0).pb(BLOCK_INSET).overflow_x_hidden().child(body));
+      card.child(div().w_full().min_w(0).px(BLOCK_INSET).pb(BLOCK_INSET).overflow_x_hidden().child(body));
     }
     return open ? this.watchTurnPointer(card, row, "header") : card;
   }
@@ -2603,8 +2603,7 @@ export class RpcPreviewView {
       const expandedSurface = typed ? toolCardSurface(t, base) : base;
       const headerBase = open ? expandedSurface : fill;
       const typedHeader = typed && activityRow;
-      const cardWidth = Math.max(1, width - (open && activityRow ? 2 * BLOCK_INSET : 0));
-      const compactToolCard = activityRow && this.activityTextWidth(cardWidth, true) < NARROW_ACTIVITY_BODY_MIN;
+      const compactToolCard = activityRow && this.activityTextWidth(width, true) < NARROW_ACTIVITY_BODY_MIN;
       const copyEnd = detailActionEnd(compactToolCard);
       const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
       const actionInset = bodyEndInset + copyEnd;
@@ -2615,12 +2614,12 @@ export class RpcPreviewView {
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
       const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
-      const activity = activityRow ? this.activityHeader(row, open, cardWidth, t, headerSurface, actionInset, shown) : undefined;
+      const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
       const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface,
         width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0));
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
-      const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden().when(open, el => el
-        .when(activityRow, item => item.px(BLOCK_INSET)).bg(expandedSurface).rounded(TOOL_RADIUS));
+      const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
+        .when(open, el => el.bg(expandedSurface).rounded(TOOL_RADIUS));
       const header = h_flex().w_full().min_w(0).items_start().relative();
       if (!typedHeader && headerHot) {
         header.child(open
@@ -2715,7 +2714,7 @@ export class RpcPreviewView {
           { AnsiRows, Scrollbar, Button, div, h_flex, v_flex, TextView, svg }, row, tool,
           { ...typedCtx, width: Math.max(1, detailWidth) });
         if (activity) {
-          card.child(paintActivityToolBody({ div }, cardWidth, bodyEndInset, TOOL_BODY_END_INSET, paintBody));
+          card.child(paintActivityToolBody({ div }, width, bodyEndInset, TOOL_BODY_END_INSET, paintBody));
         } else {
           card.child(div().pl(TOOL_INSET).pr(CARD_INSET).pb(CARD_INSET).pt(DETAIL_DISCLOSURE_GAP)
             .child(paintBody(width - TOOL_INSET - CARD_INSET)));
