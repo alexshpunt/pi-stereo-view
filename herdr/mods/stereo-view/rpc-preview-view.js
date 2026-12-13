@@ -915,9 +915,13 @@ export class RpcPreviewView {
         row.kind !== "startup" && column.starts[i] < offset + this.viewportHeight(column));
       const anchor = column.rows[anchorAt];
       const anchorOffset = anchor ? offset - column.starts[anchorAt] : 0;
-      // A boundary request replaces the window. Keep the adjacent old window
-      // until the visible row can be carried across that replacement.
-      if (direction && anchor && Number.isSafeInteger(source?.start) && Number.isSafeInteger(page.start) &&
+      // Keep the old window only while the replacement cannot carry the whole
+      // visible range. Otherwise repeated boundary loads retain every old page.
+      const pageIds = new Set(this.historyLane(column, page.rows).lane.map(row => row.id));
+      const visibleRows = column.rows.filter((row, i) => row.kind !== "history-gap" && row.kind !== "startup" &&
+        column.starts[i] < offset + this.viewportHeight(column) && column.starts[i + 1] > offset);
+      const pageCoversView = visibleRows.length > 0 && visibleRows.every(row => pageIds.has(this.savedRowId(row.id)));
+      if (direction && anchor && !pageCoversView && Number.isSafeInteger(source?.start) && Number.isSafeInteger(page.start) &&
           Number.isSafeInteger(source.sourceCount) && Number.isSafeInteger(page.sourceCount)) {
         const current = { ...source, rows: column.page?.rows ?? this.historyRows };
         const [earlier, later] = page.start < current.start ? [page, current] : [current, page];
