@@ -201,6 +201,7 @@ test("agent deliveries appear only in Activity after delivery while user sends s
     expect(view.activity.rows.find((row: { id: string }) => row.id === "agent")).toMatchObject({ kind: "delivery", delivery: { body: "A progress update" } });
   } finally { fixture.close(); }
 });
+
 test("returning to the live tail after paging cancels an older request", async () => {
   const fixture = renderSession("Paper", 520, []);
   try {
