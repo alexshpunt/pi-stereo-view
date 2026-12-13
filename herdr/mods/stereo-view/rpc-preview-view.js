@@ -78,6 +78,8 @@ const DIVIDER_BAR_WIDTH = 3.5; // About five native pixels at 150%.
 const DIVIDER_SHADOW_WIDTH = (DIVIDER_WIDTH - DIVIDER_BAR_WIDTH) / 2;
 const GRADIENT_RIGHT = 90;
 const GRADIENT_LEFT = 270;
+const SKELETON_HEIGHT = 8, SKELETON_RADIUS = 3, SKELETON_OPACITY = 0.35;
+const SKELETON_CLOCK_WIDTH = 56, SKELETON_USAGE_WIDTH = 96, SKELETON_BODY_WIDTH = 180, SKELETON_TOOL_WIDTH = 64;
 const GAP = 20; // Space between messages; adjacent tool rows have their own compact rhythm.
 const PART_GAP = 6;
 const TURN_SEPARATOR_THICKNESS = 2; // Guarantees a full-coverage core at fractional display scales.
@@ -2075,7 +2077,7 @@ export class RpcPreviewView {
     const base = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, base);
     const jump = this.canGoTo(row, "clock");
-    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
+    const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id);
     const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
       .when(open, el => el.bg(base).rounded(TOOL_RADIUS));
     const header = h_flex().w_full().relative().items_center();
@@ -2184,7 +2186,14 @@ export class RpcPreviewView {
 
   messageHeaderHeight(row, height) {
     if (row.sendReceipt || row.pendingSend) return 0;
-    return this.activity && ((this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
+    const pendingClock = row.streaming && this.display?.showTimestamps !== false;
+    const pendingUsage = row.usagePending && this.display?.showModelUsage !== false;
+    return this.activity && (pendingClock || pendingUsage || (this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
+  }
+
+  skeleton(t, width) {
+    return h_flex().flex_none().items_center().h(this.headerHeight())
+      .child(div().w(width).h(SKELETON_HEIGHT).rounded(SKELETON_RADIUS).bg(t.muted).opacity(SKELETON_OPACITY));
   }
 
   /** Bleed into the block padding, leaving room around the controls. */
@@ -2216,7 +2225,9 @@ export class RpcPreviewView {
       .when(!!clock, header => header.child(this.clockPill(row, clock, t, undefined, true, parent)
         .when(row.kind === "user" && !usage, el => el.mr(-CLOCK_OUTSET))
         .when(row.kind !== "user" || !!usage, el => el.ml(-CLOCK_OUTSET - CLOCK_INK_PAD))))
-      .when(!!usage, header => header.child(div().min_w(0).truncate().text_color(t.muted).tooltip(usage).child(usage)));
+      .when(!clock && row.streaming && this.display?.showTimestamps !== false, header => header.child(this.skeleton(t, SKELETON_CLOCK_WIDTH)))
+      .when(!!usage, header => header.child(div().min_w(0).truncate().text_color(t.muted).tooltip(usage).child(usage)))
+      .when(!usage && row.usagePending && this.display?.showModelUsage !== false, header => header.child(this.skeleton(t, SKELETON_USAGE_WIDTH)));
   }
 
   syncTypography() {
@@ -2354,7 +2365,10 @@ export class RpcPreviewView {
       sizingInk: () => this.clockInk(this.clockDigits(clock?.replace(/^~/, "") || "00:00:00"), this.activity).opacity(0),
       slot: (height, sizingInk, overlay) => {
         const slot = h_flex().flex_none().relative().h(height).items_center().child(sizingInk);
-        return overlay ? slot.child(overlay) : slot;
+        if (overlay) return slot.child(overlay);
+        const pending = row && (row.streaming || row.clockPending || ["generating", "queued", "running"].includes(row.status));
+        return pending && this.display?.showTimestamps !== false
+          ? slot.child(this.skeleton(t, SKELETON_CLOCK_WIDTH).absolute().right_0().top_0()) : slot;
       },
       pill: (visible, right) => this.clockPill(row, clock, t, this.activityClockLabel(visible), action, surface, this.activity)
         .absolute().right(right).top_0(),
@@ -2569,11 +2583,12 @@ export class RpcPreviewView {
     const expanded = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, expanded);
     const jump = this.canGoTo(row, "clock");
-    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
+    const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id);
     const heading = h_flex().w_full().min_w(0).items_center().gap(this.activityColumnGap()).child(leading);
     const usage = this.visibleUsage(row);
     const color = rpcReasoningColor(t, surface);
     if (usage) heading.child(this.activityMetric(row, t, true));
+    else if (row.usagePending && this.display?.showModelUsage !== false) heading.child(this.skeleton(t, SKELETON_USAGE_WIDTH));
     heading.child(h_flex().min_w(0).items_center().gap(2).text_color(color)
       .child(paintRole(div().min_w(0).truncate(), this.metaRole(column)).child("Reasoning"))
       .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
@@ -2605,7 +2620,8 @@ export class RpcPreviewView {
         type: this.type, width, color, html: row.thoughtHtml,
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
-      card.child(div().w_full().min_w(0).pl(CLOCK_INK_PAD).pr(CLOCK_INK_PAD).pb(BLOCK_INSET).overflow_x_hidden().child(body));
+      card.child(div().w_full().min_w(0).pl(CLOCK_INK_PAD).pr(CLOCK_INK_PAD).pb(BLOCK_INSET).overflow_x_hidden()
+        .child(row.placeholder ? this.skeleton(t, SKELETON_BODY_WIDTH) : body));
     }
     return open ? this.watchTurnPointer(card, row, "header") : card;
   }
@@ -2669,7 +2685,7 @@ export class RpcPreviewView {
   activityHeader(row, open, width, t, surface, endInset = 0, shown = row) {
     const clock = this.visibleClock(row);
     const jump = this.canGoTo(row, "clock");
-    const leading = this.activityLeading(clock, open, t, jump ? undefined : row, surface, row.id);
+    const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id);
     // The controls live beside the name, not beside the full disclosure.
     const actionWidth = this.activityActionWidth(row);
     const showActions = open || this.activityControlsVisible(row);
@@ -2680,8 +2696,9 @@ export class RpcPreviewView {
     const firstLineActionOverlay = showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false);
     const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay, singleLine: true,
-      paintResponseUsage: row.responseUsage && this.display?.showModelUsage !== false
-        ? () => this.responseUsageMetric(row, t) : undefined };
+      paintCallNamePlaceholder: row.placeholder ? () => this.skeleton(t, SKELETON_TOOL_WIDTH) : undefined,
+      paintResponseUsage: this.display?.showModelUsage === false ? undefined : row.responseUsage
+        ? () => this.responseUsageMetric(row, t) : row.usagePending ? () => this.skeleton(t, SKELETON_USAGE_WIDTH) : undefined };
     const height = callLabelHeight(shown, ctx);
     const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
       .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
@@ -2877,7 +2894,7 @@ export class RpcPreviewView {
         const clock = this.visibleClock(row);
         const jump = this.canGoTo(row, "clock");
         content.child(h_flex().relative().h(this.toolHeight()).w_full().min_w(0).items_center().gap(this.activityColumnGap())
-          .child(this.activityLeading(clock, undefined, t, jump ? undefined : row, fill, row.id))
+          .child(this.activityLeading(clock, undefined, t, jump && clock ? undefined : row, fill, row.id))
           .child(this.activityMetric(row, t))
           .when(jump, el => el.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
             .items_center().child(this.activityClock(clock, t, row, true, fill)))));
@@ -2894,7 +2911,8 @@ export class RpcPreviewView {
     } else if (row.kind === "assistant") {
       const data = this.replies.get(row.id)?.data;
       const reply = typeof data?.markdown === "string" && (data.markdown === row.text || !row.streaming) ? data : { markdown: row.text };
-      content.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.rich && (!!row.streaming || !row.saved) } }, reply, width, ctx, {
+      if (row.placeholder) content.child(this.skeleton(t, SKELETON_BODY_WIDTH));
+      else content.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.rich && (!!row.streaming || !row.saved) } }, reply, width, ctx, {
         pages: this.livePages && typeof data?.markdown === "string" && reply === data ? this.livePages : undefined,
         headerHeight,
         textKey: row.finishedText ? "finished" : undefined,
