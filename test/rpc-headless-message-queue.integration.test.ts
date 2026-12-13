@@ -264,7 +264,8 @@ describe.skipIf(process.platform !== "linux")("headless broker message socket", 
   it("retains early interleaved messages once, delivers literal prompts while busy, and forgets IDs after recovery", async () => {
     const current = await setup();
     const route = await current.route();
-    expect(await request(route, send("first", "first task", "app"))).toMatchObject({ v: 1, id: "first", outcome: "queued" });
+    const first = await request(route, send("first", "first task", "app"));
+    expect(first, `First headless message response: ${JSON.stringify(first)}`).toMatchObject({ v: 1, id: "first", outcome: "queued" });
     expect(await request(route, send("second", "!ls", "gui", Date.now() - 1))).toMatchObject({ id: "second", outcome: "queued" });
     expect(await request(route, send("first", "first task", "app"))).toMatchObject({ id: "first", outcome: "queued" });
     expect(await request(route, status("second"))).toMatchObject({ id: "second", outcome: "queued" });
