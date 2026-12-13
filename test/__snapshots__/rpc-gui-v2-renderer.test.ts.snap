@@ -229,10 +229,6 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14 opacity=0
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
@@ -762,10 +758,6 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#91b6ee"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#6e7177"
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
@@ -1011,10 +1003,6 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14 opacity=0
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
@@ -1536,10 +1524,6 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#91b6ee"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#6e7177"
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#96989c"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
@@ -1773,10 +1757,6 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14 opacity=0
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;
@@ -2306,10 +2286,6 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#1f62d0"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#b4b4b5"
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;
@@ -2555,10 +2531,6 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14 opacity=0
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;
@@ -3080,10 +3052,6 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#1f62d0"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#b4b4b5"
-    div id="rpc-preview-history-logical-scrollbar" w=24 h=1200 accessibility_label="Chat scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
-    div id="rpc-preview-activity-logical-scrollbar" w=24 h=1200 accessibility_label="Activity scrollbar"
-      div top=0 w=6 h=1200 rounded_full bg="#69696a"
     Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;

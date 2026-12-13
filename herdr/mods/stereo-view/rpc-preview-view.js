@@ -54,7 +54,7 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { HistoryAll } from "./rpc-history-all.js";
-import { paintLogicalScrollbar } from "./rpc-logical-scroll.js";
+import { paintLogicalScrollbar, scrollbarGesture } from "./rpc-logical-scroll.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
@@ -1389,7 +1389,8 @@ export class RpcPreviewView {
       if (column.reloadOffset !== undefined && column.scroll.viewport_size().height > 0) {
         const offset = column.reloadOffset;
         column.reloadOffset = undefined;
-        this.scrollColumnTo(column, offset, "reload picture");
+        if (column.follow) this.scrollEnd(column);
+        else this.scrollColumnTo(column, offset, "reload picture");
       }
       try {
         this.observeHistory("scroll-start", column);
@@ -3429,7 +3430,7 @@ export class RpcPreviewView {
       .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
         this.logScroll(column, "wheel", event.delta?.y ?? 0);
-        column.logicalWheel = { direction: Math.sign(event.delta?.y ?? 0), until: Date.now() + 250 };
+        scrollbarGesture(this, column);
         column.scrollGesture = (column.scrollGesture ?? 0) + 1;
         column.glideToken = (column.glideToken ?? 0) + 1;
         column.gliding = false;
@@ -3443,7 +3444,7 @@ export class RpcPreviewView {
         column.scrollTarget = undefined;
         if (event.delta?.y > 0) this.setColumnFollow(column, false);
         else if (column.follow) this.glideToEnd(column);
-        if (this.activity) this.wake();
+        this.wake();
       })
       .on_size_change(size => {
         const width = size.width / (this.type.zoom);
