@@ -1328,7 +1328,8 @@ export class RpcPreviewView {
 
   /** The visible height of one history list. The dock takes its share from Activity only. */
   viewportHeight(column) {
-    return column === this.activity ? Math.max(0, this.height - this.dockHeight()) : this.height;
+    return column === this.activity ? Math.max(0, this.height - this.dockHeight())
+      : Math.max(0, this.height - (this.splitFooterHeight ?? 0));
   }
 
   /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
@@ -3247,6 +3248,7 @@ export class RpcPreviewView {
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     let chatDock = null;
     let footerRow = footer;
+    let embeddedFooter = false;
     if (!this.activity) {
       area.child(this.renderColumn(this.chat, t));
     } else if (this.width > 0) {
@@ -3254,19 +3256,23 @@ export class RpcPreviewView {
       const { chatWidth } = split;
       // The ordinary draft and the send menu belong to Chat. Keep global Pi
       // dialogs and the Ask answer editor in their existing full-width lane.
-      if (split.open && footer && !this.dialog.dialog && (this.historyOnly || (this.composer && !this.composer.answering?.()))) {
-        footerRow = h_flex().flex_none().w_full().items_stretch()
-          .child(div().w(chatWidth).min_w(0).flex_none().child(footer))
-          .child(div().w(DIVIDER_WIDTH).flex_none().child(this.dividerPaint(t, false)))
-          .child(div().flex_1().bg(t.background));
-      }
+      embeddedFooter = !!(split.open && footer && !this.dialog.dialog && (this.historyOnly || (this.composer && !this.composer.answering?.())));
+      if (embeddedFooter) footerRow = null;
+      if (!embeddedFooter) this.splitFooterHeight = 0;
       const chatJump = this.jumpState(this.chat);
       const activityJump = split.open ? this.jumpState(this.activity) : undefined;
       // The dock is pinned below Activity while Activity is open, and above the composer in Chat when it is hidden.
       const activityDock = split.open ? this.renderDock("activity", t) : null;
       chatDock = split.open ? null : this.renderDock("chat", t);
-      const history = h_flex().size_full().min_w(0).min_h(0)
-        .child(div().w(chatWidth).h_full().flex_none().child(this.renderColumn(this.chat, t, chatJump)));
+      const chatColumn = v_flex().w(chatWidth).h_full().flex_none().min_h(0)
+        .child(div().flex_1().min_h(0).w_full().child(this.renderColumn(this.chat, t, chatJump)));
+      if (embeddedFooter) chatColumn.child(div().flex_none().w_full().on_size_change(({ height }) => {
+        const next = height / this.type.zoom;
+        if (this.splitFooterHeight === next) return;
+        this.splitFooterHeight = next;
+        this.wake();
+      }).child(footer));
+      const history = h_flex().size_full().min_w(0).min_h(0).child(chatColumn);
       if (split.open) {
         const activityColumn = this.renderColumn(this.activity, t, activityJump);
         history.child(this.divider(t)).child(activityDock
@@ -3276,8 +3282,8 @@ export class RpcPreviewView {
       }
       area.child(history);
       if (footer !== null && this.height > 0) {
-        if (activityDock) {
-          area.child(this.historyFade(t, 0, chatWidth + DIVIDER_WIDTH));
+        if (split.open) {
+          area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
           area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
@@ -3287,7 +3293,7 @@ export class RpcPreviewView {
       if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
         .right_0().h(this.viewportHeight(this.activity))
         .child(Scrollbar.vertical(this.activity.id).mode("hover").absolute().inset_0()));
-      if (chatJump) area.child(div().absolute().bottom_0().left_0().w(chatWidth)
+      if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
