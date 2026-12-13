@@ -267,6 +267,7 @@ export class HeadlessMiniView {
     }
     const footer = v_flex().w_full().flex_none().px(PAD).pb(GAP);
     if (this.toast) footer.child(paintRole(div(), roles["settings.help"]).text_color(this.toast.error ? t.danger ?? t.ansi1 : t.muted).child(this.toast.text));
+    else if (this.composer?.workingMessage) footer.child(paintRole(div().w_full().min_w(0), roles["settings.help"]).text_color(t.muted).child(this.composer.workingMessage));
     else if (this.pending === "prompt") footer.child(paintRole(div(), roles["settings.help"]).text_color(t.muted).child("Sending…"));
     const field = paintRole(Input.new(this.input).size_full(), roles["settings.control"]);
     footer.child(h_flex().w_full().items_center().gap(GAP).rounded(RADIUS).bg(t.input).border_1()
