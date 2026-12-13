@@ -9,7 +9,7 @@ export type GuiSetting = { key: keyof Preferences; value: boolean | string | num
 /** Only display preferences accepted from the local GUI, with the same bounds as saved settings. */
 function guiSetting(key: unknown, value: unknown): GuiSetting | undefined {
   if (typeof key !== "string") return undefined;
-  const booleans = ["advancedRendering", "showTimestamps", "showCopyButtons", "showToolbar", "showToolDurations", "showModelUsage", "compactTools", "groupTools", "nestedTree", "streamTools", "turns", "turnClock", "guiTurnStripe", "turnBackground", "turnSeparator", "turnHover"];
+  const booleans = ["advancedRendering", "showTimestamps", "showCopyButtons", "showToolbar", "showToolDurations", "showModelUsage", "compactTools", "groupTools", "nestedTree", "streamTools", "turns", "turnClock", "turnBackground", "turnSeparator", "turnHover", "guiTurnStripe"];
   let valid = booleans.includes(key) && typeof value === "boolean";
   if (key === "showPaneHeaders") valid = typeof value === "boolean" || value === "auto";
   if (key === "buttonStyle") valid = value === "icons" || value === "text";
@@ -18,6 +18,7 @@ function guiSetting(key: unknown, value: unknown): GuiSetting | undefined {
   if (key === "goTo") valid = GO_TO.includes(value as typeof GO_TO[number]);
   if (key === "piWindows") valid = PI_WINDOWS.includes(value as typeof PI_WINDOWS[number]);
   if (key === "turnHoverColor") valid = typeof value === "string" && (value === "turn" || /^#[0-9a-f]{6}$/i.test(value));
+  if (key === "userBubbleColor" || key === "agentBubbleColor") valid = typeof value === "string" && (value === "auto" || /^#[0-9a-f]{6}$/i.test(value));
   if (["turnClockMix", "turnStripeMix", "turnBackgroundMix", "turnHoverMix"].includes(key))
     valid = typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100;
   if (key === "streamDelay") valid = typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 300;

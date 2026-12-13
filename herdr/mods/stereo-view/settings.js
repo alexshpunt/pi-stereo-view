@@ -19,6 +19,8 @@ export function settingGroups(p) {
       row("showCopyButtons", "Copy buttons", bool),
       row("buttonStyle", "Button labels", ["text", "icons"], ["words", "icons"]),
       row("showModelUsage", "Model usage", bool),
+      { ...row("userBubbleColor", "User bubble color", [...new Set(["auto", p.userBubbleColor ?? "auto"])]), value: p.userBubbleColor ?? "auto", input: true },
+      { ...row("agentBubbleColor", "Agent bubble color", [...new Set(["auto", p.agentBubbleColor ?? "auto"])]), value: p.agentBubbleColor ?? "auto", input: true },
     ] },
     { title: "Activity tools", rows: [
       row("compactTools", "Finished tool calls", bool, ["one line", "full"]),
@@ -66,7 +68,8 @@ export function parseSettingInput(key, text) {
     const n = /^\d+$/.test(value) ? Number(value) : NaN;
     return Number.isSafeInteger(n) && n > 0 ? n : undefined;
   }
-  if (key === "turnHoverColor" && /^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
+  if (["userBubbleColor", "agentBubbleColor"].includes(key) && value.toLowerCase() === "auto") return "auto";
+  if (["turnHoverColor", "userBubbleColor", "agentBubbleColor"].includes(key) && /^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
   return undefined;
 }
 
@@ -91,6 +94,8 @@ export function createSettingsPanel(preferences, update, close) {
   const inputs = {
     autoPaneHeaderRows: InputState.new({ value: String(preferences.autoPaneHeaderRows) }),
     turnHoverColor: InputState.new({ value: preferences.turnHoverColor === "turn" ? "" : preferences.turnHoverColor }),
+    userBubbleColor: InputState.new({ value: preferences.userBubbleColor === "auto" ? "" : preferences.userBubbleColor ?? "" }),
+    agentBubbleColor: InputState.new({ value: preferences.agentBubbleColor === "auto" ? "" : preferences.agentBubbleColor ?? "" }),
   };
   const errors = {};
   let closed = false;
@@ -106,7 +111,7 @@ export function createSettingsPanel(preferences, update, close) {
   }
   function applyInput(key, cx) {
     const value = parseSettingInput(key, inputs[key].value());
-    if (value === undefined) errors[key] = key === "turnHoverColor" ? "Enter a color as #rrggbb." : "Enter a positive whole number.";
+    if (value === undefined) errors[key] = key.endsWith("Color") ? "Enter a color as #rrggbb." : "Enter a positive whole number.";
     else { delete errors[key]; update(key, value, cx); }
     cx.notify();
   }

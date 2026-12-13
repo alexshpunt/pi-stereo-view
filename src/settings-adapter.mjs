@@ -31,6 +31,10 @@ const GROUPS = [
     bool("showCopyButtons", "Copy buttons", "Show a Copy action on each block.", true),
     option("buttonStyle", "Button labels", "Use words or outline icons for actions.", "text", [choice("text", "Words"), choice("icons", "Icons")]),
     bool("showModelUsage", "Model usage", "Show model tokens and estimated cost with the clock.", false),
+    ...[["userBubbleColor", "User bubble color"], ["agentBubbleColor", "Agent bubble color"]].map(([id, label]) => ({
+      id, label, description: "Use auto for the theme or enter a #rrggbb color. Each turn adds its hue.", type: "string", pattern: "^(auto|#[0-9a-fA-F]{6})$", maxLength: 7, default: "auto",
+      toStored: value => value.toLowerCase(), fromStored: saved => saved, isValid: saved => saved === "auto" || (typeof saved === "string" && /^#[0-9a-f]{6}$/i.test(saved)),
+    })),
   ] },
   { id: "activity", title: "Activity tools", rows: [
     option("compactTools", "Finished tool calls", "Choose how much a completed call shows.", "compact", [choice("compact", "One line"), choice("full", "Full")], flag("compact", "full")),
