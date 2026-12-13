@@ -73,7 +73,9 @@ export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId
   /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
   terminals?: TerminalEnd[] };
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
-  pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true };
+  pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true;
+  /** Internal image sources; the wire projection exposes only their count. */
+  userImages?: ContentBlock[] };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string;
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
@@ -180,13 +182,13 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     if (message.role === "user") {
       const content = message.content ?? "";
       const copyText = typeof content === "string" ? content : content.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
-      const text = typeof content === "string" ? content : content.map(block =>
-        block.type === "text" ? block.text ?? "" : block.type === "image" ? "[Image attached]" : "").filter(Boolean).join("\n");
-      if (text) {
+      const text = copyText;
+      const userImages = Array.isArray(content) ? content.filter(block => block?.type === "image") : [];
+      if (text || userImages.length) {
         if (sendReceipt?.mode !== "steer" || !turn.turn) turn = advanceTranscriptTurn(turn, "input");
         const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(content) ? content.flatMap(block => block.textSpan ? [block.textSpan] : []) : [];
         rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}),
-          ...(textSpans.length ? { textSpans } : {}), ...(sendReceipt ? { sendReceipt } : {}) });
+          ...(userImages.length ? { userImages } : {}), ...(textSpans.length ? { textSpans } : {}), ...(sendReceipt ? { sendReceipt } : {}) });
       }
       continue;
     }

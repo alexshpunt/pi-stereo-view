@@ -137,7 +137,7 @@ type WireRow = {
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true;
   title?: string; caption?: string; herdr?: true;
   lane?: "chat"; severity?: import("../src/rpc-f-notices.ts").NoticeSeverity;
-  pendingSend?: PendingSend; sendReceipt?: SendReceipt; receiptClock?: string;
+  pendingSend?: PendingSend; sendReceipt?: SendReceipt; receiptClock?: string; imageCount?: number;
   /** Pi's id of a tool call and the saved endings of the background terminals it started (terminal rows, LPT-2256). */
   callId?: string; terminals?: TerminalEnd[];
 } & Partial<ToolCallHeader>;
@@ -161,10 +161,18 @@ function summarize(row: HistoryRow, version: number): WireRow {
       placeholder: row.placeholder, usagePending: row.usagePending, clockPending: row.clockPending, usageOnly: row.usageOnly,
     };
   }
-  const { entryId, copyText: _copyText, textSpans: _textSpans, ...textRow } = row;
+  const { entryId, copyText: _copyText, textSpans: _textSpans, userImages, ...textRow } = row;
   const clean = historyExcerpt(stripTerminalSequences(textRow.text), 16 * 1024);
-  return { ...textRow, text: clean, saved: !!entryId,
+  return { ...textRow, text: clean, saved: !!entryId, ...(userImages?.length ? { imageCount: userImages.length } : {}),
     ...(row.sendReceipt ? { receiptClock: timestampLabel(row.sendReceipt.at) } : {}), ...(row.kind === "assistant" ? { rich: /!\[|mermaid|vega-lite|html[\t ]+live/i.test(clean) } : {}) };
+}
+
+function sameUserImages(a: import("../src/rpc-preview-history.ts").ContentBlock[] | undefined,
+  b: import("../src/rpc-preview-history.ts").ContentBlock[] | undefined): boolean {
+  return (a?.length ?? 0) === (b?.length ?? 0) && (a ?? []).every((image, i) => {
+    const other = b![i]!;
+    return image.data === other.data && image.imageSpan?.start === other.imageSpan?.start && image.imageSpan?.end === other.imageSpan?.end;
+  });
 }
 
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
@@ -188,7 +196,7 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (a.kind === "session-card" && b.kind === "session-card" &&
       (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr)) return false;
   return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
-    a.text === b.text && a.copyText === b.copyText && a.streaming === b.streaming &&
+    a.text === b.text && a.copyText === b.copyText && sameUserImages(a.userImages, b.userImages) && a.streaming === b.streaming &&
     a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage &&
     a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
     a.pendingSend?.state === b.pendingSend?.state && a.pendingSend?.mode === b.pendingSend?.mode &&
@@ -845,6 +853,19 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return registered;
   }
 
+  async function userImage(row: HistoryRow | undefined, index: unknown, signal: AbortSignal) {
+    if (row?.kind !== "user" || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) return;
+    const block = row.userImages?.[index];
+    if (!block) return;
+    if (typeof block.data === "string") return assets.registerUserImage(block.data);
+    const file = historyFile;
+    const captured = activeHead;
+    const boundary = captured?.head.boundary;
+    if (!file || !boundary || !block.imageSpan) return;
+    const bitmap = await historyImages.register(file, boundary, block.imageSpan, signal);
+    return captured === activeHead && file === historyFile ? bitmap : undefined;
+  }
+
   function historyQuery(request: Record<string, unknown>): IndexPage {
     const limit = MAX_HISTORY_ENTRIES;
     if (request.kind === "oldest" || request.kind === "tail") return { kind: request.kind, limit };
@@ -1084,7 +1105,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (op === "ask-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
@@ -1319,6 +1340,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const row = typeof id === "string" ? lookupRow(id) : undefined;
           const version = typeof id === "string" ? lookupVersion(id) : undefined;
           if (op === "image" && typeof id === "string") result = await historyImages.chunk(id, message.offset, closed.signal);
+          if (op === "user-image") result = await userImage(row, message.index, closed.signal);
           if (op === "tool") {
             const hydrated = await hydrateTool(row, closed.signal);
             const registered = await toolImages(hydrated, message, closed.signal);

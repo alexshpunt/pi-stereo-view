@@ -22,7 +22,7 @@ const ASK_MAX_HEIGHT = 0.6;
 const IMAGE_PATH = /^data\/stereo-view\/images\/[a-zA-Z0-9_-]+\/[a-f0-9]{64}\.[a-z0-9]+$/;
 
 /** Launch the real workspace overlay. The App handles Escape; the full-size scrim handles clicks. */
-export function openToolImage(bitmap, path) {
+export function openToolImage(bitmap, path, title = "Tool result image") {
   if (!IMAGE_PATH.test(path ?? "")) return;
   const { width, height } = window.viewport_size();
   const zoom = settings().zoom || 1;
@@ -32,7 +32,7 @@ export function openToolImage(bitmap, path) {
   if (!fit) return;
   return openOverlay({ mod: "stereo-view", kind: "dialog", frame: "none",
     width: 1, height: 1,
-    props: { toolImageDialog: { path, ...fit } },
+    props: { toolImageDialog: { path, ...fit, title } },
   });
 }
 
@@ -72,7 +72,7 @@ function paintAskImage(overlay, path, w, h, { title, panelWidth }, closeFocus) {
       .shadow_lg().role("dialog").accessibility_label(title).child(header).child(body));
 }
 
-export function paintToolImageDialog({ overlay, toolImageDialog: { path, w: imageWidth, h: imageHeight, ask } }, closeFocus) {
+export function paintToolImageDialog({ overlay, toolImageDialog: { path, w: imageWidth, h: imageHeight, ask, title = "Tool result image" } }, closeFocus) {
   const hasImage = IMAGE_PATH.test(path) && [imageWidth, imageHeight].every(n => Number.isSafeInteger(n) && n > 0);
   if (hasImage && ask && typeof ask.title === "string" && Number.isSafeInteger(ask.panelWidth) && ask.panelWidth <= ASK_WIDTH) {
     return paintAskImage(overlay, path, imageWidth, imageHeight, ask, closeFocus);
@@ -86,10 +86,10 @@ export function paintToolImageDialog({ overlay, toolImageDialog: { path, w: imag
   const body = v_flex().relative().w(Math.max(w, ACTION_HEIGHT) + 2 * INSET)
     .h(Math.max(h, ACTION_HEIGHT) + 2 * INSET).overflow_hidden()
     .items_center().justify_center().p(INSET).bg(t.surface).rounded(RADIUS)
-    .role("dialog").accessibility_label("Tool result image");
+    .role("dialog").accessibility_label(title);
   if (hasImage) {
     body.child(div().flex_none().w(w).h(h).max_w_full().rounded(RADIUS - INSET).overflow_hidden().role("image")
-      .accessibility_label("Tool result image").child(image(path).size_full()));
+      .accessibility_label(title).child(image(path).size_full()));
   }
   const frame = div().relative().flex_none().child(body);
   const close = Button.new("stereo-tool-image-close").absolute().top(-ACTION_HEIGHT - CLOSE_GAP).right_0()

@@ -20,6 +20,9 @@ export class RpcPreviewAssets {
   setSession(id: string) { this.session = id; }
   close() { this.diagrams.close(); }
 
+  /** Register an inline user image for the same bounded chunk transport as tool images. */
+  registerUserImage(data: string) { return this.images.register(data); }
+
   async request(row: HistoryRow | undefined, request: Record<string, unknown>, lazyImage?: (block: ContentBlock) => unknown): Promise<unknown> {
     if (request.op === "image" && typeof request.id === "string" && typeof request.offset === "number") {
       return this.images.chunk(request.id, request.offset, 524_288);

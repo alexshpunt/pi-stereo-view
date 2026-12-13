@@ -1,6 +1,6 @@
 import { callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
 import { DETAIL_DISCLOSURE_GAP, detailActionEnd } from "./tool-renderers/detail-group.js";
-import { toolCardSurface } from "./tool-renderers/presentation.js";
+import { fitImage, toolCardSurface } from "./tool-renderers/presentation.js";
 import { openAskImage, openToolImage } from "./tool-renderers/image-dialog.js";
 import { PANEL_INSET } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
@@ -106,6 +106,10 @@ const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
 const BUBBLE_RADIUS = 16;
 const BUBBLE_MAX_FRACTION = 0.78;
 const BUBBLE_MIN_WIDTH = 48;
+const USER_IMAGE_WIDTH = 200; // Maximum thumbnail extent inside a message bubble.
+const USER_IMAGE_HEIGHT = 140;
+const USER_IMAGE_GAP = 6;
+const USER_IMAGE_RADIUS = 6;
 const AVERAGE_GLYPH_RATIO = 0.56; // Estimate the width of short bubbles; the text view wraps normally.
 const TOOL_INSET = 18;
 const ACTIVITY_ACTION_FADE = 7; // Blend the text into the action wells.
@@ -267,6 +271,7 @@ export class RpcPreviewView {
     this.detailState = new ToolDetailState();
     this.toolImageFocus = new ToolImageFocus(() => this.cx.focus_handle());
     this.images = new Map();
+    this.userImages = new Map();
     this.height = 0;
     this.width = 0;
     this.generation = 0;
@@ -566,6 +571,7 @@ export class RpcPreviewView {
       this.toolScrolls.clear();
       this.toolImageFocus.clear();
       this.images.clear();
+      this.userImages.clear();
     } catch (error) {
       this.failure = error.message;
       this.wake();
@@ -637,7 +643,7 @@ export class RpcPreviewView {
     if (this.dialog.dialog) (this.dialog.field ?? this.dialog.focus).focus();
     else if (!this.toolImageFocus.restore(id => {
       const column = this.activity ?? this.chat;
-      return this.expanded.has(id) && this.visibleRows(column).includes(id);
+      return (this.expanded.has(id) && this.visibleRows(column).includes(id)) || this.visibleRows(this.chat).includes(id);
     })) (this.composer?.editInput?.() ?? this.composer?.input)?.focus();
   }
 
@@ -1042,7 +1048,9 @@ export class RpcPreviewView {
     const header = this.messageHeaderHeight(row, headerHeight);
     const actions = row.kind === "notice" || row.pendingSend ? 0 : ACTION_HEIGHT + PART_GAP;
     const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
-    return line * wraps + header + actions + receipt + (row.kind === "user" ? 2 * CARD_INSET : 0);
+    const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) : 0;
+    return line * (row.text || !imageCount ? wraps : 0) + header + actions + receipt +
+      (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) : 0);
   }
 
   bodyWidth(column) {
@@ -1680,6 +1688,45 @@ export class RpcPreviewView {
     const box = div().w(width).h(height).flex_none();
     return state?.path ? box.when(tooltip, el => el.tooltip(alt || "Image")).child(image(state.path).w(width).h(height))
       : box.text_color(t.muted).child(state?.failed ? `[Image unavailable: ${alt || "image"}]` : `[Loading image: ${alt || "image"}]`);
+  }
+
+  userImage(row, index, width, t) {
+    const key = `${row.id}:${index}`;
+    let slot = this.userImages.get(key);
+    if (!slot && this.client && !this.client.closed && (this.userImageFetches ?? 0) < MAX_IN_FLIGHT) {
+      const client = this.client;
+      slot = { pending: true };
+      this.userImages.set(key, slot);
+      this.userImageFetches = (this.userImageFetches ?? 0) + 1;
+      client.request("user-image", { id: row.id, index }).then(bitmap => {
+        if (this.userImages.get(key) !== slot) return;
+        slot.bitmap = bitmap && !bitmap.error ? bitmap : undefined;
+        slot.pending = false;
+      }).catch(() => { if (this.userImages.get(key) === slot) slot.pending = false; }).finally(() => {
+        this.userImageFetches--;
+        this.imageRevision++;
+        this.wake();
+      });
+    }
+    const bitmap = slot?.bitmap;
+    const fit = bitmap && fitImage(bitmap, Math.max(1, Math.min(USER_IMAGE_WIDTH, width)), USER_IMAGE_HEIGHT);
+    if (!fit) return div().w(Math.min(USER_IMAGE_WIDTH, Math.max(1, width))).h(USER_IMAGE_HEIGHT)
+      .flex_none().text_color(t.muted).child(slot && !slot.pending ? "Image unavailable" : "Loading image…");
+    const state = this.stageImage(bitmap);
+    if (!state?.path) return div().w(fit.w).h(fit.h).flex_none().text_color(t.muted)
+      .child(state?.failed ? "Image unavailable" : "Loading image…");
+    const focus = this.toolImageFocus.handle(row.id, key);
+    return Button.new(`rpc-user-image-${key}`).self_start().rounded(USER_IMAGE_RADIUS)
+      .cursor_pointer().accessibility_label("Open attached image")
+      .focus(el => el.border_2().border_color(t.accent))
+      .when(!!focus, el => el.track_focus(focus).tab_stop(true))
+      .border_1().border_color(t.border).hover(el => el.border_color(t.accent))
+      .on_click(() => {
+        if (!openToolImage(bitmap, state.path, "Attached image")) return;
+        this.toolImageFocus.open(row.id, key);
+        this.wakeRow(row);
+      }).child(div().w(fit.w).h(fit.h).rounded(USER_IMAGE_RADIUS).overflow_hidden()
+        .child(image(state.path).size_full()));
   }
 
   visibleClock(row) {
@@ -2930,11 +2977,16 @@ export class RpcPreviewView {
       if (row.kind === "user") {
         const raised = t.raised ?? t.surface;
         const pending = row.pendingSend;
-        content.items_end().child(div().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS)
+        const bubble = v_flex().max_w(width * BUBBLE_MAX_FRACTION).rounded(BUBBLE_RADIUS).gap(USER_IMAGE_GAP)
           .when(!pending, el => el.bg(unifiedTypography ? rpcCardSurface(t, raised, fill) : raised))
           .when(!!pending, el => this.sendPendingOutline(row, el, t, zoom))
-          .px(CARD_INSET).py(CARD_INSET)
-          .child(pending ? text.text_color(t.muted) : text));
+          .px(CARD_INSET).py(CARD_INSET);
+        const count = Math.max(0, row.imageCount || 0);
+        if (this.messageText(row) || !count) bubble.child(pending ? text.text_color(t.muted) : text);
+        for (let index = 0; index < count; index++) {
+          bubble.child(this.userImage(row, index, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET, t));
+        }
+        content.items_end().child(bubble);
         if (unifiedTypography && (pending || row.sendReceipt)) content.child(this.sendMetadata(row, t));
         if (actions) content.child(actions);
       } else {
@@ -3226,7 +3278,7 @@ export class RpcPreviewView {
         activity ? shownRowKey(row, this.terminals) : null,
         askRow?.askStatus, askRow?.hint,
         open, this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
-        expandedTool ? this.imageRevision : null,
+        expandedTool || row.kind === "user" && row.imageCount ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
           this.detailState.drag?.name, focusedByPointer] : null,
         rich ? [this.rowVersion(this.replies.get(id)?.data), this.richRevision, this.imageRevision] : null,
