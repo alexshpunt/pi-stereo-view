@@ -73,6 +73,8 @@ A rejected send keeps the draft and displays Pi's reason until dismissed or sent
 
 To run the offline verification, set `PI_RPC_PREVIEW_PI` to the exact Pi executable and run `npm test -- test/rpc-preview.integration.test.ts` from the checkout. The fixture sends prompts through RPC using a deterministic local provider.
 
+GUI v2 shows a scroll diagnostic overlay by default. Set `stereo-view.scrollDebug` to `off` in the app's `localStorage` to hide it. The correction log reports requested, clamped offset deltas.
+
 Debug setting: `stereo-view.debug` = `1` in `localStorage` or an empty `data/stereo-view/stereo-debug.txt` file in the app home samples the host's frame statistics (`frameStats`, window level) four times a second and writes them to `data/stereo-view/stereo-frames.json` in the app home.
 
 `ansi.js` is copied from pi-agent-paste; its MIT license is in `ANSI-LICENSE`.

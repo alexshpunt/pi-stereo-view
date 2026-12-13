@@ -890,7 +890,7 @@ export class RpcPreviewView {
         const endOfLoaded = column.rows.at(-1)?.kind === "history-gap" ? column.starts.at(-2) : column.starts.at(-1);
         this.scrollColumnTo(column, query.kind === "before"
           ? Math.max(startOfLoaded, endOfLoaded - this.viewportHeight(column) * HISTORY_PAGE_VIEWPORTS)
-          : startOfLoaded);
+          : startOfLoaded, "page landing");
       }
       this.wake(true);
     }).catch(() => {
@@ -942,7 +942,7 @@ export class RpcPreviewView {
     this.restoreColumnScroll(column);
     const nextAnchor = anchor && index.get(this.savedRowId(anchor.id));
     if (nextAnchor !== undefined) {
-      this.scrollColumnTo(column, Math.max(0, starts[nextAnchor] + anchorOffset));
+      this.scrollColumnTo(column, Math.max(0, starts[nextAnchor] + anchorOffset), "page/reflow");
     }
     return true;
   }
@@ -1080,14 +1080,22 @@ export class RpcPreviewView {
         });
         if (anchor.offset !== offset) {
           anchor.offset = offset;
-          this.scrollColumnTo(column, offset);
+          this.scrollColumnTo(column, offset, "jump anchor");
         }
       }
     }
     if (column.follow) this.scrollEnd(column);
   }
 
-  scrollColumnTo(column, offset) {
+  scrollColumnTo(column, offset, reason = "adjust") {
+    const current = column.scroll.offset().y;
+    const maximum = Math.max(0, column.scroll.content_size().height - column.scroll.viewport_size().height);
+    const delta = Math.max(0, Math.min(offset, maximum)) - current;
+    if (Math.abs(delta) >= 1) {
+      const time = new Date().toLocaleTimeString();
+      (column.scrollLog ??= []).push(`${time} ${delta > 0 ? "+" : ""}${Math.round(delta)} ${reason}`);
+      if (column.scrollLog.length > 10) column.scrollLog.shift();
+    }
     column.scrollTarget = offset;
     column.pendingScroll = true;
     column.scroll.scroll_to_offset(offset);
@@ -1103,7 +1111,7 @@ export class RpcPreviewView {
   }
   scrollEnd(column) {
     column.anchor = undefined;
-    this.scrollColumnTo(column, column.starts.at(-1));
+    this.scrollColumnTo(column, column.starts.at(-1), "follow-end");
   }
 
   measure(column, row, height, revision = this.type.revision) {
@@ -1130,7 +1138,7 @@ export class RpcPreviewView {
         this.scrollColumnTo(column, Math.max(0, column.starts[index] + reveal.at));
         this.wake();
       });
-    } else if (shift && !column.follow && !column.anchor) this.scrollColumnTo(column, offset + shift);
+    } else if (shift && !column.follow && !column.anchor) this.scrollColumnTo(column, offset + shift, "re-measure");
     this.wake();
   }
 
@@ -1141,7 +1149,10 @@ export class RpcPreviewView {
     const target = Math.max(0, Math.min(column.scrollTarget ?? offset, sample.extent - sample.height));
     const settling = column.pendingScroll && Math.abs(offset - target) <= END_SLOP;
     const direction = historyScrollDirection(column.scrollSample, sample, settling);
+    const debugChanged = !column.scrollSample || Math.round(column.scrollSample.offset) !== Math.round(offset) ||
+      Math.round(column.scrollSample.height) !== Math.round(sample.height);
     column.scrollSample = sample;
+    if (this.activity && debugChanged) this.wake();
     // A real wheel or thumb movement can arrive before the previous scroll
     // request settles; don't consume that movement as part of the old request.
     if (direction) {
@@ -1186,9 +1197,9 @@ export class RpcPreviewView {
       const first = column.rows[0];
       const last = column.rows.at(-1);
       if (first?.kind === "history-gap" && offset < first.height) {
-        this.scrollColumnTo(column, first.height);
+        this.scrollColumnTo(column, first.height, "clamp");
       } else if (last?.kind === "history-gap" && offset + sample.height > sample.extent - last.height) {
-        this.scrollColumnTo(column, Math.max(0, sample.extent - last.height - sample.height));
+        this.scrollColumnTo(column, Math.max(0, sample.extent - last.height - sample.height), "clamp");
       }
     }
   }
@@ -3088,6 +3099,26 @@ export class RpcPreviewView {
     return { item_cache: range => this.rowCacheKeys(column, range, revision) };
   }
 
+  scrollDebug(column, t) {
+    try { if (globalThis.localStorage?.getItem("stereo-view.scrollDebug") === "off") return null; } catch { /* use the default */ }
+    const source = column.page ?? this.historyWindow;
+    const first = column.rows[0];
+    const last = column.rows.at(-1);
+    const start = source?.start ?? "?";
+    const end = typeof start === "number" ? start + (source?.sourceCount ?? 0) : "?";
+    const gap = row => row?.kind === "history-gap" ? Math.round(row.height) : 0;
+    const lines = [
+      `${column.follow ? "following end" : "free"} | y ${Math.round(column.scroll.offset().y)} h ${Math.round(column.scroll.viewport_size().height)}`,
+      `rows ${start}..${end} / ${source?.total ?? "?"} | gaps ${gap(first)} / ${gap(last)}`,
+      `page ${column.pageRequest ? "loading" : column.historyRetry ? "retry" : "idle"}`,
+      ...(column.scrollLog ?? []),
+    ];
+    const panel = v_flex().absolute().top_0().right_0().px(4).py(4).bg(t.surface).opacity(0.85)
+      .font_family("Consolas").text_size(10).text_color(t.foreground);
+    for (const line of lines) panel.child(div().whitespace_nowrap().child(line));
+    return panel;
+  }
+
   renderColumn(column, t, jump = this.jumpState(column)) {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
@@ -3136,6 +3167,10 @@ export class RpcPreviewView {
       const empty = this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
         : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.";
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
+    }
+    if (this.activity) {
+      const debug = this.scrollDebug(column, t);
+      if (debug) area.child(debug);
     }
     return area;
   }
