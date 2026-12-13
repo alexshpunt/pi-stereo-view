@@ -3124,8 +3124,7 @@ export class RpcPreviewView {
       if (!this.activity) viewport.child(window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
         Background.stop(`${t.background.slice(0, 7)}00`, HISTORY_FADE_START), t.background))
         .absolute().bottom_0().left_0().w_full().h(Math.min(HISTORY_FADE_HEIGHT, viewportHeight)));
-      const bar = Scrollbar.vertical(id);
-      viewport.child((this.activity ? bar.mode("hover") : bar).absolute().inset_0());
+      if (!this.activity) viewport.child(Scrollbar.vertical(id).absolute().inset_0());
       area.child(viewport);
       if (this.historyLoadError) {
         area.child(h_flex().absolute().top_0().left_0().w_full().h(BAR_HEIGHT).items_center().justify_center()
@@ -3243,6 +3242,12 @@ export class RpcPreviewView {
           area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
         } else area.child(this.historyFade(t));
       }
+      // Paint the scrollbars above the content fades so their thumbs stay visible.
+      if (this.chat.rows.length) area.child(div().absolute().top_0().left_0().w(chatWidth)
+        .h(this.viewportHeight(this.chat)).child(Scrollbar.vertical(this.chat.id).mode("hover").absolute().inset_0()));
+      if (split.open && this.activity.rows.length) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
+        .right_0().h(this.viewportHeight(this.activity))
+        .child(Scrollbar.vertical(this.activity.id).mode("hover").absolute().inset_0()));
       if (chatJump) area.child(div().absolute().bottom_0().left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
