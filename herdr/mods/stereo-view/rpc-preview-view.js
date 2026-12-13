@@ -58,7 +58,7 @@ import { paintLogicalScrollbar } from "./rpc-logical-scroll.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
-  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcTurnColors } from "./rpc-turn-colors.js";
+  rpcMarkdownCodeSurface, rpcPlatedActionColor, rpcReasoningColor, rpcReplySurface, rpcRowSurface, rpcSignalColor, rpcStatusColor, rpcToolErrorSurface, rpcTurnColors } from "./rpc-turn-colors.js";
 
 // Tab window placement persists across view remounts for the App session.
 // A transient peek has its own memory and cannot overwrite the tab placement.
@@ -145,6 +145,9 @@ const HISTORY_FADE_HEIGHT = 32; // About one and a half body lines; separate fro
 const HISTORY_FADE_ANGLE = 180;
 const HISTORY_FADE_START = 0.125; // Leave the upper edge untouched before approaching the composer.
 const TAIL_SPACE = HISTORY_FADE_HEIGHT + PART_GAP;
+// The final row's own line box and action controls already leave clearance below their visible ink.
+const CHAT_TAIL_INK_CLEARANCE = 6;
+const ACTIVITY_TAIL_INK_CLEARANCE = 4;
 const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
   .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
@@ -1100,8 +1103,8 @@ export class RpcPreviewView {
     const turn = rows[index]?.turn;
     if (!this.activity || !this.display?.turns || !turn) return { top: 0, bottom: 0 };
     return {
-      top: rows[index - 1]?.turn === turn ? 0 : TURN_BLOCK_PAD,
-      bottom: rows[index + 1]?.turn === turn ? 0 : TURN_BLOCK_PAD,
+      top: index === 0 ? TURN_BLOCK_PAD : 0,
+      bottom: index === rows.length - 1 ? TURN_BLOCK_PAD : 0,
     };
   }
 
@@ -1115,7 +1118,8 @@ export class RpcPreviewView {
     const row = column.rows[index];
     const next = column.rows[index + 1];
     if (!next) return this.activity
-      ? Math.max(0, Math.ceil(this.bodyRole(this.chat).lineHeightDip) - this.turnBlockPadding(column, index).bottom)
+      ? Math.max(0, Math.ceil(this.bodyRole(this.chat).lineHeightDip) - this.turnBlockPadding(column, index).bottom
+        - (activity ? ACTIVITY_TAIL_INK_CLEARANCE : CHAT_TAIL_INK_CLEARANCE))
       : TAIL_SPACE;
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
@@ -2744,7 +2748,7 @@ export class RpcPreviewView {
     const firstLineEndInset = showActions ? reserved : 0;
     const firstLineActionOverlay = showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false);
-    const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay, singleLine: true,
+    const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay, singleLine: true, hideCallStatus: true,
       paintCallNamePlaceholder: row.placeholder ? () => this.skeleton(t, SKELETON_TOOL_WIDTH) : undefined,
       paintResponseUsage: this.display?.showModelUsage === true ? (row.responseUsage
         ? () => this.responseUsageMetric(row, t) : row.usagePending ? () => this.skeleton(t, SKELETON_USAGE_WIDTH) : undefined) : undefined };
@@ -2816,11 +2820,14 @@ export class RpcPreviewView {
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
       const typed = tool?.originalCopy === true;
-      const base = activityRow ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : t.surface;
-      const expandedSurface = typed ? toolCardSurface(t, base) : base;
-      const headerBase = open ? expandedSurface : fill;
+      const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
+      const failed = activityRow && (row.status === "failed" || shown.status === "failed");
+      const base = activityRow ? fill ?? t.background : t.surface;
+      const expandedSurface = activityRow ? failed ? rpcToolErrorSurface(t, base) : base
+        : typed ? toolCardSurface(t, base) : base;
+      const headerBase = open || failed ? expandedSurface : fill;
       const typedHeader = typed && activityRow;
-      const compactToolCard = activityRow && this.activityTextWidth(width, true) < NARROW_ACTIVITY_BODY_MIN;
+      const compactToolCard = activityRow && this.activityTextWidth(width, false) < NARROW_ACTIVITY_BODY_MIN;
       const copyEnd = detailActionEnd(compactToolCard);
       const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
       const actionInset = bodyEndInset + copyEnd;
@@ -2830,13 +2837,13 @@ export class RpcPreviewView {
       const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
-      const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
       const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
       const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface,
         width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0));
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
-        .when(open, el => el.bg(expandedSurface).rounded(TOOL_RADIUS));
+        .when(open || failed, el => el.rounded(TOOL_RADIUS))
+        .when(failed || (open && !activityRow), el => el.bg(expandedSurface));
       const header = h_flex().w_full().min_w(0).items_start().relative();
       if (!typedHeader && headerHot) {
         header.child(open
@@ -2866,7 +2873,9 @@ export class RpcPreviewView {
       if (activity?.clock) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
         .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
       const typedCtx = {
-        ...ctx, ...this.callLabelContext(t, expandedSurface, width), narrowSpecialty: compactToolCard, copyEnd,
+        ...ctx, ...this.callLabelContext(t, expandedSurface, width),
+        markdownParent: activityRow ? expandedSurface : ctx.markdownParent,
+        hideCallStatus: activityRow, narrowSpecialty: compactToolCard, copyEnd,
         paintSpecialtyFold: (expanded, hot, surface) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1)
           .items_center().justify_center()
           .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)

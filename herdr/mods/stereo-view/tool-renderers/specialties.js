@@ -1,5 +1,6 @@
 import { stringWidth } from "../wrap.js";
 import { markdownTypography, paintRole, textTypography } from "../rpc-typography.js";
+import { rpcToolErrorSurface } from "../rpc-turn-colors.js";
 import { boundedViewport } from "./bounded-viewport.js";
 import { SCROLL_PLATE_PAD } from "./scroll-layout.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
@@ -199,8 +200,10 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       if (!visible.has(child.parent)) continue;
       const key = "child/" + child.id;
       const open = state.folds.get(key) ?? Boolean(child.count && child.status === "running");
-      const childCtx = { ...scopedControls(ctx, row.id, key),
-        requestTool: { id: ctx.requestTool.id, nested: child.id } };
+      const childFailed = ctx.hideCallStatus && child.status === "failed";
+      const childSurface = childFailed ? rpcToolErrorSurface(ctx.theme, ctx.toolSurface) : ctx.toolSurface;
+      const childCtx = { ...scopedControls(ctx, row.id, key), toolSurface: childSurface,
+        markdownParent: childSurface, requestTool: { id: ctx.requestTool.id, nested: child.id } };
       let childRow = childRows.get(child);
       if (!childRow) {
         childRow = { ...child, id: row.id + "/child/" + child.id };
@@ -216,7 +219,8 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       };
       if (open) visible.add(child.id);
       if (!open || child.count) {
-        column.child(header(key, child.name, open, child.depth, { call: childRow, click }));
+        const line = header(key, child.name, open, child.depth, { call: childRow, click });
+        column.child(childFailed ? section(line).rounded(RADIUS).bg(childSurface) : line);
         continue;
       }
       let slot = state.children.get(child.id);
@@ -243,7 +247,8 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       const line = header(key, child.name, open, child.depth, { call: childRow, click, copy });
       const inset = headerInset(child.depth);
       childCtx.width = Math.max(1, ctx.width - inset);
-      column.child(section(line).child(panel(inset, renderChild(gpui, childRow, childData, childCtx), BODY_GAP)));
+      column.child(section(line).when(childFailed, el => el.rounded(RADIUS).bg(childSurface))
+        .child(panel(inset, renderChild(gpui, childRow, childData, childCtx), BODY_GAP)));
     }
     body.child(column);
   }
