@@ -15,9 +15,6 @@ export function historyGaps(window) {
   return [older, newer];
 }
 
-// Bound both the work per scroll and the retained source window.
-const MAX_LANE_PAGES = 16;
-
 /** Find the first real row without retaining skipped source pages. */
 export async function seekOldestHistory(request, hasLaneRows, isCurrent, enough = hasLaneRows) {
   return seekLaneHistory(request, { kind: "oldest" }, "newer", hasLaneRows, isCurrent, enough);
@@ -31,14 +28,13 @@ function joinPages(earlier, later) {
     rows: [...rows.values()] };
 }
 
-/** Seek visible rows and retain adjacent pages until the lane is full or the work cap is reached. */
+/** Seek visible rows and retain adjacent pages until the lane is full or the history ends. */
 export async function seekLaneHistory(request, query, direction, hasLaneRows, isCurrent, enough = hasLaneRows) {
   let page = await request(query);
   let window;
   let step = direction;
   let crossedStart = query.kind === "oldest";
   let crossedEnd = false;
-  let calls = 1;
   while (isCurrent() && Array.isArray(page?.rows)) {
     const { start, sourceCount, total } = page;
     if (start === 0 && sourceCount === 0 && total === 0) return { ...page, firstInLane: true, lastInLane: true };
@@ -47,7 +43,6 @@ export async function seekLaneHistory(request, query, direction, hasLaneRows, is
     if (window) window = start < window.start ? joinPages(page, window) : joinPages(window, page);
     else if (hasLaneRows(page.rows)) window = page;
     if (window && enough(window.rows)) break;
-    if (calls >= MAX_LANE_PAGES) break;
     const range = window ?? page;
     if (range.start === 0) crossedStart = true;
     if (range.start + range.sourceCount >= total) crossedEnd = true;
@@ -56,7 +51,6 @@ export async function seekLaneHistory(request, query, direction, hasLaneRows, is
     if (step === "newer" && crossedEnd) step = "earlier";
     const nextStart = step === "earlier" ? Math.max(0, range.start - sourceCount) : range.start + range.sourceCount;
     const next = await request({ kind: "at", start: nextStart });
-    calls++;
     if (Array.isArray(next?.rows) && (step === "earlier" ? next.start >= range.start : next.start <= range.start)) {
       return { error: "Could not move through this lane’s history." };
     }

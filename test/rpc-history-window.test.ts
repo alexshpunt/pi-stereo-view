@@ -98,15 +98,13 @@ it("keeps a short lane when an accumulated window spans the whole history", asyn
   expect(page).toMatchObject({ start: 0, sourceCount: 256, rows: [{ id: "row-0" }, { id: "row-128" }] });
 });
 
-it("bounds sparse page searches even when the lane has no rows", async () => {
-  let calls = 0;
+it("finds history beyond a long run of pages with no rows in the lane", async () => {
   const page = await seekLaneHistory(async query => {
-    calls++;
     const start = query.kind === "at" ? query.start : 0;
-    return { start, sourceCount: 128, total: 12800, before: start ? "older" : null, rows: [] as string[] };
-  }, { kind: "oldest" }, "newer", rows => rows.length > 0, () => true, () => false);
-  expect(calls).toBeLessThan(100);
-  expect(page).toHaveProperty("rows");
+    return { start, sourceCount: 128, total: 2560, before: start ? "older" : null,
+      rows: start === 2304 ? [{ id: "visible" }] : [] };
+  }, { kind: "oldest" }, "newer", rows => rows.length > 0, () => true);
+  expect(page).toMatchObject({ rows: [{ id: "visible" }] });
 });
 
 it("stops a sparse search when the request becomes stale or the broker cannot advance", async () => {
