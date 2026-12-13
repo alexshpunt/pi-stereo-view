@@ -74,9 +74,9 @@ export class RpcPending {
   private readonly pending = new Map<string, (response: RpcResponse) => void>();
   private readonly late = new Map<string, (response: RpcResponse) => void>();
 
-  wait(id: string, type: string, limit = WAIT_LIMIT_MS, onLateResponse?: (response: RpcResponse) => void): Promise<unknown> {
+  wait(id: string, type: string, limit: number | null = WAIT_LIMIT_MS, onLateResponse?: (response: RpcResponse) => void): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = limit === null ? undefined : setTimeout(() => {
         this.pending.delete(id);
         if (onLateResponse) this.late.set(id, onLateResponse);
         reject(new RpcWaitTimeout(`Pi did not answer ${type} within ${limit / 1000} seconds`));
@@ -245,7 +245,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let byId = new Map<string, HistoryRow>();
   let versions = new Map<string, number | undefined>();
   let busy = false;
-  let agentActive = false;
   let activityRevision = 0;
   let writer: Socket | undefined;
   let writableCommand = false;
@@ -320,10 +319,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     finally { end(); }
   }
 
-  function rpc(type: string, fields: object = {}, timeout?: number, onLateResponse?: (response: RpcResponse) => void): Promise<unknown> {
+  function rpc(type: string, fields: object = {}, timeout?: number | null): Promise<unknown> {
     return visibleWait(`Pi ${type}`, () => {
       const id = String(++requestId);
-      const response = pending.wait(id, type, timeout || WAIT_LIMIT_MS, onLateResponse);
+      const response = pending.wait(id, type, timeout === null ? null : timeout || WAIT_LIMIT_MS);
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
         // A broken pipe can arrive before the child close event. During startup,
         // let close report the exit; the RPC timeout still bounds a live child.
@@ -644,11 +643,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       if (sendQueue.update(event.steering, event.followUp)) wake();
     } else if (event.type === "agent_start") {
       activityRevision++;
-      agentActive = true;
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
-      agentActive = false;
       reportHistory("agent_settled");
       sendQueue.settle();
       const revision = ++activityRevision;
@@ -720,23 +717,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (direct) busy = true;
     const isBash = input.type === "bash";
     if (direct) directBash = isBash;
-    let bashTimedOut = false;
-    let commandAnswered = false;
-    const lateBashResponse = (response: RpcResponse) => {
-      directBash = false;
-      busy = agentActive || Boolean(session?.isCompacting);
-      if (response.success) {
-        const { output, exitCode, cancelled } = (response.data ?? {}) as { output?: string; exitCode?: number; cancelled?: boolean };
-        notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
-      } else notice(response.error || "Shell command failed.");
-      wake();
-    };
     if (command) acknowledgeDialog = acknowledge;
     wake();
     try {
       // Pi decides whether to start a turn or queue this prompt. The broker view may lag a turn boundary.
-      const result = direct ? await rpc(input.type, input.fields, 0, isBash ? lateBashResponse : undefined) : await messagePrompt(input.fields, behavior);
-      commandAnswered = true;
+      const result = direct ? await rpc(input.type, input.fields, null) : await messagePrompt(input.fields, behavior);
       if (isBash) {
         const { output, exitCode, cancelled } = result as { output?: string; exitCode?: number; cancelled?: boolean };
         notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
@@ -748,14 +733,11 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       return result;
     } catch (error) {
-      // A timed-out bash request does not mean the command stopped. Keep the
-      // abort route and busy state until Pi reports its actual completion.
-      bashTimedOut = isBash && !commandAnswered && error instanceof RpcWaitTimeout;
-      if (direct && !bashTimedOut) busy = Boolean(session?.isStreaming || session?.isCompacting);
+      if (direct) busy = Boolean(session?.isStreaming || session?.isCompacting);
       throw error;
     } finally {
       acknowledgeDialog = undefined;
-      if (direct && !bashTimedOut) directBash = false;
+      if (direct) directBash = false;
       wake();
     }
   }
