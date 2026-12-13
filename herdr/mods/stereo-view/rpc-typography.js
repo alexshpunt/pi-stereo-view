@@ -1,13 +1,16 @@
 /** A2's native TextView uses one resolved role set for layout and paint. */
-export function markdownTypography(type, category) {
+export function markdownTypography(type, _category) {
   const { roles, weights } = type;
+  const body = roles["chrome.tab"];
+  const title = roles["chrome.title"];
+  const code = { ...body, family: roles["code.block"].family };
   return {
-    body: roles[`${category}.body`],
-    h1: roles[`${category}.h1`],
-    h2: roles[`${category}.h2`],
-    h3: roles[`${category}.h3`],
-    inlineCode: roles["code.inline"],
-    blockCode: roles["code.block"],
+    body,
+    h1: title,
+    h2: title,
+    h3: title,
+    inlineCode: code,
+    blockCode: code,
     strongWeight: weights.strong,
     codeEmphasisWeight: weights.label,
   };
