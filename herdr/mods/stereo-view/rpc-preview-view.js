@@ -399,8 +399,18 @@ export class RpcPreviewView {
             return response;
           },
         }, next);
+        // Staging is asynchronous: fence the broker before its request leaves,
+        // not only when the next attachment snapshot arrives.
+        const stage = this.composer.stage.bind(this.composer);
+        this.composer.stage = (...args) => {
+          this.reportComposerState(true);
+          try { return stage(...args); }
+          finally { this.reportComposerState(); }
+        };
+        this.composer.input.on("change", () => this.reportComposerState());
         this.composer.syncRpcDraft();
         this.composer.syncRpcFollowUpKeys?.(next);
+        this.reportComposerState();
       } catch {
         this.composerMissing = true;
       }
@@ -449,6 +459,25 @@ export class RpcPreviewView {
     this.wake();
   }
 
+  reportComposerState(staging = false) {
+    const composer = this.composer;
+    if (!composer || !this.ownsComposer() || !Array.isArray(this.composerState?.staged)) return;
+    const empty = composer.input.value() === "" && !composer.sending;
+    const attachments = staging || this.composerState.staged.length > 0 || composer.pendingCount() > 0;
+    const state = `${empty}:${attachments}`;
+    if (this.reportedComposerState === state) return;
+    try {
+      this.client.stream.write(JSON.stringify({ op: "composer-state", empty, attachments }));
+      this.reportedComposerState = state;
+    } catch { this.reportedComposerState = undefined; }
+  }
+
+  stashReconnectDraft() {
+    if (this.composer && !this.reconnectDraft) {
+      this.reconnectDraft = { text: this.composer.input.value(), session: this.composerState?.sessionId };
+    }
+  }
+
   reportConnection(connected) {
     // Older Apps interpret this as an unknown command, so opt in only with the host's capability.
     if (!!this.reportedConnection === connected || checking() || props()?.rpcViewResults !== 3) return;
@@ -465,6 +494,7 @@ export class RpcPreviewView {
 
   connect() {
     this.retryAt = undefined;
+    this.reportedComposerState = undefined;
     // Keep previous rows visible without granting ownership to a stale relay.
     this.ready = false;
     this.composerState = undefined;
@@ -482,6 +512,7 @@ export class RpcPreviewView {
           if (failure) this.reportConnection(false);
         }, note => {
           if (this.client !== client) return;
+          this.stashReconnectDraft();
           this.reportConnection(false);
           this.terminals.reset();
           this.asks.reset();
@@ -666,10 +697,20 @@ export class RpcPreviewView {
     let changed = false;
     const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure || this.refreshFailure !== refreshFailure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
+    if (this.composerState?.writable === true && composer?.writable !== true) this.stashReconnectDraft();
     this.composerState = composer;
+    if (composer?.writable === true && this.composer && this.reconnectDraft) {
+      const draft = this.reconnectDraft;
+      if (draft.session && draft.session === composer.sessionId && draft.text && !this.composer.input.value()) {
+        this.composer.input.set_value(draft.text);
+        this.composer.persistRpcDraft();
+      }
+      this.reconnectDraft = undefined;
+    }
     this.startup?.sync(history?.sessionId, composer?.startup, composer?.model, this.splitStorage);
     this.composer?.syncRpcDraft();
     if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
+    this.reportComposerState();
     this.busy = busy;
     this.failure = failure;
     this.refreshFailure = refreshFailure;
@@ -1226,6 +1267,7 @@ export class RpcPreviewView {
     if (this.shown()) {
       if (this.retryAt && Date.now() >= this.retryAt) this.connect();
       this.composer?.tickUi(this.cx);
+      this.reportComposerState();
       this.askAnswer?.sync();
       this.syncDock();
       if (this.activity) this.syncDockFocus();
@@ -3208,7 +3250,7 @@ export class RpcPreviewView {
       this.wakeRow(this.detailResizeRow);
       if (!this.detailState.drag) this.detailResizeRow = undefined;
     });
-    const status = this.copyError ?? this.failure ?? this.notice ?? this.refreshFailure ?? (!this.ready ? "Connecting to Pi…" : null);
+    const status = this.copyError ?? (this.retryAt ? "Reconnecting to Pi…" : this.failure) ?? this.notice ?? this.refreshFailure ?? (!this.ready ? "Connecting to Pi…" : null);
     const header = status ? h_flex().h(BAR_HEIGHT).flex_none().items_center().gap(GAP).px(INSET)
       .child(div().flex_1().min_w(0).truncate().when(true, el => paintRole(el, this.metaRole())).text_color(t.muted).tooltip(status).child(status))
       .when(!!this.retryAt, row => row.child(Button.new("rpc-reconnect").px(PART_GAP).h(TOOL_HEIGHT)
