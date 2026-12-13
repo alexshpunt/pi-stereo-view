@@ -2392,8 +2392,8 @@ export class RpcPreviewView {
       .text_color(t.muted).tooltip(usage).child(this.activityMetricText().min_w(0).truncate().child(value)).child(probes);
   }
 
-  /** @param {{id: string, usage: string}} row @param {{muted: `#${string}`}} t */
-  activityMetric(row, t) {
+  /** @param {{id: string, usage: string}} row @param {{muted: `#${string}`}} t @param {boolean} [inline] */
+  activityMetric(row, t, inline = false) {
     const font = this.activityMetricFont();
     let saved = this.metricFits.get(row);
     if (saved?.font !== font) {
@@ -2421,7 +2421,7 @@ export class RpcPreviewView {
           this.wakeRow(row);
         }).child(measuring.source(probe)));
     }
-    return h_flex().id(id).min_w(0).flex_1().relative().overflow_hidden().items_center()
+    return h_flex().id(id).min_w(0).when(!inline, el => el.flex_1()).relative().overflow_hidden().items_center()
       .text_color(t.muted).tooltip(row.usage).accessibility_label(row.usage)
       .child(this.activityMetricText().min_w(0).flex_1().truncate().child(layout.text)).child(probes);
   }
@@ -2448,7 +2448,7 @@ export class RpcPreviewView {
     const heading = h_flex().w_full().min_w(0).items_center().gap(this.activityColumnGap()).child(leading);
     const usage = this.visibleUsage(row);
     const color = rpcReasoningColor(t, surface);
-    if (usage) heading.child(this.activityMetric(row, t));
+    if (usage) heading.child(this.activityMetric(row, t, !open));
     if (!open) heading.child(paintRole(div().min_w(0).truncate(), this.metaRole(column))
       .text_color(color).child("Reasoning ›"));
 
@@ -2512,11 +2512,13 @@ export class RpcPreviewView {
 
   callLabelContext(t, surface, width) {
     const body = this.bodyRole(this.activity), code = this.codeRole();
-    const toolHint = this.activity ? this.type.roles["code.toolHint"] : code;
-    const toolName = this.activity ? this.type.roles["code.toolName"] : code;
+    const meta = this.metaRole(this.activity);
+    const headerRole = role => ({ ...role, lineHeight: meta.lineHeight, lineHeightDip: meta.lineHeightDip });
+    const toolHint = this.activity ? headerRole(this.type.roles["code.toolHint"]) : code;
+    const toolName = this.activity ? headerRole(this.type.roles["code.toolName"]) : code;
     return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
       monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
-      metaRole: this.metaRole(this.activity), sectionRole: this.activity ? this.type.roles["activity.section"] : body,
+      metaRole: meta, sectionRole: this.activity ? this.type.roles["activity.section"] : body,
       boldWeight: this.type.weights.label,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
