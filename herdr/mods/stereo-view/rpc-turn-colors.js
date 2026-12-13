@@ -318,6 +318,16 @@ export function rpcNoticeSignalColor(theme, signal) {
   return muted && hue ? hex(mix(hue, muted, 0.2)) : theme.muted;
 }
 
+/** A failed tool uses the theme's error hue as a soft fill over its turn.
+ * @param {{background: string, danger?: string, error?: string, ansi1?: string}} theme
+ * @param {string} [parent]
+ */
+export function rpcToolErrorSurface(theme, parent = theme.background) {
+  const base = rgb(parent) ?? rgb(theme.background);
+  const error = rgb(theme.danger ?? theme.error ?? theme.ansi1);
+  return base && error ? hex(mix(base, error, isDark(base) ? 0.18 : 0.12)) : parent;
+}
+
 /** Keep a card distinct over the actual row beneath it, including on hover.
  * @param {NativeTheme} theme @param {string} [color] @param {string} [parent]
  */
