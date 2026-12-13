@@ -398,8 +398,8 @@ export class RpcPreviewView {
         if (this.closed) return;
         this.composer = createRpcComposer({
           ...(answer ? { answer } : {}),
-          state: () => this.composerClaimPending && this.composerState && !this.composerState.writable
-            ? { ...this.composerState, sessionId: undefined } : this.composerState,
+          state: () => this.composerState && (this.retryAt || (this.composerClaimPending && !this.composerState.writable))
+            ? { ...this.composerState, writable: false, sessionId: undefined, reconnecting: !!this.historyWindow } : this.composerState,
           replyRequired: () => {
             const flow = this.askForm.flow();
             return !!flow && !flow.background;
@@ -544,6 +544,7 @@ export class RpcPreviewView {
     if (this.composerState) this.composerState = { ...this.composerState, writable: false };
     this.connectedClient = undefined;
     this.reportConnection(false);
+    this.connectedHistory = false;
     this.failure = undefined;
     this.refreshFailure = undefined;
     const { rpcSocket: socket, rpcMachine: machine } = props() ?? {};
@@ -576,7 +577,10 @@ export class RpcPreviewView {
       this.livePages?.hide(true);
       this.livePages = this.browser && new ReplyLivePages(this.client, this.browser, () => this.wakeRich());
       this.replies.clear();
-      this.tools.clear();
+      // Cached expanded details are a read-only picture until the new relay
+      // can refresh them; clearing here flashes a false fetch failure.
+      if (!this.historyWindow) this.tools.clear();
+      else for (const slot of this.tools.values()) { slot.key = undefined; slot.pending = false; }
       this.toolScrolls.clear();
       this.toolImageFocus.clear();
       this.images.clear();
@@ -773,11 +777,13 @@ export class RpcPreviewView {
     this.refreshFailure = refreshFailure;
     this.ready = true;
     const historyKey = history && JSON.stringify(history);
+    if (history) this.connectedHistory = true;
     // A reconnect publishes composer state before its history head. Keep the
     // previous picture until the new head can replace it as one snapshot.
     if ((history || !this.historyWindow) && (this.historyRows !== rows || this.historyKey !== historyKey)) {
       for (const column of this.visibleColumns()) this.syncColumnScroll(column);
       const previousHistory = this.historyWindow;
+      if (previousHistory && history && (previousHistory.sessionId !== history.sessionId || previousHistory.branch !== history.branch)) this.tools.clear();
       this.historyRows = rows;
       this.historyWindow = history;
       this.updateAllHistory(history, rows, previousHistory);
@@ -1659,6 +1665,7 @@ export class RpcPreviewView {
   }
 
   fetch(cache, row, op) {
+    if (!this.ready || (this.historyWindow && !this.connectedHistory) || this.connectedClient !== this.client || this.client?.closed) return;
     // Collapsed rows can retain their presentation across the saved checkpoint.
     // Fetch from the newest broker version when that card is opened again.
     const key = op === "tool" ? (this.receivedTools.get(row.id) ?? row).version : `${row.saved}:${row.streaming}:${row.text}`;
@@ -1675,7 +1682,7 @@ export class RpcPreviewView {
       this.fetches--;
       if (cache.get(row.id) !== slot) return;
       slot.pending = false;
-      slot.data = data ?? { error: "The preview could not read this call." };
+      slot.data = data && !data.error ? data : previous?.data ?? data ?? { error: "The preview could not read this call." };
       this.wake();
     });
   }
@@ -3441,6 +3448,7 @@ export class RpcPreviewView {
       composer: this.composerState, display: this.display, busy: this.busy,
       width: this.width, height: this.height,
       expanded: [...this.expanded], closedReasoning: [...this.closedReasoning],
+      tools: [...this.tools].filter(([, slot]) => slot.data && !slot.data.error).map(([id, slot]) => [id, { key: slot.key, data: slot.data, pending: false }]),
       columns: this.columns.map(column => ({ follow: column.follow, offset: column.scroll.offset().y })),
     });
   }
@@ -3465,6 +3473,7 @@ export class RpcPreviewView {
     this.composerState = picture.composer && { ...picture.composer, writable: false };
     this.expanded = new Set(picture.expanded);
     this.closedReasoning = new Set(picture.closedReasoning);
+    for (const [id, slot] of picture.tools ?? []) this.tools.set(id, slot);
     this.reloadPicture = true;
     this.syncHistoryColumns();
     this.columns.forEach((column, i) => {
