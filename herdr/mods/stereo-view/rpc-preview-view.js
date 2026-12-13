@@ -1694,7 +1694,7 @@ export class RpcPreviewView {
     return `${month} ${date.getDate()} ${clock}`;
   }
 
-  visibleUsage(row) { return this.display?.showModelUsage === false ? undefined : row.usage; }
+  visibleUsage(row) { return this.display?.showModelUsage === true ? row.usage : undefined; }
 
   canGoTo(row, trigger) {
     if (row.kind === "extension-notice" || !this.activity || this.display?.turns === false ||
@@ -2188,7 +2188,7 @@ export class RpcPreviewView {
   messageHeaderHeight(row, height) {
     if (row.sendReceipt || row.pendingSend) return 0;
     const pendingClock = row.streaming && this.display?.showTimestamps !== false;
-    const pendingUsage = row.usagePending && this.display?.showModelUsage !== false;
+    const pendingUsage = row.usagePending && this.display?.showModelUsage === true;
     return this.activity && (pendingClock || pendingUsage || (this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
   }
 
@@ -2228,7 +2228,7 @@ export class RpcPreviewView {
         .when(row.kind !== "user" || !!usage, el => el.ml(-CLOCK_OUTSET - CLOCK_INK_PAD))))
       .when(!clock && row.streaming && this.display?.showTimestamps !== false, header => header.child(this.skeleton(t, SKELETON_CLOCK_WIDTH)))
       .when(!!usage, header => header.child(div().min_w(0).truncate().text_color(t.muted).tooltip(usage).child(usage)))
-      .when(!usage && row.usagePending && this.display?.showModelUsage !== false, header => header.child(this.skeleton(t, SKELETON_USAGE_WIDTH)));
+      .when(!usage && row.usagePending && this.display?.showModelUsage === true, header => header.child(this.skeleton(t, SKELETON_USAGE_WIDTH)));
   }
 
   syncTypography() {
@@ -2592,7 +2592,7 @@ export class RpcPreviewView {
     const usage = this.visibleUsage(row);
     const color = rpcReasoningColor(t, surface);
     if (usage) heading.child(this.activityMetric(row, t, true));
-    else if (row.usagePending && this.display?.showModelUsage !== false) heading.child(this.skeleton(t, SKELETON_USAGE_WIDTH));
+    else if (row.usagePending && this.display?.showModelUsage === true) heading.child(this.skeleton(t, SKELETON_USAGE_WIDTH));
     heading.child(h_flex().min_w(0).items_center().gap(2).text_color(color)
       .child(paintRole(div().min_w(0).truncate(), this.metaRole(column)).child("Reasoning"))
       .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
@@ -2701,8 +2701,8 @@ export class RpcPreviewView {
     const available = this.activityTextWidth(width, false);
     const ctx = { ...this.callLabelContext(t, surface, available), firstLineEndInset, firstLineActionOverlay, singleLine: true,
       paintCallNamePlaceholder: row.placeholder ? () => this.skeleton(t, SKELETON_TOOL_WIDTH) : undefined,
-      paintResponseUsage: this.display?.showModelUsage === false ? undefined : row.responseUsage
-        ? () => this.responseUsageMetric(row, t) : row.usagePending ? () => this.skeleton(t, SKELETON_USAGE_WIDTH) : undefined };
+      paintResponseUsage: this.display?.showModelUsage === true ? (row.responseUsage
+        ? () => this.responseUsageMetric(row, t) : row.usagePending ? () => this.skeleton(t, SKELETON_USAGE_WIDTH) : undefined) : undefined };
     const height = callLabelHeight(shown, ctx);
     const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
       .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
