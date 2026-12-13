@@ -45,7 +45,7 @@ import { deliveryPreviewText, displayedText, messageClock } from "./rpc-message-
 import { DEFAULT_ACTIVITY_GAP, fitActivityGap } from "./activity-preferences.js";
 import { paintRole, textTypography } from "./rpc-typography.js";
 import { activityMetricBudget, fitThoughtUsage, SummaryFit, thoughtUsageLabels } from "./rpc-summary-fit.js";
-import { thoughtMarkdown } from "./rpc-thought-markdown.js";
+import { thoughtMarkdown, thoughtPreviewParts } from "./rpc-thought-markdown.js";
 import { rpcCounterpart } from "./rpc-counterpart.js";
 import { rpcJumpLayout } from "./rpc-jump-layout.js";
 import { DIVIDER_WIDTH, readRpcSplitState, rpcSplitLayout, saveRpcSplitState } from "./rpc-split-layout.js";
@@ -953,7 +953,7 @@ export class RpcPreviewView {
     if (row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
     if (row.kind === "reasoning") {
-      if (!this.activityExpanded(row)) return 2 * toolHeight;
+      if (!this.activityExpanded(row)) return toolHeight;
       const cols = Math.max(12, Math.floor(width / averageGlyph));
       const wraps = row.text.split("\n").reduce((n, text) => n + Math.max(1, Math.ceil(text.length / cols)), 0);
       return toolHeight + line * wraps;
@@ -2420,6 +2420,8 @@ export class RpcPreviewView {
     const clock = this.visibleClock(row);
     const timeLabel = clock ? `Message time ${clock}` : "Message time unknown";
     const open = !this.closedReasoning.has(row.id);
+    const bodyRole = this.bodyRole(this.activity);
+    const strong = { ...bodyRole, weight: this.type.weights.strong };
     const width = Math.max(1, this.bodyWidth(column) - 2 * BLOCK_INSET);
     const expanded = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, expanded);
@@ -2428,7 +2430,16 @@ export class RpcPreviewView {
     const heading = h_flex().w_full().min_w(0).items_center().gap(this.activityColumnGap()).child(leading);
     const usage = this.visibleUsage(row);
     const color = rpcReasoningColor(t, surface);
-    if (usage) heading.child(this.activityMetric(row, t));
+    if (!open) {
+      const { title, tail } = thoughtPreviewParts(row.text, row.thoughtHtml);
+      if (usage) heading.child(this.collapsedThoughtMetric(row, t, usage, title, tail));
+      const label = role => paintRole(div().min_w(0).truncate(), role);
+      heading.child(h_flex().min_w(0).flex_1().items_center().italic().text_color(color)
+        .when(!!title, preview => preview.child(label(strong).max_w("100%").flex_none().child(title)))
+        .when(!!tail, preview => preview.child(label(bodyRole).flex_1().child(tail))));
+    } else if (usage) {
+      heading.child(this.activityMetric(row, t));
+    }
 
     const action = open ? "Show fewer lines" : "Show full text";
     const responseUsage = usage?.replace(/^Model usage:/, "Model usage for this response:");
@@ -2457,13 +2468,6 @@ export class RpcPreviewView {
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
       card.child(div().w_full().min_w(0).pb(BLOCK_INSET).overflow_x_hidden().child(body));
-    } else {
-      card.child(this.toolFocus(Button.new(`rpc-open-reasoning-${row.id}`).h(this.toolHeight())
-        .w_full().min_w(0).justify_start().cursor_pointer().text_color(color)
-        .accessibility_label("Show full reasoning").on_click(() => {
-          this.toggleDisclosure(column, row);
-          this.wake();
-        }).child("Reasoning ›"), row, t));
     }
     return open ? this.watchTurnPointer(card, row, "header") : card;
   }
