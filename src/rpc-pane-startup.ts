@@ -14,7 +14,6 @@ const messages = {
   malformed: "Pi returned invalid RPC data during startup.",
   socket: "Could not open the private GUI v2 connection.",
   route: "Could not connect the Pi RPC process to Herdr.",
-  "route-timeout": "Timed out waiting for the Pi RPC controls.",
   readiness: "Core could not confirm that GUI v2 was ready.",
 };
 

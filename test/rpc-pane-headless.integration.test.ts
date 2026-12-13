@@ -233,8 +233,8 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
       ...(hasMessages ? [] : ["--provider", "new", "--model", "second", "--thinking", "high"]), "--herdr-workflow-recovery"]);
   });
 
-  it("publishes the early route when the Pi label arrives after five seconds", async () => {
-    const current = await setup("delayed-label");
+  it("publishes the early route when the Pi label arrives after ten seconds", async () => {
+    const current = await setup("cold-delayed-label");
     current.start(["--no-tools"]);
     expect((await current.route()).pid).toBeGreaterThan(0);
   }, 20_000);

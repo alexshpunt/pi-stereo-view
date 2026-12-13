@@ -26,6 +26,8 @@ let closing = false;
 let brokerLost = false;
 let startPhase = 0;
 let startProgress = 0;
+let labelWaiting = false;
+let writerPhase = false;
 let writerWatchdog;
 let startLabel = "starting the GUI v2 broker";
 
@@ -161,12 +163,24 @@ function handle(message) {
         startLabel = message.label;
         startProgress = 0;
         clearStartupTimers();
-        if (message.writer === true) startWriterTimer();
+        writerPhase = message.writer === true;
+        if (!labelWaiting) {
+          if (writerPhase) startWriterTimer();
+          else startTimer();
+        }
+      }
+      break;
+    case "label-wait":
+      if (ready || returning) break;
+      labelWaiting = message.waiting;
+      clearStartupTimers();
+      if (!labelWaiting && !ready && !returning) {
+        if (writerPhase) startWriterTimer();
         else startTimer();
       }
       break;
     case "startup-progress":
-      if (!ready && !returning && !writerWatchdog && message.phase === startPhase &&
+      if (!ready && !returning && !labelWaiting && !writerWatchdog && message.phase === startPhase &&
           Number.isSafeInteger(message.value) && message.value > startProgress) {
         startProgress = message.value;
         startTimer();

@@ -70,6 +70,7 @@ const path = process.env.CASE_FILE;
 const record = JSON.parse(fs.readFileSync(path));
 const [operation, terminal, , ...fields] = process.argv.slice(2);
 if (terminal !== record.terminal) process.exit(2);
+if (operation === "get" && fs.existsSync(path + ".commands")) fs.appendFileSync(path + ".gets", "get\\n");
 if (operation === "label") {
   for (const field of fields) {
     const i = field.indexOf("=");
@@ -260,13 +261,32 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
       socket.destroy();
     }
   });
+  it("publishes the interactive route when the Pi label arrives after ten seconds", async () => {
+    const current = await launch("delayed-label");
+    const route = await current.waitForRoute();
+    expect(route.session).toBe("session-1");
+  }, 20_000);
+
+  it("returns to TUI promptly if Pi exits while the interactive route waits for its label", async () => {
+    const current = await launch("exit-before-label", "gui");
+    expect(await current.assertTui()).toMatch(/Pi RPC exited during startup/i);
+  }, 10_000);
+
+  it("stops an interactive launch cancelled while waiting for the Pi label", async () => {
+    const current = await launch("label");
+    await current.until(() => existsSync(join(current.dir, "core.json.gets")) ? true : undefined);
+    const exited = once(pane!, "exit");
+    pane!.kill("SIGTERM");
+    await exited;
+    expect(current.readCore()?.labels["herdr.rpc"]).toBeFalsy();
+  }, 10_000);
+
   it.each([
     ["import", /broker.*load/i],
     ["legacy-import", /broker.*load/i],
     ["broker-exit", /broker.*23/i],
     ["child", /Pi RPC exited during startup/i],
     ["history", /^Pi RPC could not load the saved session history\. Reopening the saved Pi session in the terminal\.$/],
-    ["label", /timed out.*RPC controls/i],
   ] as const)("reopens the original TUI after a %s failure", async (failure, reason) => {
     const current = await launch(failure, "gui");
     expect(await current.assertTui()).toMatch(reason);
