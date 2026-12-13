@@ -31,7 +31,7 @@ afterEach(async () => {
   core = undefined;
   if (socketDir) rmSync(socketDir, { recursive: true, force: true });
   socketDir = undefined;
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 type CoreRecord = { pid: number; parent?: number; terminal: string; state: string; labels: Record<string, string> };
@@ -61,14 +61,23 @@ async function launch(failure: string, view = "tui", login?: "live" | "cold", re
     HC_TERMINAL_ID: "t9", HC_SCOPE: launchScope, HOME: dir, PI_OFFLINE: "1" };
   const args = ["--session", sessionFile, "--no-tools", "--model", "offline/fixture", "--thinking", "off"];
   cpSync(join(root, "src"), join(dir, "src"), { recursive: true });
+  if (failure.endsWith("return-timeout")) {
+    // This private copy is staged into the supervisor; the shipped limit stays unchanged.
+    writeFileSync(join(dir, "src/rpc-wait-limit.mjs"), "export const WAIT_LIMIT_MS = 5_000;\n");
+  }
   cpSync(join(root, "scripts/serve-herdr-rpc-preview.ts"), join(dir, "scripts/serve-herdr-rpc-preview.ts"));
   cpSync(join(root, "herdr/mods/stereo-view"), join(dir, "herdr/mods/stereo-view"), { recursive: true });
   writeFileSync(sessionFile, JSON.stringify({ type: "session", id: "session-1" }) + "\n");
   writeFileSync(hc, `#!${process.execPath}
 const fs = require("node:fs");
 const path = process.env.CASE_FILE;
+// Core serializes label mutations; preserve that guarantee across hc processes.
+if (process.argv[2] !== "locked") {
+  const result = require("node:child_process").spawnSync("/usr/bin/flock", ["-x", path + ".lock", process.execPath, __filename, "locked", ...process.argv.slice(2)], { stdio: "inherit" });
+  process.exit(result.status ?? 1);
+}
 const record = JSON.parse(fs.readFileSync(path));
-const [operation, terminal, , ...fields] = process.argv.slice(2);
+const [operation, terminal, , ...fields] = process.argv.slice(3);
 if (terminal !== record.terminal) process.exit(2);
 if (operation === "get" && fs.existsSync(path + ".commands")) fs.appendFileSync(path + ".gets", "get\\n");
 if (operation === "label") {
@@ -217,7 +226,7 @@ process.once("exit", () => {
       return readyRequests[1];
     });
   }
-  return { args, until, readCore, assertTui, assertLoginCount, readStaged, keepRequests, readyRequests, recoveredScope, prefix, waitForRoute, waitForReadinessRetry, dir };
+  return { args, until, readCore, stderr: () => stderr, assertTui, assertLoginCount, readStaged, keepRequests, readyRequests, recoveredScope, prefix, waitForRoute, waitForReadinessRetry, dir };
 }
 
 async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
@@ -342,8 +351,10 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
       expect(current.readCore()).toMatchObject({
         parent: pane?.pid, recovered: failure === "recovered-return-timeout",
       });
+      const started = performance.now();
       await handoff(route, mode);
       const note = await current.assertTui([...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"]);
+      if (failure.endsWith("return-timeout")) expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
       if (reason) expect(note).toMatch(reason);
       else expect(note).toBe("");
     });
@@ -352,28 +363,32 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
 describe.skipIf(process.platform !== "linux")("switching an App login-launched pane", () => {
   it.each(["live", "cold"] as const)("uses the %s login environment until the next recovery", async login => {
     const current = await launch("normal", "tui", login);
-    const route = await current.waitForRoute();
-    const staged = current.readStaged();
-    expect(staged.command.slice(0, 3)).toEqual([process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover"]);
-    expect(staged.env).toEqual({ PI_OFFLINE: "1" });
-    const recovered = login === "cold";
-    const count = recovered ? 2 : 1;
-    expect(route).toMatchObject({ owner: pane?.pid, session: "session-1" });
-    expect(current.readCore()).toMatchObject({ parent: pane?.pid, recovered,
-      child: { cwd: current.dir, sessionFile: current.args[1], login: `${login}-profile`,
-        path: "/fixture-login/bin:/usr/bin:/bin", loginExec: current.prefix[1], loginShell: current.prefix[2] } });
-    current.assertLoginCount(count);
+    try {
+      const route = await current.waitForRoute();
+      const staged = current.readStaged();
+      expect(staged.command.slice(0, 3)).toEqual([process.execPath, expect.stringContaining("rpc-pane-runtime.ts"), "recover"]);
+      expect(staged.env).toEqual({ PI_OFFLINE: "1" });
+      const recovered = login === "cold";
+      const count = recovered ? 2 : 1;
+      expect(route).toMatchObject({ owner: pane?.pid, session: "session-1" });
+      expect(current.readCore()).toMatchObject({ parent: pane?.pid, recovered,
+        child: { cwd: current.dir, sessionFile: current.args[1], login: `${login}-profile`,
+          path: "/fixture-login/bin:/usr/bin:/bin", loginExec: current.prefix[1], loginShell: current.prefix[2] } });
+      current.assertLoginCount(count);
 
-    await handoff(route, "tui");
-    const returnedArgs = [...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"];
-    expect(await current.assertTui(returnedArgs)).toBe("");
-    current.assertLoginCount(count);
-    const keep = (recover: typeof staged) => ({ terminal: "t9", expect_revision: 1, recover });
-    // The keep calls change only ordinary recovery, never Core's separate exit fallback.
-    expect(current.keepRequests).toEqual([
-      ...(recovered ? [keep({ ...staged, command: [...current.prefix, ...staged.command] })] : []),
-      keep({ command: [...current.prefix, process.execPath, fixture, ...returnedArgs], folder: current.dir, env: staged.env }),
-    ]);
+      await handoff(route, "tui");
+      const returnedArgs = [...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"];
+      expect(await current.assertTui(returnedArgs)).toBe("");
+      current.assertLoginCount(count);
+      const keep = (recover: typeof staged) => ({ terminal: "t9", expect_revision: 1, recover });
+      // The keep calls change only ordinary recovery, never Core's separate exit fallback.
+      expect(current.keepRequests).toEqual([
+        ...(recovered ? [keep({ ...staged, command: [...current.prefix, ...staged.command] })] : []),
+        keep({ command: [...current.prefix, process.execPath, fixture, ...returnedArgs], folder: current.dir, env: staged.env }),
+      ]);
+    } catch (error) {
+      throw new Error(`Login pane failed; Core: ${JSON.stringify(current.readCore())}; pane exit: ${pane?.exitCode}/${pane?.signalCode}; stderr: ${current.stderr()}`, { cause: error });
+    }
   });
 
   it.each(["armed", "unarmed", "old-holder", "old-core"] as const)("handles %s exit fallback readiness", async readiness => {

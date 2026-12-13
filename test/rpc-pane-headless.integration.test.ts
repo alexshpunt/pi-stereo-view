@@ -33,7 +33,7 @@ afterEach(async () => {
   }
   core = undefined;
   if (socketDir) rmSync(socketDir, { recursive: true, force: true });
-  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 type CoreRecord = { pid: number; terminal: string; state: string; labels: Record<string, string>; childArgs?: string[]; recovered?: boolean;
