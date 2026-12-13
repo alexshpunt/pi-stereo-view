@@ -64,6 +64,17 @@ describe("GUI chat bubble colors", () => {
     }
   });
 
+  test("keeps Ink user bubbles visibly blue while assistant bubbles stay neutral", () => {
+    const theme = { background: "#111720", foreground: "#eeeeef" };
+    for (let turn = 0; turn <= 16; turn++) {
+      const user = channels(rpcBubbleSurface(theme, turn, "user", defaults));
+      const agent = channels(rpcBubbleSurface(theme, turn, "assistant", defaults));
+      expect(user[2]! - user[0]!).toBeGreaterThanOrEqual(12);
+      expect(user[2]! - agent[2]!).toBeGreaterThanOrEqual(12);
+      expect(Math.max(...agent) - Math.min(...agent)).toBeLessThanOrEqual(2);
+    }
+  });
+
   test.each(themes)("applies independent configured colors in $name", ({ background, foreground }) => {
     const theme = { background, foreground };
     const settings = { userBubbleColor: "#314159", agentBubbleColor: "#abcdef", turns: false };

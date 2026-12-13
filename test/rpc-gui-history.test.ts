@@ -32,6 +32,13 @@ describe("GUI history projection", () => {
     expect(rows[5]).toMatchObject({ version: 3 });
   });
 
+  it("keeps a delivered steer in Chat without an Activity receipt", () => {
+    const steer = { ...input("steer", 1, "Change direction"), sendReceipt: { mode: "steer" as const, at: 100 } };
+    const followUp = { ...input("follow", 2, "Continue later"), sendReceipt: { mode: "followUp" as const, at: 200 } };
+    const rows = new RpcGuiHistory().project([input("human", 1), work("work", 1), steer, followUp]);
+    expect(rows.filter(row => row.kind === "user").map(row => row.id)).toEqual(["human", "steer", "follow"]);
+    expect(rows.filter(row => row.kind === "send-receipt").map(row => row.id)).toEqual(["follow.send-receipt"]);
+  });
   it("keeps deliveries before the first human at turn zero and treats a delivery as work", () => {
     const rows = new RpcGuiHistory().project([
       delivery("m0", 1), delivery("m1", 1), work("m2.0", 1), input("m3", 2),

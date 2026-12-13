@@ -175,6 +175,32 @@ test("usage and the GUI stripe default off, including absent settings", () => {
   } finally { close(); }
 });
 
+test("agent deliveries appear only in Activity after delivery while user sends stay in Chat", () => {
+  const fixture = renderSession("Paper", 520, []);
+  try {
+    const { view } = fixture;
+    const envelope = '<hc from="t3nh">A progress update</hc>';
+    const user = { id: "human", kind: "user", turn: 1, text: "Start work" };
+    const before = { id: "before", kind: "tool", turn: 1, name: "read", text: "before" };
+    const queuedAgent = { id: "agent-pending", kind: "user", text: envelope, pendingSend: { mode: "steer", state: "queued" } };
+    const followUp = { id: "follow-pending", kind: "user", text: "My follow-up", pendingSend: { mode: "followUp", state: "queued" } };
+    const publish = (rows: object[]) => view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    const ids = (column: { rows: { id: string }[] }) => column.rows.map(row => row.id);
+
+    publish([user, before, queuedAgent, followUp]);
+    expect(ids(view.chat)).toContain("follow-pending");
+    expect(ids(view.chat)).not.toContain("agent-pending");
+    expect(ids(view.activity)).not.toContain("agent-pending");
+
+    const deliveredAgent = { id: "agent", kind: "user", turn: 2, text: envelope };
+    const after = { id: "after", kind: "tool", turn: 2, name: "read", text: "after" };
+    const steer = { id: "steer", kind: "user", turn: 2, text: "My steer", sendReceipt: { mode: "steer", at: 100 } };
+    publish([user, before, deliveredAgent, after, steer, followUp]);
+    expect(ids(view.chat)).toEqual(["human", "steer", "follow-pending"]);
+    expect(ids(view.activity)).toEqual(["before", "agent", "after"]);
+    expect(view.activity.rows.find((row: { id: string }) => row.id === "agent")).toMatchObject({ kind: "delivery", delivery: { body: "A progress update" } });
+  } finally { fixture.close(); }
+});
 test("returning to the live tail after paging cancels an older request", async () => {
   const fixture = renderSession("Paper", 520, []);
   try {
