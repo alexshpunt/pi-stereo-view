@@ -2,6 +2,7 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
@@ -278,6 +279,10 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const footer = new RpcPreviewFooter();
   const sendQueue = new RpcPreviewSendQueue();
   const headlessMessages = new HeadlessMessageQueue(text => messagePrompt({ message: text }, "steer", 0));
+  // Temporary bounded scroll diagnostics; no message text is recorded.
+  const scrollDiagnostics: string[] = [];
+  let scrollDiagnosticFile: string | undefined;
+  let scrollDiagnosticTimer: ReturnType<typeof setTimeout> | undefined;
   let pasteState: { attached: number; staged: unknown[]; followUpKeys?: string[] } = { attached: 0, staged: [] };
   let failure: string | undefined;
   let historyFailure: string | undefined;
@@ -1035,6 +1040,25 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       if (op === "history-search-cancel") {
         if (search && search.token === message.token) search.cancel.abort();
+        return;
+      }
+      if (op === "scroll-diagnostic") {
+        if (live?.identity.terminal !== "t4sr" || !listeners.has(socket)) return;
+        const numbers = [message.delta, message.before, message.after, message.target];
+        if ((message.lane !== "chat" && message.lane !== "activity") ||
+            !numbers.every(value => typeof value === "number" && Number.isFinite(value)) ||
+            !["adjust", "follow-end", "history anchor", "jump anchor", "re-measure"].includes(String(message.reason))) return;
+        try {
+          scrollDiagnosticFile ??= join(mkdtempSync("/tmp/stereo-scroll-"), "events.jsonl");
+          scrollDiagnostics.push(JSON.stringify({ at: Date.now(), lane: message.lane, delta: message.delta,
+            reason: message.reason, follow: message.follow === true, before: message.before, after: message.after, target: message.target }));
+          if (scrollDiagnostics.length > 200) scrollDiagnostics.shift();
+          if (!scrollDiagnosticTimer) scrollDiagnosticTimer = setTimeout(() => {
+            scrollDiagnosticTimer = undefined;
+            try { if (scrollDiagnosticFile) writeFileSync(scrollDiagnosticFile, scrollDiagnostics.join("\n") + "\n", { mode: 0o600 }); }
+            catch { /* Diagnostics never affect the session. */ }
+          }, 100);
+        } catch { /* Diagnostics never affect the session. */ }
         return;
       }
       if (op === "history-observe") {
