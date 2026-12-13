@@ -1119,6 +1119,7 @@ export class RpcPreviewView {
       (column.scrollLog ??= []).push(`${time} ${delta > 0 ? "+" : ""}${Math.round(delta)} ${reason}`);
       if (column.scrollLog.length > 10) column.scrollLog.shift();
     }
+    console.info(`[stereo-scroll] ${new Date().toISOString()} column=${column === this.activity ? "activity" : "chat"} delta=${Math.round(delta)} reason=${reason} follow=${column.follow} before=${Math.round(column.scroll.content_size().height)} after=${Math.round(column.starts.at(-1))} target=${Math.round(offset)}`);
     column.scrollTarget = offset;
     column.pendingScroll = true;
     column.scroll.scroll_to_offset(offset);
