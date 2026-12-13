@@ -384,10 +384,21 @@ export function rpcBubbleSurface(theme, turn, role, preferences) {
   const base = custom ?? (role === "user" ? fromHsv(BUBBLE_USER_HUE, BUBBLE_USER_SATURATION, userValue) : neutral);
   const hueColor = turn > 0 && preferences.turns !== false
     ? (dark ? DARK_HUES : LIGHT_HUES)[((turn - 1) * TURN_STRIDE) % DARK_HUES.length] : undefined;
-  if (!hueColor) return hex(base);
-  const hue = toHsv(hueColor)[0];
-  const tint = fromHsv(hue, BUBBLE_TURN_SATURATION, toHsv(base)[2]);
-  return hex(mix(base, tint, BUBBLE_TURN_SHARE));
+  /** @param {RGB} color */
+  const applyTurn = color => {
+    if (!hueColor) return color;
+    const hue = toHsv(hueColor)[0];
+    const tint = fromHsv(hue, BUBBLE_TURN_SATURATION, toHsv(color)[2]);
+    return mix(color, tint, BUBBLE_TURN_SHARE);
+  };
+  const surface = applyTurn(base);
+  if (role !== "user" || custom) return hex(surface);
+
+  // Match the assistant's contrast to the page while keeping the user's blue hue.
+  const pageLight = luminance(rounded(background));
+  const agentLight = luminance(rounded(applyTurn(neutral)));
+  const step = dark ? agentLight / pageLight - 1 : pageLight / agentLight - 1;
+  return over(theme.background, rounded(surface), dark, step, true);
 }
 
 /** Compose the native tint layers against the active Herdr theme.
