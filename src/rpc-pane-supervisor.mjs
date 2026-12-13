@@ -84,6 +84,7 @@ function spawnPi(message) {
   launched.on("spawn", () => toBroker({ type: "pi-spawned", childId: id, pid: launched.pid }));
   launched.on("error", error => toBroker({ type: "pi-error", childId: id, error: error.message }));
   launched.stdin.on("error", () => { /* The write callback reports errors to the broker. */ });
+  launched.stdout.on("error", error => failed(`Could not read Pi RPC output: ${error.message}.`));
   launched.stdout.on("data", chunk => {
     if (brokerLost || closing) return;
     // At most one read is queued for the broker. When the broker goes away the
@@ -378,7 +379,7 @@ function acceptEscape(socket) {
 try {
   directory = mkdtempSync("/tmp/pi-rpc-preview-");
   escape = createServer(acceptEscape);
-  escape.once("error", () => failed("The terminal recovery socket could not start."));
+  escape.on("error", error => failed(`The terminal recovery socket failed: ${error.message}.`));
   escape.listen(join(directory, "e"));
   // The thread shares the pane PID. It can stop without stopping the kept root
   // or closing either of the live Pi child's pipes.
