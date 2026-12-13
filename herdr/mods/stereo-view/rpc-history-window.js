@@ -4,14 +4,14 @@ const ESTIMATED_HEIGHT_PER_ENTRY = 24; // Raw session entries are often not visi
 const NEAR_BOUNDARY = 96; // Start an overlapping window before entering the unloaded range.
 const PAGE_OVERLAP = 64;
 
-export function historyGaps(window) {
+export function historyGaps(window, heightPerEntry = ESTIMATED_HEIGHT_PER_ENTRY) {
   if (!window) return [];
   const { before, start, total, sourceCount = 0 } = window;
   const older = before ? { id: "history-gap-earlier", kind: "history-gap", direction: "earlier",
-    remaining: start, height: start === undefined ? FALLBACK_SPAN : Math.max(NEAR_BOUNDARY, start * ESTIMATED_HEIGHT_PER_ENTRY) } : null;
+    remaining: start, height: start === undefined ? FALLBACK_SPAN : Math.max(NEAR_BOUNDARY, start * heightPerEntry) } : null;
   const remaining = typeof total === "number" && typeof start === "number" ? total - (start + sourceCount) : 0;
   const newer = remaining > 0 ? { id: "history-gap-newer", kind: "history-gap", direction: "newer",
-    remaining, height: Math.max(NEAR_BOUNDARY, remaining * ESTIMATED_HEIGHT_PER_ENTRY) } : null;
+    remaining, height: Math.max(NEAR_BOUNDARY, remaining * heightPerEntry) } : null;
   return [older, newer];
 }
 

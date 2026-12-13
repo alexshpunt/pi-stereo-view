@@ -8,7 +8,7 @@ export type HistoryWindow = {
 };
 export type HistoryGap = { id: string; kind: "history-gap"; direction: "earlier" | "newer"; remaining?: number; height: number };
 export type HistoryWindowQuery = { kind: "oldest" | "tail" } | { kind: "before" | "around"; entry: string } | { kind: "at"; start: number };
-export function historyGaps(window?: HistoryWindow): (HistoryGap | null)[];
+export function historyGaps(window?: HistoryWindow, heightPerEntry?: number): (HistoryGap | null)[];
 export function joinPages<Row>(earlier: HistoryWindow & { rows: Row[] }, later: HistoryWindow & { rows: Row[] }): HistoryWindow & { rows: Row[] };
 export function seekOldestHistory<Row>(request: (query: HistoryWindowQuery) => Promise<(HistoryWindow & { rows: Row[] }) | null | { pending: boolean } | { error: string }>,
   hasLaneRows: (rows: Row[]) => boolean, isCurrent: () => boolean, enough?: (rows: Row[]) => boolean):

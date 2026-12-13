@@ -852,8 +852,18 @@ export class RpcPreviewView {
   paintHistoryRows(column) {
     const { lane, projected } = this.historyLane(column, column.page?.rows ?? this.historyRows);
     column.historyProjection = projected;
-    const [older, newer] = historyGaps(this.historyViewport(column));
     const source = column.page ?? this.historyWindow;
+    if (source && (column.historyDensity?.sessionId !== source.sessionId || column.historyDensity?.branch !== source.branch)) {
+      column.historyDensity = undefined;
+    }
+    if (!column.historyDensity && source?.sourceCount > 0 && lane.length) {
+      const geometry = this.estimateGeometry(column);
+      const height = lane.reduce((sum, row) => sum + this.estimate(row, column, geometry), 0);
+      // Freeze the first sample for this branch so loading a page does not
+      // rescale the entire scrollbar underneath the reader.
+      if (height > 0) column.historyDensity = { sessionId: source.sessionId, branch: source.branch, value: height / source.sourceCount };
+    }
+    const [older, newer] = historyGaps(this.historyViewport(column), column.historyDensity?.value);
     const startup = column === this.chat && this.startup && startupAtBeginning(source) && source.sessionId === this.startup.sessionId
       ? { id: "rpc-startup-entry", kind: "startup", empty: lane.length === 0 && !newer } : null;
     return this.updateColumn(column, [startup, older, ...lane, newer].filter(Boolean));
