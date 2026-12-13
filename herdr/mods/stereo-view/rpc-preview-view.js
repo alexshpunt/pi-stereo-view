@@ -399,9 +399,27 @@ export class RpcPreviewView {
           ...(this.activity ? { busySend: true, guiV2: true, secondaryIconColor: rpcActionColor } : {}),
           request: async (op, fields) => {
             this.clearNotice();
+            const composer = this.composer;
+            const revision = composer?.rpcDraftRevision;
+            const session = this.composerState?.sessionId;
             const response = await this.client?.request(op, fields);
             if (response?.error) throw new Error(response.error);
             if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
+            if (op === "prompt" && typeof fields?.message === "string") {
+              const draft = this.reconnectDraft;
+              if (draft && draft.session === session && draft.text === fields.message && draft.revision === revision) {
+                this.reconnectDraft = undefined;
+              }
+              if (composer && composer.rpcDraftRevision === revision && composer.input.value() === fields.message) {
+                composer.input.set_value("");
+                // The relay can lose writability before its acknowledgement.
+                // Clear the accepted draft even when persistRpcDraft refuses writes.
+                try {
+                  const key = `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${session}`;
+                  if (session && localStorage.getItem(key) === fields.message) localStorage.removeItem(key);
+                } catch { /* The composer reports storage errors separately. */ }
+              }
+            }
             return response;
           },
         }, next);
@@ -480,7 +498,8 @@ export class RpcPreviewView {
 
   stashReconnectDraft() {
     if (this.composer && !this.reconnectDraft) {
-      this.reconnectDraft = { text: this.composer.input.value(), session: this.composerState?.sessionId };
+      this.reconnectDraft = { text: this.composer.input.value(), session: this.composerState?.sessionId,
+        revision: this.composer.rpcDraftRevision };
     }
   }
 
