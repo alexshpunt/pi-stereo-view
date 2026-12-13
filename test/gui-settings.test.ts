@@ -24,6 +24,9 @@ test("offers all saved display settings with their current values", () => {
   const rows = settingGroups(values).flatMap((group: any) => group.rows);
   const keys = rows.map((row: any) => row.key);
   for (const key of Object.keys(values)) expect(keys).toContain(key);
+  for (const key of ["turnClock", "turnClockMix"]) {
+    expect(rows.find((row: any) => row.key === key).label).toContain("terminal only");
+  }
   expect(rows.find((row: any) => row.key === "turnHoverColor").values).toContain("#123456");
   expect(rows.find((row: any) => row.key === "turnStripeWidth")).toMatchObject({ value: 7, values: [2, 3, 4, 5, 6, 7, 8] });
 });
@@ -91,5 +94,5 @@ test("settings controls send typed changes and close without mutating preference
   expect(changes).toEqual([["showTimestamps", false], ["turnStripeWidth", 8], ["autoPaneHeaderRows", 15]]);
   find(root, "stereo-settings-close")!.click!({}, cx);
   expect(closed).toBe(1);
-  expect(inputs.map(input => input.released)).toEqual([1, 1]);
+  expect(inputs.map(input => input.released)).toEqual([1, 1, 1, 1]);
 });

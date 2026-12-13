@@ -80,12 +80,12 @@ describe("Stereo View settings adapter", () => {
     for (const row of rows) {
       const candidates: unknown[] = row.type === "enum" ? row.choices!.map(choice => choice.value)
         : row.type === "number" ? [row.min, row.max].filter(value => value !== undefined)
-        : row.type === "boolean" ? [true, false] : ["#12abEF", "turn"];
+        : row.type === "boolean" ? [true, false] : ["#12abEF", row.id === "turnHoverColor" ? "turn" : "auto"];
       for (const value of candidates) {
         await rm(file, { force: true });
         await adapter.set(ctx(), { rowId: row.id, scope: "global", value, expectedRevision: (await read()).revision });
         await expect(loadPreferences(file), `${row.id}=${String(value)}`).resolves.toBeTruthy();
-        expect((await read()).values[row.id].value).toEqual(row.id === "turnHoverColor" ? String(value).toLowerCase() : value);
+        expect((await read()).values[row.id].value).toEqual(row.type === "string" ? String(value).toLowerCase() : value);
       }
     }
   });

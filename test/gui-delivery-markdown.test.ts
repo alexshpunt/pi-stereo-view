@@ -5,7 +5,7 @@ import { rpcMarkdownCodeSurface } from "../herdr/mods/stereo-view/rpc-turn-color
 // @ts-expect-error The Herdr mod is plain JavaScript.
 import { renderInertMarkdown } from "../herdr/mods/stereo-view/reply-renderer.js";
 
-test("renders delivery body as selectable native Markdown with Activity prose and static code and chips", () => {
+test("renders delivery body as selectable native Markdown with unified prose and static code and chips", () => {
   const view = Object.fromEntries([
     "raw_html", "typography", "static_code", "selectable", "scrollable", "font_family",
     "text_size", "w_full", "font_weight", "inline_code_style", "min_w", "on_link_click",
@@ -34,7 +34,7 @@ test("renders delivery body as selectable native Markdown with Activity prose an
   expect(view.w_full).toHaveBeenCalled();
   expect(view.min_w).toHaveBeenCalledWith(0);
   expect(view.typography).toHaveBeenCalledWith(expect.objectContaining({
-    body: defaultTypography.roles["activity.body"], inlineCode: defaultTypography.roles["code.inline"], blockCode: defaultTypography.roles["code.block"],
+    body: defaultTypography.roles["chrome.tab"], inlineCode: defaultTypography.roles["code.block"], blockCode: defaultTypography.roles["code.block"],
   }));
   expect(view.static_code).toHaveBeenCalledWith("panel");
   expect(view.inline_code_style).toHaveBeenLastCalledWith(rpcMarkdownCodeSurface(ctx.theme, ctx.markdownParent), 0.175, "#1c1c1c");

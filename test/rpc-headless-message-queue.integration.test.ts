@@ -214,7 +214,8 @@ describe.skipIf(process.platform !== "linux")("headless broker message socket", 
     socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
     socket.write(JSON.stringify({ op: "processes-subscribe" }) + "\n");
     try {
-      await current.until(() => packets.some(packet => packet.type === "ready") &&
+      await current.until(() => packets.some(packet => packet.type === "ready" &&
+        (packet.composer as { writable?: boolean } | undefined)?.writable === true) &&
         packets.some(packet => packet.type === "processes.snapshot") ? true : undefined);
       expect(packets).toContainEqual({ type: "processes.snapshot", processes: [{ address: "shell:worker", title: "Worker" }] });
       socket.write(JSON.stringify({ op: "processes-kill", rq: 1, address: "shell:worker" }) + "\n");

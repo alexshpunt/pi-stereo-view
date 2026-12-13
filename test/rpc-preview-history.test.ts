@@ -25,7 +25,8 @@ describe("RPC preview history", () => {
     history.replaceWindow([first, { id: "reply", parentId: first.id, type: "message", message: reply },
       { id: "compact", parentId: "reply", type: "compaction" }], "compact", cutoff);
 
-    expect(history.rows().map(row => row.id)).toEqual(["e:first", "e:reply.0", "e:reply.1", steerRow]);
+    expect(history.rows().map(row => row.id)).toEqual(["e:first", "e:reply.0", "e:reply.1", "e:compact", steerRow]);
+    expect(history.rows().find(row => row.id === "e:compact")).toMatchObject({ kind: "assistant", text: "[compaction]" });
     expect(history.aliases).toEqual({ [provisional[1]!.split(".", 1)[0]!]: "e:reply" });
     expect(history.rows().at(-1)).toMatchObject({ kind: "user", text: steer.content });
   });
@@ -307,7 +308,10 @@ describe("RPC tool activity", () => {
     history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
     history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "Thinking" } });
     history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } });
-    expect(history.rows()).toEqual([expect.objectContaining({ kind: "reasoning", streaming: false, clockPending: true })]);
+    expect(history.rows()).toEqual([
+      expect.objectContaining({ kind: "reasoning", streaming: false, clockPending: true }),
+      expect.objectContaining({ kind: "assistant", placeholder: true, usagePending: true }),
+    ]);
   });
 
   it("does not invent Activity rows before a block is announced, including cumulative updates", () => {
@@ -316,7 +320,10 @@ describe("RPC tool activity", () => {
     history.receive({ type: "message_start", message: assistant });
     expect(history.rows().map(row => row.kind)).toEqual(["assistant"]);
     history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, partial: assistant } });
-    expect(history.rows()).toEqual([expect.objectContaining({ kind: "tool", placeholder: true, usagePending: true })]);
+    expect(history.rows()).toEqual([
+      expect.objectContaining({ kind: "tool", placeholder: true, usagePending: true }),
+      expect.objectContaining({ kind: "assistant", placeholder: true, usagePending: true }),
+    ]);
     history.receive({ type: "message_end", message: { ...assistant, stopReason: "stop" } });
     expect(history.rows().some(row => row.kind === "reasoning")).toBe(false);
   });
@@ -327,13 +334,14 @@ describe("RPC tool activity", () => {
     const assistant = { role: "assistant", timestamp: 1_000, content: [block] };
     history.receive({ type: "message_start", message: { ...assistant, content: [] } });
     history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, id: "live", toolName: "read" } });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "generating" }]);
+    const pending = { id: "p:1.pending-chat", kind: "assistant", placeholder: true };
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "generating" }, pending]);
     history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_end", contentIndex: 0, toolCall: block } });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "queued" }]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "queued" }, pending]);
     history.receive({ type: "message_end", message: assistant });
     history.receive({ type: "tool_execution_start", toolCallId: "live", toolName: "read" });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "running", startedAt: 5_000, startSource: "observed" }]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "running", startedAt: 5_000, startSource: "observed" }, pending]);
     history.receive({ type: "tool_execution_end", toolCallId: "live", toolName: "read", isError: true, result: { content: [t("Failed")] } });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "failed", startedAt: 5_000, startSource: "observed" }]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "failed", startedAt: 5_000, startSource: "observed" }, pending]);
   });
 });
