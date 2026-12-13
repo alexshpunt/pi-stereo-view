@@ -108,7 +108,7 @@ export function paintCallLabel(gpui, row, ctx) {
   // Leave the actions their own lane. At 280 DIP the remaining line may
   // be shorter than its measured text, so let the native text ellipsize.
   const askDone = finishedAsk(row);
-  const completedLine = () => metadata().min_w(0).flex_1().pr(4).truncate().text_color(tint)
+  const completedLine = () => metadata().min_w(0).when(!ctx.paintResponseUsage, el => el.flex_1()).pr(4).truncate().text_color(tint)
     .child([[metrics.duration, metrics.exit].filter(Boolean).join(" "), row.hint].filter(Boolean).join(METRIC_SEPARATOR));
   const metricLine = () => h_flex().h(metricHeight).flex_none().items_center()
     .when(!!metrics.duration, el => el.child(metric(metrics.duration)))
@@ -124,10 +124,10 @@ export function paintCallLabel(gpui, row, ctx) {
       .child(ctx.paintCallNamePlaceholder ? ctx.paintCallNamePlaceholder() : name().min_w(0).truncate().text_color(t.foreground).child(label)))
     .when(!!metrics.metrics && !wrapped && !metricsHidden, el => el.child(askDone ? completedLine() : metricLine()))
     .when(showStatus, el => el.child(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status)))
-    .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset)
+    .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset, !!ctx.paintResponseUsage)
       ?.when(ctx.singleLine, summary => summary.relative().top(ACTIVITY_MONO_BASELINE_OFFSET))) ??
-      hint().min_w(0).flex_1().truncate().text_color(tint).child(row.hint)))
-    .when(!!ctx.paintResponseUsage, el => el.child(ctx.paintResponseUsage()));
+      hint().min_w(0).when(!ctx.paintResponseUsage, el => el.flex_1()).truncate().text_color(tint).child(row.hint)))
+    .when(!!ctx.paintResponseUsage, el => el.child(h_flex().flex_none().child(ctx.paintResponseUsage())));
   return v_flex().flex_1().min_w(0).child(line)
     .when(wrapped, el => el.child((askDone ? h_flex().h(metricHeight).child(completedLine()) : metricLine())
       .w_full().min_w(0).pl(DOT_SLOT + DOT_GAP).mt(beforeMetric).mb(afterMetric).overflow_hidden()));
