@@ -2296,10 +2296,10 @@ export class RpcPreviewView {
     return this.keyboardFocus(button, row.id, ring);
   }
 
-  /** @param {{id: string, hint: string}} row @param {object} role @param {string} tint @param {number} width */
-  activitySummary(row, role, tint, width) {
+  /** @param {{id: string, hint: string}} row @param {object} role @param {string} tint @param {number} width @param {boolean} inlineUsage */
+  activitySummary(row, role, tint, width, inlineUsage) {
     const zoom = this.type.zoom;
-    const cell = (line = h_flex()) => paintRole(line.relative().min_w(0).flex_1().overflow_hidden().items_center(), role).text_color(tint);
+    const cell = (line = h_flex()) => paintRole(line.relative().min_w(0).when(!inlineUsage, el => el.flex_1()).overflow_hidden().items_center(), role).text_color(tint);
     const label = /** @type {ReturnType<typeof div> & {text_ellipsis_fit?: (reserve: number) => ReturnType<typeof div>}} */
       (div().min_w(0).flex_1());
     if ("text_ellipsis_fit" in label && typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
@@ -2666,7 +2666,7 @@ export class RpcPreviewView {
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
       paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
-      paintCallSummary: (row, width) => this.activitySummary(row, toolHint, t.muted, width),
+      paintCallSummary: (row, width, inlineUsage) => this.activitySummary(row, toolHint, t.muted, width, inlineUsage),
     };
   }
 
