@@ -53,6 +53,7 @@ export function rpcMarkdownCodeSurface(theme: NativeTheme & { foreground: string
 export function rpcReasoningColor(theme: NativeTheme & { muted: string }, parent?: string): `#${string}`;
 export function rpcStatusColor(theme: NativeTheme & { muted: string }, status?: string): string;
 export function rpcNoticeSignalColor(theme: { muted: string }, signal?: string): string;
+export function rpcToolErrorSurface(theme: NativeTheme & { danger?: string; error?: string; ansi1?: string }, parent?: string): string;
 export function rpcCardSurface(theme: NativeTheme, color?: string, parent?: string): string;
 
 /** CSS colors of the enabled marks for a one-based turn number against a native theme background. */
