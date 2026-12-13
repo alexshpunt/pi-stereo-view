@@ -114,6 +114,51 @@ function open(tree: Element, id: string) {
   tree.byId(id).fire("on_click");
 }
 
+test("scrolling a sparse long history reaches rows in each lane", async () => {
+  const fixture = renderSession("Paper", 520, []);
+  try {
+    const { view } = fixture;
+    const source = { sessionId: "synthetic", branch: 1, start: 768, total: 1024, sourceCount: 128, before: "older", first: "e768" };
+    view.historyWindow = source;
+    view.historyRows = [{ id: "live-chat", kind: "assistant", text: "live", turn: 1 },
+      { id: "live-tool", kind: "tool", name: "work", text: "live", turn: 1 }];
+    view.syncHistoryColumns();
+    let releasePage: (() => void) | undefined;
+    let delayPage = false;
+    view.client.historyPage = async (query: { kind: string; start?: number }) => {
+      if (delayPage) { delayPage = false; await new Promise<void>(resolve => { releasePage = resolve; }); }
+      const start = query.kind === "at" ? query.start! : 0;
+      const rows = start === 128 ? [{ id: "earlier-chat", kind: "assistant", text: "earlier", turn: 1 }] :
+        start === 256 ? [{ id: "earlier-tool", kind: "tool", name: "work", text: "earlier", turn: 1 }] : [];
+      return { ...source, start, before: start ? "older" : null, rows };
+    };
+    for (const [column, id] of [[view.chat, "earlier-chat"], [view.activity, "earlier-tool"]] as const) {
+      let y = 15000;
+      column.scroll.offset = () => ({ x: 0, y });
+      column.scroll.viewport_size = () => ({ width: 640, height: 1000 });
+      column.scroll.content_size = () => ({ width: 640, height: column.starts.at(-1) });
+      column.follow = false;
+      view.syncColumnScroll(column);
+      y = 10752;
+      delayPage = true;
+      view.syncColumnScroll(column);
+      await vi.waitFor(() => expect(releasePage).toBeDefined());
+      view.updateRows([...view.historyRows, { id: `pending-${id}`, kind: "assistant", text: "new event", turn: 2 }],
+        false, undefined, view.composerState, undefined, view.display, { ...source, total: source.total + 1 }, undefined);
+      releasePage!();
+      releasePage = undefined;
+      await vi.waitFor(() => expect(column.pageRequest).toBeUndefined());
+      expect(column.page.total).toBe(source.total + 1);
+      expect(column.rows.some((row: { id: string }) => row.id === id)).toBe(true);
+      const offset = column.scroll.offset().y;
+      view.updateRows([...view.historyRows, { id: `live-${id}`, kind: "assistant", text: "new event", turn: 2 }],
+        false, undefined, view.composerState, undefined, view.display, { ...source, total: source.total + 1 }, undefined);
+      expect(column.rows.some((row: { id: string }) => row.id === id)).toBe(true);
+      expect(column.scroll.offset().y).toBe(offset);
+    }
+  } finally { fixture.close(); }
+});
+
 beforeEach(() => {
   vi.stubEnv("TZ", "UTC");
   vi.stubGlobal("window", windowHost);

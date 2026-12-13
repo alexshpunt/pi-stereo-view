@@ -15,20 +15,34 @@ export function historyGaps(window) {
   return [older, newer];
 }
 
-/** A source window can contain only the other lane. Find the first real row without retaining skipped pages. */
+/** Find the first real row without retaining skipped source pages. */
 export async function seekOldestHistory(request, hasLaneRows, isCurrent) {
-  let page = await request({ kind: "oldest" });
-  let skipped = false;
+  return seekLaneHistory(request, { kind: "oldest" }, "newer", hasLaneRows, isCurrent);
+}
+
+/** Skip source pages with no visible rows in this lane, without leaving the viewport in a gap. */
+export async function seekLaneHistory(request, query, direction, hasLaneRows, isCurrent) {
+  let page = await request(query);
+  let step = direction;
+  let crossedStart = query.kind === "oldest";
+  let crossedEnd = false;
   while (isCurrent() && Array.isArray(page?.rows) && !hasLaneRows(page.rows)) {
     const { start, sourceCount, total } = page;
+    if (start === 0 && sourceCount === 0 && total === 0) return { ...page, firstInLane: true, lastInLane: true };
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(sourceCount) || sourceCount <= 0 ||
-        !Number.isSafeInteger(total) || start + sourceCount >= total) break;
-    const next = await request({ kind: "at", start: start + sourceCount });
-    if (Array.isArray(next?.rows) && next.start <= start) return { error: "Could not move to this lane’s oldest history." };
+        !Number.isSafeInteger(total)) return { error: "Could not locate this lane’s history." };
+    if (step === "earlier" && start === 0) { crossedStart = true; step = "newer"; }
+    if (step === "newer" && start + sourceCount >= total) { crossedEnd = true; step = "earlier"; }
+    if (crossedStart && crossedEnd) return { ...page, firstInLane: true, lastInLane: true };
+    const nextStart = step === "earlier" ? Math.max(0, start - sourceCount) : start + sourceCount;
+    const next = await request({ kind: "at", start: nextStart });
+    if (Array.isArray(next?.rows) && (step === "earlier" ? next.start >= start : next.start <= start)) {
+      return { error: "Could not move through this lane’s history." };
+    }
     page = next;
-    skipped = true;
   }
-  return skipped && Array.isArray(page?.rows) ? { ...page, firstInLane: true } : page;
+  return Array.isArray(page?.rows) && (crossedStart || crossedEnd)
+    ? { ...page, firstInLane: crossedStart, lastInLane: crossedEnd } : page;
 }
 
 /** A replacement window can move the native offset without the reader scrolling. */

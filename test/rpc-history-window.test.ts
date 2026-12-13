@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { historyGaps, historyRequest, historyScrollDirection, seekOldestHistory, type HistoryWindow, type HistoryWindowQuery } from "../herdr/mods/stereo-view/rpc-history-window.js";
+import { historyGaps, historyRequest, historyScrollDirection, seekOldestHistory, seekLaneHistory, type HistoryWindow, type HistoryWindowQuery } from "../herdr/mods/stereo-view/rpc-history-window.js";
 
 it("represents thousands of unrendered entries with one measurable earlier range", () => {
   const tail: HistoryWindow = { start: 8500, total: 8628, sourceCount: 128, before: "earlier", first: "first" };
@@ -45,4 +45,28 @@ it("lands on the oldest row of this lane after source pages belonging to the oth
   }, rows => rows.some(row => row.kind === "assistant"), () => true);
   expect(calls).toEqual([{ kind: "oldest" }, { kind: "at", start: 128 }, { kind: "at", start: 256 }]);
   expect(page).toMatchObject({ start: 256, firstInLane: true, rows: [{ kind: "assistant" }] });
+});
+it("finds the nearest lane rows in either direction and handles an entirely empty lane", async () => {
+  const request = async (query: HistoryWindowQuery) => {
+    const start = query.kind === "at" ? query.start : 0;
+    return { start, sourceCount: 128, total: 512, before: start ? "older" : null,
+      rows: start === 128 ? ["visible"] : [] };
+  };
+  const visible = (rows: string[]) => rows.length > 0;
+  const earlier = await seekLaneHistory(request, { kind: "at", start: 384 }, "earlier", visible, () => true);
+  expect(earlier).toMatchObject({ start: 128, rows: ["visible"] });
+  const newer = await seekLaneHistory(request, { kind: "at", start: 256 }, "newer", visible, () => true);
+  expect(newer).toMatchObject({ start: 128, lastInLane: true, rows: ["visible"] });
+  const empty = await seekLaneHistory(request, { kind: "at", start: 256 }, "earlier", () => false, () => true);
+  expect(empty).toMatchObject({ firstInLane: true, lastInLane: true });
+});
+
+it("stops a sparse search when the request becomes stale or the broker cannot advance", async () => {
+  let calls = 0;
+  const request = async () => { calls++; return { start: 256, sourceCount: 128, total: 512, before: "older", rows: [] as string[] }; };
+  const stale = await seekLaneHistory(request, { kind: "at", start: 256 }, "earlier", rows => rows.length > 0, () => false);
+  expect(stale).toMatchObject({ start: 256 });
+  expect(calls).toBe(1);
+  const stuck = await seekLaneHistory(request, { kind: "at", start: 256 }, "earlier", rows => rows.length > 0, () => true);
+  expect(stuck).toHaveProperty("error");
 });

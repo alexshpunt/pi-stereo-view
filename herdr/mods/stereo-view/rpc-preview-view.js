@@ -54,7 +54,7 @@ import { rpcTurnStripeGeometry, rpcTurnStripeSpans, rpcTurnStripeWidth } from ".
 import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
-import { historyGaps, historyRequest, historyScrollDirection, seekOldestHistory } from "./rpc-history-window.js";
+import { historyGaps, historyRequest, historyScrollDirection, seekOldestHistory, seekLaneHistory } from "./rpc-history-window.js";
 import { createSearchBar } from "./search-bar.js";
 import { activityClockParts, activityClockSample, CLOCK_FOCUS_OFFSET, CLOCK_INK_PAD, CLOCK_OUTSET, CLOCK_TO_FOLD_GAP, renderActivityClock } from "./rpc-activity-clock.js";
 import { rpcActionColor, rpcActionLayers, rpcActivityBandSurface, rpcCardSurface, rpcClockLayers, rpcDividerColor, rpcFoldChevronColor,
@@ -695,7 +695,7 @@ export class RpcPreviewView {
           column.page = undefined;
           column.pageRequest = undefined;
         } else if (history?.total !== undefined && history.total !== column.page.total) {
-          column.page = { ...column.page, total: history.total };
+          column.page = { ...column.page, total: history.total, lastInLane: false };
         }
       }
       changed = this.syncHistoryColumns();
@@ -805,7 +805,9 @@ export class RpcPreviewView {
 
   historyViewport(column) {
     const window = column.page ?? this.historyWindow;
-    if (column.page?.firstInLane && column.page.splitOpen === this.splitLayout().open) return { ...window, before: null };
+    if (column.page?.splitOpen === this.splitLayout().open) return { ...window,
+      before: column.page.firstInLane ? null : window.before,
+      total: column.page.lastInLane ? window.start + window.sourceCount : window.total };
     return window;
   }
 
@@ -819,7 +821,7 @@ export class RpcPreviewView {
     return this.updateColumn(column, [startup, older, ...lane, newer].filter(Boolean));
   }
 
-  loadHistoryWindow(column, query, after, { supersede = false, retried = false } = {}) {
+  loadHistoryWindow(column, query, after, { supersede = false, retried = false, direction } = {}) {
     const client = this.client;
     if (!client || client.closed || (column.pageRequest && !supersede)) return;
     if (!supersede && (column.retryHistoryAt ?? 0) > Date.now()) return;
@@ -834,17 +836,20 @@ export class RpcPreviewView {
     const request = query.kind === "oldest"
       ? seekOldestHistory(query => client.historyPage(query), rows => !!this.historyLane(column, rows).lane.length,
         () => isCurrent() && splitOpen === this.splitLayout().open)
-      : client.historyPage(query);
+      : direction && (query.kind === "at" || query.kind === "before")
+        ? seekLaneHistory(query => client.historyPage(query), query, direction, rows => !!this.historyLane(column, rows).lane.length,
+          () => isCurrent() && splitOpen === this.splitLayout().open)
+        : client.historyPage(query);
     void request.then(page => {
       if (!isCurrent()) return;
-      if (query.kind === "oldest" && splitOpen !== this.splitLayout().open) return;
+      if ((query.kind === "oldest" || direction) && splitOpen !== this.splitLayout().open) return;
       if (page?.pending && !retried) {
         column.historyRetry = token;
         this.cx.timer.after(HISTORY_PAGE_RETRY_MS, () => {
           const current = column.page ?? this.historyWindow;
           if (!this.closed && this.client === client && column.historyRetry === token &&
               source?.sessionId === current?.sessionId && source?.branch === current?.branch) {
-            this.loadHistoryWindow(column, query, after, { supersede: true, retried: true });
+            this.loadHistoryWindow(column, query, after, { supersede: true, retried: true, direction });
           }
         });
         return;
@@ -859,7 +864,11 @@ export class RpcPreviewView {
       const at = column.starts.findIndex(y => y > offset) - 1;
       const anchor = column.rows[at];
       column.follow = false;
-      column.page = query.kind === "tail" ? undefined : page.firstInLane ? { ...page, splitOpen } : page;
+      const latestTotal = this.historyWindow?.total;
+      if (latestTotal !== undefined && (page.total === undefined || latestTotal > page.total)) {
+        page = { ...page, total: latestTotal, lastInLane: false };
+      }
+      column.page = query.kind === "tail" ? undefined : page.firstInLane || page.lastInLane ? { ...page, splitOpen } : page;
       column.pendingScroll = true;
       this.syncHistoryColumns();
       this.observeHistory("page-installed", column);
@@ -878,14 +887,16 @@ export class RpcPreviewView {
       if (column.pageRequest !== token) return;
       column.historyError = "Could not load this history range.";
       this.wake();
-    }).finally(() => { if (column.pageRequest === token) column.pageRequest = undefined; });
+    }).finally(() => {
+      if (column.pageRequest === token) { column.pageRequest = undefined; this.wake(); }
+    });
   }
 
   trackHistoryWindow(column, offset, direction) {
     const window = column.page ?? this.historyWindow;
     if (!window || column.follow || direction === null) return;
     const query = historyRequest(window, column.rows[0], column.rows.at(-1), offset, this.viewportHeight(column), column.starts.at(-1), direction);
-    if (query && !(query.kind === "at" && query.start === window.start)) this.loadHistoryWindow(column, query);
+    if (query && !(query.kind === "at" && query.start === window.start)) this.loadHistoryWindow(column, query, undefined, { direction });
   }
 
   savedRowId(id) {
@@ -3074,7 +3085,9 @@ export class RpcPreviewView {
       const at = column.starts.findIndex(y => y > offset) - 1;
       const gap = rows[at]?.kind === "history-gap" ? rows[at] : undefined;
       if (gap || column.historyError) {
-        const label = column.historyError ?? (gap.direction === "earlier" ? "Loading earlier history…" : "Loading newer history…");
+        const label = column.historyError ?? (column.pageRequest || column.historyRetry
+          ? (gap.direction === "earlier" ? "Loading earlier history…" : "Loading newer history…")
+          : (gap.direction === "earlier" ? "Scroll up to load earlier history" : "Scroll down to load newer history"));
         area.child(h_flex().absolute().top_0().left_0().w_full().h(BAR_HEIGHT).items_center().justify_center()
           .when(true, el => paintRole(el, this.metaRole(column))).text_color(t.muted).child(label));
       }
