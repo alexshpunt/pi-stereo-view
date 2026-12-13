@@ -500,7 +500,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         olderRows.clear();
         historyImages.clear();
       }
-      const trustedLeaf = captured.head.leafId === null || window.entries.at(-1)?.id === captured.head.leafId;
       if (captured.head.phase === "tree" || activeHead?.head.sessionId !== captured.head.sessionId) {
         branchRevision++;
         olderRows.clear();
@@ -508,7 +507,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       activeHead = captured;
       loadedWindow = window;
-      if (trustedLeaf) history.replaceWindow(window.entries, captured.head.leafId, captured.cutoff, window.initialTurn, window.tools);
+      history.replaceWindow(window.entries, captured.head.leafId, captured.cutoff, window.initialTurn, window.tools);
       historyFailure = undefined;
       reportHistory("checkpoint");
       wake();
@@ -519,9 +518,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           const indexed = await source.page(captured.head, { kind: "tail", limit: MAX_HISTORY_ENTRIES });
           if (!indexed || closing || activeHead !== captured || source !== dataSource) return;
           loadedWindow = indexed;
-          if (captured.head.leafId === null || indexed.entries.at(-1)?.id === captured.head.leafId) {
-            history.replaceWindow(indexed.entries, captured.head.leafId, captured.cutoff, indexed.initialTurn, indexed.tools);
-          }
+          history.replaceWindow(indexed.entries, captured.head.leafId, captured.cutoff, indexed.initialTurn, indexed.tools);
           wake();
         }).catch(() => { /* Keep the verified tail available when the older range is unavailable. */ });
       };
