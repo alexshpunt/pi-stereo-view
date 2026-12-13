@@ -2884,11 +2884,11 @@ export class RpcPreviewView {
       const tool = toolSlot?.data;
       const showToolBody = !!tool || !!toolSlot && Date.now() >= toolSlot.showLoadingAt;
       const typed = tool?.originalCopy === true;
-      const shown = activityRow ? this.shownAskRow(row) ?? shownRow(row, this.terminals) : row;
-      const failed = activityRow && (row.status === "failed" || shown.status === "failed");
+      const shown = (activityRow && this.shownAskRow(row)) || shownRow(row, this.terminals);
+      const failed = row.status === "failed" || shown.status === "failed";
       const base = activityRow ? fill ?? t.background : t.surface;
-      const expandedSurface = activityRow ? failed ? rpcToolErrorSurface(t, base) : base
-        : typed ? toolCardSurface(t, base) : base;
+      const expandedSurface = failed ? rpcToolErrorSurface(t, base)
+        : activityRow ? base : typed ? toolCardSurface(t, base) : base;
       const headerBase = open || failed ? expandedSurface : fill;
       const typedHeader = typed && activityRow;
       const compactToolCard = activityRow && this.activityTextWidth(width, false) < NARROW_ACTIVITY_BODY_MIN;
@@ -2902,8 +2902,8 @@ export class RpcPreviewView {
         this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
       const headerHot = headerSurface !== headerBase;
       const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown) : undefined;
-      const legacyLabel = activity ? undefined : this.callLabelContext(t, headerSurface,
-        width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0));
+      const legacyLabel = activity ? undefined : { ...this.callLabelContext(t, headerSurface,
+        width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0)), hideCallStatus: true };
       const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
       const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
         .when(open || failed, el => el.rounded(TOOL_RADIUS))
@@ -2938,8 +2938,8 @@ export class RpcPreviewView {
         .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
       const typedCtx = {
         ...ctx, ...this.callLabelContext(t, expandedSurface, width),
-        markdownParent: activityRow ? expandedSurface : ctx.markdownParent,
-        hideCallStatus: activityRow, narrowSpecialty: compactToolCard, copyEnd,
+        markdownParent: activityRow || failed ? expandedSurface : ctx.markdownParent,
+        hideCallStatus: true, narrowSpecialty: compactToolCard, copyEnd,
         paintSpecialtyFold: (expanded, hot, surface) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1)
           .items_center().justify_center()
           .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)
