@@ -3443,6 +3443,7 @@ export class RpcPreviewView {
         column.scrollTarget = undefined;
         if (event.delta?.y > 0) this.setColumnFollow(column, false);
         else if (column.follow) this.glideToEnd(column);
+        if (this.activity) this.wake();
       })
       .on_size_change(size => {
         const width = size.width / (this.type.zoom);
