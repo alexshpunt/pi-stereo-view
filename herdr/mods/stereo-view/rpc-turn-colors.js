@@ -362,6 +362,8 @@ function fromHsv(hue, saturation, value) {
 // Keep role identity in the base, and the turn hue a hint rather than a fill.
 const BUBBLE_USER_HUE = 0.59;
 const BUBBLE_USER_SATURATION = 0.16;
+// Dark backgrounds can already be blue-gray; a stronger source preserves role identity after blending.
+const BUBBLE_USER_DARK_SATURATION = 0.4;
 const BUBBLE_TURN_SATURATION = 0.18;
 const BUBBLE_TURN_SHARE = 0.10;
 
@@ -381,7 +383,7 @@ export function rpcBubbleSurface(theme, turn, role, preferences) {
   const value = toHsv(background)[2];
   const userValue = dark ? Math.min(1, value + 0.12) : Math.max(0, value - 0.12);
   const neutral = mix(background, rgb(theme.foreground) ?? (dark ? [255, 255, 255] : [0, 0, 0]), 0.065);
-  const base = custom ?? (role === "user" ? fromHsv(BUBBLE_USER_HUE, BUBBLE_USER_SATURATION, userValue) : neutral);
+  const base = custom ?? (role === "user" ? fromHsv(BUBBLE_USER_HUE, dark ? BUBBLE_USER_DARK_SATURATION : BUBBLE_USER_SATURATION, userValue) : neutral);
   const hueColor = turn > 0 && preferences.turns !== false
     ? (dark ? DARK_HUES : LIGHT_HUES)[((turn - 1) * TURN_STRIDE) % DARK_HUES.length] : undefined;
   /** @param {RGB} color */
