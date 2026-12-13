@@ -14,15 +14,17 @@ import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-p
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { historyMetric } from "./rpc-history-telemetry.ts";
 import { installedRuntime } from "./rpc-installed.ts";
+import { WAIT_LIMIT_MS } from "./rpc-wait-limit.mjs";
 import { HeadlessLaunchError, checkHeadlessArgs, findHc, findPiEntry, headlessChildArgs, headlessResumeArgs, loadPiPackage, openSession, splitAgentDir } from "./rpc-headless-launch.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
 const WRITER_WATCHDOG = new URL("./rpc-pane-writer-watchdog.mjs", import.meta.url);
+const WAIT_LIMIT = new URL("./rpc-wait-limit.mjs", import.meta.url);
 
 /** The kept root's recovery must work even if package files disappear after exec. */
 export function stagedSupervisorSource(): string {
-  return [WRITER_WATCHDOG, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
+  return [WAIT_LIMIT, WRITER_WATCHDOG, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
 }
 const LABEL_POLL_MS = 300;
 const FLOCK = "/usr/bin/flock";
@@ -84,7 +86,7 @@ function exec(program: string, args: string[], env: NodeJS.ProcessEnv = process.
 }
 
 function core<T = unknown>(hc: string, args: string[]): T {
-  const output = execFileSync(hc, args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
+  const output = execFileSync(hc, args, { encoding: "utf8", timeout: WAIT_LIMIT_MS, stdio: ["ignore", "pipe", "pipe"] });
   return output ? JSON.parse(output) as T : undefined as T;
 }
 
@@ -110,7 +112,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   const terminal = process.env.HC_TERMINAL_ID;
   if (!terminal || !process.execve || !isAbsolute(input.entry) || !isAbsolute(hc)) throw new Error("GUI v2 needs a managed Linux Pi terminal.");
   for (const program of [SETPRIV, FLOCK, fileURLToPath(installed.runtime), input.entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
-  execFileSync(SETPRIV, ["--pdeathsig", "KILL", "/usr/bin/true"], { timeout: 3000, stdio: "ignore" });
+  execFileSync(SETPRIV, ["--pdeathsig", "KILL", "/usr/bin/true"], { timeout: WAIT_LIMIT_MS, stdio: "ignore" });
   const owner = core<{ pid: number; keep: boolean; state: string; status?: { state?: string } }>(hc, ["get", terminal, "--json"]);
   if (owner.pid !== process.pid || owner.keep !== true || owner.state !== "live") throw new Error("Only the managed Pi at the root of this kept pane can switch modes.");
   if (owner.status?.state === "blocked" || owner.status?.state === "working") throw new Error("Wait for the current Pi turn or dialog before switching.");
@@ -140,7 +142,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
 function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch,
   installed = { runtime: import.meta.url, supervisor: SUPERVISOR, watchdog: WRITER_WATCHDOG }): () => never {
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
-  const source = [installed.watchdog, installed.supervisor].map(path => readFileSync(path, "utf8")).join("\n");
+  const source = [WAIT_LIMIT, installed.watchdog, installed.supervisor].map(path => readFileSync(path, "utf8")).join("\n");
   const launch = JSON.stringify({ runtime: installed.runtime, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
     recovery, attempt: recovery ? undefined : plan.attempt, headless: plan.headless });
   return () => {
@@ -172,7 +174,7 @@ function loadPlan(file: string): Plan {
 }
 
 function waitForWriter(plan: Plan): void {
-  execFileSync(FLOCK, ["-x", "-w", "15", plan.lock, "/usr/bin/true"], { timeout: 16000, stdio: "ignore" });
+  execFileSync(FLOCK, ["-x", plan.lock, "/usr/bin/true"], { timeout: WAIT_LIMIT_MS, stdio: "ignore" });
 }
 
 function reopen(plan: Plan, reason: string): never {
@@ -322,7 +324,7 @@ export async function serveStagedPane(file: string, view: string, directory: str
     const resumed = recovery && saved.headless && saved.resumeArgs
       ? { args: headlessResumeArgs(await loadPiPackage(saved.entry), saved.sessionFile, saved.resumeArgs) } : undefined;
     const plan = { ...saved, ...resumed, ...recovery?.position };
-    labels(plan, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "", "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
+    labels(plan, { "herdr.rpc.error": "", "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
     await runBroker(plan, view, { directory, port, notify }, recovery);
   } catch (error) {
     notify({ type: "failed", reason: error instanceof PaneError || error instanceof RpcPaneStartupError ? error.message : "Pi RPC could not start." });
@@ -437,7 +439,7 @@ export async function launchHeadlessPane(argv: string[]): Promise<never> {
   checkHeadlessArgs(parsed);
   const installed = installedRuntime(import.meta.url, agentDir);
   for (const program of [SETPRIV, FLOCK, fileURLToPath(installed.runtime), entry, hc]) accessSync(program, program.endsWith(".ts") || program.endsWith(".js") ? constants.R_OK : constants.X_OK);
-  execFileSync(SETPRIV, ["--pdeathsig", "KILL", "/usr/bin/true"], { timeout: 3000, stdio: "ignore" });
+  execFileSync(SETPRIV, ["--pdeathsig", "KILL", "/usr/bin/true"], { timeout: WAIT_LIMIT_MS, stdio: "ignore" });
   const owner = core<{ pid: number; keep: boolean; state: string }>(hc, ["get", terminal, "--json"]);
   if (owner.pid !== process.pid || owner.keep !== true || owner.state !== "live") throw new PaneError("Only the root of a kept Herdr pane can start a headless Pi.");
 

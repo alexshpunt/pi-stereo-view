@@ -23,6 +23,7 @@ import { MAX_TOOL_BLOCKS } from "../src/rpc-tool-payload.ts";
 import { MAX_HISTORY_ENTRIES, type IndexPage } from "../src/rpc-history-index.ts";
 import { historyExcerpt, MAX_HISTORY_ROWS, packHistory } from "../src/rpc-history-packets.ts";
 import { HistoryStalled, progressing } from "../src/rpc-history-progress.ts";
+import { WAIT_LIMIT_MS } from "../src/rpc-wait-limit.mjs";
 import { HISTORY_METRICS, historyMetric } from "../src/rpc-history-telemetry.ts";
 import { historyMatch, searchHistoryWindow, type SearchLane } from "../src/rpc-history-search.ts";
 import { RpcHistoryWindowSource, type HistoryWindow } from "../src/rpc-history-window.ts";
@@ -53,7 +54,7 @@ const MAX_RECORD = 1024 * 1024;
 const MAX_QUEUED = 8 * MAX_RECORD;
 const TOOL_EXCERPT = 64 * 1024;
 const BATCH_MS = 60;
-const REQUEST_TIMEOUT_MS = 10_000;
+const TRANSFER_IDLE_MS = WAIT_LIMIT_MS;
 // The Pi reservation lasts 15s from receipt. Leave a margin before its expiry.
 const RETURN_BUDGET_MS = 10_000;
 const RETURN_RESERVE_TIMEOUT_MS = 4_000;
@@ -66,6 +67,65 @@ type SessionState = {
 };
 const modelKey = ({ provider, id }: Model) => `${provider}/${id}`;
 type RpcResponse = { success: boolean; data?: unknown; error?: string };
+class RpcWaitTimeout extends Error {}
+
+/** Correlates Pi responses and releases all pending requests when the pane closes or Pi exits. */
+export class RpcPending {
+  private readonly pending = new Map<string, (response: RpcResponse) => void>();
+  private readonly late = new Map<string, (response: RpcResponse) => void>();
+
+  wait(id: string, type: string, limit = WAIT_LIMIT_MS, onLateResponse?: (response: RpcResponse) => void): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        if (onLateResponse) this.late.set(id, onLateResponse);
+        reject(new RpcWaitTimeout(`Pi did not answer ${type} within ${limit / 1000} seconds`));
+      }, limit);
+      this.pending.set(id, response => {
+        clearTimeout(timer);
+        if (response.success) resolve(response.data);
+        else reject(new Error(response.error || `Pi rejected ${type}`));
+      });
+    });
+  }
+
+  respond(id: string, response: RpcResponse): void {
+    const respond = this.pending.get(id) ?? this.late.get(id);
+    this.pending.delete(id);
+    this.late.delete(id);
+    respond?.(response);
+  }
+
+  cancelAll(error: string): void {
+    for (const respond of this.pending.values()) respond({ success: false, error });
+    this.pending.clear();
+    this.late.clear();
+  }
+}
+
+/** Tracks concurrent waits for the existing composer status line. */
+export class RpcWaitStatus {
+  private readonly waits = new Map<symbol, { label: string; since: string }>();
+  private readonly changed: (message: string | undefined) => void;
+  private readonly now: () => Date;
+
+  constructor(changed: (message: string | undefined) => void, now = () => new Date()) {
+    this.changed = changed;
+    this.now = now;
+  }
+
+  start(label: string): () => void {
+    const id = Symbol();
+    this.waits.set(id, { label, since: this.now().toISOString() });
+    this.changed(this.current());
+    return () => { if (this.waits.delete(id)) this.changed(this.current()); };
+  }
+
+  current(): string | undefined {
+    const wait = this.waits.values().next().value;
+    return wait && `Waiting for ${wait.label} (since ${wait.since})`;
+  }
+}
 class HandoffRefusal extends Error {
   readonly code: string;
   constructor(code: string, message: string) { super(message); this.code = code; }
@@ -178,13 +238,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const listeners = new Map<Socket, { sent: WireRow[]; writing: boolean; dirty: boolean }>();
   const clients = new Set<Socket>();
   const writableSubscribers = new Set<Socket>();
-  const pending = new Map<string, (response: RpcResponse) => void>();
+  const pending = new RpcPending();
   let requestId = 0;
   let rows: HistoryRow[] = [];
   let wire: WireRow[] = [];
   let byId = new Map<string, HistoryRow>();
   let versions = new Map<string, number | undefined>();
   let busy = false;
+  let agentActive = false;
   let activityRevision = 0;
   let writer: Socket | undefined;
   let writableCommand = false;
@@ -251,25 +312,25 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return (value: number) => live?.startupProgress(phase, value);
   }
 
-  function rpc(type: string, fields: object = {}, timeout?: number): Promise<unknown> {
-    const id = String(++requestId);
-    return new Promise((resolve, reject) => {
-      const timer = timeout === 0 ? undefined : setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`Pi did not answer ${type}`));
-      }, timeout ?? REQUEST_TIMEOUT_MS);
-      pending.set(id, response => {
-        clearTimeout(timer);
-        if (response.success) resolve(response.data);
-        else reject(new Error(response.error || `Pi rejected ${type}`));
-      });
+  const waitStatus = new RpcWaitStatus(() => wake());
+
+  async function visibleWait<T>(label: string, work: () => Promise<T>): Promise<T> {
+    const end = waitStatus.start(label);
+    try { return await work(); }
+    finally { end(); }
+  }
+
+  function rpc(type: string, fields: object = {}, timeout?: number, onLateResponse?: (response: RpcResponse) => void): Promise<unknown> {
+    return visibleWait(`Pi ${type}`, () => {
+      const id = String(++requestId);
+      const response = pending.wait(id, type, timeout || WAIT_LIMIT_MS, onLateResponse);
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
         // A broken pipe can arrive before the child close event. During startup,
-        // let close report the exit; the startup watchdog still bounds a live child.
+        // let close report the exit; the RPC timeout still bounds a live child.
         if (error && !attached) return;
-        if (error) pending.get(id)?.({ success: false, error: error.message });
-        if (error) pending.delete(id);
+        if (error) pending.respond(id, { success: false, error: error.message });
       });
+      return response;
     });
   }
 
@@ -321,7 +382,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
               ? { startup: { ...startup, ...(live?.piVersion ? { piVersion: live.piVersion } : {}),
                 ...(live?.verboseStartup !== undefined ? { verbose: live.verboseStartup } : {}) } } : {}),
             ...(busy && writable && askHub.answerWaitId && !shuttingDown && !dialogs.current ? { canDeferAnswerWait: true } : {}),
-            workingMessage: busy ? describeWork(snapshot) : undefined,
+            workingMessage: waitStatus.current() ?? (busy ? describeWork(snapshot) : undefined),
             writable } };
         const { rows, ...framing } = packHistory({ type: "rows", at: 0, ready }, snapshot);
         let from = 0;
@@ -578,15 +639,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         if (history.receiveNotice(event)) wake();
       }
     } else if (event.type === "response" && event.id) {
-      pending.get(event.id)?.(event);
-      pending.delete(event.id);
+      pending.respond(event.id, event);
     } else if (event.type === "queue_update") {
       if (sendQueue.update(event.steering, event.followUp)) wake();
     } else if (event.type === "agent_start") {
       activityRevision++;
+      agentActive = true;
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
+      agentActive = false;
       reportHistory("agent_settled");
       sendQueue.settle();
       const revision = ++activityRevision;
@@ -596,7 +658,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       // These refreshes retain their last good data and report their own warnings.
       void saved.catch(() => {}).then(() => refreshComposer()).catch(() => {})
         .finally(() => {
-          if (activityRevision === revision) busy = false;
+          if (activityRevision === revision && !directBash) busy = false;
           wake();
         });
     } else if (history.receive(event, event.type === "message_start" && event.message
@@ -656,13 +718,26 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     const direct = input.type !== "prompt" || command;
     if (busy && direct) throw new Error("Wait for Pi to finish before running a command.");
     if (direct) busy = true;
-    directBash = input.type === "bash";
+    const isBash = input.type === "bash";
+    if (direct) directBash = isBash;
+    let bashTimedOut = false;
+    let commandAnswered = false;
+    const lateBashResponse = (response: RpcResponse) => {
+      directBash = false;
+      busy = agentActive || Boolean(session?.isCompacting);
+      if (response.success) {
+        const { output, exitCode, cancelled } = (response.data ?? {}) as { output?: string; exitCode?: number; cancelled?: boolean };
+        notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
+      } else notice(response.error || "Shell command failed.");
+      wake();
+    };
     if (command) acknowledgeDialog = acknowledge;
     wake();
     try {
       // Pi decides whether to start a turn or queue this prompt. The broker view may lag a turn boundary.
-      const result = direct ? await rpc(input.type, input.fields, 0) : await messagePrompt(input.fields, behavior);
-      if (directBash) {
+      const result = direct ? await rpc(input.type, input.fields, 0, isBash ? lateBashResponse : undefined) : await messagePrompt(input.fields, behavior);
+      commandAnswered = true;
+      if (isBash) {
         const { output, exitCode, cancelled } = result as { output?: string; exitCode?: number; cancelled?: boolean };
         notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
       }
@@ -673,11 +748,14 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       return result;
     } catch (error) {
-      if (direct) busy = Boolean(session?.isStreaming || session?.isCompacting);
+      // A timed-out bash request does not mean the command stopped. Keep the
+      // abort route and busy state until Pi reports its actual completion.
+      bashTimedOut = isBash && !commandAnswered && error instanceof RpcWaitTimeout;
+      if (direct && !bashTimedOut) busy = Boolean(session?.isStreaming || session?.isCompacting);
       throw error;
     } finally {
       acknowledgeDialog = undefined;
-      directBash = false;
+      if (direct && !bashTimedOut) directBash = false;
       wake();
     }
   }
@@ -783,8 +861,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     historyMetric({ diagnostic: "stereo-history-page-start", kind: query.kind });
     pageReaders++;
     try {
-      const window = await progressing("reading a history page", (watch, report) =>
-        source.page(captured.head, query, AbortSignal.any([signal, watch]), report));
+      const window = await visibleWait("a history page", () => progressing("reading a history page", (watch, report) =>
+        source.page(captured.head, query, watch, report), undefined, signal));
       if (!window || captured !== activeHead || source !== dataSource) return { pending: true };
       const projected = history.projectWindow(window.entries, window.initialTurn, window.tools, window.start === 0);
       const bias = query.kind === "oldest" || query.kind === "after" || query.kind === "at" ? "start" : "end";
@@ -821,7 +899,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         return;
       }
       const lane = message.lane as SearchLane;
-      void progressing("searching saved history", async (watch, advance) => {
+      void visibleWait("the history search", () => progressing("searching saved history", async (watch, advance) => {
         const signal = AbortSignal.any([watch, closed.signal, sessionSearch.cancel.signal]);
         const match = historyMatch(query);
         const sourceFile = historyFile;
@@ -852,7 +930,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           await snapshot?.verify();
           send(socket, { type: "history-search", token, count, scanned, done: true });
         } finally { await snapshot?.close(); }
-      }).catch(error => {
+      }, undefined, AbortSignal.any([closed.signal, sessionSearch.cancel.signal]))).catch(error => {
         if (search === sessionSearch && !sessionSearch.cancel.signal.aborted && !closed.signal.aborted) {
           send(socket, { type: "history-search", token, done: true, error: errorMessage(error) });
         }
@@ -1195,7 +1273,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           else {
             // Retain one immutable snapshot per connection, and only during an explicit copy.
             clearTimeout(transferTimer);
-            transferTimer = setTimeout(clearTransfer, REQUEST_TIMEOUT_MS).unref();
+            transferTimer = setTimeout(clearTransfer, TRANSFER_IDLE_MS).unref();
           }
           result = chunk;
         } else {
@@ -1229,6 +1307,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (closing) return;
     closing = true;
     readiness.abort();
+    pending.cancelAll("Pi RPC wait cancelled because the pane closed.");
     stopPreferences();
     dialogs.close();
     assets.close();
@@ -1251,8 +1330,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }
   pi.stdin.on("error", () => { /* The child exit resolves pending command failures. */ });
   const exited = (error: string) => {
-    for (const respond of pending.values()) respond({ success: false, error });
-    pending.clear();
+    pending.cancelAll(error);
     if (!closing) {
       failure = error;
       busy = false;
@@ -1288,13 +1366,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       earlyRoute = live.start(path, pi.pid, readiness.signal).then(() => ({}), error => ({ error }));
     }
     advanceStartup(writerOpening);
-    // The kept root owns the cold-writer watchdog. The standalone preview keeps its own timeout.
     const readState = () => rpc("get_state", {}, 0) as Promise<SessionState>;
     const opened = await (live ? readState() : progressing(writerOpening, readState));
     if (!opened?.sessionId) throw new RpcPaneStartupError("controls");
     startupPhase = "controls";
     await progressing("loading Pi RPC controls", (_signal, report) => refreshComposer(true, opened, report),
-      advanceStartup("loading Pi RPC controls"));
+      advanceStartup("loading Pi RPC controls"), readiness.signal);
     if (!session) throw new RpcPaneStartupError("controls");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
       !live.headless && (!session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking))) {
@@ -1311,7 +1388,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       }
       report(2);
       await commit(captured, signal, bytes => report(2 + bytes));
-    }, advanceStartup("reading the saved history window"));
+    }, advanceStartup("reading the saved history window"), readiness.signal);
     if (live && startupFault) throw startupFault;
     startupPhase = "socket";
     advanceStartup("opening the private GUI v2 connection");
@@ -1335,20 +1412,20 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (askCheckpointPending) scheduleAskCheckpoint();
     wake();
     // Only confirm readiness once the published route can answer live requests.
-    await live?.ready(readiness.signal);
+    if (live) await visibleWait("Core recovery readiness", () => live.ready(readiness.signal));
   } catch (error) {
     if (closing || returnCommitted) return;
     // Capture the cause before cleanup can turn it into a child-exit error.
     const startupError = startupFault ?? (error instanceof RpcPaneStartupError ? error
-      : new RpcPaneStartupError(error instanceof HistoryStalled && startupPhase === "writer" ? "writer-stalled"
-        : error instanceof HistoryStalled && startupPhase === "history" ? "history-stalled"
-        : error instanceof HistoryStalled && startupPhase === "controls" ? "controls-stalled"
+      : new RpcPaneStartupError((error instanceof HistoryStalled || error instanceof RpcWaitTimeout) && startupPhase === "writer" ? "writer-stalled"
+        : (error instanceof HistoryStalled || error instanceof RpcWaitTimeout) && startupPhase === "history" ? "history-stalled"
+        : (error instanceof HistoryStalled || error instanceof RpcWaitTimeout) && startupPhase === "controls" ? "controls-stalled"
           : startupPhase === "writer" ? "controls" : startupPhase));
     attached = false;
     const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {
-      const kill = setTimeout(() => pi.kill("SIGKILL"), REQUEST_TIMEOUT_MS);
+      const kill = setTimeout(() => pi.kill("SIGKILL"), WAIT_LIMIT_MS);
       await childClosed;
       clearTimeout(kill);
     }
