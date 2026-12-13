@@ -67,8 +67,7 @@ function rowFields(row: HistoryRow): string[] {
 }
 
 export async function searchHistoryWindow(window: HistoryWindow, lane: SearchLane, match: ReturnType<typeof historyMatch>,
-  snapshot?: HistorySnapshot, signal?: AbortSignal, progress?: () => void,
-  archiveSnapshot?: (span: HistorySpan) => Promise<HistorySnapshot>) {
+  snapshot?: HistorySnapshot, signal?: AbortSignal, progress?: () => void) {
   const hits: HistoryHit[] = [];
   let count = 0;
   const rows = projectHistoryWindow(window.entries, window.initialTurn, window.tools);
@@ -86,9 +85,7 @@ export async function searchHistoryWindow(window: HistoryWindow, lane: SearchLan
       const blocks = row.kind === "tool" ? row.result?.content ?? [] : [];
       const spans: HistorySpan[] = [...row.textSpans ?? [], ...blocks.flatMap(block => block?.textSpan ? [block.textSpan] : [])];
       for (const span of spans) {
-        const source = span.archive && archiveSnapshot ? await archiveSnapshot(span) : snapshot;
-        if (span.archive && !archiveSnapshot) throw new Error("Archived history is unavailable.");
-        snippet = await match.fragments(historyStringFragments(source, span, signal), progress);
+        snippet = await match.fragments(historyStringFragments(snapshot, span, signal), progress);
         if (snippet !== undefined) break;
       }
     }

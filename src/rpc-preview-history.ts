@@ -46,7 +46,8 @@ export type Message = {
 };
 
 export type Entry = { id: string; parentId: string | null; type: string; timestamp?: string; message?: Message;
-  customType?: string; data?: unknown; display?: boolean; details?: unknown; content?: Message["content"] };
+  customType?: string; data?: unknown; display?: boolean; details?: unknown; content?: Message["content"];
+  summary?: string; summarySpan?: HistorySpan; tokensBefore?: number; firstKeptEntryId?: string };
 export type Entries = { entries: Entry[]; leafId: string | null };
 export type RpcEvent = {
   type: string;
@@ -77,7 +78,7 @@ export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timest
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
 export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & { turn?: number; textSpans?: HistorySpan[] };
 
-type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work"; boundaryNotice?: boolean; sendReceipt?: SendReceipt };
+type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work"; sendReceipt?: SendReceipt };
 type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
 const LATEST_RESULTS = 128;
 type SavedStart = { messageCount: number; time: number | undefined };
@@ -121,10 +122,9 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
   const hasTool = (id: string) => callIds.has(id) || options.savedCallIds?.has(id) === true;
   let messageIndex = 0;
   let cardCount = 0;
-  for (const { message, serial, rowSerial, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly, boundaryNotice, sendReceipt } of messages) {
+  for (const { message, serial, rowSerial, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly, sendReceipt } of messages) {
     if (boundaryOnly) {
       turn = advanceTranscriptTurn(turn, boundaryOnly);
-      if (boundaryNotice) rows.push({ id: `e:${entryId}.compaction`, kind: "notice", text: "History compacted", turn: turn.turn });
       continue;
     }
     const stableId = options.stableIds ? entryId ? `e:${entryId}` : serial !== undefined ? `p:${rowSerial ?? serial}` : undefined : undefined;
@@ -136,6 +136,14 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         rows.push({ ...card, id: stableId ?? `s${cardId}`, kind: "session-card", entryId,
           timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn });
       }
+      continue;
+    }
+    if (message.role === "compactionSummary") {
+      turn = advanceTranscriptTurn(turn, "work");
+      const text = typeof message.content === "string" ? message.content : "";
+      rows.push({ id: stableId ?? `compaction:${entryId}`, kind: "assistant", text, entryId,
+        timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn,
+        ...(message.contentSpan ? { textSpans: [message.contentSpan] } : {}) });
       continue;
     }
     const index = messageIndex++;
@@ -268,8 +276,14 @@ function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState
     } else if (entry.type === "custom_message") {
       const message = savedCustomMessage(entry);
       if (message) messages.push({ message, entryId: entry.id, savedAt: entry.timestamp });
-    } else if (entry.type === "branch_summary" || entry.type === "compaction") {
-      messages.push({ message: { role: entry.type }, entryId: entry.id, boundaryOnly: "work", boundaryNotice: entry.type === "compaction" });
+    } else if (entry.type === "compaction") {
+      const tokens = typeof entry.tokensBefore === "number" && Number.isFinite(entry.tokensBefore)
+        ? `\n\n**Compacted from ${entry.tokensBefore.toLocaleString()} tokens**` : "";
+      const summary = typeof entry.summary === "string" ? `\n\n${entry.summary}` : "";
+      messages.push({ message: { role: "compactionSummary", content: `[compaction]${tokens}${summary}`, contentSpan: entry.summarySpan },
+        entryId: entry.id, savedAt: entry.timestamp });
+    } else if (entry.type === "branch_summary") {
+      messages.push({ message: { role: entry.type }, boundaryOnly: "work" });
     } else if (entry.type === "custom" && entry.customType === TOOL_START_ENTRY && entry.data && typeof entry.data === "object") {
       const { toolCallId, time } = entry.data as { toolCallId?: unknown; time?: unknown };
       if (typeof toolCallId !== "string" || !toolCallId) continue;
