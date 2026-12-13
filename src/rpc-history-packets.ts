@@ -2,7 +2,8 @@ export const MAX_HISTORY_ROWS = 256;
 export const MAX_HISTORY_PACKET_BYTES = 384 * 1024;
 const MAX_ROW_BYTES = 32 * 1024;
 
-type Row = { id: string; kind: string; text?: string; thoughtHtml?: string; rich?: boolean };
+type Row = { id: string; kind: string; text?: string; thoughtHtml?: string; rich?: boolean; truncated?: boolean;
+  saved?: boolean; streaming?: boolean; textVersion?: number; turn?: number; timestamp?: number; clock?: string; usage?: string };
 const byteLength = (value: object) => Buffer.byteLength(JSON.stringify(value));
 
 export function historyExcerpt(text: string, limit: number): string {
@@ -13,13 +14,19 @@ export function historyExcerpt(text: string, limit: number): string {
 
 function squeeze<T extends Row>(row: T, budget: number): T {
   if (byteLength(row) <= budget) return row;
-  let length = Math.min(row.text?.length ?? 0, MAX_ROW_BYTES);
+  const original = row.text === undefined ? undefined : historyExcerpt(row.text, Number.MAX_SAFE_INTEGER);
+  let length = Math.min(original?.length ?? 0, MAX_ROW_BYTES);
   for (; length >= 32; length = Math.floor(length / 2)) {
-    const item = { ...row, thoughtHtml: undefined, text: row.text && historyExcerpt(row.text, length) };
+    const text = original === undefined ? undefined : historyExcerpt(original, length);
+    const truncated = row.truncated === undefined && text === undefined ? undefined : !!row.truncated || text !== original;
+    const item = { ...row, thoughtHtml: undefined, text, truncated };
     if (byteLength(item) <= budget) return item;
   }
-  // An excessive optional field must not evict the entire row from its source position.
-  return { id: row.id, kind: row.kind, text: row.text ? historyExcerpt(row.text, 32) : undefined } as T;
+  // Retain the identity needed to expand a saved excerpt even if other fields are excessive.
+  const text = original === undefined ? undefined : historyExcerpt(original, 32);
+  return { id: row.id, kind: row.kind, text, saved: row.saved, streaming: row.streaming, textVersion: row.textVersion, turn: row.turn,
+    timestamp: row.timestamp, clock: row.clock, usage: row.usage,
+    truncated: row.truncated === undefined && text === undefined ? undefined : !!row.truncated || text !== original } as T;
 }
 
 /** Budget both the envelope and rows; sent on first attach as well as requested windows. */

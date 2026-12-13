@@ -1,3 +1,5 @@
+import { HistoryText } from "./rpc-history-text.js";
+
 const PAGE_ENTRIES = 128;
 const PENDING_RETRY_MS = 250;
 
@@ -8,7 +10,7 @@ const PENDING_RETRY_MS = 250;
  * an old loader after any awaited request or retry delay.
  */
 export class HistoryAll {
-  constructor({ request, wait, isCurrent, changed }) {
+  constructor({ request, requestFull, serializeFull, wait, isCurrent, changed, failed }) {
     this.request = request;
     this.wait = wait;
     this.isCurrent = isCurrent;
@@ -16,8 +18,8 @@ export class HistoryAll {
     this.pages = [];
     this.liveRows = [];
     this.retiredRows = new Map();
-    this.excerpts = new WeakMap();
     this.aliases = {};
+    this.fullText = new HistoryText({ request: requestFull, serialize: serializeFull, isCurrent, changed, failed, key: row => this.rowKey(row) });
   }
 
   updateLive(window, rows) {
@@ -40,19 +42,6 @@ export class HistoryAll {
     return (this.aliases[base] ?? base) + (dot < 0 ? "" : row.id.slice(dot));
   }
 
-  markExcerpt(row) {
-    if (row.kind === "extension-notice" || typeof row.text !== "string") return row;
-    // Older brokers do not send a truncation flag. The wire budget can trim
-    // below any fixed length, so an ellipsis is only a possible indication.
-    if (!row.text.endsWith("…")) return row;
-    let marked = this.excerpts.get(row);
-    if (!marked) {
-      marked = { ...row, text: `${row.text} [possibly truncated]`, thoughtHtml: undefined };
-      this.excerpts.set(row, marked);
-    }
-    return marked;
-  }
-
   rows() {
     const key = row => this.rowKey(row);
     const live = new Map(this.liveRows.map(row => [key(row), row]));
@@ -63,7 +52,7 @@ export class HistoryAll {
     }
     for (const row of this.retiredRows.values()) if (!rows.has(key(row))) rows.set(key(row), row);
     for (const row of this.liveRows) rows.set(key(row), row);
-    return [...rows.values()].map(row => this.markExcerpt(row));
+    return this.fullText.rows([...rows.values()]);
   }
 
   async start(window) {
@@ -82,11 +71,14 @@ export class HistoryAll {
   }
 
   async readPage(start, window) {
-    const first = await this.readSinglePage(start, window);
+    const first = await this.readSinglePage(start, window, 0);
     if (!this.isCurrent()) return;
     this.pages.unshift(first.rows);
     this.startAt = first.start;
     this.changed();
+    if (first.rowOffset === 0 && Number.isSafeInteger(first.projectedCount)) {
+      return this.readRowContinuations(first, window);
+    }
     if (!first.omitted) return first;
     const rows = new Map(first.rows.map(row => [row.id, row]));
     const end = first.start + first.sourceCount;
@@ -119,9 +111,34 @@ export class HistoryAll {
     return { ...first, rows: [...rows.values()] };
   }
 
-  async readSinglePage(start, window) {
+  async readRowContinuations(first, window) {
+    const rows = first.rows.slice();
+    const ids = new Set(rows.map(row => row.id));
+    if (ids.size !== rows.length || first.projectedCount < rows.length ||
+        first.omitted !== first.projectedCount - rows.length) {
+      throw new Error("Invalid saved history row continuation.");
+    }
+    while (rows.length < first.projectedCount) {
+      const page = await this.readSinglePage(first.start, window, rows.length);
+      if (!this.isCurrent()) return;
+      if (page.rowOffset !== rows.length || page.projectedCount !== first.projectedCount ||
+          page.first !== first.first || page.last !== first.last || page.sourceCount !== first.sourceCount ||
+          !page.rows.length || page.rows.length > first.projectedCount - rows.length ||
+          page.omitted !== first.projectedCount - rows.length - page.rows.length ||
+          page.rows.some(row => ids.has(row.id)) || new Set(page.rows.map(row => row.id)).size !== page.rows.length) {
+        throw new Error("The saved history changed while loading its rows.");
+      }
+      for (const row of page.rows) ids.add(row.id);
+      rows.push(...page.rows);
+      this.pages[0] = rows.slice();
+      this.changed();
+    }
+    return { ...first, rows };
+  }
+
+  async readSinglePage(start, window, rowOffset) {
     for (;;) {
-      const page = await this.request(start === undefined ? { kind: "tail" } : { kind: "at", start });
+      const page = await this.request(start === undefined ? { kind: "tail" } : { kind: "at", start, ...(rowOffset !== undefined && { rowOffset }) });
       if (!this.isCurrent()) return;
       if (page?.pending) {
         await this.wait(PENDING_RETRY_MS);

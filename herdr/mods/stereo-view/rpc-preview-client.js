@@ -135,6 +135,12 @@ export class RpcPreviewClient {
   }
 
   historyPage(query) { return this.request("history-page", query); }
+  historyFull(query) { return this.request("history-full", query); }
+  serializeHistoryFull(work) {
+    const result = (this.historyFullQueue ?? Promise.resolve()).then(work, work);
+    this.historyFullQueue = result.catch(() => {});
+    return result;
+  }
 
   findHistory(query, lane, update) {
     this.cancelHistorySearch();

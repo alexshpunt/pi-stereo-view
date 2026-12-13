@@ -823,6 +823,9 @@ export class RpcPreviewView {
         previousHistory?.branch === history.branch;
       loader = new HistoryAll({
         request: query => client.historyPage(query),
+        requestFull: query => client.historyFull(query),
+        serializeFull: work => client.serializeHistoryFull(work),
+        failed: message => { this.historyLoadError = message; this.wake(); },
         wait: ms => new Promise(resolve => this.cx.timer.after(ms, resolve)),
         isCurrent: () => !this.closed && this.client === client && this.historyLoader === loader,
         changed: () => {
@@ -3150,6 +3153,10 @@ export class RpcPreviewView {
   saveSplit(state) {
     this.splitState = state;
     saveRpcSplitState(this.splitStorage, this.splitPane, state);
+    // Record the committed toggle immediately, even if reload wins the race
+    // against the next render or the host's shared storage is unavailable.
+    const picture = globalThis.__stereoReloadPictures?.get(this.reloadKey);
+    if (picture?.owner === this.reloadOwner) picture.splitState = { ...state };
   }
 
   setActivityOpen(open, restoreWidth = undefined) {
@@ -3486,12 +3493,13 @@ export class RpcPreviewView {
   rememberReloadPicture() {
     if (!this.reloadKey || !this.ready || !this.historyWindow || !this.width || !this.height) return;
     const cache = globalThis.__stereoReloadPictures ??= new Map();
+    if (cache.has(this.reloadKey) && cache.get(this.reloadKey).owner !== this.reloadOwner) return;
     cache.delete(this.reloadKey);
     cache.set(this.reloadKey, {
       owner: this.reloadOwner, historyRows: this.historyRows, allHistoryRows: this.allHistoryRows,
       historyWindow: this.historyWindow, historyLoadComplete: this.historyLoadComplete,
       composer: this.composerState, display: this.display, busy: this.busy,
-      width: this.width, height: this.height,
+      width: this.width, height: this.height, splitState: { ...this.splitState },
       expanded: [...this.expanded], closedReasoning: [...this.closedReasoning],
       tools: [...this.tools].filter(([, slot]) => slot.data && !slot.data.error).map(([id, slot]) => [id, { key: slot.key, data: slot.data, pending: false }]),
       columns: this.columns.map(column => ({ follow: column.follow, offset: column.scroll.offset().y })),
@@ -3508,6 +3516,7 @@ export class RpcPreviewView {
     if (!picture?.historyWindow || !Array.isArray(picture.historyRows)) return;
     this.width = picture.width;
     this.height = picture.height;
+    if (picture.splitState && typeof picture.splitState.open === "boolean") this.splitState = { ...picture.splitState };
     this.historyRows = picture.historyRows;
     this.allHistoryRows = picture.allHistoryRows ?? picture.historyRows;
     this.historyWindow = picture.historyWindow;
