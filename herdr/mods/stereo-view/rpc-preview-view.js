@@ -396,10 +396,6 @@ export class RpcPreviewView {
             const response = await this.client?.request(op, fields);
             if (response?.error) throw new Error(response.error);
             if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
-            if (op === "prompt") {
-              for (const column of this.columns) this.followTail(column);
-              this.wake();
-            }
             return response;
           },
         }, next);
@@ -680,6 +676,7 @@ export class RpcPreviewView {
     this.ready = true;
     const historyKey = history && JSON.stringify(history);
     if (this.historyRows !== rows || this.historyKey !== historyKey) {
+      for (const column of this.visibleColumns()) this.syncColumnScroll(column);
       this.historyRows = rows;
       this.historyWindow = history;
       for (const expanded of [this.expanded, this.openReasoning]) for (const id of expanded) {
@@ -696,7 +693,9 @@ export class RpcPreviewView {
           column.page = { ...column.page, total: history.total, lastInLane: false };
         }
       }
-      changed = this.syncHistoryColumns();
+      this.applyingLiveRows = true;
+      try { changed = this.syncHistoryColumns(); }
+      finally { this.applyingLiveRows = false; }
       for (const column of this.visibleColumns()) this.observeHistory("ready", column);
     }
     if (composerChanged && this.activity) changed = this.syncChatRows() || changed;
@@ -890,7 +889,7 @@ export class RpcPreviewView {
         const endOfLoaded = column.rows.at(-1)?.kind === "history-gap" ? column.starts.at(-2) : column.starts.at(-1);
         this.scrollColumnTo(column, query.kind === "before"
           ? Math.max(startOfLoaded, endOfLoaded - this.viewportHeight(column) * HISTORY_PAGE_VIEWPORTS)
-          : startOfLoaded);
+          : startOfLoaded, "page landing");
       }
       this.wake(true);
     }).catch(() => {
@@ -940,9 +939,10 @@ export class RpcPreviewView {
     Object.assign(column, { rows, index, measured, sizes, starts });
     if (column.anchor) column.anchor.id = this.savedRowId(column.anchor.id);
     this.restoreColumnScroll(column);
+    if (this.applyingLiveRows && column.follow && !column.pageRequest) this.scrollEnd(column);
     const nextAnchor = anchor && index.get(this.savedRowId(anchor.id));
     if (nextAnchor !== undefined) {
-      this.scrollColumnTo(column, Math.max(0, starts[nextAnchor] + anchorOffset));
+      this.scrollColumnTo(column, Math.max(0, starts[nextAnchor] + anchorOffset), "page/reflow");
     }
     return true;
   }
@@ -1080,14 +1080,21 @@ export class RpcPreviewView {
         });
         if (anchor.offset !== offset) {
           anchor.offset = offset;
-          this.scrollColumnTo(column, offset);
+          this.scrollColumnTo(column, offset, "jump anchor");
         }
       }
     }
-    if (column.follow) this.scrollEnd(column);
   }
 
-  scrollColumnTo(column, offset) {
+  scrollColumnTo(column, offset, reason = "adjust") {
+    const current = column.scroll.offset().y;
+    const maximum = Math.max(0, column.scroll.content_size().height - column.scroll.viewport_size().height);
+    const delta = Math.max(0, Math.min(offset, maximum)) - current;
+    if (Math.abs(delta) >= 1) {
+      const time = new Date().toLocaleTimeString();
+      (column.scrollLog ??= []).push(`${time} ${delta > 0 ? "+" : ""}${Math.round(delta)} ${reason}`);
+      if (column.scrollLog.length > 10) column.scrollLog.shift();
+    }
     column.scrollTarget = offset;
     column.pendingScroll = true;
     column.scroll.scroll_to_offset(offset);
@@ -1103,7 +1110,7 @@ export class RpcPreviewView {
   }
   scrollEnd(column) {
     column.anchor = undefined;
-    this.scrollColumnTo(column, column.starts.at(-1));
+    this.scrollColumnTo(column, column.starts.at(-1), "follow-end");
   }
 
   measure(column, row, height, revision = this.type.revision) {
@@ -1130,7 +1137,7 @@ export class RpcPreviewView {
         this.scrollColumnTo(column, Math.max(0, column.starts[index] + reveal.at));
         this.wake();
       });
-    } else if (shift && !column.follow && !column.anchor) this.scrollColumnTo(column, offset + shift);
+    } else if (shift && !column.follow && !column.anchor) this.scrollColumnTo(column, offset + shift, "re-measure");
     this.wake();
   }
 
@@ -1141,7 +1148,10 @@ export class RpcPreviewView {
     const target = Math.max(0, Math.min(column.scrollTarget ?? offset, sample.extent - sample.height));
     const settling = column.pendingScroll && Math.abs(offset - target) <= END_SLOP;
     const direction = historyScrollDirection(column.scrollSample, sample, settling);
+    const debugChanged = !column.scrollSample || Math.round(column.scrollSample.offset) !== Math.round(offset) ||
+      Math.round(column.scrollSample.height) !== Math.round(sample.height);
     column.scrollSample = sample;
+    if (this.activity && debugChanged) this.wake();
     // A real wheel or thumb movement can arrive before the previous scroll
     // request settles; don't consume that movement as part of the old request.
     if (direction) {
@@ -1161,35 +1171,20 @@ export class RpcPreviewView {
       column.pastTop = pastTop;
       this.wake();
     }
-    if (column.pendingScroll) {
+    const wasPending = column.pendingScroll;
+    if (wasPending) {
       column.pendingScroll = false;
       column.scrollTarget = undefined;
-    } else if (atEnd && column.anchor) {
-      // A clamped Go to is a real bottom landing. Return to tail
-      // following now, so a later reflow cannot drop that landing.
+    }
+    if (direction === "earlier" || (!wasPending && !atEnd && !column.anchor && column.follow)) {
+      // Moving away from the tail is intent even within the end tolerance.
+      // A page or measurement reflow must not switch following back on.
+      column.follow = false;
+    } else if (atEnd && !column.page && (direction === "newer" || column.anchor)) {
       column.anchor = undefined;
       column.follow = true;
-    } else if (!column.anchor && atEnd !== column.follow) {
-      column.follow = atEnd;
-      this.wake();
-    }
-    if (column.follow && column.page) {
-      this.followTail(column);
-      this.wake(true);
-      return;
     }
     this.trackHistoryWindow(column, offset, direction);
-    // Do not leave the reader inside an estimated, unloaded range while a
-    // page is in flight: keep the nearest loaded rows on screen instead.
-    if (column.pageRequest || column.historyRetry) {
-      const first = column.rows[0];
-      const last = column.rows.at(-1);
-      if (first?.kind === "history-gap" && offset < first.height) {
-        this.scrollColumnTo(column, first.height);
-      } else if (last?.kind === "history-gap" && offset + sample.height > sample.extent - last.height) {
-        this.scrollColumnTo(column, Math.max(0, sample.extent - last.height - sample.height));
-      }
-    }
   }
 
   afterHistoryLayout(column) {
@@ -1421,8 +1416,7 @@ export class RpcPreviewView {
       if (this.dockMeasured === height) return;
       this.dockMeasured = height;
       const column = this.activity;
-      if (column.follow) this.scrollEnd(column);
-      else if (column.anchor) this.rebuildPositions(column);
+      if (column.anchor) this.rebuildPositions(column);
       this.wake();
     }).child(stack);
   }
@@ -2967,9 +2961,10 @@ export class RpcPreviewView {
 
   jumpState(column) {
     if (!column.rows.length || (!this.activity && column.follow)) return undefined;
-    const atEnd = column.pendingScroll && column.anchor?.offset !== undefined
-      ? column.anchor.offset + this.viewportHeight(column) >= column.starts.at(-1) - END_SLOP
-      : nearEnd(column.scroll);
+    const atEnd = column.follow || (column.rows.at(-1)?.kind !== "history-gap" &&
+      (column.pendingScroll && column.anchor?.offset !== undefined
+        ? column.anchor.offset + this.viewportHeight(column) >= column.starts.at(-1) - END_SLOP
+        : nearEnd(column.scroll)));
     if (atEnd) return undefined;
     const height = Math.max(JUMP_HEIGHT, (this.metaRole(column).lineHeightDip ?? this.metaRole(column).sizeDip) + JUMP_GUTTER * 2);
     const gap = this.activity ? JUMP_COMPOSER_GAP : JUMP_GUTTER;
@@ -3086,6 +3081,27 @@ export class RpcPreviewView {
     return { item_cache: range => this.rowCacheKeys(column, range, revision) };
   }
 
+  scrollDebug(column, t) {
+    try { if (globalThis.localStorage?.getItem("stereo-view.scrollDebug") === "off") return null; } catch { /* use the default */ }
+    const source = column.page ?? this.historyWindow;
+    const first = column.rows[0];
+    const last = column.rows.at(-1);
+    const start = source?.start ?? "?";
+    const end = typeof start === "number" ? start + (source?.sourceCount ?? 0) : "?";
+    const gap = row => row?.kind === "history-gap" ? Math.round(row.height) : 0;
+    const lines = [
+      `${column.follow ? "following end" : "free"} | y ${Math.round(column.scroll.offset().y)} h ${Math.round(column.scroll.viewport_size().height)}`,
+      `rows ${start}..${end} / ${source?.total ?? "?"} | gaps ${gap(first)} / ${gap(last)}`,
+      `page ${column.pageRequest ? "loading" : column.historyRetry ? "retry" : "idle"}`,
+      ...(column.scrollLog ?? []),
+    ];
+    const role = { ...this.metaRole(column), family: this.codeRole().family };
+    const panel = paintRole(v_flex().absolute().top_0().right_0().px(4).py(4).bg(t.surface), role)
+      .text_color(t.foreground);
+    for (const line of lines) panel.child(div().whitespace_nowrap().child(line));
+    return panel;
+  }
+
   renderColumn(column, t, jump = this.jumpState(column)) {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
@@ -3134,6 +3150,10 @@ export class RpcPreviewView {
       const empty = this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
         : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.";
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
+    }
+    if (this.activity) {
+      const debug = this.scrollDebug(column, t);
+      if (debug) area.child(debug);
     }
     return area;
   }
@@ -3190,8 +3210,7 @@ export class RpcPreviewView {
         this.height = height;
         if (this.activity && activityWasOpen !== this.splitLayout().open) this.syncChatRows();
         for (const column of this.visibleColumns()) {
-          if (column.follow) this.scrollEnd(column);
-          else if (column.anchor) this.rebuildPositions(column);
+          if (column.anchor) this.rebuildPositions(column);
         }
         this.wake();
       });
