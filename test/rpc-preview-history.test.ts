@@ -276,6 +276,31 @@ describe("RPC tool activity", () => {
     expect(history.rows()[3]).toMatchObject({ result: { content: [t("legacy-result")] } });
   });
 
+  it("reserves announced streaming blocks until their contents arrive", () => {
+    const history = new RpcPreviewHistory();
+    const assistant = { role: "assistant", timestamp: 1_000, content: [] };
+    history.receive({ type: "message_start", message: assistant });
+    expect(history.rows()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "assistant", placeholder: true, usagePending: true }),
+    ]));
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
+    expect(history.rows()).toEqual([expect.objectContaining({ id: "m0.0", kind: "assistant", placeholder: true, usagePending: true })]);
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hello" } });
+    expect(history.rows()).toEqual([expect.objectContaining({ id: "m0.0", kind: "assistant", text: "Hello", usagePending: true })]);
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 1 } });
+    expect(history.rows()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "m0.1", kind: "reasoning", placeholder: true, usagePending: true }),
+    ]));
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 1, delta: "Thinking" } });
+    expect(history.rows()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "m0.1", kind: "reasoning", text: "Thinking", usagePending: true }),
+    ]));
+    history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 2 } });
+    expect(history.rows()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "m0.2", kind: "tool", placeholder: true, status: "generating" }),
+    ]));
+  });
+
   it("distinguishes generation, queueing, execution, and a final failure without changing the row ID", () => {
     const history = new RpcPreviewHistory(() => 5_000);
     const block = call("live", "read");

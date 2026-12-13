@@ -69,12 +69,13 @@ export type ToolResult = { content?: ContentBlock[]; details?: unknown; structur
 type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
 /** `callId` is Pi's tool call id, set only when exactly one call in the branch has it: it links a row to its background terminal. */
 export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId?: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; callId?: string;
-  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree;
+  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; durationMs?: number; nested?: ToolTree; placeholder?: true;
   /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
   terminals?: TerminalEnd[] };
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
-  pendingSend?: PendingSend; sendReceipt?: SendReceipt };
-export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string };
+  pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true };
+export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string;
+  placeholder?: true; usagePending?: true; usageOnly?: true };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
 export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & { turn?: number; textSpans?: HistorySpan[] };
 
@@ -197,22 +198,36 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     let usageInActivity = responseUsage ? `Model usage: ${responseUsage}` : undefined;
     const startOfMessage = rows.length;
     let firstText = true;
+    let firstReasoning = true;
+    if (streaming && content.length === 0) {
+      rows.push({ id: `${id}.pending-chat`, kind: "assistant", text: "", entryId, timestamp, streaming: true, placeholder: true, usagePending: true });
+      rows.push({ id: `${id}.pending-activity`, kind: "reasoning", text: "", entryId, timestamp, streaming: true, placeholder: true, usagePending: true, usageOnly: true });
+    }
     for (const [part, block] of content.entries()) {
       if (!block) continue;
       const rowId = `${id}.${part}`;
-      if (block.type === "text" && block.text?.trim()) {
-        const header = firstText ? { timestamp, usage: responseUsage || undefined } : {};
-        rows.push({ id: rowId, kind: "assistant", text: block.text, entryId, streaming, ...header,
+      if (block.type === "text" && (block.text?.trim() || streaming)) {
+        const header = firstText ? { timestamp, usage: responseUsage || undefined, ...(streaming && !responseUsage ? { usagePending: true as const } : {}) } : {};
+        rows.push({ id: rowId, kind: "assistant", text: block.text ?? "", entryId, streaming, ...header,
+          ...(!block.text?.trim() ? { placeholder: true as const } : {}),
           ...(block.textSpan ? { textSpans: [block.textSpan] } : {}) });
         firstText = false;
       }
-      if (block.type === "thinking" && block.redacted !== true && typeof block.thinking === "string" && stripTerminalSequences(block.thinking).trim()) {
+      if (block.type === "thinking" && block.redacted !== true && typeof block.thinking === "string" && (stripTerminalSequences(block.thinking).trim() || streaming)) {
         const growing = !!streaming && part === content.length - 1 && !finishedThinking?.has(part);
         rows.push({ id: rowId, kind: "reasoning", text: block.thinking, entryId, timestamp, streaming: growing, usage: usageInActivity,
+          ...(!stripTerminalSequences(block.thinking).trim() ? { placeholder: true as const } : {}),
+          ...(streaming && firstReasoning && !usageInActivity ? { usagePending: true as const } : {}),
           ...(block.textSpan ? { textSpans: [block.textSpan] } : {}) });
+        firstReasoning = false;
         usageInActivity = undefined;
       }
-      if (block.type !== "toolCall" || !block.id || !block.name) continue;
+      if (block.type !== "toolCall") continue;
+      if ((!block.id || !block.name) && streaming) {
+        rows.push({ id: rowId, kind: "tool", name: block.name ?? "", status: "generating", args: block.arguments ?? {}, entryId, placeholder: true });
+        continue;
+      }
+      if (!block.id || !block.name) continue;
       const unique = !ambiguous.has(block.id);
       const execution = unique ? executions.get(block.id) : undefined;
       const recorded = unique ? savedStarts?.get(block.id) : undefined;
@@ -234,7 +249,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     }
     if (usageInActivity) {
       rows.push({ id: `${id}.usage`, kind: "reasoning", text: "Model usage", entryId, timestamp,
-        streaming: false, usage: usageInActivity });
+        streaming: false, usage: usageInActivity, usageOnly: true });
     }
     if (diagnostic || ["error", "aborted"].includes(stop ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
       text: stop === "length" ? "Response was truncated before completion."
@@ -507,6 +522,8 @@ export class RpcPreviewHistory {
       const i = update?.contentIndex;
       const validIndex = i !== undefined && Number.isSafeInteger(i) && i >= 0;
       if (validIndex && update?.type === "thinking_end") this.partial.finishedThinking?.add(i);
+      if (validIndex && update?.type === "toolcall_start") this.partial.generating?.add(i);
+      if (validIndex && update?.type === "toolcall_end") this.partial.generating?.delete(i);
       // Pi can send the cumulative message and its delta together. Never add that delta twice.
       const cumulative = message ?? update?.partial;
       if (cumulative) {
@@ -529,7 +546,7 @@ export class RpcPreviewHistory {
         const thinking = update.type === "thinking_delta" ? (previous.thinking ?? "") + (update.delta ?? "")
           : update.content ?? previous.thinking;
         blocks[i] = { ...previous, thinking };
-      } else if (update.type === "toolcall_start" && update.id && update.toolName) {
+      } else if (update.type === "toolcall_start") {
         blocks[i] = { type: "toolCall", id: update.id, name: update.toolName };
         this.partial.generating?.add(i);
       } else if (update.type === "toolcall_end" && update.toolCall) {
