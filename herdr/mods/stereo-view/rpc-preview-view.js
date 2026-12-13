@@ -209,6 +209,7 @@ export class RpcPreviewView {
     this.chat = historyColumn(TRANSCRIPT_LIST);
     const placement = props();
     this.activity = placement?.view === "gui-v2" ? historyColumn(ACTIVITY_LIST) : null;
+    if (this.activity) { this.chat.initialLanding = true; this.activity.initialLanding = true; }
     this.peek = isRpcPeek(placement);
     this.historyOnly = this.peek && placement.rpcReadOnly === true;
     this.splitPane = this.peek ? undefined : placement?.pane;
@@ -384,7 +385,8 @@ export class RpcPreviewView {
         if (this.closed) return;
         this.composer = createRpcComposer({
           ...(answer ? { answer } : {}),
-          state: () => this.composerState,
+          state: () => this.composerClaimPending && this.composerState && !this.composerState.writable
+            ? { ...this.composerState, sessionId: undefined } : this.composerState,
           replyRequired: () => {
             const flow = this.askForm.flow();
             return !!flow && !flow.background;
@@ -521,6 +523,8 @@ export class RpcPreviewView {
     this.retryAt = undefined;
     this.reportedComposerState = undefined;
     // Keep previous rows visible without granting ownership to a stale relay.
+    this.composerClaimPending = true;
+    this.composerClaimTimerStarted = false;
     this.ready = false;
     this.composerState = undefined;
     this.connectedClient = undefined;
@@ -724,6 +728,16 @@ export class RpcPreviewView {
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
     if (this.composerState?.writable === true && composer?.writable !== true) this.stashReconnectDraft();
     this.composerState = composer;
+    if (composer?.writable === true) this.composerClaimPending = false;
+    else if (this.composerClaimPending && !this.composerClaimTimerStarted && composer?.sessionId) {
+      this.composerClaimTimerStarted = true;
+      const client = this.client;
+      this.cx.timer.after(2000, () => {
+        if (this.closed || this.client !== client) return;
+        this.composerClaimPending = false;
+        this.wake();
+      });
+    }
     if (composer?.writable === true && this.composer && this.reconnectDraft) {
       const draft = this.reconnectDraft;
       if (draft.session && draft.session === composer.sessionId && draft.text && !this.composer.input.value()) {
@@ -741,7 +755,9 @@ export class RpcPreviewView {
     this.refreshFailure = refreshFailure;
     this.ready = true;
     const historyKey = history && JSON.stringify(history);
-    if (this.historyRows !== rows || this.historyKey !== historyKey) {
+    // A reconnect publishes composer state before its history head. Keep the
+    // previous picture until the new head can replace it as one snapshot.
+    if ((history || !this.historyWindow) && (this.historyRows !== rows || this.historyKey !== historyKey)) {
       for (const column of this.visibleColumns()) this.syncColumnScroll(column);
       this.historyRows = rows;
       this.historyWindow = history;
@@ -755,6 +771,9 @@ export class RpcPreviewView {
       try { changed = this.syncHistoryColumns(); }
       finally { this.applyingLiveRows = false; }
       for (const column of this.visibleColumns()) this.observeHistory("ready", column);
+      for (const column of this.visibleColumns()) {
+        if (column.initialLanding && history && column.rows.length && column.follow && !column.pendingScroll) this.scrollEnd(column);
+      }
     }
     if (composerChanged && this.activity) changed = this.syncChatRows() || changed;
     if (displayChanged) {
@@ -978,7 +997,8 @@ export class RpcPreviewView {
     if (column.anchor) column.anchor.id = this.savedRowId(column.anchor.id);
     this.restoreColumnScroll(column);
     const nextAnchor = stable && index.get(this.savedRowId(stable.id));
-    if (column.follow && this.applyingLiveRows) this.glideToEnd(column);
+    if (column.follow && this.applyingLiveRows && column.initialLanding && this.historyWindow) this.scrollEnd(column);
+    else if (column.follow && this.applyingLiveRows) this.glideToEnd(column);
     else if (column.follow && this.applyingHistoryPage && nextAnchor === undefined) this.scrollEnd(column);
     if (nextAnchor !== undefined && preserveVisible) {
       const target = Math.max(0, starts[nextAnchor] + stable.within);
@@ -1090,7 +1110,9 @@ export class RpcPreviewView {
   rowGap(column, index, activity = column === this.activity) {
     const row = column.rows[index];
     const next = column.rows[index + 1];
-    if (!next) return activity ? PART_GAP : this.activity ? SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP + PART_GAP : TAIL_SPACE;
+    if (!next) return activity ? PART_GAP : this.activity
+      ? SHARED_HISTORY_FADE_HEIGHT + HISTORY_COMPOSER_GAP + PART_GAP + 2 * Math.ceil(this.bodyRole(this.chat).lineHeightDip)
+      : TAIL_SPACE;
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
       if (!activity) return CHAT_INSIDE_TURN;
@@ -1205,6 +1227,8 @@ export class RpcPreviewView {
     this.scrollEnd(column);
   }
   scrollEnd(column) {
+    column.glideToken = (column.glideToken ?? 0) + 1;
+    column.gliding = false;
     column.anchor = undefined;
     this.scrollColumnTo(column, column.starts.at(-1), "follow-end");
   }
@@ -1277,6 +1301,10 @@ export class RpcPreviewView {
     if (column.anchor && !column.pendingScroll &&
       Math.abs(offset - column.anchor.offset) > END_SLOP) column.anchor = undefined;
     const atEnd = nearEnd(column.scroll);
+    if (column.initialLanding && this.historyWindow && atEnd && !column.pendingScroll) {
+      column.initialLanding = false;
+      this.wake();
+    }
     const pastTop = offset > 0;
     if (this.activity && (column.atEnd !== atEnd || column.pastTop !== pastTop)) {
       column.atEnd = atEnd;
@@ -3291,6 +3319,14 @@ export class RpcPreviewView {
       const empty = this.historyLoadError ?? (this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
         : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.");
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
+    }
+    if (column.initialLanding && !this.failure && !this.historyLoadError && (rows.length || !this.historyLoadComplete)) {
+      const skeleton = v_flex().absolute().inset_0().bg(t.background).p(20).gap(12)
+        .accessibility_label(activity ? "Loading activity" : "Loading conversation");
+      for (const fraction of [0.35, 0.85, 0.65, 0.45, 0.8, 0.55]) {
+        skeleton.child(div().w(Math.max(1, this.bodyWidth(column) * fraction)).h(12).rounded_full().bg(t.surface));
+      }
+      area.child(skeleton);
     }
     if (this.activity) {
       const debug = this.scrollDebug(column, t);
