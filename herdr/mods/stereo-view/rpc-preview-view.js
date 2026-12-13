@@ -272,6 +272,7 @@ export class RpcPreviewView {
     this.activityKeyboardFocus = new RpcActivityKeyboardFocus();
     this.copyPending = new Set();
     this.replies = new Map();
+    this.replyPartHeights = new Map();
     this.tools = new ToolDetailsCache();
     this.toolScrolls = new ToolOverflowScrolls(() => ScrollHandle.new());
     this.detailState = new ToolDetailState();
@@ -885,7 +886,7 @@ export class RpcPreviewView {
       model.current = (model.current + direction - 1 + model.hits.length) % model.hits.length + 1;
       const hit = model.hits[model.current - 1];
       const column = hit.lane === "activity" && this.activity ? this.activity : this.chat;
-      if (column.index.has(hit.id)) {
+      if (column.index.has(hit.id) || column === this.chat && column.rows.some(row => row.mergedParts?.some(part => part.id === hit.id))) {
         model.error = undefined;
         this.landHistoryRow(column, hit.id);
       } else {
@@ -958,6 +959,24 @@ export class RpcPreviewView {
       return true;
     });
     if (column === this.activity) this.sortActivityTimes(lane);
+    if (this.activity && column === this.chat) {
+      let replyIndex;
+      const merged = [];
+      for (const row of lane) {
+        if (row.kind === "user") replyIndex = undefined;
+        if (row.kind !== "assistant") { merged.push(row); continue; }
+        if (replyIndex === undefined) {
+          replyIndex = merged.length;
+          merged.push(row);
+        } else {
+          const first = merged[replyIndex];
+          const parts = [...(first.mergedParts ?? [first]), row];
+          merged[replyIndex] = { ...first, mergedParts: parts, text: parts.map(part => part.text).join("\n\n"),
+            rich: first.rich || row.rich, streaming: row.streaming, saved: row.saved };
+        }
+      }
+      return { lane: merged, projected };
+    }
     return { lane, projected };
   }
 
@@ -1610,6 +1629,7 @@ export class RpcPreviewView {
       : { first: 0, limit: 0, includes: () => false }) : chat;
     const toolVisible = id => activity.includes(id) || chat.includes(id);
     const jobs = [];
+    const visibleReplies = new Set();
     const clockIds = new Set();
     const controlIds = new Set();
     for (const column of this.visibleColumns()) {
@@ -1628,9 +1648,11 @@ export class RpcPreviewView {
           controlIds.add(`rpc-disclosure-${row.id}`);
           if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
         }
-        if (row.kind === "assistant" && row.rich) {
-          this.fetch(this.replies, row, "reply");
-          for (const block of this.replies.get(row.id)?.data?.diagramBlocks ?? []) jobs.push({ id: row.id, block });
+        if (row.kind === "assistant") for (const part of row.mergedParts ?? [row]) {
+          visibleReplies.add(part.id);
+          if (!part.rich) continue;
+          this.fetch(this.replies, part, "reply");
+          for (const block of this.replies.get(part.id)?.data?.diagramBlocks ?? []) jobs.push({ id: part.id, block });
         }
         if (row.kind === "tool" && this.expanded.has(row.id)) this.fetch(this.tools, row, "tool");
       }
@@ -1642,18 +1664,28 @@ export class RpcPreviewView {
       const row = column.rows[column.index.get(id)];
       if (row) this.wakeRow(row);
     });
-    for (const id of this.replies.keys()) if (!chat.includes(id)) this.replies.delete(id);
+    for (const id of this.replies.keys()) if (!visibleReplies.has(id)) this.replies.delete(id);
+    for (const id of this.replyPartHeights.keys()) if (!visibleReplies.has(id)) this.replyPartHeights.delete(id);
     for (const [id, slot] of this.tools) {
       if (slot.data?.originalCopy !== true && (!toolVisible(id) || !this.expanded.has(id))) this.tools.delete(id);
     }
     const t = theme();
     if (this.diagrams.sync(jobs, this.bodyWidth(this.chat), t, diagramFonts(this.type, !this.activity), (ms, task) => this.cx.timer.after(ms, task), im => this.stageImage(im))) this.wakeRich();
     if (this.livePages?.update(chat.offset, this.height, (id, reply) => {
-      const index = this.chat.index.get(id);
+      let index = this.chat.index.get(id);
+      if (index === undefined) index = this.chat.rows.findIndex(row => row.mergedParts?.some(part => part.id === id));
+      if (index < 0 || index === undefined || !chat.includes(this.chat.rows[index].id) || this.replies.get(id)?.data !== reply) return null;
       const row = this.chat.rows[index];
-      if (!chat.includes(id) || this.replies.get(id)?.data !== reply) return null;
+      const part = row.mergedParts?.find(item => item.id === id) ?? row;
+      let partOffset = 0;
+      for (const preceding of row.mergedParts ?? []) {
+        if (preceding.id === id) break;
+        const measurement = this.replyPartHeights.get(preceding.id);
+        if (!measurement || measurement.width !== this.bodyWidth(this.chat)) return null;
+        partOffset += measurement.height + PART_GAP;
+      }
       return { top: this.chat.starts[index] + this.turnGap(this.chat, index) + this.turnBlockPadding(this.chat, index).top +
-        (index === 0 ? GAP : 0) + (this.activity ? CARD_INSET : 0), streaming: !!row.streaming || !row.saved };
+        (index === 0 ? GAP : 0) + (this.activity ? CARD_INSET : 0) + partOffset, streaming: !!part.streaming || !part.saved };
     })) this.wakeRich();
   }
 
@@ -1784,7 +1816,12 @@ export class RpcPreviewView {
   }
 
   landHistoryRow(column, id) {
-    const index = column?.index.get(id);
+    let index = column?.index.get(id);
+    if (index === undefined && column === this.chat) {
+      index = column.rows.findIndex(row => row.mergedParts?.some(part => part.id === id));
+      if (index >= 0) id = column.rows[index].id;
+      else index = undefined;
+    }
     if (index === undefined) return false;
     if (column === this.activity && !this.splitLayout().open) {
       if (!this.splitLayout().canOpen) return;
@@ -2047,6 +2084,7 @@ export class RpcPreviewView {
     if (row.kind === "tool") {
       return collectToolCopy(offset => this.client.request("copy-tool", { id: row.id, offset }));
     }
+    if (row.mergedParts?.length > 1) return (await Promise.all(row.mergedParts.map(part => this.copySource(part)))).join("\n\n");
     if (row.pendingSend) return row.copyText ?? row.text;
     const result = await this.client.request("copy", { id: row.sourceId ?? row.id });
     if (typeof result?.text !== "string") throw new Error(result?.error ?? "Could not copy this message.");
@@ -2986,17 +3024,28 @@ export class RpcPreviewView {
         clock: clock ? this.noticeClock(row, clock, t, fill, firstLine) : null });
       content.child(this.watchTurnPointer(notice, row, "header"));
     } else if (row.kind === "assistant") {
-      const data = this.replies.get(row.id)?.data;
-      const reply = typeof data?.markdown === "string" && (data.markdown === row.text || !row.streaming) ? data : { markdown: row.text };
-      const body = v_flex().w_full().min_w(0)
+      const body = v_flex().w_full().min_w(0).gap(PART_GAP)
         .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
-      if (row.placeholder) body.child(this.skeleton(t, SKELETON_BODY_WIDTH));
-      else body.child(this.renderReply({ diagrams: this.diagrams }, { id: row.id, m: { replyStreaming: !!row.rich && (!!row.streaming || !row.saved) } }, reply, Math.max(1, width - (bubbleColor ? 2 * CARD_INSET : 0)), ctx, {
-        pages: this.livePages && typeof data?.markdown === "string" && reply === data ? this.livePages : undefined,
-        headerHeight,
-        textKey: row.finishedText ? "finished" : undefined,
-        onSize: () => {},
-      }));
+      for (const part of row.mergedParts ?? [row]) {
+        const data = this.replies.get(part.id)?.data;
+        const reply = typeof data?.markdown === "string" && (data.markdown === part.text || !part.streaming) ? data : { markdown: part.text };
+        const partBody = part.placeholder ? this.skeleton(t, SKELETON_BODY_WIDTH)
+          : this.renderReply({ diagrams: this.diagrams }, { id: part.id, m: { replyStreaming: !!part.rich && (!!part.streaming || !part.saved) } }, reply, Math.max(1, width - (bubbleColor ? 2 * CARD_INSET : 0)), ctx, {
+            pages: this.livePages && typeof data?.markdown === "string" && reply === data ? this.livePages : undefined,
+            headerHeight,
+            textKey: part.finishedText ? "finished" : undefined,
+            onSize: () => {},
+          });
+        body.child(div().id(`rpc-reply-part-${part.id}`).w_full().flex_none().on_size_change(size => {
+          if (width !== this.bodyWidth(column)) return;
+          const height = size.height / zoom;
+          const previous = this.replyPartHeights.get(part.id);
+          if (previous?.height !== height || previous?.width !== width) {
+            this.replyPartHeights.set(part.id, { height, width });
+            this.wakeRich();
+          }
+        }).child(partBody));
+      }
       content.child(body);
       if (actions) content.child(actions);
     } else {
@@ -3316,7 +3365,7 @@ export class RpcPreviewView {
         expandedTool || row.kind === "user" && row.imageCount ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
           this.detailState.drag?.name, focusedByPointer] : null,
-        rich ? [this.rowVersion(this.replies.get(id)?.data), this.richRevision, this.imageRevision] : null,
+        rich ? [(row.mergedParts ?? [row]).map(part => this.rowVersion(this.replies.get(part.id)?.data)), this.richRevision, this.imageRevision] : null,
       ]));
     }
     return keys;

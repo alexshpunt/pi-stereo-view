@@ -16,7 +16,7 @@ export function reconcilePreviewRows(previous, received, expanded) {
         row.callId === old.callId && sameTerminals(row.terminals, old.terminals);
       if (row.kind === "startup" && row.empty === old.empty) return old;
       if (row.kind === "extension-notice" && row.text === old.text && row.severity === old.severity && sameDisplay) return old;
-      if (row.kind === "assistant" && !row.rich && !old.rich && row.text === old.text && sameDisplay) return old;
+      if (row.kind === "assistant" && !row.mergedParts && !old.mergedParts && !row.rich && !old.rich && row.text === old.text && sameDisplay) return old;
       if (row.kind === "tool" && !expanded.has(row.id) && sameDisplay &&
           row.name === old.name && row.status === old.status && row.hint === old.hint) return old;
       if (row.kind === "assistant" && !row.rich && !row.streaming &&
