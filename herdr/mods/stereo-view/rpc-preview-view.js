@@ -931,8 +931,11 @@ export class RpcPreviewView {
     if (this.applyingLiveRows && column.follow) this.scrollEnd(column);
     const nextAnchor = stable && index.get(this.savedRowId(stable.id));
     if (nextAnchor !== undefined && !column.follow && !column.anchor) {
-      column.reflowAnchor = { id: this.savedRowId(stable.id), within: stable.within };
-      this.scrollColumnTo(column, Math.max(0, starts[nextAnchor] + stable.within), "history anchor");
+      const target = Math.max(0, starts[nextAnchor] + stable.within);
+      if (column.reflowAnchor || Math.abs(target - offset) >= 1) {
+        column.reflowAnchor = { id: this.savedRowId(stable.id), within: stable.within };
+        this.scrollColumnTo(column, target, "history anchor");
+      }
     }
     return true;
   }
