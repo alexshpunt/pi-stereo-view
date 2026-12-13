@@ -43,6 +43,7 @@ const REQUEST_FIELDS = ["flowId", "opId", "baseRevision", "draft", "response", "
  */
 export class AskBridgeHub {
   private readonly server: Server;
+  private readonly connections = new Set<Socket>();
   private plugin: Socket | undefined;
   private epoch = "";
   private seq = 0;
@@ -63,7 +64,11 @@ export class AskBridgeHub {
     this.path = path;
     this.onWaitChanged = onWaitChanged;
     this.onClosed = onClosed;
-    this.server = createServer(socket => this.accept(socket));
+    this.server = createServer(socket => {
+      this.connections.add(socket);
+      socket.once("close", () => this.connections.delete(socket));
+      this.accept(socket);
+    });
   }
 
   /** Listen inside `directory`, which the caller created with mode 0700. */
@@ -97,12 +102,13 @@ export class AskBridgeHub {
   /** Drop the extension's connection; it dials again by itself. */
   disconnectPlugin(): void { this.plugin?.destroy(); }
 
-  close(): void {
-    this.server.close();
-    this.plugin?.destroy();
+  close(): Promise<void> {
+    const closed = new Promise<void>(resolve => this.server.close(() => resolve()));
+    for (const socket of this.connections) socket.destroy();
     this.views.clear();
     for (const item of this.pending.values()) { clearTimeout(item.timer); item.resolve(unknownOutcome("The ask channel closed")); }
     this.pending.clear();
+    return closed;
   }
 
   // Extension side ------------------------------------------------------------------------
