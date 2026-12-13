@@ -42,6 +42,7 @@ export function serveStagedPane(_file, _view, directory, port) {
 `);
   const root = spawn(process.execPath, ["--input-type=module", "--eval", supervisor, "--", JSON.stringify({
     runtime: pathToFileURL(runtime).href, view: "tui", cwd: work, args: [], headless: true,
+    hc: "/usr/bin/true", terminal: "fixture", lock: join(work, "session.lock"),
   })], { stdio: ["ignore", "pipe", "pipe"] });
   root.stderr.resume();
   const exited = once(root, "exit");
