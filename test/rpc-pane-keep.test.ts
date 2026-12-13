@@ -4,8 +4,8 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { confirmRecoveryReady, keepRecovery } from "../src/rpc-pane-keep.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { confirmRecoveryReady, keepRecovery, withSocketCore } from "../src/rpc-pane-keep.ts";
 
 type Request = { id: number; method: string; params: Record<string, unknown> };
 type Handler = (request: Request, socket: Socket) => void | Promise<void>;
@@ -71,6 +71,31 @@ function core(advertised: string[], current: unknown = owner): Handler {
 const keep = (ambient = env) => keepRecovery(path, terminal, pid, record, ambient);
 
 describe.skipIf(process.platform !== "linux")("keeping a pane's recovery through its direct Core connection", () => {
+  it.each(["reply", "timeout", "cancel"])("handles a slow Core request: %s", async outcome => {
+    let received!: (value: { request: Request; socket: Socket }) => void;
+    const requestReceived = new Promise<{ request: Request; socket: Socket }>(resolve => { received = resolve; });
+    await listen((request, socket) => { received({ request, socket }); });
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const call = withSocketCore(path, core => core("terminal.get", {}), controller.signal);
+      // Attach rejection handling before advancing the clock.
+      const result: Promise<{ value?: unknown; error?: unknown }> = call.then(value => ({ value }), error => ({ error }));
+      const { request, socket } = await requestReceived;
+      await vi.advanceTimersByTimeAsync(11_000);
+      if (outcome === "reply") {
+        reply(socket, request.id, { ok: true });
+        expect(await result).toEqual({ value: { ok: true } });
+      } else if (outcome === "timeout") {
+        await vi.advanceTimersByTimeAsync(49_000);
+        expect((await result).error).toBeInstanceOf(Error);
+      } else {
+        controller.abort();
+        expect((await result).error).toBeInstanceOf(Error);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it("prefixes a durable record only after hello and the owner read on the same connection", async () => {
     const requests = await listen(core(features));
     await keep();

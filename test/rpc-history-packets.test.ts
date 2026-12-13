@@ -42,8 +42,25 @@ it("names the stalled operation and cancels its resources even when unchanged co
       const traffic = setInterval(() => { advance(20); advance(5); }, 1000);
       signal.addEventListener("abort", () => { cancelled = true; clearInterval(traffic); resolve(undefined); });
     }));
-    const checked = expect(result).rejects.toThrow("No progress for 10 seconds while indexing older history");
-    await vi.advanceTimersByTimeAsync(10_000);
+    const checked = expect(result).rejects.toThrow("indexing older history");
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(cancelled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await checked;
+    expect(cancelled).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+it("cancels a history wait immediately when its owner closes", async () => {
+  vi.useFakeTimers();
+  try {
+    const owner = new AbortController();
+    let cancelled = false;
+    const result = progressing("reading history", signal => new Promise(() => {
+      signal.addEventListener("abort", () => { cancelled = true; });
+    }), undefined, owner.signal);
+    const checked = expect(result).rejects.toMatchObject({ name: "AbortError" });
+    owner.abort();
     await checked;
     expect(cancelled).toBe(true);
     expect(vi.getTimerCount()).toBe(0);

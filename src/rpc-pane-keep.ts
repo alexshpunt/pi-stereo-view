@@ -1,6 +1,7 @@
 import { createConnection } from "node:net";
 import { basename, isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { WAIT_LIMIT_MS } from "./rpc-wait-limit.mjs";
 
 /** The Core's recovery record (herdr-core crash report, section 2.1) as far as a pane sets it. */
 export type RecoveryRecord = { command: string[]; folder: string; env: Record<string, string> };
@@ -9,9 +10,6 @@ type CoreCall = <T = unknown>(method: string, params: Record<string, unknown>) =
 type Pending = { reply(packet: unknown): void; fail(error: Error): void };
 type TerminalOwner = { state?: string; keep?: boolean; pid?: number; argv?: unknown; exit_fallback?: { env_policy?: string }; recovery?: { revision?: number } };
 
-const TIMEOUT_MS = 2500;
-// Recovery readiness waits up to 5s for the holder, then flushes Core's saved state.
-const READY_TIMEOUT_MS = 10_000;
 const READY_RETRY_MIN_MS = 100;
 const READY_RETRY_MAX_MS = 1000;
 const RECORD_FEATURE = "recovery_record";
@@ -74,8 +72,7 @@ export async function withSocketCore<T>(socket: string, operation: (call: CoreCa
     const id = ++nextId;
     const request = JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
     const settle = () => { clearTimeout(timer); pending = undefined; };
-    const timer = setTimeout(() => fail(new CoreTransportError("Core did not answer.")),
-      method === "terminal.recovery_ready" ? READY_TIMEOUT_MS : TIMEOUT_MS);
+    const timer = setTimeout(() => fail(new Error(`Timed out waiting for Core ${method}.`)), WAIT_LIMIT_MS);
     pending = {
       fail: error => { settle(); reject(error); },
       reply(value) {
@@ -119,17 +116,25 @@ async function sendRecoveryReady(core: CoreCall, terminal: string, pid: number, 
 /** Retries while this route is live, checking Core's capabilities and current root again after each outage. */
 export async function confirmRecoveryReady(socket: string, terminal: string, pid: number, scope: string, signal: AbortSignal): Promise<void> {
   let delay = READY_RETRY_MIN_MS;
-  for (;;) {
-    signal.throwIfAborted();
-    try {
-      await withSocketCore(socket, core => sendRecoveryReady(core, terminal, pid, scope), signal);
-      return;
-    } catch (error) {
-      if (!(error instanceof CoreTransportError) && !(error instanceof CoreReplyError && error.kind === "unavailable")) throw error;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), WAIT_LIMIT_MS);
+  const combined = AbortSignal.any([signal, deadline.signal]);
+  try {
+    for (;;) {
+      combined.throwIfAborted();
+      try {
+        await withSocketCore(socket, core => sendRecoveryReady(core, terminal, pid, scope), combined);
+        return;
+      } catch (error) {
+        if (!(error instanceof CoreTransportError) && !(error instanceof CoreReplyError && error.kind === "unavailable")) throw error;
+      }
+      await sleep(delay, undefined, { signal: combined });
+      delay = Math.min(delay * 2, READY_RETRY_MAX_MS);
     }
-    await sleep(delay, undefined, { signal });
-    delay = Math.min(delay * 2, READY_RETRY_MAX_MS);
-  }
+  } catch (error) {
+    if (deadline.signal.aborted && !signal.aborted) throw new Error("Timed out waiting for Core recovery readiness.");
+    throw error;
+  } finally { clearTimeout(timer); }
 }
 
 function loginPrefix(env: NodeJS.ProcessEnv): string[] | undefined {
