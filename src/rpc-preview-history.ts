@@ -74,7 +74,21 @@ export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId
   originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; responseUsage?: string; durationMs?: number; nested?: ToolTree; placeholder?: true; usagePending?: true;
   /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
   terminals?: TerminalEnd[] };
+// Pi appends these hints after a blank line when normalizing prompt images.
+// Restrict removal to that trailing hint block and leave conversion hints intact.
+function withoutImageResizeNotes(text: string, imageCount: number): string {
+  if (!imageCount) return text;
+  const resize = /^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d{2} to map to original image\.\]$/;
+  const conversion = /^\[Image converted from [^\]\n]+ to [^\]\n]+\.\]$/;
+  const start = text.lastIndexOf("\n\n");
+  if (start < 0) return text;
+  const lines = text.slice(start + 2).split("\n");
+  if (!lines.every(line => resize.test(line) || conversion.test(line))) return text;
+  const kept = lines.filter(line => !resize.test(line));
+  return text.slice(0, start) + (kept.length ? `\n\n${kept.join("\n")}` : "");
+}
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
+  severity?: "error";
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true;
   /** Internal image sources; the wire projection exposes only their count. */
   userImages?: ContentBlock[]; fileAttachments?: string[] };
@@ -185,9 +199,10 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     const timestamp = messageTime(message.timestamp, savedAt);
     if (message.role === "user") {
       const content = message.content ?? "";
-      const copyText = typeof content === "string" ? content : content.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
+      const rawText = typeof content === "string" ? content : content.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
       const truncated = !!message.contentSpan || Array.isArray(content) && content.some(block => !!block.textSpan);
       const userImages = Array.isArray(content) ? content.filter(block => block?.type === "image") : [];
+      const copyText = withoutImageResizeNotes(rawText, userImages.length);
       const { text, fileAttachments } = displayPasteAttachments(copyText, userImages.length, truncated);
       if (text || userImages.length || fileAttachments?.length) {
         if (sendReceipt?.mode !== "steer" || !turn.turn) turn = advanceTranscriptTurn(turn, "input");
@@ -262,6 +277,8 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       }
     }
     if (diagnostic || ["error", "aborted"].includes(stop ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
+      timestamp, ...(options.stableIds ? { entryId } : {}),
+      ...(stop === "error" ? { severity: "error" as const } : {}),
       text: stop === "length" ? "Response was truncated before completion."
         : message.errorMessage || (stop === "aborted" ? "Turn stopped." : "The reply failed."),
       ...(stop !== "length" && message.errorMessageSpan ? { textSpans: [message.errorMessageSpan] } : {}),

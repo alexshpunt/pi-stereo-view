@@ -212,7 +212,7 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
   if (a.kind === "session-card" && b.kind === "session-card" &&
       (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr)) return false;
   return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
-    a.text === b.text && a.copyText === b.copyText && sameUserImages(a.userImages, b.userImages) &&
+    a.text === b.text && a.severity === b.severity && a.copyText === b.copyText && sameUserImages(a.userImages, b.userImages) &&
     JSON.stringify(a.fileAttachments) === JSON.stringify(b.fileAttachments) && a.streaming === b.streaming &&
     a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage &&
     a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
@@ -1448,7 +1448,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         } else if (op === "copy") {
           const projected = typeof id === "string" ? lookupRow(id) : undefined;
           const row = projected && await exactCopyRow(projected, closed.signal);
-          if (!row || row.kind === "tool" || row.kind === "notice" || (row.kind === "user" && row.pendingSend)) {
+          if (!row || row.kind === "tool" || (row.kind === "notice" && row.severity !== "error") || (row.kind === "user" && row.pendingSend)) {
             throw new Error("This message is no longer available");
           }
           result = { text: row.kind === "reasoning" || row.kind === "user" ? row.text : row.copyText ?? row.text };

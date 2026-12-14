@@ -2,7 +2,7 @@ import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { HistoryRow, TextRow } from "./rpc-preview-history.ts";
 
 export type NoticeSeverity = "info" | "warning" | "error";
-export type ExtensionNoticeRow = Omit<TextRow, "kind"> & {
+export type ExtensionNoticeRow = Omit<TextRow, "kind" | "severity"> & {
   kind: "extension-notice";
   lane: "chat";
   severity: NoticeSeverity;
