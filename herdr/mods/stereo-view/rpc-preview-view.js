@@ -96,7 +96,6 @@ const CLOCK_BUTTON_HEIGHT = 24;
 const CLOCK_APPROXIMATE_WIDTH = 6;
 const RICH_PART_GAP = 14;
 const BLOCK_INSET = 6; // Inset content inside the highlight, not the stripe gap.
-const SPLIT_CHAT_INSET = 4; // Keep a small clearance at the pane edge.
 const ACTIVITY_DIVIDER_GAP = 8;
 const ACTIVITY_SCROLL_GUTTER = 16; // Thumb up to 8 DIP wide, with 8 DIP clear before content.
 const INSET = 20; // Shared side gutter for history and the composer.
@@ -129,6 +128,8 @@ const TOOL_LIGHT_SIZE = 10; // Status halo; the solid centre remains smaller.
 const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
+// The toggle overlays Chat; reserve its control width plus a small gap on both sides.
+const CHAT_SIDE_INSET = ACTION_HEIGHT + 5 - BLOCK_INSET;
 const NESTED_HOVER_INSET = 4;
 const NESTED_ROW_BLEED = 6;
 const ACTIVITY_ROW_EXTRA_BLEED = 3; // Shared side inset for Activity bands and cards; leaves room around the clock.
@@ -958,7 +959,7 @@ export class RpcPreviewView {
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
     const hidden = this.activity && !this.splitLayout().open;
-    const lane = collapseErrorRows(projected).filter(row => {
+    const lane = collapseErrorRows(projected.filter(row => {
       if (this.usageOnlyRow(row)) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
@@ -967,7 +968,7 @@ export class RpcPreviewView {
       if (row.kind === "delivery") return false;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
-    });
+    }));
     if (column === this.activity) this.sortActivityTimes(lane);
     if (this.activity && column === this.chat) {
       let replyIndex;
@@ -1085,7 +1086,8 @@ export class RpcPreviewView {
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
     if (isErrorRow(row)) {
       const details = this.errorDetails.get(row.id)?.text ?? row.text;
-      const lines = this.expanded.has(row.id) ? details.split("\n").length : 0;
+      const lines = this.expanded.has(row.id)
+        ? details.split("\n").length + (row.errorOccurrences ? row.errorOccurrences.length + 2 : 0) : 0;
       return 2 * CARD_INSET + this.toolHeight() + lines * line;
     }
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(),
@@ -1118,7 +1120,7 @@ export class RpcPreviewView {
         this.turnInset() - ACTIVITY_SCROLL_GUTTER - 2 * BLOCK_INSET);
     }
     if (this.activity && column) return width > 0
-      ? Math.max(1, width - this.chatSideInset() - SPLIT_CHAT_INSET - 2 * BLOCK_INSET) : MAX_TRANSCRIPT_WIDTH;
+      ? Math.max(1, width - 2 * (CHAT_SIDE_INSET + BLOCK_INSET)) : MAX_TRANSCRIPT_WIDTH;
     return width > 0 ? Math.max(1, Math.min(MAX_TRANSCRIPT_WIDTH, width - 2 * INSET)) : MAX_TRANSCRIPT_WIDTH;
   }
 
@@ -1132,11 +1134,6 @@ export class RpcPreviewView {
     const requested = this.display?.activitySideGap ?? DEFAULT_ACTIVITY_GAP;
     return Math.max(ACTIVITY_DIVIDER_GAP, fitActivityGap(requested, this.splitLayout().activityWidth,
       MIN_ACTIVITY_HEADER_BODY + this.turnInset() + ACTIVITY_SCROLL_GUTTER + 2 * BLOCK_INSET));
-  }
-
-  chatSideInset() {
-    const { stripeLeft } = rpcTurnStripeGeometry(this.turnStripeWidth(), false);
-    return Math.max(SPLIT_CHAT_INSET, -stripeLeft);
   }
 
   turnInset() {
@@ -3053,7 +3050,10 @@ export class RpcPreviewView {
       card.child(header);
       if (open) {
         const body = details?.loading ? "Loading error details…" : details?.error ? `Could not load error details: ${details.error}` : details?.text ?? row.text;
-        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(body)).selectable(true).scrollable(false);
+        const occurrences = row.errorOccurrences?.map(occurrence =>
+          this.visibleClock({ kind: row.kind, ...occurrence }) || messageClock(occurrence.timestamp) || "Time unavailable");
+        const text = occurrences ? `Occurrences:\n${occurrences.join("\n")}\n\n${body}` : body;
+        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(text)).selectable(true).scrollable(false);
         card.child(div().pt(PART_GAP).child(this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column)));
       }
       content.child(card);
@@ -3168,8 +3168,8 @@ export class RpcPreviewView {
       addStripe(stripe, mark);
     }
     return v_flex().w_full().h(column.sizes[index])
-      .pl(activityColumn ? this.activityGap() : unifiedTypography ? this.chatSideInset() : INSET)
-      .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : unifiedTypography ? SPLIT_CHAT_INSET : INSET)
+      .pl(activityColumn ? this.activityGap() : unifiedTypography ? CHAT_SIDE_INSET : INSET)
+      .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : unifiedTypography ? CHAT_SIDE_INSET : INSET)
       .when(index === 0, el => el.pt(GAP)).when(!activityColumn, el => el.items_center())
       .when(unifiedTypography, el => el.overflow_x_hidden()).when(!unifiedTypography, el => el.overflow_hidden())
       .child(slot);
@@ -3508,7 +3508,7 @@ export class RpcPreviewView {
       }
       const gutterProbe = activity ? this.activityMetricGutterProbe(t) : null;
       if (gutterProbe) area.child(gutterProbe);
-      if (this.activity && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
+      if (this.activity && jump && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
       if (!this.activity && jump) area.child(this.jumpControl(column, t, jump));
     } else if (!rows.length) {
       const empty = this.historyLoadError ?? (this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
@@ -3679,9 +3679,9 @@ export class RpcPreviewView {
       area.child(history);
       if (footer !== null && this.height > 0) {
         if (split.open) {
-          if (!this.chat.follow) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
-          if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
-        } else area.child(this.historyFade(t));
+          if (chatJump) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
+          if (activityJump) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
+        } else if (chatJump) area.child(this.historyFade(t));
       }
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
