@@ -15,20 +15,23 @@ export class ProcessBridgeHub {
   private readonly pending = new Map<string, Pending>();
   private readonly actions = new Map<string, { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
   get connected(): boolean { return !!this.plugin && !this.plugin.destroyed; }
+  get snapshotReady(): boolean { return this.connected && this.snapshot !== undefined; }
   get subscriberCount(): number { return this.views.size; }
   private serial = 0;
-  private readonly token = randomBytes(24).toString("hex");
+  private readonly token: string;
   private readonly path: string;
-  private constructor(path: string) {
+  private constructor(path: string, token?: string) {
     this.path = path;
+    this.token = token ?? randomBytes(24).toString("hex");
     this.server = createServer(socket => {
       this.connections.add(socket);
       socket.once("close", () => this.connections.delete(socket));
       this.accept(socket);
     });
   }
-  static async listen(directory: string): Promise<ProcessBridgeHub> {
-    const hub = new ProcessBridgeHub(join(directory, "p"));
+  static async listen(directory: string, token?: string): Promise<ProcessBridgeHub> {
+    if (token !== undefined && !token) throw new Error("Invalid process bridge token");
+    const hub = new ProcessBridgeHub(join(directory, "p"), token);
     await new Promise<void>((resolve, reject) => { hub.server.once("error", reject); hub.server.listen(hub.path, resolve); });
     return hub;
   }

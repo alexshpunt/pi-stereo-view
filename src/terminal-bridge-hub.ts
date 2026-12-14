@@ -51,12 +51,13 @@ export class TerminalBridgeHub {
   private readonly views = new Map<Socket, { stale: boolean; watching: Set<string> }>();
   private readonly watchers = new Map<string, Set<Socket>>();
   private nextRequest = 0;
-  readonly token = randomBytes(16).toString("hex");
+  readonly token: string;
 
   readonly path: string;
 
-  private constructor(path: string) {
+  private constructor(path: string, token?: string) {
     this.path = path;
+    this.token = token ?? randomBytes(16).toString("hex");
     this.server = createServer(socket => {
       this.connections.add(socket);
       socket.once("close", () => this.connections.delete(socket));
@@ -65,8 +66,9 @@ export class TerminalBridgeHub {
   }
 
   /** Listen inside `directory`, which the caller created with mode 0700. */
-  static async listen(directory: string, onError?: (error: Error) => void): Promise<TerminalBridgeHub> {
-    const hub = new TerminalBridgeHub(join(directory, "t"));
+  static async listen(directory: string, onError?: (error: Error) => void, token?: string): Promise<TerminalBridgeHub> {
+    if (token !== undefined && !token) throw new Error("Invalid terminal bridge token");
+    const hub = new TerminalBridgeHub(join(directory, "t"), token);
     await new Promise<void>((resolve, reject) => {
       let listening = false;
       hub.server.on("error", error => {
@@ -85,6 +87,7 @@ export class TerminalBridgeHub {
   }
 
   get connected(): boolean { return this.plugin !== undefined; }
+  get snapshotReady(): boolean { return this.connected && this.generation !== ""; }
 
   /** The terminals the plugin has reported so far. */
   current(): TerminalItem[] { return [...this.items.values()]; }

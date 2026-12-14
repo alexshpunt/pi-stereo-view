@@ -10,6 +10,7 @@ const string: Check = value => typeof value === "string";
 const id: Check = value => typeof value === "string" && value.length > 0;
 const boolean: Check = value => typeof value === "boolean";
 const number: Check = value => typeof value === "number" && Number.isFinite(value);
+const decimal: Check = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)$/.test(value);
 const natural: Check = value => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const positive: Check = value => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const oneOf = (...values: unknown[]): Check => value => values.includes(value);
@@ -28,6 +29,8 @@ const fenceFields = { brokerGeneration: id, paneId: id };
 const boundary = shape({ dev: natural, ino: natural, size: natural });
 const bridgeTokens = shape({ terminal: id, ask: id }, { process: id });
 const targets = shape({ terminal: id, ask: id }, { process: id });
+const bridgeConnection = shape({ connected: boolean, everConnected: boolean });
+const bridgeState = shape({ terminal: bridgeConnection, ask: bridgeConnection, process: bridgeConnection });
 const controller = shape({ cwd: id, agentDir: id, directory: id, model: string, thinking: string,
   leafId: nullable(string), initialBoundary: nullable(boundary), bridgeTokens },
   { terminal: string, piVersion: string, verboseStartup: boolean, holdWritesUntilReady: boolean });
@@ -38,9 +41,10 @@ const fenced = (required: Shape = {}, optional?: Shape, raw?: Schema["raw"]): Sc
 
 const stubSchemas: Record<SharedPaneStubMessage["type"], Schema> = {
   register: { required: { protocolVersion: oneOf(SHARED_PANE_PROTOCOL_VERSION), registrationCapability: id, core,
-    paneId: id, rootPid: positive, childId: id, childPid: positive, sessionId: id, sessionFile: id,
-    headless: boolean, controller, attachment: oneOf("initial", "reattach"), stream: position, turnStart: nullable(position) } },
+    paneId: id, rootPid: positive, childId: id, childPid: positive, childStartTime: decimal, sessionId: id, sessionFile: id,
+    headless: boolean, controller, attachment: oneOf("initial", "reattach"), stream: position, turnStart: nullable(position) }, optional: { bridgeState } },
   record: fenced({ epoch: id, sequence: positive, byteLength: positive }, undefined, true),
+  "history-head": fenced({ epoch: id, sequence: positive, byteLength: positive }, undefined, true),
   gap: fenced({ requested: position, earliestAvailable: nullable(position), reason: oneOf("epoch", "missing", "quota", "storage", "malformed") }),
   "pending-ui-upsert": fenced({ revision: natural, requestId: id, byteLength: positive }, undefined, true),
   "pending-ui-remove": fenced({ revision: positive, requestId: id }),
@@ -91,6 +95,12 @@ export function decodeSharedPaneMessage(frame: SharedBrokerFrame, direction: "st
   const schema = Object.hasOwn(schemas, message.type) ? schemas[message.type] : undefined;
   if (!schema) throw new Error("Unknown shared pane message");
   if (!shape({ type: oneOf(message.type), ...schema.required }, schema.optional)(message)) throw new Error("Invalid shared pane message fields");
+  if (message.type === "register") {
+    if ((message.attachment === "reattach") !== Object.hasOwn(message, "bridgeState")) throw new Error("Invalid bridge recovery state");
+    if (message.bridgeState && Object.values(message.bridgeState as Record<string, { connected: boolean; everConnected: boolean }>).some(value => value.connected && !value.everConnected)) {
+      throw new Error("Invalid bridge recovery state");
+    }
+  }
   const needsRaw = typeof schema.raw === "function" ? schema.raw(message) : schema.raw === true;
   if (needsRaw !== (typeof frame.raw === "string") || needsRaw !== Object.hasOwn(message, "byteLength")) {
     throw new Error("Invalid shared pane payload");

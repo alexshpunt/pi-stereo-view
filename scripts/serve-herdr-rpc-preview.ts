@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -261,18 +262,28 @@ export type LivePane = {
   ready(signal: AbortSignal): Promise<void>;
   status(state: "idle" | "working" | "blocked" | "error"): void;
   exit(reason?: string): void;
-  stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number, attempt?: string): void;
+  stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number, attempt?: string): void | Promise<void>;
 };
 
-export type AttachedPane = Omit<LivePane, "directory" | "cwd" | "launch" | "spawn"> & {
+export type AttachedPane = Omit<LivePane, "directory" | "cwd" | "launch" | "spawn" | "sessionBoundary"> & {
+  sessionBoundary?: SessionBoundary;
   directory: string;
   cwd: string;
   /** The pane's own agent directory, not the broker's ambient settings. */
   agentDir: string;
+  /** Shared by the broker; the controller closes only its own index handle. */
+  historyIndexPool?: import("../src/rpc-history-index.ts").RpcHistoryIndexPool;
+  /** Stable Pi-side credentials supplied by the stub across broker restarts. */
+  bridgeTokens?: { terminal: string; ask: string; process?: string };
   /** Core-visible pane root, which remains the route owner. */
   ownerPid: number;
   /** Initial attachment requires the complete output stream from process start, with no prior commands. */
   attachment: "initial" | "reattach";
+  recovery?: {
+    bridges: Record<"terminal" | "ask" | "process", { connected: boolean; everConnected: boolean }>;
+    waitForReplay(signal: AbortSignal): Promise<void>;
+    registerDialogs(handlers: { upsert(packet: Record<string, unknown>): boolean; remove(id: string): void }): void;
+  };
   /** Connect stable stub-owned bridge proxies and return the already-running Pi transport. */
   connect(bridges: NodeJS.ProcessEnv): Promise<import("../src/rpc-pane-process.ts").RpcPaneProcess>;
   /** Register a controller-only shutdown; the stub retains ownership of Pi. */
@@ -287,7 +298,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
 /** Attach to a freshly started, stub-owned child without taking ownership of its lifetime. */
 export async function attachRpcPane(live: AttachedPane): Promise<void> {
   // Saved history is not proof of streaming, pending dialogs, or uncertain commands.
-  if (live.attachment !== "initial") throw new Error("Pi reattachment requires replay and transient-state recovery.");
+  if (live.attachment === "reattach" && !live.recovery) throw new Error("Pi reattachment requires replay and transient-state recovery.");
+  if (live.attachment === "initial" && !live.sessionBoundary) throw new Error("Initial attachment requires a history boundary.");
   if (!Number.isSafeInteger(live.ownerPid) || live.ownerPid <= 0) throw new Error("Invalid pane owner PID.");
   return runRpcPane([], live);
 }
@@ -300,10 +312,12 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
   let earlyChannelFailure: string | undefined;
   let channelFailed = (reason: string) => { earlyChannelFailure ??= reason; };
   // Pi dials this private socket; its endpoint travels in Pi's environment, never through RPC output.
-  const hub = await TerminalBridgeHub.listen(directory, error => channelFailed(`Terminal bridge server failed: ${error.message}`));
-  const processHub = live?.headless ? await ProcessBridgeHub.listen(directory) : undefined;
+  const bridgeTokens = live && "connect" in live ? live.bridgeTokens : undefined;
+  if (bridgeTokens && live?.headless && !bridgeTokens.process) throw new Error("Headless pane requires a process bridge token");
+  const hub = await TerminalBridgeHub.listen(directory, error => channelFailed(`Terminal bridge server failed: ${error.message}`), bridgeTokens?.terminal);
+  const processHub = live?.headless ? await ProcessBridgeHub.listen(directory, bridgeTokens?.process) : undefined;
   const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint,
-    error => channelFailed(`Ask bridge server failed: ${error.message}`));
+    error => channelFailed(`Ask bridge server failed: ${error.message}`), bridgeTokens?.ask);
   const bridges = { ...hub.env(), ...askHub.env(), ...(processHub?.env() ?? {}) };
   const fresh = live && "launch" in live ? live : undefined;
   let pi: import("../src/rpc-pane-process.ts").RpcPaneProcess | ChildProcessByStdio<Writable, Readable, null>;
@@ -348,7 +362,11 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
   let catalogueSessionId: string | undefined;
   let directBash = false;
   let acknowledgeDialog: (() => void) | undefined;
+  let recoveryHead: CapturedHead | undefined;
   const dialogs = new RpcDialogs(wake);
+  if (attaching && live.attachment === "reattach") live.recovery!.registerDialogs({
+    upsert: packet => dialogs.add(packet), remove: id => dialogs.remove(id),
+  });
   let mutation = false;
   let aborting = false;
   let modelList: Model[] = [];
@@ -525,7 +543,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
 
   function scheduleAskCheckpoint(): void {
     askCheckpointPending = true;
-    if (askCheckpointRunning || !attached) return;
+    if (askCheckpointRunning || !attached || !readyForWrites) return;
     askCheckpointRunning = true;
     void (async () => {
       while (askCheckpointPending && !closing && !shuttingDown) {
@@ -565,16 +583,18 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
     } finally { requestedHeads.delete(id); requestedContexts.delete(id); }
   }
 
-  function commit(captured: CapturedHead, signal?: AbortSignal, progress?: (n: number) => void): Promise<void> {
+  function commit(captured: CapturedHead, signal?: AbortSignal, progress?: (n: number) => void, requireComplete = false): Promise<void> {
     const file = session?.sessionFile;
     const run = savingTail.then(async () => {
       if (closing || !file || file !== session?.sessionFile || captured.head.sessionId !== session?.sessionId ||
           (activeHead?.revision ?? 0) >= captured.revision) return;
       const previous = dataSource;
-      const source = historyFile === file && previous ? previous : new RpcHistoryWindowSource(file, historyIndexRoot);
+      const source = historyFile === file && previous ? previous : new RpcHistoryWindowSource(file, historyIndexRoot,
+        live && "connect" in live ? live.historyIndexPool : undefined);
       let window: HistoryWindow;
       try {
         window = await source.tail(captured.head, signal, progress);
+        if (requireComplete && !window.complete) throw new Error("Recovered history head is not in the saved session");
         if (closing || file !== session?.sessionFile || captured.head.sessionId !== session?.sessionId) {
           if (source !== previous) await source.close().catch(() => undefined);
           return;
@@ -702,6 +722,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
         const head = event.statusText && parseHistoryHead(event.statusText);
         if (head) {
           const captured = { head, cutoff: history.checkpointCutoff(), revision: ++headRevision };
+          if (attaching && live.attachment === "reattach" && head.sessionId === live.identity.sessionId) recoveryHead = captured;
           if (head.phase === "requested" && head.request && requestedHeads.has(head.request)) {
             requestedHeads.set(head.request, captured);
             if (head.sessionId === session?.sessionId) history.observeNoticeHead(head.sessionId, head.leafId, captured.cutoff);
@@ -1327,7 +1348,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
               }
               if (!current.model || !current.thinkingLevel) throw new Error("Pi did not report its model and reasoning level.");
               if (performance.now() >= beforeExpiry) throw new Error("The switch took too long. Try again.");
-              live.stop(message.mode, { model: modelKey(current.model), thinking: current.thinkingLevel }, beforeExpiry, attempt);
+              await live.stop(message.mode, { model: modelKey(current.model), thinking: current.thinkingLevel }, beforeExpiry, attempt);
               returnCommitted = true;
               // Commit cannot depend on the viewer staying connected or reading its reply.
               clients.delete(socket);
@@ -1747,20 +1768,34 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       advanceStartup("loading Pi RPC controls"), readiness.signal);
     if (!session) throw new RpcPaneStartupError("controls");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
-      !live.headless && (!session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking))) {
+      !("connect" in live && live.attachment === "reattach") && !live.headless &&
+      (!session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking))) {
       throw new RpcPaneStartupError("selection");
     }
     if (live && !writableCommand) throw new RpcPaneStartupError("composer");
     assets.setSession(session.sessionId);
     startupPhase = "history";
     await progressing("reading the saved history window", async (signal, report) => {
-      const captured = await requestHistoryHead(live?.identity.leafId);
-      report(1); // The writer's correlated head arrived, independent of the index.
-      if (live && !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head)) {
+      const reattaching = !!live && "connect" in live && live.attachment === "reattach";
+      if (reattaching) await (live as AttachedPane).recovery!.waitForReplay(signal);
+      const captured = reattaching ? recoveryHead : await requestHistoryHead(live?.identity.leafId);
+      report(1);
+      if (!captured || reattaching && !captured.head.boundary) throw new RpcPaneStartupError("position");
+      if (reattaching && live) {
+        const snapshot = await HistorySnapshot.open(live.identity.sessionFile, { boundary: captured.head.boundary!, allowAppend: true });
+        try {
+          const first = await snapshot.scan({ direction: "forward", maxBytes: 64 * 1024, signal }).next();
+          const data = first.value && await snapshot.read(first.value, 64 * 1024, signal);
+          const header = data && JSON.parse(data.toString("utf8"));
+          if (!header || header.type !== "session" || header.id !== live.identity.sessionId) throw new RpcPaneStartupError("position");
+          await snapshot.verify();
+        } finally { await snapshot.close(); }
+      }
+      if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head))) {
         throw new RpcPaneStartupError("position");
       }
       report(2);
-      await commit(captured, signal, bytes => report(2 + bytes));
+      await commit(captured, signal, bytes => report(2 + bytes), reattaching);
     }, advanceStartup("reading the saved history window"), readiness.signal);
     if (live && startupFault) throw startupFault;
     startupPhase = "socket";
@@ -1782,9 +1817,25 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
     } else console.log(JSON.stringify({ socket: path, piPid: pi.pid, sessionId: session.sessionId, mode: "rpc" }));
     if (startupFault) throw startupFault;
     attached = true;
-    if (askCheckpointPending) scheduleAskCheckpoint();
+    // Events can arrive while the first saved window is being indexed. Once live
+    // head handling is enabled, install any later checkpoint observed meanwhile.
+    if (live && "connect" in live && live.attachment === "reattach" && recoveryHead &&
+        recoveryHead.revision > (activeHead?.revision ?? 0)) {
+      await commit(recoveryHead, readiness.signal, undefined, true);
+    }
+    if (live && "connect" in live && live.attachment === "reattach") {
+      const expected = live.recovery!.bridges;
+      await visibleWait("restoring Pi bridges", async () => {
+        while ((expected.terminal.everConnected && !hub.snapshotReady) ||
+          (expected.ask.everConnected && !askHub.snapshotReady(live.identity.sessionId)) ||
+          (expected.process.everConnected && !processHub?.snapshotReady)) {
+          await sleep(50, undefined, { signal: readiness.signal });
+        }
+      });
+    }
     if (live) await visibleWait("Core recovery readiness", () => live.ready(readiness.signal));
     readyForWrites = true;
+    if (askCheckpointPending) scheduleAskCheckpoint();
     if (live?.headless) headlessMessages.start();
     wake();
   } catch (error) {
