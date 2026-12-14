@@ -1095,6 +1095,7 @@ export class RpcPreviewView {
   }
 
   savedRowId(id) {
+    if (id?.startsWith("agent:")) return `agent:${this.savedRowId(id.slice(6))}`;
     if (!id?.startsWith("p:")) return id;
     const dot = id.indexOf(".");
     const base = dot < 0 ? id : id.slice(0, dot);
