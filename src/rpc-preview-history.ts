@@ -76,7 +76,7 @@ export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId
   terminals?: TerminalEnd[] };
 // Pi appends these hints after a blank line when normalizing prompt images.
 // Restrict removal to that trailing hint block and leave conversion hints intact.
-function withoutImageResizeNotes(text: string, imageCount: number): string {
+export function withoutImageResizeNotes(text: string, imageCount: number): string {
   if (!imageCount) return text;
   const resize = /^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d{2} to map to original image\.\]$/;
   const conversion = /^\[Image converted from [^\]\n]+ to [^\]\n]+\.\]$/;
@@ -91,7 +91,7 @@ export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text:
   severity?: "error";
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true;
   /** Internal image sources; the wire projection exposes only their count. */
-  userImages?: ContentBlock[]; fileAttachments?: string[] };
+  userImages?: ContentBlock[]; fileAttachments?: string[]; queuedPreviews?: { name: string; source: string }[] };
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string;
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
