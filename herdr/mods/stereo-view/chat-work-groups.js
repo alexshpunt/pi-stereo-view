@@ -21,6 +21,7 @@ export function chatWorkGroups(rows, live = { active: false }) {
   let work;
   let anchor = 'start';
   let lastKind = '';
+  let workHasReasoning = false;
 
   const ensureAgent = () => {
     if (!agent) {
@@ -34,12 +35,13 @@ export function chatWorkGroups(rows, live = { active: false }) {
   const finishWork = boundary => {
     if (!work) return;
     work.state = 'done';
-    work.label = work.hasTools ? 'worked' : 'thought';
+    work.label = work.hasTools || !workHasReasoning ? 'worked' : 'thought';
     if (Number.isFinite(boundary) && (work.endedAt === undefined || boundary > work.endedAt)) work.endedAt = boundary;
     if (work.startedAt !== undefined && work.endedAt !== undefined && work.endedAt > work.startedAt) {
       work.duration = work.endedAt - work.startedAt;
     }
     work = undefined;
+    workHasReasoning = false;
   };
 
   for (const row of rows) {
@@ -71,6 +73,7 @@ export function chatWorkGroups(rows, live = { active: false }) {
       const firstMember = work.memberIds.length === 0;
       work.memberIds.push(row.id);
       if (row.kind === 'tool') work.hasTools = true;
+      if (row.kind === 'reasoning') workHasReasoning = true;
       const start = row.kind === 'tool' ? row.startedAt : row.timestamp;
       if (firstMember && Number.isFinite(start)) work.startedAt = start;
       if (Number.isFinite(start) && (work.endedAt === undefined || start > work.endedAt)) work.endedAt = start;
@@ -96,7 +99,7 @@ export function chatWorkGroups(rows, live = { active: false }) {
     }
     // The first group starts when the request was sent, before its first row.
     if (agent?.parts[0] === work && live.startedAt !== undefined) work.startedAt = live.startedAt;
-    work.state = work.hasTools ? 'working' : 'thinking';
+    work.state = work.hasTools || (!workHasReasoning && work.memberIds.length > 0) ? 'working' : 'thinking';
     work.label = work.state;
     work.endedAt = undefined;
   } else {

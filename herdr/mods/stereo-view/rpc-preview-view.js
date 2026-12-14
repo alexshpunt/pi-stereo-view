@@ -1099,7 +1099,8 @@ export class RpcPreviewView {
   paintWork(column, work, t, width, fill, ctx, mono, inBubble) {
     const live = work.state !== "done";
     const open = this.workOpen(work);
-    const milliseconds = live && Number.isFinite(work.startedAt) ? Math.max(0, Date.now() - work.startedAt) : work.duration;
+    const elapsed = live && Number.isFinite(work.startedAt) ? Math.max(0, Date.now() - work.startedAt) : work.duration;
+    const milliseconds = elapsed >= 1000 ? elapsed : undefined;
     const labels = { thinking: "Thinking for", working: "Working for", thought: "Thought for", worked: "Worked for" };
     const label = Number.isFinite(milliseconds) ? labels[work.label] : labels[work.label].replace(/ for$/, "");
     return renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,

@@ -65,7 +65,7 @@ test("work disclosure owns input and shows its original body only when open", ()
   const props = {
     id: "turn-1", label: "Worked for", milliseconds: 12000, live: false, open: false, hovered: false, frame: 0,
     t: { background: "#fff", foreground: "#111", muted: "#888", accent: "#00f", surface: "#eee" },
-    role: defaultTypography.roles["chrome.tab"], semibold: 600, metrics, focus: null,
+    role: defaultTypography.roles["chrome.tab"], metrics, focus: null,
     onHover: () => {}, onToggle: () => { toggles++; }, body, inBubble: true,
   };
   const closed = renderWorkLine(props) as Element;
