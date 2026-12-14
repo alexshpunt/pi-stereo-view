@@ -9,8 +9,7 @@ const work = (value: ChatAgentTurn['parts'][number]) => value as ChatWorkRow;
 describe('Chat work groups', () => {
   it('creates a live thinking group immediately and keeps its identity as reasoning arrives', () => {
     const user = row('u', 'user', { timestamp: 100 });
-    const pending = chatWorkGroups([user, row('placeholder', 'assistant', { placeholder: true, streaming: true })],
-      { active: true, startedAt: 200 });
+    const pending = chatWorkGroups([user], { active: true, startedAt: 200 });
     const first = work(agent(pending[1]).parts[0]);
     expect(first).toMatchObject({ kind: 'work', state: 'thinking', label: 'thinking', startedAt: 200, memberIds: [] });
     const streaming = chatWorkGroups([user, row('r', 'reasoning', { timestamp: 250, streaming: true })],

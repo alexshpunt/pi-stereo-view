@@ -281,9 +281,7 @@ describe("RPC tool activity", () => {
     const history = new RpcPreviewHistory();
     const assistant = { role: "assistant", timestamp: 1_000, content: [] };
     history.receive({ type: "message_start", message: assistant });
-    expect(history.rows()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: "assistant", placeholder: true, usagePending: true }),
-    ]));
+    expect(history.rows()).toEqual([]);
     history.receive({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
     expect(history.rows()).toEqual([expect.objectContaining({ id: "m0.0", kind: "assistant", placeholder: true, usagePending: true })]);
     history.receive({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hello" } });
@@ -310,7 +308,6 @@ describe("RPC tool activity", () => {
     history.receive({ type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } });
     expect(history.rows()).toEqual([
       expect.objectContaining({ kind: "reasoning", streaming: false, clockPending: true }),
-      expect.objectContaining({ kind: "assistant", placeholder: true, usagePending: true }),
     ]);
   });
 
@@ -318,11 +315,10 @@ describe("RPC tool activity", () => {
     const history = new RpcPreviewHistory();
     const assistant = { role: "assistant", content: [] };
     history.receive({ type: "message_start", message: assistant });
-    expect(history.rows().map(row => row.kind)).toEqual(["assistant"]);
+    expect(history.rows().map(row => row.kind)).toEqual([]);
     history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, partial: assistant } });
     expect(history.rows()).toEqual([
       expect.objectContaining({ kind: "tool", placeholder: true, usagePending: true }),
-      expect.objectContaining({ kind: "assistant", placeholder: true, usagePending: true }),
     ]);
     history.receive({ type: "message_end", message: { ...assistant, stopReason: "stop" } });
     expect(history.rows().some(row => row.kind === "reasoning")).toBe(false);
@@ -334,14 +330,13 @@ describe("RPC tool activity", () => {
     const assistant = { role: "assistant", timestamp: 1_000, content: [block] };
     history.receive({ type: "message_start", message: { ...assistant, content: [] } });
     history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, id: "live", toolName: "read" } });
-    const pending = { id: "p:1.pending-chat", kind: "assistant", placeholder: true };
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "generating" }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "generating" }]);
     history.receive({ type: "message_update", assistantMessageEvent: { type: "toolcall_end", contentIndex: 0, toolCall: block } });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "queued" }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "queued" }]);
     history.receive({ type: "message_end", message: assistant });
     history.receive({ type: "tool_execution_start", toolCallId: "live", toolName: "read" });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "running", startedAt: 5_000, startSource: "observed" }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "running", startedAt: 5_000, startSource: "observed" }]);
     history.receive({ type: "tool_execution_end", toolCallId: "live", toolName: "read", isError: true, result: { content: [t("Failed")] } });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "failed", startedAt: 5_000, startSource: "observed" }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", status: "failed", startedAt: 5_000, startSource: "observed" }]);
   });
 });
