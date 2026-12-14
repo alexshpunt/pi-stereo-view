@@ -8,6 +8,7 @@ import { formatWorkDuration, workDotFrame, workDurationCells } from "./chat-work
 const DIGITS = "0123456789";
 const DOT_SIZE = 3;
 const DOT_GAP = 2.5;
+const DOT_BASELINE_RISE = 3; // Align shape bottoms with the text baseline, not the flex box bottom.
 const BODY_RADIUS = 6;
 const BODY_RAIL = 2;
 
@@ -35,7 +36,7 @@ export class WorkDigitMetrics {
 }
 
 function timerInk(element, role, weight) {
-  const styled = paintRole(element, role).font_weight(weight).italic();
+  const styled = paintRole(element, role).font_weight(weight);
   if (typeof styled.tabular_numbers === "function") styled.tabular_numbers();
   return styled;
 }
@@ -63,7 +64,7 @@ function duration(milliseconds, metrics, role, weight) {
 function dots(t, frame, hovered) {
   const row = h_flex().flex_none().items_baseline().gap(DOT_GAP);
   for (const dot of workDotFrame(frame, hovered)) {
-    row.child(div().relative().top(-dot.lift).size(DOT_SIZE).rounded_full().bg(t.foreground).opacity(dot.opacity));
+    row.child(div().relative().top(-DOT_BASELINE_RISE - dot.lift).size(DOT_SIZE).rounded_full().bg(t.foreground).opacity(dot.opacity));
   }
   return row;
 }
@@ -74,8 +75,9 @@ function dots(t, frame, hovered) {
  * while at least one live row is on screen and the window is visible.
  * `body` is the already-painted History/reasoning content; no row view is copied.
  */
-export function renderWorkLine({ id, label, milliseconds, live, open, hovered, frame, t, role, semibold,
+export function renderWorkLine({ id, label, milliseconds, live, open, hovered, frame, t, role,
   metrics, focus, onHover, onToggle, body, inBubble }) {
+  const weight = role.weight;
   const heading = h_flex().id(`chat-work-${id}`).relative().flex_none().items_baseline().cursor_pointer()
     .tab_stop(true).role("button").accessibility_label(`${label}${Number.isFinite(milliseconds) ? ` ${formatWorkDuration(milliseconds)}` : ""}, ${open ? "expanded" : "collapsed"}`)
     .opacity(hovered ? 0.9 : 0.5).text_color(t.foreground)
@@ -85,9 +87,9 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
     });
   if (focus) heading.track_focus(focus);
   focusRing(heading, t);
-  if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${id}`, metrics, role, semibold));
+  if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${id}`, metrics, role, weight));
   heading.child(paintRole(div().flex_none().whitespace_nowrap(), role).child(`${label}${Number.isFinite(milliseconds) ? " " : ""}`));
-  if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, semibold));
+  if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, weight));
   if (open) heading.child(h_flex().ml(6).items_center().child(rpcFold({ h_flex, svg }, true, t.foreground)));
   if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).child(dots(t, frame, hovered)));
 
