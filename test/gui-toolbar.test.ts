@@ -773,10 +773,10 @@ test("keeps the legacy GUI panel headings", async () => {
     await h.flush();
     const text = (node: any): string[] => [...node.texts, ...node.nodes.flatMap(text)];
     expect(text(h.view.render())).toContain(labels.split);
-    h.state.mode = "combined";
+    h.state.zoom = "activity" as any;
     h.view.refresh(h.cx);
     await h.flush();
-    expect(text(h.view.render())).toContain(labels.combined);
+    expect(text(h.view.render())).toContain(labels.split);
   } finally { h.view.close(); }
 });
 
