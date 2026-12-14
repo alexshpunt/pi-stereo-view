@@ -13,9 +13,11 @@ export interface RpcPaneAttachment {
 export const SHARED_PANE_PROTOCOL_VERSION = 2 as const;
 
 /**
- * A Unix stream carries UTF-8 JSONL envelopes. `record` and `mutation` envelopes
- * are followed by one raw Pi JSON line; all other envelopes stand alone. byteLength
- * is the exact number of UTF-8 bytes in the raw line, excluding its LF delimiter.
+ * A Unix stream carries UTF-8 JSONL envelopes. Every envelope carrying a Pi JSON
+ * payload is followed by one raw Pi JSON line: `record`, `mutation`,
+ * `pending-ui-upsert`, `pending-ui-response`, and completed `mutation-result`.
+ * All other envelopes stand alone. byteLength is the exact number of UTF-8 bytes
+ * in the raw line, excluding its LF delimiter.
  * Raw lines are never JSON-escaped into an envelope or truncated. Enforce both
  * limits while reading, before buffering an unbounded line. Invalid JSON, an
  * oversized line or a length mismatch fails that pane closed with a malformed gap:
@@ -137,22 +139,17 @@ export interface SharedPaneGap extends SharedPaneFence {
   reason: "epoch" | "missing" | "quota" | "storage" | "malformed";
 }
 
-/** A complete JSON extension request, including its original request ID. */
-export interface SharedPendingUiRequest {
-  requestId: string;
-  request: string;
-}
-
 /**
- * The initial snapshot and ordered changes share a monotonic revision. The barrier
- * pairs the state at that revision with a stream position. A replacement applies
- * every change through the barrier, re-shows unresolved requests, and does not report
- * reattachment until both the stream and UI revision reach that barrier. Missing
- * revisions or an inconsistent barrier fail closed.
+ * On attachment the receiver starts with an empty set. The initial snapshot is a
+ * sequence of upserts, all at the snapshot revision, followed by a barrier at that
+ * revision and stream position; an empty snapshot sends just the barrier. Subsequent
+ * changes have strictly consecutive revisions. A replacement applies every change
+ * through the barrier, re-shows unresolved requests, and does not report reattachment
+ * until both stream and UI revision reach that barrier. Missing revisions or an
+ * inconsistent barrier fail closed. Upserts carry the original Pi request as raw JSON.
  */
 export type SharedPanePendingUi = SharedPaneFence & (
-  | { type: "pending-ui-snapshot"; revision: number; requests: SharedPendingUiRequest[] }
-  | { type: "pending-ui-upsert"; revision: number; request: SharedPendingUiRequest }
+  | { type: "pending-ui-upsert"; revision: number; requestId: string; byteLength: number }
   | { type: "pending-ui-remove"; revision: number; requestId: string }
   | { type: "pending-ui-barrier"; revision: number; position: SharedPanePosition }
 );
@@ -165,7 +162,7 @@ export type SharedPanePendingUi = SharedPaneFence & (
 export interface SharedPaneUiResponse extends SharedPaneFence {
   type: "pending-ui-response";
   requestId: string;
-  response: string;
+  byteLength: number;
 }
 
 /**
@@ -204,7 +201,7 @@ export interface SharedPaneMutation extends SharedPaneFence {
 }
 
 export type SharedPaneMutationResult = SharedPaneFence & (
-  | { type: "mutation-result"; requestId: string; outcome: "completed"; response: string }
+  | { type: "mutation-result"; requestId: string; outcome: "completed"; byteLength: number }
   | { type: "mutation-result"; requestId: string; outcome: "rejected"; reason: string }
   | { type: "mutation-result"; requestId: string; outcome: "unknown" }
 );
