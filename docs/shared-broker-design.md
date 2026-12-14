@@ -1,6 +1,6 @@
 # GUI v2 shared broker design (LPT-2818)
 
-Status: design accepted with changes on 2026-12-14. Phase 2 has not started. It starts only after LPT-2817's App, Pi Agent IDE and Stereo changes merge.
+Status: design accepted with changes on 2026-12-14. Phase 2 began after LPT-2817's App, Pi Agent IDE and Stereo changes merged; the controller seam is the first implementation step.
 
 ## Summary
 
