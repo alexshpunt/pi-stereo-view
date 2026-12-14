@@ -22,7 +22,7 @@ import { REVIEW_IMAGE_KEY } from "./rpc-ask-form-image-strip.js";
 import { ContextLoader } from "./rpc-ask-context.js";
 import { closeContextIfGone, defineContextWindow, isShown as contextShown } from "./rpc-ask-context-window.js";
 import { AskFormOccupant, askFocusKeys, askPalette } from "./rpc-ask-form.js";
-import { ASK_EDITOR_TAB_BINDINGS, openerId } from "./rpc-ask-form-question.js";
+import { ASK_EDITOR_TAB_BINDINGS, askEditorSendBindings, openerId } from "./rpc-ask-form-question.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
 import { AskAnswerBridge } from "./rpc-ask-answer.js";
@@ -210,9 +210,9 @@ function historyColumn(id) {
 
 /** Load the same embedded composer for the App preflight and the live preview. */
 export async function loadRpcComposer() {
-  const { createRpcComposer } = await import("./paste-composer/main.js");
-  if (typeof createRpcComposer !== "function") throw new Error("Missing Stereo RPC composer factory");
-  return createRpcComposer;
+  const composer = await import("./paste-composer/main.js");
+  if (typeof composer.createRpcComposer !== "function") throw new Error("Missing Stereo RPC composer factory");
+  return composer;
 }
 
 function queuedPreviewHeight(shown, width) {
@@ -343,7 +343,7 @@ export class RpcPreviewView {
       // Only older embedded composers need the in-form editor. Do not fork field state or focus when answer mode is available.
       editorHost: {
         create: ({ text }) => {
-          if (this.askAnswer?.available()) return undefined;
+          if (this.askAnswer?.available() && !this.askAnswer.inlineAnswer()) return undefined;
           // Keep the panel's Save row in view at a short dock height; longer text scrolls inside the input.
           const state = TextareaState.new({ value: text, placeholder: "Type your answer here", rows: 3 });
           this.cx.timer.after(50, () => {
@@ -387,12 +387,13 @@ export class RpcPreviewView {
       controller: this.askForm, windows: this.windowKit, wake: () => this.wake(false),
       // While the sheet covers the message box, a note opens straight in a window beside it.
       preferWindow: () => this.windowKit.isOpen("sheet"),
+      inlineAnswer: () => this.panelAvailable() && this.askOccupant?.size() === "dock",
       windowOpener: () => this.sheetAnswerOpener(),
       images: answerImagesOf(() => this.askForm.images),
       renderImages: (t, tiles, remove) => this.askOccupant.renderAnswerImages(this.dockContext(this.dockPlacement(), t), tiles, remove),
       complete: prefix => this.composer?.answerComplete?.(prefix) ?? Promise.resolve([]),
     });
-    Object.defineProperty(this.askForm, "answerInComposer", { configurable: true, get: () => this.askAnswer.available() });
+    Object.defineProperty(this.askForm, "answerInComposer", { configurable: true, get: () => this.askAnswer.available() && !this.askAnswer.inlineAnswer() });
     // `context` is what the occupant draws with outside the dock: the sheet lives in a window of the kit.
     this.askOccupant = new AskFormOccupant({ controller: this.askForm, context: () => this.dockContext(this.dockPlacement(), theme()) });
     this.askOccupant.inPanel = () => this.panelAvailable();
@@ -417,8 +418,14 @@ export class RpcPreviewView {
     this.connect();
     if (!this.historyOnly) cx.spawn(async next => {
       try {
-        const createRpcComposer = await loadRpcComposer();
+        const { createRpcComposer, RPC_COMPOSER_SEND_BINDINGS } = await loadRpcComposer();
         if (this.closed) return;
+        // Older embedded composers still support chat; they do not expose answer send bindings.
+        const sendBindings = Array.isArray(RPC_COMPOSER_SEND_BINDINGS) ? RPC_COMPOSER_SEND_BINDINGS : [];
+        next.bind_keys(askEditorSendBindings(sendBindings));
+        this.askSendKeys = sendBindings.map(binding => binding.keystroke);
+        const sendKey = this.askSendKeys[0];
+        this.askSendHint = sendKey ? `${sendKey.charAt(0).toUpperCase()}${sendKey.slice(1)} — Next` : "";
         // The composer's answer mode needs the answer route (an older embedded composer has none: then answers stay in the form).
         const answer = typeof this.askForm.setEditorText === "function" ? await this.askAnswer.install({
           assetRoot: "mods/stereo-view/paste-composer", mode: this.activity ? "gui-v2" : "gui-v1", palette: askPalette,
@@ -1837,6 +1844,8 @@ export class RpcPreviewView {
       paneHeight: placement === "chat" ? this.height + this.dockMeasuredChat : this.height,
       overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
       answers: this.askAnswer,
+      sendHint: this.askSendHint ?? "",
+      sendKeys: this.askSendKeys ?? [],
       viewportHeight: this.dockViewportHeight(),
       paintOverflowFade, paintTopScrollFade,
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
