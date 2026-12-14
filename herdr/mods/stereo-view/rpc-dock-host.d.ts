@@ -1,5 +1,5 @@
 export type DockMode = "expanded" | "strip" | "hidden" | "overlay";
-export type DockPlacement = "activity" | "chat";
+export type DockPlacement = "activity" | "chat" | "panel";
 
 /** What the view gives an occupant to render with. */
 export interface DockContext {

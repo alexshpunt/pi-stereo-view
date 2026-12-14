@@ -87,7 +87,7 @@ export class RpcDialogView {
     this.refresh();
   }
 
-  render(t, width, typography) {
+  render(t, width, typography, { panel: inPanel = false, fold } = {}) {
     const dialog = this.dialog;
     const { roles } = typography;
     const control = roles["settings.control"];
@@ -99,7 +99,10 @@ export class RpcDialogView {
     const actions = h_flex().justify_end().gap(GAP).child(button("cancel", "Cancel", { cancelled: true }));
     const panel = v_flex().id("rpc-extension-dialog").track_focus(this.focus).key_context(`${CONTEXT}_${dialog.method}`).w_full().max_w(width)
       .gap(GAP).p(PAD).rounded(PAD).bg(t.surface).border_1().border_color(t.border)
-      .child(paintRole(div(), roles["settings.heading"]).child(dialog.title));
+      .when(inPanel, el => el.h_full().min_h(0))
+      .child(h_flex().w_full().items_center().child(paintRole(div().flex_1().min_w(0), roles["settings.heading"]).child(dialog.title))
+        .when(inPanel, el => el.child(Button.new("rpc-dialog-fold").size(rowHeight).cursor_pointer().tooltip("Show History")
+          .accessibility_label("Show History").on_click(() => fold?.()).child("×"))));
     for (const [, action] of KEY_ACTIONS[dialog.method]) panel.on_action(`${CONTEXT}:${action}`, (_event, cx) => this.key(action, cx));
     if (dialog.message) panel.child(paintRole(div(), roles["settings.help"]).text_color(t.muted).child(dialog.message));
     if (dialog.method === "select") {
@@ -119,6 +122,8 @@ export class RpcDialogView {
         .on_click(() => this.answer({ value: this.field.value() })).child("Submit"));
     }
     if (this.error) panel.child(paintRole(div(), roles["settings.help"]).text_color(t.error).child(this.error));
-    return h_flex().w_full().flex_none().justify_center().p(PAD).child(panel.child(actions));
+    if (inPanel) panel.child(div().flex_1().min_h(0));
+    return h_flex().w_full().when(inPanel, el => el.h_full().min_h(0)).when(!inPanel, el => el.flex_none())
+      .justify_center().p(PAD).child(panel.child(actions));
   }
 }
