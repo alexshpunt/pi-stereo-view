@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { spawn, type SpawnOptions } from "node:child_process";
+import { spawn, type ChildProcessByStdio, type SpawnOptions } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -263,7 +264,36 @@ export type LivePane = {
   stop(mode: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number, attempt?: string): void;
 };
 
+export type AttachedPane = Omit<LivePane, "directory" | "cwd" | "launch" | "spawn"> & {
+  directory: string;
+  cwd: string;
+  /** The pane's own agent directory, not the broker's ambient settings. */
+  agentDir: string;
+  /** Core-visible pane root, which remains the route owner. */
+  ownerPid: number;
+  /** Initial attachment requires the complete output stream from process start, with no prior commands. */
+  attachment: "initial" | "reattach";
+  /** Connect stable stub-owned bridge proxies and return the already-running Pi transport. */
+  connect(bridges: NodeJS.ProcessEnv): Promise<import("../src/rpc-pane-process.ts").RpcPaneProcess>;
+  /** Register a controller-only shutdown; the stub retains ownership of Pi. */
+  registerClose(close: () => Promise<void>): void;
+};
+
+/** Start a fresh per-pane child. This remains the production entry point. */
 export async function serveRpcPane(args: string[], live?: LivePane): Promise<void> {
+  return runRpcPane(args, live);
+}
+
+/** Attach to a freshly started, stub-owned child without taking ownership of its lifetime. */
+export async function attachRpcPane(live: AttachedPane): Promise<void> {
+  // Saved history is not proof of streaming, pending dialogs, or uncertain commands.
+  if (live.attachment !== "initial") throw new Error("Pi reattachment requires replay and transient-state recovery.");
+  if (!Number.isSafeInteger(live.ownerPid) || live.ownerPid <= 0) throw new Error("Invalid pane owner PID.");
+  return runRpcPane([], live);
+}
+
+async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promise<void> {
+  const attaching = !!live && "connect" in live;
   const directory = live?.directory ?? await mkdtemp("/tmp/pi-rpc-preview-");
   const path = join(directory, "s");
   // Hub errors can arrive while another hub is still starting, before the broker is initialized.
@@ -274,11 +304,25 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   const processHub = live?.headless ? await ProcessBridgeHub.listen(directory) : undefined;
   const askHub = await AskBridgeHub.listen(directory, wake, scheduleAskCheckpoint,
     error => channelFailed(`Ask bridge server failed: ${error.message}`));
-  const program = live?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi");
-  const childArgs = live?.launch.args ?? ["--mode", "rpc", "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args];
-  const env = { ...(live?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...hub.env(), ...askHub.env(), ...(processHub?.env() ?? {}) };
-  const pi = live?.spawn ? live.spawn(program, childArgs, env)
-    : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
+  const bridges = { ...hub.env(), ...askHub.env(), ...(processHub?.env() ?? {}) };
+  const fresh = live && "launch" in live ? live : undefined;
+  let pi: import("../src/rpc-pane-process.ts").RpcPaneProcess | ChildProcessByStdio<Writable, Readable, null>;
+  try {
+    if (live && "connect" in live) {
+      pi = await live.connect(bridges);
+      if (pi.ownership !== "attached") throw new Error("The controller requires an attached Pi transport.");
+    } else {
+      const program = fresh?.launch.program ?? (process.env.PI_RPC_PREVIEW_PI || "pi");
+      const childArgs = fresh?.launch.args ?? ["--mode", "rpc", "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), ...args];
+      const env = { ...(fresh?.launch.env ?? process.env), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", ...bridges };
+      pi = fresh?.spawn ? fresh.spawn(program, childArgs, env)
+        : spawn(program, childArgs, { stdio: ["pipe", "pipe", "inherit"], env });
+    }
+  } catch (error) {
+    await Promise.all([hub.close(), processHub?.close(), askHub.close()]);
+    if (!live?.directory) await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
   // Output can fail while preferences are loading, before the broker is initialized.
   pi.stdout.on("error", error => channelFailed(`Pi RPC output failed: ${error.message}`));
   const history = new RpcPreviewHistory(Date.now, true);
@@ -358,8 +402,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   let transitionFence: string | undefined;
   let transitionFenceReason: string | undefined;
   let receivedSignal = false;
-  const preferencesFile = join(live?.launch.env?.PI_CODING_AGENT_DIR ?? process.env.PI_CODING_AGENT_DIR ??
-    join(homedir(), ".pi", "agent"), "transcript.json");
+  const agentDir = live && "connect" in live ? live.agentDir
+    : fresh?.launch.env?.PI_CODING_AGENT_DIR ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+  const preferencesFile = join(agentDir, "transcript.json");
   const historyIndexRoot = join(preferencesFile, "..", "herdr-orchestration", "history-index");
   let display = await loadPreferences(preferencesFile).catch(() => undefined);
   const stopPreferences = watchPreferences(preferencesFile, next => { display = next; wake(); });
@@ -739,7 +784,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
   }, () => {
     if (!attached) startupFault ??= new RpcPaneStartupError("oversized");
     failure = "Pi RPC response exceeds its size limit";
-    pi.kill();
+    if (!attaching) pi.kill();
   });
 
   function notice(message: string): void {
@@ -1204,9 +1249,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         return;
       }
       // Spike-only hook: lets a test prove that the extension dials again.
-      if (op === "ask-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
+      if (op === "ask-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
-      if (op === "terminal-test-disconnect" && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
+      if (op === "terminal-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
       if (!["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
@@ -1239,7 +1284,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
             send(socket, { type: "response", rq, result: { error: "The Pi GUI v2 process is unavailable.", unavailable: true } });
             return;
           }
-          if (message.owner !== process.pid || message.session !== session?.sessionId) throw new HandoffRefusal("session-changed", "The current Pi identity changed.");
+          if (message.owner !== (live && "connect" in live ? live.ownerPid : process.pid) || message.session !== session?.sessionId) throw new HandoffRefusal("session-changed", "The current Pi identity changed.");
           if (op === "herdr-stop") {
             if (dialogs.current) throw new Error("Pi is waiting for an answer. Cancel or answer its dialog first.");
             await rpc(directBash ? "abort_bash" : "abort");
@@ -1602,7 +1647,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       for (const socket of clients) socket.destroy();
       if (publishTimer) clearTimeout(publishTimer);
       if (infoNoticeTimer) clearTimeout(infoNoticeTimer);
-      if (pi.stdin.writable) pi.stdin.end();
+      if (attaching && "detach" in pi) pi.detach();
+      else if (pi.stdin.writable) pi.stdin.end();
       // A replacement uses this same Unix socket path. Wait until Node has
       // closed the listener and removed its filesystem entry before rebinding.
       if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
@@ -1612,15 +1658,16 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     })();
     return closePromise;
   }
-  const signalHandlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map(signal => {
+  const signalHandlers = (attaching ? [] : ["SIGINT", "SIGTERM", "SIGHUP"] as const).map(signal => {
     const handler = () => { receivedSignal = true; void close(); };
     process.once(signal, handler);
     return { signal, handler };
   });
+  if (live && "connect" in live) live.registerClose(close);
   let relocating = false;
   live?.relocation?.(async () => {
     relocating = true;
-    const childClosed = pi.exitCode === null && pi.signalCode === null
+    const childClosed = !attaching && pi.exitCode === null && pi.signalCode === null
       ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {
@@ -1653,7 +1700,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     if (!attached) {
       startupFault ??= new RpcPaneStartupError("socket");
       readiness.abort();
-      pi.kill();
+      if (!attaching) pi.kill();
     } else {
       void close().finally(() => live?.exit(reason));
     }
@@ -1748,7 +1795,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
         : (error instanceof HistoryStalled || error instanceof RpcWaitTimeout) && startupPhase === "controls" ? "controls-stalled"
           : startupPhase === "writer" ? "controls" : startupPhase));
     attached = false;
-    const childClosed = pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
+    const childClosed = !attaching && pi.exitCode === null && pi.signalCode === null && pi.pid ? new Promise<void>(resolve => pi.once("close", () => resolve())) : undefined;
     await close();
     if (childClosed) {
       const kill = setTimeout(() => pi.kill("SIGKILL"), WAIT_LIMIT_MS);
