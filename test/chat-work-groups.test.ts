@@ -7,6 +7,43 @@ const agent = (value: ReturnType<typeof chatWorkGroups>[number]) => value as Cha
 const work = (value: ChatAgentTurn['parts'][number]) => value as ChatWorkRow;
 
 describe('Chat work groups', () => {
+  it('keeps stopped communications in place and folds consecutive arrivals', () => {
+    const rows = [row('u', 'user'), row('a', 'assistant', { stopReason: 'stop', timestamp: 100 }),
+      row('m', 'delivery', { timestamp: 200, delivery: { body: 'hello', name: 'manager' } }),
+      row('s', 'delivery', { timestamp: 300, customType: 'herdr-replica', agentKind: 'replica', delivery: { body: 'done' } }),
+      row('r', 'reasoning', { timestamp: 400 }), row('answer', 'assistant', { timestamp: 500, stopReason: 'stop' })];
+    const parts = agent(chatWorkGroups(rows)[1]).parts;
+    expect(parts[1]).toMatchObject({ kind: 'communication', memberIds: ['m', 's'], communicationKind: 'message', startedAt: 200, endedAt: 300, duration: 100 });
+    expect(parts[2]).toMatchObject({ kind: 'work', label: 'thought', memberIds: ['r'] });
+  });
+
+  it('keeps incoming communication in a live thinking or working group without changing the label', () => {
+    const message = row('m', 'delivery', { timestamp: 150, delivery: { body: 'hello' } });
+    const thinking = chatWorkGroups([row('u', 'user'), row('r', 'reasoning', { timestamp: 100 }), message,
+      row('r2', 'reasoning', { timestamp: 200 }), row('a', 'assistant', { timestamp: 300, stopReason: 'stop' })]);
+    expect(agent(thinking[1]).parts[0]).toMatchObject({ kind: 'work', label: 'thought', memberIds: ['r', 'm', 'r2'] });
+    const working = chatWorkGroups([row('u', 'user'), row('t', 'tool', { callId: 'call', stopReason: 'toolUse' }), message], { active: true, startedAt: 50 });
+    expect(agent(working[1]).parts[0]).toMatchObject({ kind: 'work', label: 'working', memberIds: ['t', 'm'] });
+  });
+
+  it('attaches linked background output to its launch group without changing its duration', () => {
+    const rows = [row('u', 'user'), row('t', 'tool', { callId: 'launch', startedAt: 100, durationMs: 50, stopReason: 'toolUse' }),
+      row('a', 'assistant', { timestamp: 200, stopReason: 'stop' }),
+      row('n', 'delivery', { customType: 'web-search-background-result', parentToolCallId: 'launch', timestamp: 300, delivery: { body: 'result' } })];
+    expect(agent(chatWorkGroups(rows)[1]).parts).toEqual([
+      expect.objectContaining({ kind: 'work', memberIds: ['t', 'n'], duration: 100 }), rows[2],
+    ]);
+  });
+
+  it('attaches a late result to its launching work even after another user turn', () => {
+    const result = chatWorkGroups([row('u', 'user'), row('t', 'tool', { callId: 'old', startedAt: 10 }),
+      row('a', 'assistant', { stopReason: 'stop', timestamp: 20 }), row('u2', 'user', { timestamp: 30 }),
+      row('t2', 'tool', { callId: 'new', startedAt: 40 }),
+      row('n', 'delivery', { customType: 'background', parentToolCallId: 'old', delivery: { body: 'done' } })]);
+    expect(work(agent(result[1]).parts[0]).memberIds).toEqual(['t', 'n']);
+    expect(work(agent(result[3]).parts[0]).memberIds).toEqual(['t2']);
+  });
+
   it('creates a live thinking group immediately and keeps its identity as reasoning arrives', () => {
     const user = row('u', 'user', { timestamp: 100 });
     const pending = chatWorkGroups([user], { active: true, startedAt: 200 });
@@ -41,7 +78,7 @@ describe('Chat work groups', () => {
 
   it('joins reasoning, tools and delivered messages; excludes synthetic receipts and usage rows', () => {
     const rows = [row('u', 'user'), row('u.send-receipt', 'send-receipt'),
-      row('r', 'reasoning', { timestamp: 100 }), row('d', 'delivery', { timestamp: 120 }),
+      row('r', 'reasoning', { timestamp: 100 }), row('d', 'delivery', { timestamp: 120, delivery: { body: 'hello' } }),
       row('t', 'tool', { startedAt: 130, durationMs: 20 }), row('m.usage', 'reasoning', { text: 'Model usage' })];
     const live = chatWorkGroups(rows, { active: true, startedAt: 100 });
     expect(work(agent(live[1]).parts[0])).toMatchObject({ state: 'working', label: 'working', startedAt: 100, memberIds: ['r', 'd', 't'] });
