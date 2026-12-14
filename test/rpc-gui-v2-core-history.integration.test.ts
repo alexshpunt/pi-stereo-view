@@ -149,6 +149,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       for (let i = 0; i < 300; i++) expect(activityRows).toContain(`Saved activity ${i}.`);
     }, { timeout: 60_000 });
 
+    view.render().byId(`${chat.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
     scroll.set(0);
     view.syncColumnScroll(chat);
     expect(chat.scroll.offset().y).toBe(0);
