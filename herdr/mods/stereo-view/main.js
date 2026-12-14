@@ -2075,11 +2075,11 @@ export default class StereoView extends View {
     } else if (state?.mode === "combined" || placement === "combined") {
       content = this.panel("combined", "History", this.combined, t, hasSurface);
     } else if (placement === "maximize") {
-      content = this.panel("activity", "Activity", this.activity, t, hasSurface);
+      content = this.panel("activity", "History", this.activity, t, hasSurface);
     } else {
       const panels = {
         chat: () => this.panel("chat", "Conversation", this.chat, t, hasSurface && state?.zoom === "chat"),
-        activity: () => this.panel("activity", "Activity", this.activity, t, hasSurface && state?.zoom !== "chat"),
+        activity: () => this.panel("activity", "History", this.activity, t, hasSurface && state?.zoom !== "chat"),
       };
       const container = this.layout() === "rows" ? v_flex() : h_flex();
       content = container.id("stereo-panels").flex_1().w_full().min_w(0).min_h(0);

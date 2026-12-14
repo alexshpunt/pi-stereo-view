@@ -36,7 +36,7 @@ const GROUPS = [
       toStored: value => value.toLowerCase(), fromStored: saved => saved, isValid: saved => saved === "auto" || (typeof saved === "string" && /^#[0-9a-f]{6}$/i.test(saved)),
     })),
   ] },
-  { id: "activity", title: "Activity tools", rows: [
+  { id: "activity", title: "History tools", rows: [
     option("compactTools", "Finished tool calls", "Choose how much a completed call shows.", "compact", [choice("compact", "One line"), choice("full", "Full")], flag("compact", "full")),
     option("groupTools", "Repeated tool calls", "Combine adjacent calls to the same tool.", "group", [choice("group", "Merge"), choice("separate", "Separate")], flag("group", "separate")),
     option("nestedTree", "Codemode calls", "Show the calls a tool made, such as Codemode's, as a tree or display the raw output.", "tree", [choice("tree", "Tree"), choice("raw", "Raw output")], flag("tree", "raw")),
@@ -54,7 +54,7 @@ const GROUPS = [
       fromStored: saved => saved === true ? "on" : saved === false ? "off" : saved === "auto" ? "auto" : undefined,
     }),
     { id: "autoPaneHeaderRows", label: "Auto header threshold", description: "Minimum pane height, in rows, for headers in Auto mode.", type: "number", integer: true, min: 1, step: 1, unit: "rows", default: 32, ...identity, isValid: saved => Number.isSafeInteger(saved) && saved > 0 },
-    option("piWindows", "Pi pickers in split", "Choose where Pi's built-in pickers, such as the session tree, appear.", "combined", [choice("combined", "Full screen"), choice("maximize", "Maximize Activity"), choice("inline", "Inside Activity")]),
+    option("piWindows", "Pi pickers in split", "Choose where Pi's built-in pickers, such as the session tree, appear.", "combined", [choice("combined", "Full screen"), choice("maximize", "Maximize History"), choice("inline", "Inside History")]),
   ] },
   { id: "turns", title: "Turns", advanced: true, rows: [
     bool("turns", "Color each turn", "Use a distinct soft tint for each turn.", true),
@@ -82,7 +82,7 @@ const ROWS = new Map(GROUPS.flatMap(group => group.rows.map(row => [row.id, { ..
 
 const schema = {
   version: 1,
-  extension: { id: "pi-stereo-view", title: "Stereo View", description: "Choose what you see in the conversation and Activity.", storage: "transcript.json in the agent folder" },
+  extension: { id: "pi-stereo-view", title: "Stereo View", description: "Choose what you see in the conversation and History.", storage: "transcript.json in the agent folder" },
   scopes: SCOPES,
   sections: GROUPS.map(group => ({
     id: group.id,
