@@ -134,6 +134,36 @@ function open(tree: Element, id: string) {
   tree.byId(id).fire("on_click");
 }
 
+test("renders a stopped agent's message before its next thought", () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "done", kind: "assistant", text: "Finished", stopReason: "stop", timestamp: time - 1000, turn: 1 },
+    { id: "incoming", kind: "user", text: '<hc from="t9 reviewer">Check the result</hc>', timestamp: time, turn: 2 },
+    { id: "thought", kind: "reasoning", text: "Consider the message", streaming: false, timestamp: time + 1000, turn: 2 },
+    { id: "reply", kind: "assistant", text: "Acknowledged", timestamp: time + 4000, turn: 2 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const tree = draw();
+    const bubble = tree.byId("rpc-turn-part-agent:human");
+    const nodes = [...bubble.walk()];
+    const message = nodes.find(node => node.identifier === "chat-work-communication:incoming")!;
+    const thought = nodes.find(node => node.identifier === "chat-work-work:incoming")!;
+    expect(message).toBeDefined();
+    expect(thought).toBeDefined();
+    expect(nodes.indexOf(message)).toBeLessThan(nodes.indexOf(thought));
+    const text = [...message.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+    expect(text).toContain("reviewer");
+    expect(text).toContain(timestampLabel(time));
+    expect(String(thought.styles.get("accessibility_label")?.[0])).toContain("3s");
+    open(tree, "chat-work-communication:incoming");
+    const expanded = draw();
+    expect([...expanded.walk()].filter(node => node.kind.startsWith("TextView.")).map(node => node.args)).toContainEqual(expect.arrayContaining(["rpc-communication-incoming", expect.stringContaining("Check the result")]));
+  } finally { close(); }
+});
+
 test("keeps consecutive replies in one bubble until the next visible user message", () => {
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "First request", turn: 1 },
