@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { PaneTestProcesses } from "./pane-test-processes.ts";
 import { afterEach, describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -15,15 +16,17 @@ const realPi = join(root, "node_modules/@earendil-works/pi-coding-agent/dist/ind
 
 let dir: string;
 let socketDir: string;
+const paneProcesses = new PaneTestProcesses();
 let pane: ChildProcess | undefined;
 let core: Server | undefined;
 let stderr = "";
 
 afterEach(async () => {
-  if (pane && pane.exitCode === null && pane.signalCode === null) {
-    const closed = once(pane, "exit");
-    pane.kill("SIGKILL");
-    await closed;
+  try {
+    await paneProcesses.stop();
+  } catch (error) {
+    if (core?.listening) core.close();
+    throw error;
   }
   pane = undefined;
   if (core?.listening) {
@@ -108,7 +111,7 @@ console.log(JSON.stringify(record));
     HERDR_HEADLESS: "1" };
   const readCore = () => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as CoreRecord : undefined;
   function spawnPane(command: string[], cwd: string, paneEnv: NodeJS.ProcessEnv) {
-    const child = spawn(command[0]!, command.slice(1), { cwd, env: paneEnv, stdio: ["pipe", "pipe", "pipe"] });
+    const child = paneProcesses.track(spawn(command[0]!, command.slice(1), { cwd, env: paneEnv, detached: true, stdio: ["pipe", "pipe", "pipe"] }));
     let output = "";
     child.stdout?.on("data", data => { output += String(data); });
     child.stderr?.on("data", data => { stderr += String(data); });
