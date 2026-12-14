@@ -179,9 +179,14 @@ test("keeps Chat rows unchanged when History is hidden and shown", () => {
     syncVisible();
     const ids = (column: { rows: { id: string }[] }) => column.rows.map(row => row.id);
     expect(ids(view.activity)).toEqual(expect.arrayContaining(["tool", "ask", "thought", "delivery", "follow.send-receipt"]));
-    const expectedChat = ["human", "follow", "reply", "error", "notice"];
+    const expectedChat = ["human", "agent:human", "follow", "agent:follow"];
     const assertChat = () => {
       expect(ids(view.chat)).toEqual(expectedChat);
+      // Activity belongs inside the folded work group, never as separate Chat rows.
+      const work = view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts;
+      expect(work.map((part: { kind: string }) => part.kind)).toEqual(["work"]);
+      expect(work[0].members.map((member: { id: string }) => member.id)).toEqual(["tool", "ask", "thought", "delivery"]);
+      expect(view.workOpen(work[0])).toBe(false);
       const chat = [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
       const parts = [...chat.walk()].map(node => node.identifier).filter(id => typeof id === "string" && id.startsWith("rpc-turn-part-"));
       expect(parts).toEqual(expectedChat.map(id => `rpc-turn-part-${id}`));
