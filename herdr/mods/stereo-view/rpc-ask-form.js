@@ -330,7 +330,7 @@ export class AskFormOccupant {
 
   /** Sample the last completed layout, including scrollbar drags that move no form control. */
   syncBodyScroll() {
-    if (!this.visible() || this.size() !== "dock") return;
+    if (!this.controller.flow() || this.size() !== "dock") return;
     const height = this.bodyScroll.viewport_size().height;
     if (height <= 0) return;
     const offset = this.bodyScroll.offset().y;

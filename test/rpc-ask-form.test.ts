@@ -480,7 +480,8 @@ describe("the form in the real view", () => {
     expect(label(draw(), "rpc-tool-blocking-call")).toContain("ask_user · Waiting for your answer · Opening plan");
     expect(label(draw(), "rpc-tool-old-call")).toContain("ask_user · Done · title: Opening plan");
     send(bridge.closed("e1", 1, blocking.flowId, "answered"));
-    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · waiting · Opening plan");
+    draw().byId("rpc-ask-fold").fire("on_click");
+    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · Waiting for your answer · Opening plan");
   });
 
   test("the composer gives a docked question the available height without taking room from terminal-only docks", () => {
@@ -539,7 +540,7 @@ describe("the form in the real view", () => {
     let tree = draw();
     expect(ids(tree)).toContain("rpc-ask-form");
     expect(ids(tree)).not.toContain("rpc-dock-activity");
-    view.splitLayout = () => ({ open: false, canOpen: false, chatWidth: 600, activityWidth: 0 });
+    tree.byId("rpc-history-area").fire("on_size_change", { width: 600, height: 800 });
     tree = draw();
     expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-dock-chat", "rpc-ask-form"]));
     tree.byId("rpc-ask-option-1").fire("on_click");
