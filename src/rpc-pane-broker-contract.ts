@@ -12,6 +12,19 @@ export interface RpcPaneAttachment {
 /** Wire protocol for the shared service. This is separate from the local port adapter above. */
 export const SHARED_PANE_PROTOCOL_VERSION = 2 as const;
 
+/**
+ * A Unix stream carries UTF-8 JSONL envelopes. `record` and `mutation` envelopes
+ * are followed by one raw Pi JSON line; all other envelopes stand alone. byteLength
+ * is the exact number of UTF-8 bytes in the raw line, excluding its LF delimiter.
+ * Raw lines are never JSON-escaped into an envelope or truncated. Enforce both
+ * limits while reading, before buffering an unbounded line. Invalid JSON, an
+ * oversized line or a length mismatch fails that pane closed with a malformed gap:
+ * a visible pane automatically falls back to TUI; a headless pane waits or restarts
+ * according to its recovery trigger. Never silently skip a malformed frame.
+ */
+export const SHARED_PANE_MAX_ENVELOPE_BYTES = 64 * 1024;
+export const SHARED_PANE_MAX_PI_LINE_BYTES = 128 * 1024 * 1024;
+
 /** Canonical Core endpoint and incarnation, never the broker generation. Core has no
  * incarnation ID: use the PID from server.status on this socket together with Linux
  * /proc/<pid>/stat starttime, and re-check status and liveness at start to fence a
@@ -29,6 +42,26 @@ export interface SharedCoreIdentity {
 export interface SharedPaneFence {
   brokerGeneration: string;
   paneId: string;
+}
+
+/** Pane settings are explicit; the shared broker must not change its process-global
+ * cwd or environment. Bridge tokens stay private and are never logged or labelled. */
+export interface SharedPaneControllerMetadata {
+  cwd: string;
+  agentDir: string;
+  /** Stub-owned pane directory; its listener names are not available to the broker. */
+  directory: string;
+  terminal?: string;
+  model: string;
+  thinking: string;
+  leafId: string | null;
+  /** Initial attachment only; reattach obtains a current boundary independently. */
+  initialBoundary: { dev: number; ino: number; size: number } | null;
+  piVersion?: string;
+  verboseStartup?: boolean;
+  holdWritesUntilReady?: boolean;
+  /** Stable Pi-side tokens generated and retained by the stub before Pi starts. */
+  bridgeTokens: { terminal: string; ask: string; process?: string };
 }
 
 /**
@@ -52,6 +85,7 @@ export interface SharedPaneRegister {
   sessionId: string;
   sessionFile: string;
   headless: boolean;
+  controller: SharedPaneControllerMetadata;
   attachment: "initial" | "reattach";
   /** Epoch and last acknowledged record retained by the stub. */
   stream: SharedPanePosition;
@@ -80,7 +114,7 @@ export interface SharedPanePosition {
  */
 export interface SharedPaneRecord extends SharedPaneFence, SharedPanePosition {
   type: "record";
-  record: string;
+  byteLength: number;
 }
 
 /** Cumulative acknowledgement after controller processing, not after socket receipt.
@@ -166,7 +200,7 @@ export type SharedPaneRecoveryTrigger =
 export interface SharedPaneMutation extends SharedPaneFence {
   type: "mutation";
   requestId: string;
-  request: string;
+  byteLength: number;
 }
 
 export type SharedPaneMutationResult = SharedPaneFence & (
@@ -175,10 +209,36 @@ export type SharedPaneMutationResult = SharedPaneFence & (
   | { type: "mutation-result"; requestId: string; outcome: "unknown" }
 );
 
+/** The stub keeps stable Pi-facing listeners and tokens. The broker binds separate
+ * GUI and bridge sockets in its own private per-generation directory and publishes
+ * their targets in controller-start. It cleans only its own directory, never the
+ * stub-owned directory. The broker accepts the same bridge tokens. Proxy connections
+ * are fenced and closed when the generation changes. Reconnection and pending state
+ * must be verified, not assumed. */
+export type SharedPaneControllerToStub = SharedPaneFence & (
+  | { type: "controller-start"; requestId: string; socket: string; bridgeTargets: { terminal: string; ask: string; process?: string } }
+  | { type: "controller-ready"; requestId: string }
+  | { type: "controller-status"; state: "idle" | "working" | "blocked" | "error" }
+  | { type: "controller-startup-phase"; phase: number; label: string; writer: boolean }
+  | { type: "controller-startup-progress"; phase: number; value: number }
+  | { type: "controller-stop"; requestId: string; mode: "gui" | "tui"; model: string; thinking: string; deadline: number; attempt?: string }
+  | { type: "controller-exit"; reason?: string }
+);
+
+/** A disconnect before an acknowledged transition has an unknown outcome and must
+ * not automatically repeat it. Start and ready fail rather than report success until
+ * Core independently confirms the route and Pi/session identity. Shared mode rejects
+ * relocation and runtime-update callbacks explicitly; deployment restarts the broker. */
+export type SharedPaneStubToController = SharedPaneFence & (
+  | { type: "controller-result"; requestId: string; outcome: "ok" }
+  | { type: "controller-result"; requestId: string; outcome: "error"; reason: string }
+  | { type: "controller-close"; reason?: string }
+);
+
 /** Normal pane closure destroys registration; socket loss/detach does not. */
 export interface SharedPaneClose extends SharedPaneFence {
   type: "pane-close";
 }
 
-export type SharedPaneStubMessage = SharedPaneRegister | SharedPaneRecord | SharedPaneGap | SharedPanePendingUi | SharedPaneMutationResult | SharedPaneClose;
-export type SharedPaneBrokerMessage = SharedPaneRegistration | SharedPaneAck | SharedPaneReplay | SharedPaneRecovery | SharedPaneMutation | SharedPaneUiResponse;
+export type SharedPaneStubMessage = SharedPaneRegister | SharedPaneRecord | SharedPaneGap | SharedPanePendingUi | SharedPaneMutationResult | SharedPaneClose | SharedPaneStubToController;
+export type SharedPaneBrokerMessage = SharedPaneRegistration | SharedPaneAck | SharedPaneReplay | SharedPaneRecovery | SharedPaneMutation | SharedPaneUiResponse | SharedPaneControllerToStub;
