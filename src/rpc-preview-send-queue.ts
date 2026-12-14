@@ -1,9 +1,11 @@
-import type { Message, TextRow } from "./rpc-preview-history.ts";
+import { withoutImageResizeNotes, type Message, type TextRow } from "./rpc-preview-history.ts";
+import { displayPasteAttachments } from "./rpc-paste-attachments.ts";
 
 export type SendMode = "steer" | "followUp";
 export type PendingSend = { mode: SendMode; state: "sending" | "queued" };
 export type SendReceipt = { mode: SendMode; at: number; pendingId?: string };
-type Item = { id: string; text: string; mode: SendMode };
+export type QueuedAttachment = { name: string; image: boolean; source?: string };
+type Item = { id: string; text: string; mode: SendMode; attachments?: QueuedAttachment[] };
 
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(text => typeof text === "string");
 
@@ -14,8 +16,8 @@ export class RpcPreviewSendQueue {
   private sending?: Item;
   private delivering: Item[] = [];
 
-  begin(text: string, mode: SendMode): void {
-    this.sending = this.item(text, mode);
+  begin(text: string, mode: SendMode, attachments?: QueuedAttachment[]): void {
+    this.sending = { ...this.item(text, mode), attachments };
   }
 
   finish(): void {
@@ -84,9 +86,14 @@ export class RpcPreviewSendQueue {
 
   rows(): TextRow[] {
     const { steer, followUp } = this.queues;
-    const make = ({ id, text, mode }: Item, state: PendingSend["state"]): TextRow => ({
-      id, kind: "user", text, pendingSend: { state, mode },
-    });
+    const make = ({ id, text, mode, attachments }: Item, state: PendingSend["state"]): TextRow => {
+      const imageCount = attachments?.filter(item => item.image).length ?? 0;
+      const display = displayPasteAttachments(withoutImageResizeNotes(text, imageCount), 0);
+      const queuedPreviews = attachments?.flatMap(item => item.source ? [{ name: item.name, source: item.source }] : []);
+      const fileAttachments = attachments?.length ? attachments.filter(item => !item.source).map(item => item.name) : display.fileAttachments;
+      return { id, kind: "user", text: display.text, pendingSend: { state, mode },
+        ...(queuedPreviews?.length ? { queuedPreviews } : {}), ...(fileAttachments?.length ? { fileAttachments } : {}) };
+    };
     const pending = this.sending;
     return [
       ...this.delivering.filter(item => item.mode === "steer").map(item => make(item, "queued")),

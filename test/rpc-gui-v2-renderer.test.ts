@@ -157,6 +157,47 @@ test("keeps consecutive replies in one bubble until the next visible user messag
   } finally { close(); }
 });
 
+test("groups consecutive visible errors and expands their occurrence times", () => {
+  const times = [1, 2, 3, 4].map(second => new Date(2026, 11, 8, 12, 34, second).getTime());
+  const error = 'Error: OAuth failure: {"error_description":"Token expired"}; url=https://example.test/token\n    at secretStack (private.js:1)';
+  const rows: HistoryRow[] = [
+    { id: "first-error", kind: "notice", severity: "error", text: error, timestamp: times[0], turn: 1 },
+    { id: "hidden", kind: "reasoning", text: "Hidden thought", streaming: false, turn: 1 },
+    { id: "second-error", kind: "notice", severity: "error", text: error, timestamp: times[1], turn: 1 },
+    { id: "third-error", kind: "notice", severity: "error", text: error, timestamp: times[2], turn: 1 },
+    { id: "fourth-error", kind: "notice", severity: "error", text: error, timestamp: times[3], turn: 1 },
+    { id: "user", kind: "user", text: "Try again", turn: 2 },
+    { id: "after-user", kind: "notice", severity: "error", text: error, timestamp: times[3], turn: 2 },
+    { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, turn: 2 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const collapsed = draw();
+    const chat = [...collapsed.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
+    const buttons = [...chat.walk()].filter(node => String(node.identifier).startsWith("rpc-error-"));
+    expect(buttons.map(node => node.identifier)).toEqual(["rpc-error-first-error", "rpc-error-after-user"]);
+    const bubble = collapsed.byId("rpc-turn-part-first-error");
+    const visibleText = [...bubble.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
+    expect(visibleText).toContain("OAuth failure: Token expired");
+    expect(visibleText).toContain("×4");
+    expect(visibleText.some(text => text.includes(timestampLabel(times[3])))).toBe(true);
+    expect(visibleText.join(" ")).not.toMatch(/example\.test|secretStack|private\.js/);
+    expect([...bubble.walk()].some(node => node.kind === "TextView.html")).toBe(false);
+    const glyph = (root: Element) => [...root.walk()].find(node => node.kind === "svg" && String(node.args[0]).includes("rpc-fold-"))!;
+    expect(glyph(collapsed.byId("rpc-error-first-error")).args).toEqual(glyph(collapsed.byId("rpc-tool-tool")).args);
+
+    open(collapsed, "rpc-error-first-error");
+    const expanded = draw();
+    const detail = [...expanded.walk()].find(node => node.kind === "TextView.html" && node.args[0] === "rpc-error-detail-first-error")!;
+    const html = String(detail.args[1]);
+    for (const time of times) expect(html).toContain(timestampLabel(time));
+    expect(html.indexOf(timestampLabel(times[0]))).toBeLessThan(html.indexOf(timestampLabel(times[3])));
+    expect(html).toContain("secretStack");
+    expect(glyph(expanded.byId("rpc-error-first-error")).args[0]).not.toBe(glyph(collapsed.byId("rpc-error-first-error")).args[0]);
+  } finally { close(); }
+});
+
 test("GUI bubbles have radius 8 and do not draw turn separators", () => {
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "First request", turn: 1 },
@@ -189,6 +230,55 @@ test("usage and the GUI stripe default off, including absent settings", () => {
     }
     view.display = { showModelUsage: true };
     expect(view.visibleUsage(row)).toEqual(row.usage);
+  } finally { close(); }
+});
+
+test.each([false, true])("feed fades follow each column's jump control without changing layout (queued: %s)", (queued) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    if (queued) {
+      view.updateRows([
+        { id: "human", kind: "user", turn: 1, text: "Start work" },
+        { id: "tool", kind: "tool", turn: 1, name: "read", text: "Working" },
+        { id: "pending", kind: "user", text: "Queued message", pendingSend: { mode: "steer", state: "queued" } },
+      ], true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    }
+    view.composerMissing = true;
+    syncVisible();
+    for (const column of [view.chat, view.activity]) {
+      column.follow = false;
+      column.pendingScroll = false;
+      column.scroll.offset = () => ({ x: 0, y: 1200 });
+      column.scroll.viewport_size = () => ({ width: 800, height: viewHeight });
+      column.scroll.content_size = () => ({ width: 800, height: 2400 });
+    }
+    const directPaints = (node: Element) => node.nodes.filter(child => child instanceof Element && child.kind === "paint_path");
+    const layout = (tree: Element) => ["rpc-preview-history", "rpc-preview-activity"].map(id => {
+      const viewport = tree.byId(`${id}-viewport`);
+      const list = [...viewport.walk()].find(node => node.kind === "v_virtual_list")!;
+      return { viewport: [...viewport.styles], list: [...list.styles] };
+    });
+    const atEnd = draw();
+    const area = atEnd.byId("rpc-history-area");
+    expect(directPaints(area)).toHaveLength(0);
+    for (const column of [view.chat, view.activity]) {
+      expect(directPaints(atEnd.byId(`${column.id}-viewport`))).toHaveLength(0);
+      expect([...atEnd.walk()].some(node => node.identifier === `${column.id}-latest`)).toBe(false);
+    }
+    if (queued) expect(atEnd.byId("rpc-turn-part-pending")).toBeDefined();
+    const endLayout = layout(atEnd);
+
+    for (const column of [view.chat, view.activity]) {
+      column.follow = false;
+      column.pendingScroll = false;
+      column.scroll.offset = () => ({ x: 0, y: 500 });
+      const scrolled = draw();
+      expect([...scrolled.walk()].some(node => node.identifier === `${column.id}-latest`)).toBe(true);
+      expect(directPaints(scrolled.byId("rpc-history-area"))).toHaveLength(1);
+      expect(directPaints(scrolled.byId(`${column.id}-viewport`))).toHaveLength(1);
+      expect(layout(scrolled)).toEqual(endLayout);
+      column.scroll.offset = () => ({ x: 0, y: 1200 });
+    }
   } finally { close(); }
 });
 
@@ -400,12 +490,15 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       id: `notify:fixture-${index}`, kind: "extension-notice", lane: "chat", severity, text, timestamp: 345_000, turn: 1,
     }));
     const { draw, syncVisible, close } = renderSession(theme, width, rows);
-    const countNotices = (tree: Element) => [...tree.walk()].filter(el =>
-      String(el.identifier).startsWith("rpc-extension-notice-")).length;
+    const expectNotices = (tree: Element) => {
+      for (const index of [0, 1]) expect(tree.byId(`rpc-extension-notice-notify:fixture-${index}`)).toBeDefined();
+      expect(tree.byId("rpc-error-notify:fixture-2").styles.get("accessibility_label")).toEqual(["Expand error details"]);
+      expect(tree.byId("rpc-copy-notify:fixture-2").styles.get("accessibility_label")).toEqual(["Copy notice"]);
+    };
     try {
       syncVisible();
       const split = draw();
-      expect(countNotices(split)).toBe(NOTICE_SAMPLES.length);
+      expectNotices(split);
       const noticeText = (tree: Element) => [...tree.walk()].find(el => el.kind === "TextView.html" && el.args[0] === "rpc-notice-text-notify:fixture-1")!;
       expect(noticeText(split).styles.get("typography")?.[0]).toMatchObject({ body: defaultTypography.roles["chrome.tab"] });
       const body = { ...defaultTypography.roles["chrome.tab"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
@@ -418,10 +511,10 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(split.byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.has("focus_visible")).toBe(true);
       split.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
-      expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show Activity"]);
+      expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show History"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
-      expect(countNotices(draw())).toBe(NOTICE_SAMPLES.length);
+      expectNotices(draw());
     } finally { close(); }
   });
 
@@ -478,7 +571,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     } finally { close(); }
   });
 
-  test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
+  test.each(["cancelled", "answered"] as const)("keeps the %s ask in Activity when it is hidden", async outcome => {
     const rows: HistoryRow[] = [
       { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },
       { id: "ask", kind: "tool", name: "ask_user", status: "completed", args: { title: "Greenhouse opening" }, durationMs: 38_000, turn: 1,
@@ -488,14 +581,15 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     ];
     const { draw, syncVisible, drain, close } = renderSession(theme, width, rows);
     const contents = () => [...draw().walk()].flatMap(node => node.nodes.filter((item): item is string => typeof item === "string"));
+    const hasAsk = () => [...draw().walk()].some(node => node.identifier === "rpc-tool-ask");
     try {
       syncVisible();
-      const entry = draw().byId("rpc-tool-ask");
-      expect(entry.styles.get("accessibility_label")?.[0]).toContain(`38.0 s · ${outcome} · Greenhouse opening`);
-      expect(contents()).not.toContain("Note · Keep both entrances clear.");
       const toggleActivity = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      expect(hasAsk()).toBe(true);
       toggleActivity();
-      expect(contents()).not.toContain("Note · Keep both entrances clear.");
+      expect(hasAsk()).toBe(false);
+      toggleActivity();
+      expect(draw().byId("rpc-tool-ask").styles.get("accessibility_label")?.[0]).toContain(`38.0 s · ${outcome} · Greenhouse opening`);
       open(draw(), "rpc-tool-ask");
       await drain();
       expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
@@ -504,11 +598,13 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(draw().byId("rpc-tool-ask").styles.has("focus_visible")).toBe(true);
       expect(draw().byId("rpc-tool-ask").styles.has("focus")).toBe(false);
       expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
-      toggleActivity();
-      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
       expect(draw().byId("rpc-jump-ask").styles.get("accessibility_label")?.[0]).toBe("Go to");
-      open(draw(), "rpc-tool-ask");
+      toggleActivity();
+      expect(hasAsk()).toBe(false);
       expect(contents()).not.toContain("Note · Keep both entrances clear.");
+      toggleActivity();
+      expect(hasAsk()).toBe(true);
+      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
     } finally { close(); }
   });
   test("keeps saved custom notices in Activity when the Activity lane is hidden", () => {

@@ -96,7 +96,6 @@ const CLOCK_BUTTON_HEIGHT = 24;
 const CLOCK_APPROXIMATE_WIDTH = 6;
 const RICH_PART_GAP = 14;
 const BLOCK_INSET = 6; // Inset content inside the highlight, not the stripe gap.
-const SPLIT_CHAT_INSET = 4; // Keep a small clearance at the pane edge.
 const ACTIVITY_DIVIDER_GAP = 8;
 const ACTIVITY_SCROLL_GUTTER = 16; // Thumb up to 8 DIP wide, with 8 DIP clear before content.
 const INSET = 20; // Shared side gutter for history and the composer.
@@ -129,6 +128,8 @@ const TOOL_LIGHT_SIZE = 10; // Status halo; the solid centre remains smaller.
 const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
+// The toggle overlays Chat; reserve its control width plus a small gap on both sides.
+const CHAT_SIDE_INSET = ACTION_HEIGHT + 5 - BLOCK_INSET;
 const NESTED_HOVER_INSET = 4;
 const NESTED_ROW_BLEED = 6;
 const ACTIVITY_ROW_EXTRA_BLEED = 3; // Shared side inset for Activity bands and cards; leaves room around the clock.
@@ -947,7 +948,6 @@ export class RpcPreviewView {
     return chat || activity;
   }
 
-  /** Keep completed questions readable when Activity is hidden. */
   syncChatRows() { return this.paintHistoryRows(this.chat); }
 
   // Older brokers identify the synthetic response-usage row by this reserved id and text.
@@ -957,17 +957,15 @@ export class RpcPreviewView {
 
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
-    const hidden = this.activity && !this.splitLayout().open;
-    const lane = collapseErrorRows(projected).filter(row => {
+    const lane = collapseErrorRows(projected.filter(row => {
       if (this.usageOnlyRow(row)) return false;
+      if (this.activity && column === this.chat &&
+          (row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt")) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
       if (!this.activity) return row.kind !== "reasoning" && row.kind !== "delivery" && !row.pendingSend;
-      if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
-      if (row.kind === "delivery") return false;
-      if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
-    });
+    }));
     if (column === this.activity) this.sortActivityTimes(lane);
     if (this.activity && column === this.chat) {
       let replyIndex;
@@ -1085,7 +1083,8 @@ export class RpcPreviewView {
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
     if (isErrorRow(row)) {
       const details = this.errorDetails.get(row.id)?.text ?? row.text;
-      const lines = this.expanded.has(row.id) ? details.split("\n").length : 0;
+      const lines = this.expanded.has(row.id)
+        ? details.split("\n").length + (row.errorOccurrences ? row.errorOccurrences.length + 2 : 0) : 0;
       return 2 * CARD_INSET + this.toolHeight() + lines * line;
     }
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(),
@@ -1100,7 +1099,7 @@ export class RpcPreviewView {
     const header = this.messageHeaderHeight(row, headerHeight);
     const actions = row.kind === "notice" || row.pendingSend ? 0 : ACTION_HEIGHT + PART_GAP;
     const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
-    const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) : 0;
+    const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) + (row.queuedPreviews?.length || 0) : 0;
     const fileCount = row.kind === "user" ? row.fileAttachments?.length || 0 : 0;
     return line * (row.text || !(imageCount + fileCount) ? wraps : 0) + header + actions + receipt +
       (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) +
@@ -1118,7 +1117,7 @@ export class RpcPreviewView {
         this.turnInset() - ACTIVITY_SCROLL_GUTTER - 2 * BLOCK_INSET);
     }
     if (this.activity && column) return width > 0
-      ? Math.max(1, width - this.chatSideInset() - SPLIT_CHAT_INSET - 2 * BLOCK_INSET) : MAX_TRANSCRIPT_WIDTH;
+      ? Math.max(1, width - 2 * (CHAT_SIDE_INSET + BLOCK_INSET)) : MAX_TRANSCRIPT_WIDTH;
     return width > 0 ? Math.max(1, Math.min(MAX_TRANSCRIPT_WIDTH, width - 2 * INSET)) : MAX_TRANSCRIPT_WIDTH;
   }
 
@@ -1132,11 +1131,6 @@ export class RpcPreviewView {
     const requested = this.display?.activitySideGap ?? DEFAULT_ACTIVITY_GAP;
     return Math.max(ACTIVITY_DIVIDER_GAP, fitActivityGap(requested, this.splitLayout().activityWidth,
       MIN_ACTIVITY_HEADER_BODY + this.turnInset() + ACTIVITY_SCROLL_GUTTER + 2 * BLOCK_INSET));
-  }
-
-  chatSideInset() {
-    const { stripeLeft } = rpcTurnStripeGeometry(this.turnStripeWidth(), false);
-    return Math.max(SPLIT_CHAT_INSET, -stripeLeft);
   }
 
   turnInset() {
@@ -3053,7 +3047,10 @@ export class RpcPreviewView {
       card.child(header);
       if (open) {
         const body = details?.loading ? "Loading error details…" : details?.error ? `Could not load error details: ${details.error}` : details?.text ?? row.text;
-        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(body)).selectable(true).scrollable(false);
+        const occurrences = row.errorOccurrences?.map(occurrence =>
+          this.visibleClock({ kind: row.kind, ...occurrence }) || messageClock(occurrence.timestamp) || "Time unavailable");
+        const text = occurrences ? `Occurrences:\n${occurrences.join("\n")}\n\n${body}` : body;
+        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(text)).selectable(true).scrollable(false);
         card.child(div().pt(PART_GAP).child(this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column)));
       }
       content.child(card);
@@ -3104,9 +3101,22 @@ export class RpcPreviewView {
           .px(CARD_INSET).py(CARD_INSET);
         const count = Math.max(0, row.imageCount || 0);
         const files = row.fileAttachments || [];
-        if (this.messageText(row) || !(count + files.length)) bubble.child(pending ? text.text_color(t.muted) : text);
+        const previews = row.queuedPreviews || [];
+        if (this.messageText(row) || !(count + files.length + previews.length)) bubble.child(pending ? text.text_color(t.muted) : text);
         for (let index = 0; index < count; index++) {
           bubble.child(this.userImage(row, index, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET, t));
+        }
+        for (const preview of previews) {
+          const shown = this.composer?.preview(preview.source);
+          if (shown?.state === "ready") {
+            const size = Math.min(USER_IMAGE_HEIGHT, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET);
+            bubble.child(div().w(size).h(size).flex_none().rounded(USER_IMAGE_RADIUS).overflow_hidden()
+              .tooltip(preview.name).child(image(shown.rel).size_full()));
+          } else {
+            bubble.child(h_flex().h(USER_FILE_HEIGHT).max_w(width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET)
+              .items_center().px(USER_FILE_INSET).rounded(USER_FILE_RADIUS).bg(t.surface)
+              .child(div().min_w(0).truncate().tooltip(preview.name).child(preview.name)));
+          }
         }
         for (const name of files) {
           bubble.child(h_flex().h(USER_FILE_HEIGHT).max_w(width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET)
@@ -3168,8 +3178,8 @@ export class RpcPreviewView {
       addStripe(stripe, mark);
     }
     return v_flex().w_full().h(column.sizes[index])
-      .pl(activityColumn ? this.activityGap() : unifiedTypography ? this.chatSideInset() : INSET)
-      .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : unifiedTypography ? SPLIT_CHAT_INSET : INSET)
+      .pl(activityColumn ? this.activityGap() : unifiedTypography ? CHAT_SIDE_INSET : INSET)
+      .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : unifiedTypography ? CHAT_SIDE_INSET : INSET)
       .when(index === 0, el => el.pt(GAP)).when(!activityColumn, el => el.items_center())
       .when(unifiedTypography, el => el.overflow_x_hidden()).when(!unifiedTypography, el => el.overflow_hidden())
       .child(slot);
@@ -3205,7 +3215,6 @@ export class RpcPreviewView {
       open,
       lastActivityWidth: this.splitState.lastActivityWidth ?? restoreWidth ?? (activityWidth || undefined),
     });
-    this.syncChatRows();
     this.wake();
   }
 
@@ -3222,11 +3231,11 @@ export class RpcPreviewView {
   activityToggle(t, split) {
     const hot = this.splitToggleHover && this.splitToggleOpen === split.open;
     const pressed = hot && this.splitTogglePressed;
-    const label = split.open ? "Hide Activity" : "Show Activity";
-    const icon = split.open ? "rpc-activity-hide" : "rpc-activity-show";
+    const label = split.open ? "Hide History" : "Show History";
+    const icon = split.open ? "rpc-activity-hide" : "history";
     const button = Button.new(SPLIT_TOGGLE).size(ACTION_HEIGHT)
       .rounded(TOOL_RADIUS).border_2().border_color("#00000000")
-      .track_focus(this.splitToggleFocus).tab_stop(true).cursor_pointer().accessibility_label(label)
+      .track_focus(this.splitToggleFocus).tab_stop(true).cursor_pointer().accessibility_label(label).tooltip(label)
       .bg(t.background)
       .on_hover(hovered => {
         if (this.splitToggleHover === hovered && this.splitToggleOpen === split.open) return;
@@ -3278,7 +3287,7 @@ export class RpcPreviewView {
   divider(t) {
     const active = !!(this.hoverDivider || this.drag);
     const rail = div().id("rpc-history-divider").absolute().inset_0()
-      .cursor_col_resize().accessibility_label("Resize conversation and activity")
+      .cursor_col_resize().accessibility_label("Resize conversation and history")
       .on_hover(hovered => {
         if (this.hoverDivider === hovered) return;
         this.hoverDivider = hovered;
@@ -3329,7 +3338,7 @@ export class RpcPreviewView {
     const activity = column === this.activity;
     const pill = Button.new(`${column.id}-latest`).h(jump.height).px(CARD_INSET).rounded_full()
       .border_1().border_color(t.border).bg(t.raised ?? t.surface)
-      .when(true, el => paintRole(el, this.metaRole(column))).accessibility_label(activity ? "Jump to latest activity" : "Jump to latest")
+      .when(true, el => paintRole(el, this.metaRole(column))).accessibility_label(activity ? "Jump to latest history" : "Jump to latest")
       .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
       .on_click((_event, cx) => {
         cx.stop_propagation();
@@ -3459,7 +3468,7 @@ export class RpcPreviewView {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
     const area = div().id(`${id}-viewport`).role("list")
-      .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
+      .accessibility_label(activity ? "History" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
         this.logScroll(column, "wheel", event.delta?.y ?? 0);
         scrollbarGesture(this, column);
@@ -3508,16 +3517,16 @@ export class RpcPreviewView {
       }
       const gutterProbe = activity ? this.activityMetricGutterProbe(t) : null;
       if (gutterProbe) area.child(gutterProbe);
-      if (this.activity && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
+      if (this.activity && jump && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
       if (!this.activity && jump) area.child(this.jumpControl(column, t, jump));
     } else if (!rows.length) {
       const empty = this.historyLoadError ?? (this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
-        : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.");
+        : !this.ready ? "Loading Pi history…" : activity ? "No history yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.");
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
     }
     if (column.initialLanding && !this.failure && !this.historyLoadError && (rows.length || !this.historyLoadComplete)) {
       const skeleton = v_flex().absolute().inset_0().bg(t.background).p(20).gap(12)
-        .accessibility_label(activity ? "Loading activity" : "Loading conversation");
+        .accessibility_label(activity ? "Loading history" : "Loading conversation");
       for (const fraction of [0.35, 0.85, 0.65, 0.45, 0.8, 0.55]) {
         skeleton.child(div().w(Math.max(1, this.bodyWidth(column) * fraction)).h(12).rounded_full().bg(t.surface));
       }
@@ -3628,11 +3637,9 @@ export class RpcPreviewView {
         const width = size.width / zoom, height = size.height / zoom;
         if (this.width === width && this.height === height) return;
         this.clearTurnHover();
-        const activityWasOpen = this.activity && this.splitLayout().open;
         if (this.width !== width) this.drag = undefined;
         this.width = width;
         this.height = height;
-        if (this.activity && activityWasOpen !== this.splitLayout().open) this.syncChatRows();
         for (const column of this.visibleColumns()) {
           if (column.anchor) this.rebuildPositions(column);
         }
@@ -3679,9 +3686,9 @@ export class RpcPreviewView {
       area.child(history);
       if (footer !== null && this.height > 0) {
         if (split.open) {
-          if (!this.chat.follow) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
-          if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
-        } else area.child(this.historyFade(t));
+          if (chatJump) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
+          if (activityJump) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
+        } else if (chatJump) area.child(this.historyFade(t));
       }
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
