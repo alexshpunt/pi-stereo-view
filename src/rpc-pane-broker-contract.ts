@@ -92,17 +92,14 @@ export type SharedPaneRegister = {
   sessionFile: string;
   headless: boolean;
   controller: SharedPaneControllerMetadata;
+  attachment: "initial" | "reattach";
+  /** Stub-observed bridge connections for this Pi incarnation; required on reattach. */
+  bridgeState?: SharedPaneBridgeState;
   /** Epoch and last acknowledged record retained by the stub. */
   stream: SharedPanePosition;
   /** First record of the earliest turn without an acknowledged post-persistence settled head; null otherwise. */
   turnStart: SharedPanePosition | null;
-} & ({ attachment: "initial"; bridgeState?: never } | {
-  attachment: "reattach";
-  /** Connections observed on the stub's stable listeners during this Pi incarnation.
-   * everConnected also includes an accepted connection that could not reach a broker;
-   * false does not prove that the extension is absent or will not connect later. */
-  bridgeState: SharedPaneBridgeState;
-});
+};
 
 export type SharedPaneRegistration =
   | { type: "registered"; protocolVersion: typeof SHARED_PANE_PROTOCOL_VERSION; fence: SharedPaneFence }
