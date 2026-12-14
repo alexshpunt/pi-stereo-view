@@ -336,75 +336,22 @@ export function rpcCardSurface(theme, color, parent = theme.background) {
   return over(parent, color && rgb(color), dark, dark ? 0.13 : 0.075);
 }
 
-// HSV supplies a low-saturation turn tint at the surface's brightness.
-/** @param {RGB} color @returns {[number, number, number]} */
-function toHsv([r, g, b]) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
-  let hue = 0;
-  if (delta) {
-    if (max === r) hue = ((g - b) / delta + 6) % 6;
-    else if (max === g) hue = (b - r) / delta + 2;
-    else hue = (r - g) / delta + 4;
-    hue /= 6;
-  }
-  return [hue, max ? delta / max : 0, max];
-}
-
-/** @param {number} hue @param {number} saturation @param {number} value @returns {RGB} */
-function fromHsv(hue, saturation, value) {
-  const sector = Math.floor(hue * 6), fraction = hue * 6 - sector;
-  const p = value * (1 - saturation), q = value * (1 - fraction * saturation), t = value * (1 - (1 - fraction) * saturation);
-  const colors = [[value, t, p], [q, value, p], [p, value, t], [p, q, value], [t, p, value], [value, p, q]];
-  return /** @type {RGB} */ (colors[sector % 6].map(channel => channel * 255));
-}
-
-// Keep role identity in the base, and the turn hue a hint rather than a fill.
-const BUBBLE_USER_HUE = 0.59;
-const BUBBLE_USER_SATURATION = 0.16;
-// Dark backgrounds can already be blue-gray; a stronger source preserves role identity after blending.
-const BUBBLE_USER_DARK_SATURATION = 0.6;
-const BUBBLE_TURN_SATURATION = 0.18;
-const BUBBLE_TURN_SHARE = 0.10;
-
 /**
- * A role-specific theme-derived or configured surface with a subtle turn tint.
+ * A role-specific theme-derived or configured surface.
  * @param {NativeTheme & {foreground: string, accent?: string}} theme
- * @param {number} turn @param {"user" | "assistant"} role
+ * @param {number} _turn @param {"user" | "assistant"} role
  * @param {{turns?: boolean, userBubbleColor?: string, agentBubbleColor?: string}} preferences
  * @returns {string}
  */
-export function rpcBubbleSurface(theme, turn, role, preferences) {
+export function rpcBubbleSurface(theme, _turn, role, preferences) {
   const background = rgb(theme.background);
   if (!background) return theme.background;
-  const dark = isDark(background);
   const configured = role === "user" ? preferences.userBubbleColor : preferences.agentBubbleColor;
   const custom = configured && configured !== "auto" ? rgb(configured) : undefined;
-  const value = toHsv(background)[2];
-  const userValue = dark ? Math.min(1, value + 0.12) : Math.max(0, value - 0.12);
-  // Remove a dark page's own blue cast so it does not disguise the user's blue bubble.
-  const gray = (background[0] + background[1] + background[2]) / 3;
-  /** @type {RGB} */
-  const neutralBackground = dark ? [gray, gray, gray] : background;
-  const neutral = mix(neutralBackground, rgb(theme.foreground) ?? (dark ? [255, 255, 255] : [0, 0, 0]), 0.065);
-  const base = custom ?? (role === "user" ? fromHsv(BUBBLE_USER_HUE, dark ? BUBBLE_USER_DARK_SATURATION : BUBBLE_USER_SATURATION, userValue) : neutral);
-  const hueColor = turn > 0 && preferences.turns !== false
-    ? (dark ? DARK_HUES : LIGHT_HUES)[((turn - 1) * TURN_STRIDE) % DARK_HUES.length] : undefined;
-  /** @param {RGB} color */
-  const applyTurn = color => {
-    if (!hueColor) return color;
-    const hue = toHsv(hueColor)[0];
-    const tint = fromHsv(hue, BUBBLE_TURN_SATURATION, toHsv(color)[2]);
-    return mix(color, tint, BUBBLE_TURN_SHARE);
-  };
-  const surface = applyTurn(base);
-  if (role !== "user" || custom) return hex(surface);
-
-  // Match the assistant's contrast to the page while keeping the user's blue hue.
-  const pageLight = luminance(rounded(background));
-  const agentLight = luminance(rounded(applyTurn(neutral)));
-  const step = dark ? agentLight / pageLight - 1 : pageLight / agentLight - 1;
-  return over(theme.background, rounded(surface), dark, step, true);
+  if (custom) return hex(custom);
+  if (role === "assistant") return over(theme.background, undefined, false, 0.08);
+  const accent = rgb(theme.accent) ?? rgb(theme.foreground);
+  return accent ? hex(mix(background, accent, 0.16)) : theme.background;
 }
 
 /** Compose the native tint layers against the active Herdr theme.
