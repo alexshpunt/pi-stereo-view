@@ -81,7 +81,7 @@ function scrollHandle(column: { starts: ArrayLike<number>; scroll: object }) {
 
 // The required executable is explicit, so this test never starts or touches the user's Core.
 // Example: HERDR_TEST_CORE=/path/to/herdr-core npx vitest run test/rpc-gui-v2-core-history.integration.test.ts
-it.skipIf(!core)("fills a sparse scroll-back and continues streaming after paging through a real Core and Pi", async () => {
+it.skipIf(!core)("loads sparse history, scrolls it and continues streaming through a real Core and Pi", async () => {
   const dir = await mkdtemp(join(tmpdir(), "stereo-core-history-"));
   const run = join(dir, "run");
   const agent = join(dir, "agent");
@@ -137,54 +137,26 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     const tree = view.render();
     tree.byId("rpc-history-area").fire("on_size_change", { width: 1168 * view.type.zoom, height: viewport * view.type.zoom });
     await vi.waitFor(() => expect(view!.ready).toBe(true), { timeout: 30_000 });
-    expect(view.historyWindow.before).toBeTruthy();
-    expect(chat.rows.some((row: { kind: string }) => row.kind === "assistant")).toBe(true);
+    // HistoryAll loads the entire source in the background, including the long
+    // Activity-only run between Chat messages. Check every fixture entry rather
+    // than expecting the removed per-column paging gutters.
+    await vi.waitFor(() => {
+      expect(view!.historyLoadError).toBeUndefined();
+      expect(view!.historyLoadComplete).toBe(true);
+      const chatRows = JSON.stringify(chat.rows);
+      for (let i = 0; i <= 480; i++) expect(chatRows).toContain(`Saved chat message ${i}.`);
+      const activityRows = JSON.stringify(view!.activity.rows);
+      for (let i = 0; i < 300; i++) expect(activityRows).toContain(`Saved activity ${i}.`);
+    }, { timeout: 60_000 });
 
-    // Pull into the earlier gutter. The adjacent source pages are nearly all Activity,
-    // so Chat must continue beyond one sparse Chat row to fill the viewport.
+    view.render().byId(`${chat.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
+    scroll.set(0);
+    view.syncColumnScroll(chat);
+    expect(chat.scroll.offset().y).toBe(0);
+    expect(chat.follow).toBe(false);
     scroll.set(scroll.extent());
     view.syncColumnScroll(chat);
-    const firstGap = chat.rows[0];
-    expect(firstGap.kind).toBe("history-gap");
-    scroll.set(Math.max(2, firstGap.height - 30));
-    view.syncColumnScroll(chat);
-    await vi.waitFor(() => {
-      expect(chat.pageRequest).toBeUndefined();
-      expect(chat.page).toBeDefined();
-    }, { timeout: 30_000 });
-    const top = chat.scroll.offset().y;
-    const bottom = top + viewport;
-    const visibleGaps = chat.rows.filter((row: { kind: string }, index: number) => row.kind === "history-gap" &&
-      chat.starts[index] < bottom && chat.starts[index + 1] > top);
-    expect(visibleGaps).toEqual([]);
-    expect(chat.rows.some((row: { text?: string }) => row.text === "Saved chat message 449.")).toBe(true);
-
-    // Walk forward in small wheel-sized steps, waiting for each asynchronous page.
-    // The loaded window must get ahead of the viewport, not expose the gutter.
-    let pagesForward = 0;
-    for (let step = 0; step < 300 && !chat.follow; step++) {
-      view.syncColumnScroll(chat); // settle any programmatic page landing
-      const previousPage = chat.page;
-      const previousOffset = chat.scroll.offset().y;
-      scroll.set(previousOffset + 60);
-      view.syncColumnScroll(chat);
-      if (chat.pageRequest) await vi.waitFor(() => expect(chat.pageRequest).toBeUndefined(), { timeout: 30_000 });
-      const offset = chat.scroll.offset().y;
-      const gaps = chat.rows.flatMap((row: { kind: string; direction?: string }, index: number) => row.kind === "history-gap"
-        ? [{ direction: row.direction, start: chat.starts[index], end: chat.starts[index + 1] }] : []);
-      expect(gaps.filter((gap: { start: number; end: number }) => gap.start < offset + viewport && gap.end > offset),
-        JSON.stringify({ step, previousOffset, offset, viewport, previousPage: previousPage && { start: previousPage.start, sourceCount: previousPage.sourceCount, total: previousPage.total },
-          page: chat.page && { start: chat.page.start, sourceCount: chat.page.sourceCount, total: chat.page.total }, gaps })).toEqual([]);
-      if (chat.page && chat.page !== previousPage) {
-        pagesForward++;
-        const newer = gaps.find((gap: { direction?: string }) => gap.direction === "newer");
-        if (newer) expect(newer.start - (offset + viewport)).toBeGreaterThanOrEqual(viewport / 2 - 1);
-      }
-      if (offset === previousOffset && !chat.follow && !chat.pageRequest && chat.page === previousPage) {
-        throw new Error("Forward scrolling stalled before reaching live history");
-      }
-    }
-    expect(pagesForward).toBeGreaterThan(0);
+    expect(chat.scroll.offset().y).toBeGreaterThan(0);
     expect(chat.follow).toBe(true);
     const response = view.client.request("prompt", { message: marker });
     await vi.waitFor(() => expect(chat.rows.some((row: { kind: string; text?: string }) => row.kind === "user" && row.text === marker)).toBe(true),
