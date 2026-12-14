@@ -88,6 +88,7 @@ function withoutImageResizeNotes(text: string, imageCount: number): string {
   return text.slice(0, start) + (kept.length ? `\n\n${kept.join("\n")}` : "");
 }
 export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text: string; copyText?: string; entryId?: string; streaming?: boolean; timestamp?: number; usage?: string;
+  severity?: "error";
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; placeholder?: true; usagePending?: true;
   /** Internal image sources; the wire projection exposes only their count. */
   userImages?: ContentBlock[]; fileAttachments?: string[] };
@@ -276,6 +277,8 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       }
     }
     if (diagnostic || ["error", "aborted"].includes(stop ?? "")) rows.push({ id: `${id}.notice`, kind: "notice",
+      timestamp, ...(options.stableIds ? { entryId } : {}),
+      ...(stop === "error" ? { severity: "error" as const } : {}),
       text: stop === "length" ? "Response was truncated before completion."
         : message.errorMessage || (stop === "aborted" ? "Turn stopped." : "The reply failed."),
       ...(stop !== "length" && message.errorMessageSpan ? { textSpans: [message.errorMessageSpan] } : {}),

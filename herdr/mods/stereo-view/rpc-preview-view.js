@@ -33,6 +33,7 @@ import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
+import { collapseErrorRows, errorTitle, isErrorRow } from "./rpc-error-bubble.js";
 import { RpcStartupView } from "./rpc-startup-view.js";
 import { estimateNotice, renderNotice } from "./rpc-f-notice.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
@@ -253,6 +254,7 @@ export class RpcPreviewView {
     this.copies = new Map();
     this.turnHover = new RpcTurnHover();
     this.expanded = new Set();
+    this.errorDetails = new Map();
     this.closedReasoning = new Set();
     /** @type {Map<string, number>} */
     /** @type {WeakMap<object, Map<string, {fit: SummaryFit, key: number}>>} */
@@ -957,7 +959,7 @@ export class RpcPreviewView {
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
     const hidden = this.activity && !this.splitLayout().open;
-    const lane = projected.filter(row => {
+    const lane = collapseErrorRows(projected).filter(row => {
       if (this.usageOnlyRow(row)) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
@@ -1082,6 +1084,11 @@ export class RpcPreviewView {
       return toolHeight + line * wraps;
     }
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
+    if (isErrorRow(row)) {
+      const details = this.errorDetails.get(row.id)?.text ?? row.text;
+      const lines = this.expanded.has(row.id) ? details.split("\n").length : 0;
+      return 2 * CARD_INSET + this.toolHeight() + lines * line;
+    }
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(),
       !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : ACTION_HEIGHT);
     const lines = this.messageText(row).split("\n");
@@ -2870,7 +2877,7 @@ export class RpcPreviewView {
     const content = this.paintBody(v_flex().relative().w_full().min_w(0).overflow_x_hidden().flex_none().gap(PART_GAP), column)
       .child(probe);
     const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" ||
-      row.kind === "send-receipt" || row.kind === "extension-notice" ? 0 : this.messageHeaderHeight(row);
+      row.kind === "send-receipt" || row.kind === "extension-notice" || isErrorRow(row) ? 0 : this.messageHeaderHeight(row);
     if (headerHeight) content.child(this.messageHeader(row, t, fill));
     // Expanded Activity cards belong to the resting turn. An unrelated hover
     // can tint the turn behind them without re-tinting the cards themselves.
@@ -3025,6 +3032,42 @@ export class RpcPreviewView {
           .when(jump, el => el.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
             .items_center().child(this.activityClock(clock, t, row, true, fill)))));
       } else content.child(this.reasoningCard(column, row, t, fill, restingTint));
+    } else if (isErrorRow(row)) {
+      const open = this.expanded.has(row.id);
+      const surface = rpcToolErrorSurface(t, fill ?? t.background);
+      const details = row.truncated ? this.errorDetails.get(row.id) : undefined;
+      const title = errorTitle(row.text);
+      const card = v_flex().w_full().min_w(0).rounded(BUBBLE_RADIUS).bg(surface).px(CARD_INSET).py(CARD_INSET);
+      const header = h_flex().w_full().min_w(0).items_center().gap(PART_GAP);
+      header.child(Button.new(`rpc-error-${row.id}`).flex_1().min_w(0).cursor_pointer().justify_start()
+        .accessibility_label(`${open ? "Collapse" : "Expand"} error details`)
+        .focus(style => style.border_2().border_color(t.accent))
+        .on_click((_event, cx) => {
+          this.toggleDisclosure(column, row);
+          if (!open && row.truncated && (!this.errorDetails.has(row.id) || this.errorDetails.get(row.id)?.error)) {
+            this.errorDetails.set(row.id, { loading: true });
+            cx.spawn(async () => {
+              try { this.errorDetails.set(row.id, { text: await this.copySource(row) }); }
+              catch (error) { this.errorDetails.set(row.id, { error: error.message }); }
+              this.wakeRow(row);
+            });
+          }
+          this.wakeRow(row);
+        })
+        .child(h_flex().w_full().min_w(0).items_center().gap(PART_GAP)
+          .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
+          .child(div().min_w(0).truncate().tooltip(title).child(title))));
+      if (row.errorCount > 1) header.child(div().flex_none().text_color(t.muted).child(`×${row.errorCount}`));
+      const clock = this.visibleClock(row) || messageClock(row.timestamp);
+      if (clock) header.child(div().flex_none().text_color(t.muted).child(clock));
+      if (this.display?.showCopyButtons !== false) header.child(this.copyButton(row, t, surface));
+      card.child(header);
+      if (open) {
+        const body = details?.loading ? "Loading error details…" : details?.error ? `Could not load error details: ${details.error}` : details?.text ?? row.text;
+        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(body)).selectable(true).scrollable(false);
+        card.child(div().pt(PART_GAP).child(this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column)));
+      }
+      content.child(card);
     } else if (row.kind === "extension-notice") {
       const firstLine = this.noticeLineHeight();
       const clock = this.visibleClock(row);
