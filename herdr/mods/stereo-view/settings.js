@@ -22,7 +22,7 @@ export function settingGroups(p) {
       { ...row("userBubbleColor", "User bubble color", [...new Set(["auto", p.userBubbleColor ?? "auto"])]), value: p.userBubbleColor ?? "auto", input: true },
       { ...row("agentBubbleColor", "Agent bubble color", [...new Set(["auto", p.agentBubbleColor ?? "auto"])]), value: p.agentBubbleColor ?? "auto", input: true },
     ] },
-    { title: "History tools", rows: [
+    { title: "Activity tools", rows: [
       row("compactTools", "Finished tool calls", bool, ["one line", "full"]),
       row("groupTools", "Repeated tool calls", bool, ["merge", "separate"]),
       row("nestedTree", "Codemode calls", bool, ["tree", "raw output"]),
@@ -35,7 +35,7 @@ export function settingGroups(p) {
       row("showToolbar", "Show toolbar", bool),
       row("showPaneHeaders", "Show pane headers", [true, false, "auto"]),
       { ...row("autoPaneHeaderRows", "Auto header threshold (rows)", []), input: true },
-      row("piWindows", "Pi pickers in split", ["combined", "maximize", "inline"], ["full screen", "maximize History", "inside History"]),
+      row("piWindows", "Pi pickers in split", ["combined", "maximize", "inline"], ["full screen", "maximize Activity", "inside Activity"]),
     ] },
     { title: "Turns", rows: [
       row("turns", "Color each turn", bool),
