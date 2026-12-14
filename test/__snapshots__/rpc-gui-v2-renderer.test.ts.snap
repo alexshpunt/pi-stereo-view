@@ -18,20 +18,20 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#1a2636" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#1a2636" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -47,21 +47,21 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#192736" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#192736" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#eeeeef"]} ml=-6 on_click
@@ -76,11 +76,11 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=133.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=113.667
@@ -229,7 +229,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14 opacity=0
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
 
@@ -251,20 +251,20 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#1a2636" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#1a2636" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -280,21 +280,21 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#192736" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#192736" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#eeeeef"]} ml=-6 on_click
@@ -309,11 +309,11 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=133.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=113.667
@@ -758,7 +758,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#91b6ee"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#6e7177"
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
 
@@ -780,20 +780,20 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#1a2636" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#1a2636" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -809,21 +809,21 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#192736" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#192736" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#eeeeef"]} ml=-6 on_click
@@ -838,11 +838,11 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=114.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=94.667
@@ -1003,7 +1003,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14 opacity=0
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
 
@@ -1025,20 +1025,20 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#ffffff0e"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#1a2636" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#1a2636" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#201c26"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -1054,21 +1054,21 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#192736" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#192736" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#132026"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#eeeeef"]} ml=-6 on_click
@@ -1083,11 +1083,11 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#6e7177" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#111720","#292e36"]} w=2.25
       div w=3.5 bg="#292e36"
       paint_path {"linear_gradient":[270,"#111720","#292e36"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=114.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=94.667
@@ -1524,7 +1524,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#91b6ee"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#6e7177"
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#111720" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#6e7177" size=14"
 `;
 
@@ -1546,20 +1546,20 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -1575,21 +1575,21 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#1b1b1e"]} ml=-6 on_click
@@ -1604,11 +1604,11 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=133.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=113.667
@@ -1757,7 +1757,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14 opacity=0
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;
 
@@ -1779,20 +1779,20 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -1808,21 +1808,21 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#1b1b1e"]} ml=-6 on_click
@@ -1837,11 +1837,11 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=133.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=113.667
@@ -2286,7 +2286,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#1f62d0"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#b4b4b5"
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;
 
@@ -2308,20 +2308,20 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -2337,21 +2337,21 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#1b1b1e"]} ml=-6 on_click
@@ -2366,11 +2366,11 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=114.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=94.667
@@ -2531,7 +2531,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14 opacity=0
               Button "rpc-copy-m8.4" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy original tool payload" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14 opacity=0
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;
 
@@ -2553,20 +2553,20 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
           Button "rpc-startup-tab-2" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Prompts" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Prompts"
           Button "rpc-startup-tab-4" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="What's New" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "What's New"
           Button "rpc-startup-tab-5" px=8 rounded=6 h=28 hover={"bg":["#0000000c"]} tab_stop=true accessibility_label="Updates" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click "Updates"
-        v_flex h=111.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m0" h=111.667
+        v_flex h=130.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m0" h=130.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaedf5" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=149.667 pl=4 pr=4
+        v_flex h=149.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m6.0" h=143.667
             div left=0 right=0 bg="#fef7f9"
             v_flex pl=6 pr=6 pt=0 pb=0
@@ -2582,21 +2582,21 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m6.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=111.667 pl=4 pr=4
+        v_flex h=111.667 pl=23 pr=23
           v_flex id="rpc-turn-part-m7" h=111.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=0
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=483.6 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
+              v_flex max_w=453.96 rounded=8 gap=6 bg="#eaf0f5" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy user message" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-        v_flex h=118.667 pl=4 pr=4
-          v_flex id="rpc-turn-part-m14.0" h=113.667
+        v_flex h=137.667 pl=23 pr=23
+          v_flex id="rpc-turn-part-m14.0" h=132.667
             div left=0 right=0 bg="#f4faf9"
             v_flex pl=6 pr=6 pt=0 pb=8
               Button "rpc-clock-m14.0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:43 · Go to" hover={"text_color":["#1b1b1e"]} ml=-6 on_click
@@ -2611,11 +2611,11 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-m14.0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
                 svg "mods/stereo-view/icons/copy.svg" text_color="#b4b4b5" size=14
-    div id="rpc-history-divider" accessibility_label="Resize conversation and activity"
+    div id="rpc-history-divider" accessibility_label="Resize conversation and history"
       paint_path {"linear_gradient":[90,"#ffffff","#e6e6e7"]} w=2.25
       div w=3.5 bg="#e6e6e7"
       paint_path {"linear_gradient":[270,"#ffffff","#e6e6e7"]} w=2.25
-    div id="rpc-preview-activity-viewport" accessibility_label="Activity history"
+    div id="rpc-preview-activity-viewport" accessibility_label="History"
       v_virtual_list "rpc-preview-activity" h=1200
         v_flex h=114.667 pl=12 pr=28 pt=20
           v_flex id="rpc-turn-part-m1.0" h=94.667
@@ -3052,6 +3052,6 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                     Scrollbar.vertical "rpc-tool-details-m8.4/output-0" right=0 w=16
                     Button "rpc-tool-details-m8.4/output-0/resize" tab_stop=true right=-8 size=24 rounded=6 accessibility_label="Resize content height" focus_visible={"border_2":[],"border_color":["#1f62d0"]}
                       svg "mods/stereo-view/icons/rpc-block-resize.svg" size=10 text_color="#b4b4b5"
-    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide Activity" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+    Button "rpc-activity-toggle" size=24 rounded=6 border_color="#00000000" tab_stop=true accessibility_label="Hide History" tooltip="Hide History" bg="#ffffff" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
       svg "mods/stereo-view/icons/rpc-activity-hide.svg" text_color="#b4b4b5" size=14"
 `;
