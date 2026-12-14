@@ -948,7 +948,6 @@ export class RpcPreviewView {
     return chat || activity;
   }
 
-  /** Keep completed questions readable when Activity is hidden. */
   syncChatRows() { return this.paintHistoryRows(this.chat); }
 
   // Older brokers identify the synthetic response-usage row by this reserved id and text.
@@ -958,15 +957,13 @@ export class RpcPreviewView {
 
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
-    const hidden = this.activity && !this.splitLayout().open;
     const lane = collapseErrorRows(projected.filter(row => {
       if (this.usageOnlyRow(row)) return false;
+      if (this.activity && column === this.chat &&
+          (row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt")) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
       if (!this.activity) return row.kind !== "reasoning" && row.kind !== "delivery" && !row.pendingSend;
-      if (row.kind === "reasoning" || row.kind === "send-receipt") return false;
-      if (row.kind === "delivery") return false;
-      if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
     }));
     if (column === this.activity) this.sortActivityTimes(lane);
@@ -3218,7 +3215,6 @@ export class RpcPreviewView {
       open,
       lastActivityWidth: this.splitState.lastActivityWidth ?? restoreWidth ?? (activityWidth || undefined),
     });
-    this.syncChatRows();
     this.wake();
   }
 
@@ -3641,11 +3637,9 @@ export class RpcPreviewView {
         const width = size.width / zoom, height = size.height / zoom;
         if (this.width === width && this.height === height) return;
         this.clearTurnHover();
-        const activityWasOpen = this.activity && this.splitLayout().open;
         if (this.width !== width) this.drag = undefined;
         this.width = width;
         this.height = height;
-        if (this.activity && activityWasOpen !== this.splitLayout().open) this.syncChatRows();
         for (const column of this.visibleColumns()) {
           if (column.anchor) this.rebuildPositions(column);
         }
