@@ -442,6 +442,14 @@ export class AskFormController {
     if (this.textareaFlow === form.flowId) this.#releaseText();
   }
 
+  /** Ensure the in-form field exists when an open editor moves from the composer into the panel. */
+  ensureEditorText() {
+    const form = this.form();
+    if (form?.editor && (this.textareaFlow !== form.flowId || !this.textarea)) {
+      this.#openText(form, this.#textOf(form, form.editor));
+    }
+  }
+
   #openText(form, text) {
     this.#releaseText();
     const state = this.editorHost?.create({ text });

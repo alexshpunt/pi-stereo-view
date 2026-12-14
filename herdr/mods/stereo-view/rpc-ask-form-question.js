@@ -28,11 +28,13 @@ const CLEAR = "#00000000";
 const EDITOR_CONTEXT = "StereoAskEditor";
 const NEXT_CONTROL = "stereo_ask_editor_focus_next";
 const PREVIOUS_CONTROL = "stereo_ask_editor_focus_previous";
+const ADVANCE_EDITOR = "stereo_ask_editor_advance";
 
 // Match at the native Textarea's Input depth to override its indent bindings only in this field.
 export const ASK_EDITOR_TAB_BINDINGS = [
   { keystroke: "tab", action: NEXT_CONTROL, context: `${EDITOR_CONTEXT} > Input` },
   { keystroke: "shift-tab", action: PREVIOUS_CONTROL, context: `${EDITOR_CONTEXT} > Input` },
+  { keystroke: "ctrl-enter", action: ADVANCE_EDITOR, context: `${EDITOR_CONTEXT} > Input` },
 ];
 
 /** The label of the type toggle (mockup `typeLabel`). */
@@ -76,6 +78,9 @@ function notePreview(ctx, note) {
  */
 export function questionBody(ctx, question) {
   const column = v_flex().w_full().min_w(0).child(promptRow(ctx, question));
+  if (ctx.placement === "panel" && ctx.form.editor?.kind === "question" && ctx.form.editor.questionId === question.id) {
+    column.child(editorBox(ctx, question));
+  }
   const peek = contextPeek(ctx, question);
   if (peek) column.child(peek);
   column.child(modeRow(ctx, question)).child(choiceList(ctx, question));
@@ -84,7 +89,7 @@ export function questionBody(ctx, question) {
 
 /** The prompt with the question's note button, and under it a preview of the note (mockup `promptRow`). */
 export function promptRow(ctx, question, opts = {}) {
-  const { controller, form, t, text } = ctx;
+  const { controller, form, t } = ctx;
   const note = form.answers[question.id]?.note ?? "";
   const onNote = opts.onNote ?? (() => controller.openEditor("question"));
   const noteButton = ctx.iconButton(opts.noteId ?? "rpc-ask-note", "ask-note", hasText(note) ? "Edit question note" : "Add question note",
@@ -142,6 +147,9 @@ export function choiceList(ctx, question, opts = {}) {
     list.child(choiceRow(ctx, { index, on, multi, label, id: optionId(index), name: option.label, pick, keys,
       action: ctx.iconButton(noteId(index), "ask-note", `${hasText(optionNote) ? "Edit" : "Add"} note for ${option.label}`,
         () => (opts.onOption ?? (() => controller.openEditor("option", index)))(index), { dot: hasText(optionNote), key: keys(index) }) }));
+    if (ctx.placement === "panel" && form.editor?.kind === "option" && form.editor.questionId === question.id && form.editor.value === option.value) {
+      list.child(editorBox(ctx, question));
+    }
   });
   const ownIndex = question.options.length;
   const ownName = hasOwn ? "Your own answer" : "Write your own";
@@ -154,9 +162,11 @@ export function choiceList(ctx, question, opts = {}) {
       .child(text().whitespace_normal().text_color(t.muted).child(own)));
   }
   if (ownPictures && !writingOwn) ownLabel.child(attachedLine(ctx, ownPictures));
-  return list.child(choiceRow(ctx, { index: ownIndex, on: ownSelected, multi, label: ownLabel,
+  list.child(choiceRow(ctx, { index: ownIndex, on: ownSelected, multi, label: ownLabel,
     id: optionId(ownIndex), name: ownName, pick, keys,
     action: hasOwn && !writingOwn ? ctx.iconButton(opts.ownEditId ?? "rpc-ask-own-edit", "ask-note", "Edit your own answer", opts.onOwn ?? (() => controller.openEditor("custom")), { key: keys(ownIndex) }) : undefined }));
+  if (ctx.placement === "panel" && writingOwn) list.child(editorBox(ctx, question));
+  return list;
 }
 
 /** One row of the choice list (mockup `.choice-wrap`): the mark and the label as a button, the note button beside it. */
@@ -266,7 +276,7 @@ function saveEditor(ctx, options = {}) {
 
 /** The in-form editor (mockup `.editor`): its name, text and Save actions. Esc saves and closes. */
 export function editorBox(ctx, question) {
-  if (ctx.answers?.available()) return null;
+  if (ctx.answers?.available() && ctx.placement !== "panel") return null;
   const { controller, form, t, palette, text, flow } = ctx;
   const { editor } = form;
   const target = question ?? flow.questions.find(item => item.id === editor.questionId);
@@ -280,20 +290,33 @@ export function editorBox(ctx, question) {
       globalThis.window.focus_prev();
       controller.wake();
     })
+    .on_action(ADVANCE_EDITOR, () => saveEditor(ctx, { advance: true }))
     .on_key_down((event, click) => {
       if (String(event.keystroke ?? event.key ?? "") !== "escape") return;
       click?.stop_propagation?.();
       saveEditor(ctx);
     });
-  if (controller.textarea && controller.textareaFlow === form.flowId) {
+  if (controller.textarea && controller.textareaFlow === form.flowId && !ctx.answers?.windowOpen()) {
     field.child(Textarea.new(controller.textarea).id("rpc-ask-editor").w_full().min_w(0));
   }
   // Images of this editor (slice C): the composer draws its own chips while it owns the editor.
   const images = controller.images;
   const imageTarget = !controller.answerInComposer && images?.available ? controller.imageTarget(form) : undefined;
+  if (ctx.placement === "panel" && editor.kind !== "comment") {
+    const row = h_flex().w_full().min_w(0).items_start().gap(4).child(field.flex_1());
+    if (ctx.answers?.available() && !ctx.answers.windowOpen()) {
+      row.child(ctx.iconButton("rpc-ask-editor-expand", "ask-max", "Open answer in a window", () => ctx.answers.openInlineWindow(), { width: SMALL_CONTROL }));
+    }
+    if (imageTarget) row.child(ctx.iconButton("rpc-ask-attach", "ask-attach", "Attach the clipboard image", () => { void images.paste(imageTarget); }, { width: SMALL_CONTROL }));
+    return v_flex().id("rpc-ask-editor-box").w_full().min_w(0).px(8).pb(6).gap(4).child(row)
+      .when(ctx.answers?.windowOpen(), box => box.child(text().text_color(t.muted).child("Editing in the answer window…")))
+      .when(Boolean(imageTarget), box => box.child(editorImages(ctx, target, imageTarget)))
+      .child(text().text_color(t.muted).child("Enter — new line · Ctrl+Enter — Next"));
+  }
   return v_flex().id("rpc-ask-editor-box").w_full().min_w(0).mt(10).p(8).gap(6).rounded(8).border_1().border_color(palette.line).bg(t.background)
     .child(h_flex().w_full().min_h(SMALL_CONTROL).items_center()
-      .child(paintRole(div().flex_1().min_w(0).truncate(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(editorLabel(form, target))))
+      .child(paintRole(div().flex_1().min_w(0).truncate(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(editorLabel(form, target)))
+      .when(ctx.placement === "panel" && ctx.answers?.available() && !ctx.answers.windowOpen(), row => row.child(ctx.iconButton("rpc-ask-editor-expand", "ask-max", "Open answer in a window", () => ctx.answers.openInlineWindow(), { width: SMALL_CONTROL }))))
     .child(field).when(Boolean(imageTarget), box => box.child(editorImages(ctx, target, imageTarget))).child(editorActions(ctx, imageTarget));
 }
 

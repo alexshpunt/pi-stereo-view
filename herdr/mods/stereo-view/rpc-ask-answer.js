@@ -70,10 +70,11 @@ export class AskAnswerBridge {
    *   `preferWindow` is true while the sheet covers the message box: a note then opens straight in the answer window (F).
    *   `images` is the draft interface of slice C (LPT-2301): without it images are not offered in answers.
    */
-  constructor({ controller, windows, preferWindow = () => false, windowOpener, images, renderImages, complete, wake = () => {} }) {
+  constructor({ controller, windows, preferWindow = () => false, inlineAnswer = () => false, windowOpener, images, renderImages, complete, wake = () => {} }) {
     this.controller = controller;
     this.windows = windows;
     this.preferWindow = preferWindow;
+    this.inlineAnswer = inlineAnswer;
     this.windowOpener = windowOpener;
     this.images = images;
     this.renderImages = renderImages;
@@ -148,7 +149,13 @@ export class AskAnswerBridge {
       build: copy => bodyOf(copy).render(),
       restoreControl: (copy, press) => bodyOf(copy).restoreControl(press),
     });
-    return route;
+    // The panel owns its field; the message composer must not offer answer-mode shortcuts while it is open.
+    const editor = new Proxy(route.editor, {
+      get: (target, property, receiver) => property === "active"
+        ? () => !this.inlineAnswer() && target.active()
+        : Reflect.get(target, property, receiver),
+    });
+    return { ...route, editor };
   }
 
   /** Define the `answer` kind of the window kit; `build(copy)` draws the window's body (pi-agent-paste `AnswerWindowBody`). */
@@ -165,14 +172,31 @@ export class AskAnswerBridge {
       onClose: () => {
         if (!route?.windowOpen()) return;
         route.windowClosed(route.windowId());
-        void route.leave("window");
+        if (this.inlineAnswer()) {
+          route.editor.suspended = true;
+          route.editor.wake();
+          this.controller.textarea?.focus();
+          this.wake();
+        } else void route.leave("window");
       },
       // The window's only size control returns the editor to the message box, unless the sheet covers it.
-      controls: copy => this.preferWindow() ? [] : [restoreControl(copy, () => { route?.restore(); this.wake(); })],
+      controls: copy => this.preferWindow() ? [] : [restoreControl(copy, () => {
+        if (this.inlineAnswer()) route.editor.suspended = true;
+        route?.restore();
+        if (this.inlineAnswer()) this.controller.textarea?.focus();
+        this.wake();
+      })],
     };
   }
 
   windowOpen() { return Boolean(this.route?.windowOpen()); }
+
+  /** Move the current panel answer into the existing floating editor. */
+  openInlineWindow() {
+    if (!this.inlineAnswer() || !this.route?.editor.active()) return false;
+    this.route.editor.suspended = false;
+    return this.route.openWindow();
+  }
 
   /** The composer has answer mode: texts are written there. Without it the form draws an editor of its own. */
   available() { return this.route !== undefined; }
@@ -226,6 +250,17 @@ export class AskAnswerBridge {
     const { route } = this;
     if (!route) return;
     const current = this.#current();
+    const inline = this.inlineAnswer();
+    if (inline && current) {
+      this.controller.ensureEditorText();
+      const field = this.controller.textarea;
+      if (field && field.value() !== current.text) field.set_value(current.text);
+    }
+    if (inline !== this.wasInline && route.editor.active() && !route.windowOpen()) {
+      route.editor.suspended = inline;
+      route.editor.wake();
+    }
+    this.wasInline = inline;
     if (!current) {
       if (this.key !== null) {
         this.key = null;
@@ -240,6 +275,7 @@ export class AskAnswerBridge {
       this.imagesKnown = imagesKey(this.images?.list(current.flow, current.form, current.target) ?? []);
       const result = route.open(this.#spec(current));
       if (result?.ok) {
+        if (inline) route.editor.suspended = true;
         this.stats.opened++;
         if (this.preferWindow() && !route.windowOpen()) route.openWindow();
       }
@@ -280,6 +316,8 @@ export class AskAnswerBridge {
     // A successful set wakes the view synchronously. Record the text first so that wake won't echo this edit back.
     this.known = request.text;
     this.controller.setEditorText(request.text);
+    const field = this.controller.textarea;
+    if (this.inlineAnswer() && field && field.value() !== request.text) field.set_value(request.text);
     this.stats.edits++;
     return { ok: true, revision: draftRevision(current) };
   }
