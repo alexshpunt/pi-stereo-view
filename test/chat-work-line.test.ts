@@ -89,3 +89,54 @@ test("the timer uses the widest measured digit and resets on font changes", () =
   metrics.record(key, "0", 50);
   expect(metrics.width()).toBeUndefined();
 });
+
+test("duration uses the label font and equal-width digit cells", () => {
+  const role = defaultTypography.roles["chrome.tab"];
+  const metrics = new WorkDigitMetrics(() => {});
+  const key = metrics.select(role, role.weight);
+  for (let digit = 0; digit < 10; digit++) metrics.record(key, String(digit), 5 + digit / 10);
+  const view = renderWorkLine({
+    id: "font", label: "Worked for", milliseconds: 12000, live: false, open: false, hovered: false, frame: 0,
+    t: { background: "#fff", foreground: "#111", muted: "#888", accent: "#00f", surface: "#eee" },
+    role, metrics, focus: null, onHover: () => {}, onToggle: () => {}, body: new Element("body"), inBubble: true,
+  }) as Element;
+  const heading = view.byId("chat-work-font");
+  const label = [...heading.walk()].find(node => node.nodes.includes("Worked for "))!;
+  const durationRow = heading.nodes.find(node => node instanceof Element && node.nodes.some(child =>
+    child instanceof Element && child.nodes.includes("s"))) as Element;
+  const cells = durationRow.nodes.filter((node): node is Element => node instanceof Element);
+  expect(cells).toHaveLength(3);
+  for (const cell of cells.slice(0, 2)) {
+    expect(cell.styles.get("w")).toEqual([5.9]);
+    expect(cell.styles.has("justify_center")).toBe(true);
+  }
+  const ink = cells.map(cell => cell.nodes.find(node => node instanceof Element) ?? cell) as Element[];
+  expect(ink.map(node => node.nodes[0])).toEqual(["1", "2", "s"]);
+  for (const node of ink) {
+    for (const style of ["font_family", "font_weight", "text_size", "line_height"]) {
+      expect(node.styles.get(style)).toEqual(label.styles.get(style));
+    }
+    expect(node.styles.has("italic")).toBe(false);
+  }
+});
+
+test("live dots are round, three DIP, and rise to the text baseline", () => {
+  const role = defaultTypography.roles["chrome.tab"];
+  const view = renderWorkLine({
+    id: "dots", label: "Thinking", milliseconds: undefined, live: true, open: false, hovered: false, frame: 0,
+    t: { background: "#fff", foreground: "#111", muted: "#888", accent: "#00f", surface: "#eee" },
+    role, metrics: new WorkDigitMetrics(() => {}), focus: null,
+    onHover: () => {}, onToggle: () => {}, body: new Element("body"), inBubble: true,
+  }) as Element;
+  const heading = view.byId("chat-work-dots");
+  expect(heading.styles.has("items_baseline")).toBe(true);
+  const row = [...heading.walk()].find(node => node.nodes.filter(child =>
+    child instanceof Element && child.styles.has("rounded_full")).length === 3)!;
+  expect(row.styles.has("items_baseline")).toBe(true);
+  expect(row.styles.get("gap")).toEqual([2.5]);
+  for (const dot of row.nodes as Element[]) {
+    expect(dot.styles.get("size")).toEqual([3]);
+    expect(dot.styles.has("rounded_full")).toBe(true);
+    expect(dot.styles.get("top")).toEqual([-3]);
+  }
+});
