@@ -78,8 +78,10 @@ function dots(t, frame, hovered) {
 export function renderWorkLine({ id, label, milliseconds, live, open, hovered, frame, t, role,
   metrics, focus, onHover, onToggle, body, inBubble }) {
   const weight = role.weight;
+  const segments = typeof label === "string" ? [{ text: label }] : label;
+  const labelText = segments.map(segment => segment.text).join("");
   const heading = h_flex().id(`chat-work-${id}`).relative().flex_none().items_baseline().cursor_pointer()
-    .tab_stop(true).role("button").accessibility_label(`${label}${Number.isFinite(milliseconds) ? ` ${formatWorkDuration(milliseconds)}` : ""}, ${open ? "expanded" : "collapsed"}`)
+    .tab_stop(true).role("button").accessibility_label(`${labelText}${Number.isFinite(milliseconds) ? ` ${formatWorkDuration(milliseconds)}` : ""}, ${open ? "expanded" : "collapsed"}`)
     .opacity(hovered ? 0.9 : 0.5).text_color(t.foreground)
     .on_hover(onHover).on_click(onToggle)
     .on_key_down((event, cx) => {
@@ -88,7 +90,12 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
   if (focus) heading.track_focus(focus);
   focusRing(heading, t);
   if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${id}`, metrics, role, weight));
-  heading.child(paintRole(div().flex_none().whitespace_nowrap(), role).child(`${label}${Number.isFinite(milliseconds) ? " " : ""}`));
+  for (const [index, segment] of segments.entries()) {
+    const ink = paintRole(div().flex_none().whitespace_nowrap(), role);
+    if (segment.weight !== undefined) ink.font_weight(segment.weight);
+    const trailingSpace = index === segments.length - 1 && Number.isFinite(milliseconds) ? " " : "";
+    heading.child(ink.child(segment.text + trailingSpace));
+  }
   if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, weight));
   if (open) heading.child(h_flex().ml(6).items_center().child(rpcFold({ h_flex, svg }, true, t.foreground)));
   if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).child(dots(t, frame, hovered)));
