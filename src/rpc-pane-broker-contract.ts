@@ -14,7 +14,7 @@ export const SHARED_PANE_PROTOCOL_VERSION = 2 as const;
 
 /**
  * A Unix stream carries UTF-8 JSONL envelopes. Every envelope carrying a Pi JSON
- * payload is followed by one raw Pi JSON line: `record`, `mutation`,
+ * payload is followed by one raw Pi JSON line: `record`, `history-head`, `mutation`,
  * `pending-ui-upsert`, `pending-ui-response`, and completed `mutation-result`.
  * All other envelopes stand alone. byteLength is the exact number of UTF-8 bytes
  * in the raw line, excluding its LF delimiter.
@@ -84,11 +84,15 @@ export interface SharedPaneRegister {
   rootPid: number;
   childId: string;
   childPid: number;
+  /** Decimal Linux /proc/<childPid>/stat starttime (field 22), captured immediately after spawn. */
+  childStartTime: string;
   sessionId: string;
   sessionFile: string;
   headless: boolean;
   controller: SharedPaneControllerMetadata;
   attachment: "initial" | "reattach";
+  /** Stub-observed bridge connections for this Pi incarnation; required on reattach. */
+  bridgeState?: Record<"terminal" | "ask" | "process", { connected: boolean; everConnected: boolean }>;
   /** Epoch and last acknowledged record retained by the stub. */
   stream: SharedPanePosition;
   /** First record of the unfinished turn, or null when no turn is active. */
@@ -116,6 +120,12 @@ export interface SharedPanePosition {
  */
 export interface SharedPaneRecord extends SharedPaneFence, SharedPanePosition {
   type: "record";
+  byteLength: number;
+}
+
+/** Latest pinned Pi history-head status. Sent before replay records; its original position does not advance ack. */
+export interface SharedPaneHistoryHead extends SharedPaneFence, SharedPanePosition {
+  type: "history-head";
   byteLength: number;
 }
 
@@ -218,6 +228,7 @@ export type SharedPaneControllerToStub = SharedPaneFence & (
   | { type: "controller-status"; state: "idle" | "working" | "blocked" | "error" }
   | { type: "controller-startup-phase"; phase: number; label: string; writer: boolean }
   | { type: "controller-startup-progress"; phase: number; value: number }
+  /** deadline is Unix epoch milliseconds; each process converts it to its own monotonic clock. */
   | { type: "controller-stop"; requestId: string; mode: "gui" | "tui"; model: string; thinking: string; deadline: number; attempt?: string }
   | { type: "controller-exit"; reason?: string }
 );
@@ -237,5 +248,5 @@ export interface SharedPaneClose extends SharedPaneFence {
   type: "pane-close";
 }
 
-export type SharedPaneStubMessage = SharedPaneRegister | SharedPaneRecord | SharedPaneGap | SharedPanePendingUi | SharedPaneMutationResult | SharedPaneClose | SharedPaneStubToController;
+export type SharedPaneStubMessage = SharedPaneRegister | SharedPaneRecord | SharedPaneHistoryHead | SharedPaneGap | SharedPanePendingUi | SharedPaneMutationResult | SharedPaneClose | SharedPaneStubToController;
 export type SharedPaneBrokerMessage = SharedPaneRegistration | SharedPaneAck | SharedPaneReplay | SharedPaneRecovery | SharedPaneMutation | SharedPaneUiResponse | SharedPaneControllerToStub;

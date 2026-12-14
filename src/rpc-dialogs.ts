@@ -34,6 +34,8 @@ export class RpcDialogs {
     if (method === "editor") dialog.prefill = field(packet.prefill);
     const delay = typeof packet.timeout === "number" && packet.timeout > 0 ? packet.timeout : undefined;
     if (delay !== undefined) dialog.expires = this.now() + delay;
+    const previous = this.dialogs.get(id);
+    if (previous?.timer) clearTimeout(previous.timer);
     const timer = delay === undefined ? undefined : setTimeout(() => this.remove(id), delay);
     this.dialogs.set(id, { dialog, timer });
     this.changed();
@@ -59,7 +61,7 @@ export class RpcDialogs {
     return response;
   }
 
-  private remove(id: string): void {
+  remove(id: string): void {
     const entry = this.dialogs.get(id);
     if (!entry) return;
     if (entry.timer) clearTimeout(entry.timer);

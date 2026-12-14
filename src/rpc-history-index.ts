@@ -17,22 +17,19 @@ export type IndexCommand = { type: "ensure"; boundary: SessionBoundary; leafId: 
 export type IndexRequest = IndexCommand & { id: number };
 export type IndexReply = { id: number } & ({ progress: number } | { result: IndexState | HistoryRange | null } | { error: string });
 
-type Pending = { resolve(result: IndexReply & { result: unknown }): void; reject(error: Error): void; progress?: (n: number) => void };
+type Pending = { client: number; resolve(result: IndexReply & { result: unknown }): void; reject(error: Error): void; progress?: (n: number) => void };
 
-/** Keeps all SQLite work and its bounded page cache off the broker event loop. */
-export class RpcHistoryIndex {
-  private readonly worker: Worker;
+/** A single worker hosts independent, cooperatively scheduled session indexes. */
+export class RpcHistoryIndexPool {
+  private readonly worker = new Worker(new URL("./rpc-history-index-worker.ts", import.meta.url), {
+    execArgv: [], resourceLimits: { maxYoungGenerationSizeMb: 8 },
+  });
   private pending = new Map<number, Pending>();
-  private id = 0;
+  private nextId = 0;
+  private nextClient = 0;
   private fault?: Error;
 
-  constructor(file: string, root: string) {
-    this.worker = new Worker(new URL("./rpc-history-index-worker.ts", import.meta.url), {
-      workerData: { file, root }, execArgv: [],
-      // Scanning produces many short-lived strings. Keep the nursery small
-      // rather than allowing a larger replay to grow this isolate's heap.
-      resourceLimits: { maxYoungGenerationSizeMb: 8 },
-    });
+  constructor() {
     this.worker.on("message", (reply: IndexReply) => {
       const task = this.pending.get(reply.id);
       if (!task) return;
@@ -51,14 +48,52 @@ export class RpcHistoryIndex {
     this.pending.clear();
   }
 
-  private async request<T>(command: IndexCommand, progress?: (n: number) => void): Promise<T> {
+  open(file: string, root: string): number {
     if (this.fault) throw this.fault;
-    const id = ++this.id;
+    const client = ++this.nextClient;
+    this.worker.postMessage({ type: "open", client, file, root });
+    return client;
+  }
+
+  request<T>(client: number, command: IndexCommand | { type: "close" }, progress?: (n: number) => void): Promise<T> {
+    if (this.fault) return Promise.reject(this.fault);
+    const id = ++this.nextId;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: reply => resolve(reply.result as T), reject, progress });
-      try { this.worker.postMessage({ ...command, id } satisfies IndexRequest); }
+      this.pending.set(id, { client, resolve: reply => resolve(reply.result as T), reject, progress });
+      try { this.worker.postMessage({ client, request: { ...command, id } }); }
       catch (error) { this.pending.delete(id); reject(error); }
     });
+  }
+
+  async closeClient(client: number) {
+    for (const [id, task] of this.pending) {
+      if (task.client === client) { this.pending.delete(id); task.reject(new Error("The saved history index closed.")); }
+    }
+    if (!this.fault) await this.request(client, { type: "close" });
+  }
+
+  async close() {
+    this.fail(new Error("The saved history index closed."));
+    await this.worker.terminate();
+  }
+}
+
+/** Keeps all SQLite work and its bounded page cache off the broker event loop. */
+export class RpcHistoryIndex {
+  private readonly pool: RpcHistoryIndexPool;
+  private readonly ownsPool: boolean;
+  private readonly client: number;
+  private closed?: Promise<void>;
+
+  constructor(file: string, root: string, pool?: RpcHistoryIndexPool) {
+    this.pool = pool ?? new RpcHistoryIndexPool();
+    this.ownsPool = !pool;
+    this.client = this.pool.open(file, root);
+  }
+
+  private request<T>(command: IndexCommand, progress?: (n: number) => void): Promise<T> {
+    if (this.closed) return Promise.reject(new Error("The saved history index closed."));
+    return this.pool.request<T>(this.client, command, progress);
   }
 
   ensure(boundary: SessionBoundary, leafId: string | null, onProgress?: (bytes: number) => void) {
@@ -72,8 +107,10 @@ export class RpcHistoryIndex {
     return this.request<HistoryRange | null>({ type: "page", page });
   }
 
-  async close() {
-    this.fail(new Error("The saved history index closed."));
-    await this.worker.terminate();
+  close() {
+    return this.closed ??= (async () => {
+      try { await this.pool.closeClient(this.client); }
+      finally { if (this.ownsPool) await this.pool.close(); }
+    })();
   }
 }

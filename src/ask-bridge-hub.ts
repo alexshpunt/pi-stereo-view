@@ -54,14 +54,15 @@ export class AskBridgeHub {
   private readonly pending = new Map<string, Pending>();
   private readonly views = new Map<Socket, { stale: boolean }>();
   private nextRequest = 0;
-  readonly token = randomBytes(16).toString("hex");
+  readonly token: string;
   readonly path: string;
 
   private readonly onWaitChanged?: () => void;
   private readonly onClosed?: () => void;
 
-  private constructor(path: string, onWaitChanged?: () => void, onClosed?: () => void) {
+  private constructor(path: string, onWaitChanged?: () => void, onClosed?: () => void, token?: string) {
     this.path = path;
+    this.token = token ?? randomBytes(16).toString("hex");
     this.onWaitChanged = onWaitChanged;
     this.onClosed = onClosed;
     this.server = createServer(socket => {
@@ -73,8 +74,9 @@ export class AskBridgeHub {
 
   /** Listen inside `directory`, which the caller created with mode 0700. */
   static async listen(directory: string, onWaitChanged?: () => void, onClosed?: () => void,
-    onError?: (error: Error) => void): Promise<AskBridgeHub> {
-    const hub = new AskBridgeHub(join(directory, "a"), onWaitChanged, onClosed);
+    onError?: (error: Error) => void, token?: string): Promise<AskBridgeHub> {
+    if (token !== undefined && !token) throw new Error("Invalid ask bridge token");
+    const hub = new AskBridgeHub(join(directory, "a"), onWaitChanged, onClosed, token);
     await new Promise<void>((resolve, reject) => {
       let listening = false;
       hub.server.on("error", error => {
@@ -95,6 +97,7 @@ export class AskBridgeHub {
   }
 
   get connected(): boolean { return this.plugin !== undefined; }
+  snapshotReady(session: string): boolean { return this.connected && this.epoch !== "" && (this.session === null || this.session === session); }
 
   /** A form or pending operation must survive a broker replacement. */
   get hasWork(): boolean { return this.flows.size > 0 || this.pending.size > 0 || !!this.waitId; }
