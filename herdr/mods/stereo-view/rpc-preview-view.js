@@ -1102,7 +1102,7 @@ export class RpcPreviewView {
     const header = this.messageHeaderHeight(row, headerHeight);
     const actions = row.kind === "notice" || row.pendingSend ? 0 : ACTION_HEIGHT + PART_GAP;
     const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
-    const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) : 0;
+    const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) + (row.queuedPreviews?.length || 0) : 0;
     const fileCount = row.kind === "user" ? row.fileAttachments?.length || 0 : 0;
     return line * (row.text || !(imageCount + fileCount) ? wraps : 0) + header + actions + receipt +
       (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) +
@@ -3104,9 +3104,22 @@ export class RpcPreviewView {
           .px(CARD_INSET).py(CARD_INSET);
         const count = Math.max(0, row.imageCount || 0);
         const files = row.fileAttachments || [];
-        if (this.messageText(row) || !(count + files.length)) bubble.child(pending ? text.text_color(t.muted) : text);
+        const previews = row.queuedPreviews || [];
+        if (this.messageText(row) || !(count + files.length + previews.length)) bubble.child(pending ? text.text_color(t.muted) : text);
         for (let index = 0; index < count; index++) {
           bubble.child(this.userImage(row, index, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET, t));
+        }
+        for (const preview of previews) {
+          const shown = this.composer?.preview(preview.source);
+          if (shown?.state === "ready") {
+            const size = Math.min(USER_IMAGE_HEIGHT, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET);
+            bubble.child(div().w(size).h(size).flex_none().rounded(USER_IMAGE_RADIUS).overflow_hidden()
+              .tooltip(preview.name).child(image(shown.rel).size_full()));
+          } else {
+            bubble.child(h_flex().h(USER_FILE_HEIGHT).max_w(width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET)
+              .items_center().px(USER_FILE_INSET).rounded(USER_FILE_RADIUS).bg(t.surface)
+              .child(div().min_w(0).truncate().tooltip(preview.name).child(preview.name)));
+          }
         }
         for (const name of files) {
           bubble.child(h_flex().h(USER_FILE_HEIGHT).max_w(width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET)
