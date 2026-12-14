@@ -157,6 +157,47 @@ test("keeps consecutive replies in one bubble until the next visible user messag
   } finally { close(); }
 });
 
+test("groups consecutive visible errors and expands their occurrence times", () => {
+  const times = [1, 2, 3, 4].map(second => new Date(2026, 11, 8, 12, 34, second).getTime());
+  const error = 'Error: OAuth failure: {"error_description":"Token expired"}; url=https://example.test/token\n    at secretStack (private.js:1)';
+  const rows: HistoryRow[] = [
+    { id: "first-error", kind: "notice", severity: "error", text: error, timestamp: times[0], turn: 1 },
+    { id: "hidden", kind: "reasoning", text: "Hidden thought", streaming: false, turn: 1 },
+    { id: "second-error", kind: "notice", severity: "error", text: error, timestamp: times[1], turn: 1 },
+    { id: "third-error", kind: "notice", severity: "error", text: error, timestamp: times[2], turn: 1 },
+    { id: "fourth-error", kind: "notice", severity: "error", text: error, timestamp: times[3], turn: 1 },
+    { id: "user", kind: "user", text: "Try again", turn: 2 },
+    { id: "after-user", kind: "notice", severity: "error", text: error, timestamp: times[3], turn: 2 },
+    { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, turn: 2 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const collapsed = draw();
+    const chat = [...collapsed.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
+    const buttons = [...chat.walk()].filter(node => String(node.identifier).startsWith("rpc-error-"));
+    expect(buttons.map(node => node.identifier)).toEqual(["rpc-error-first-error", "rpc-error-after-user"]);
+    const bubble = collapsed.byId("rpc-turn-part-first-error");
+    const visibleText = [...bubble.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
+    expect(visibleText).toContain("OAuth failure: Token expired");
+    expect(visibleText).toContain("×4");
+    expect(visibleText.some(text => text.includes(timestampLabel(times[3])))).toBe(true);
+    expect(visibleText.join(" ")).not.toMatch(/example\.test|secretStack|private\.js/);
+    expect([...bubble.walk()].some(node => node.kind === "TextView.html")).toBe(false);
+    const glyph = (root: Element) => [...root.walk()].find(node => node.kind === "svg" && String(node.args[0]).includes("rpc-fold-"))!;
+    expect(glyph(collapsed.byId("rpc-error-first-error")).args).toEqual(glyph(collapsed.byId("rpc-tool-tool")).args);
+
+    open(collapsed, "rpc-error-first-error");
+    const expanded = draw();
+    const detail = [...expanded.walk()].find(node => node.kind === "TextView.html" && node.args[0] === "rpc-error-detail-first-error")!;
+    const html = String(detail.args[1]);
+    for (const time of times) expect(html).toContain(timestampLabel(time));
+    expect(html.indexOf(timestampLabel(times[0]))).toBeLessThan(html.indexOf(timestampLabel(times[3])));
+    expect(html).toContain("secretStack");
+    expect(glyph(expanded.byId("rpc-error-first-error")).args[0]).not.toBe(glyph(collapsed.byId("rpc-error-first-error")).args[0]);
+  } finally { close(); }
+});
+
 test("GUI bubbles have radius 8 and do not draw turn separators", () => {
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "First request", turn: 1 },
