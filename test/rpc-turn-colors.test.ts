@@ -50,28 +50,49 @@ describe("GUI chat bubble colors", () => {
       await expect(loadPreferences(file)).rejects.toThrow();
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
-  test.each(themes)("keeps user and assistant defaults distinct and equally light in $name", ({ background, foreground }) => {
-    const theme = { background, foreground };
+  test.each(themes)("uses the theme accent for user bubbles and darkens assistant bubbles in $name", ({ background, foreground }) => {
+    const accent = "#4385e8";
+    const theme = { background, foreground, accent };
     expect(defaults.userBubbleColor).toBe("auto");
     expect(defaults.agentBubbleColor).toBe("auto");
+    const user = rpcBubbleSurface(theme, 0, "user", defaults);
+    const agent = rpcBubbleSurface(theme, 0, "assistant", defaults);
+    expect(user).not.toBe(agent);
+    for (const [index, channel] of channels(user).entries()) {
+      const base = channels(background)[index]!;
+      const target = channels(accent)[index]!;
+      expect(channel).toBeGreaterThanOrEqual(Math.min(base, target));
+      expect(channel).toBeLessThanOrEqual(Math.max(base, target));
+    }
+    expect(distance(user, accent)).toBeLessThan(distance(background, accent));
+    expect(rpcBubbleSurface({ ...theme, accent: "#e84385" }, 0, "user", defaults)).not.toBe(user);
+    expect(luminance(agent)).toBeLessThan(luminance(background));
+    expect(contrast(agent, background)).toBeLessThan(1.1);
+    expect(contrast(user, background)).toBeGreaterThan(contrast(agent, background));
+    expect(rpcBubbleSurface({ ...theme, accent: "#e84385" }, 0, "assistant", defaults)).toBe(agent);
+    const backgroundChannels = channels(background);
+    const agentChannels = channels(agent);
+    const scale = agentChannels[0]! / backgroundChannels[0]!;
+    for (const [index, channel] of agentChannels.entries()) {
+      expect(Math.abs(channel - backgroundChannels[index]! * scale)).toBeLessThanOrEqual(1.5);
+    }
     for (let turn = 0; turn <= 16; turn++) {
-      const user = rpcBubbleSurface(theme, turn, "user", defaults);
-      const agent = rpcBubbleSurface(theme, turn, "assistant", defaults);
-      expect(user).not.toBe(agent);
-      expect(contrast(user, agent)).toBeLessThan(1.01);
+      expect(rpcBubbleSurface(theme, turn, "user", defaults)).toBe(user);
+      expect(rpcBubbleSurface(theme, turn, "assistant", defaults)).toBe(agent);
       expect(rpcBubbleSurface(theme, turn, "user", {})).toBe(user);
       expect(rpcBubbleSurface(theme, turn, "assistant", {})).toBe(agent);
     }
   });
 
-  test("keeps Ink user bubbles visibly blue while assistant bubbles stay neutral", () => {
-    const theme = { background: "#111720", foreground: "#eeeeef" };
+  test("keeps Ink user bubbles accent-colored while assistant bubbles darken neutrally", () => {
+    const theme = { background: "#111720", foreground: "#eeeeef", accent: "#6495ed" };
     for (let turn = 0; turn <= 16; turn++) {
       const user = channels(rpcBubbleSurface(theme, turn, "user", defaults));
       const agent = channels(rpcBubbleSurface(theme, turn, "assistant", defaults));
+      const background = channels(theme.background);
       expect(user[2]! - user[0]!).toBeGreaterThanOrEqual(12);
       expect(user[2]! - agent[2]!).toBeGreaterThanOrEqual(12);
-      expect(Math.max(...agent) - Math.min(...agent)).toBeLessThanOrEqual(2);
+      expect(agent.every((channel, index) => channel <= background[index]!)).toBe(true);
     }
   });
 
@@ -84,21 +105,14 @@ describe("GUI chat bubble colors", () => {
     expect(rpcBubbleSurface(theme, 1, "assistant", { ...settings, userBubbleColor: "#125724" })).toBe(settings.agentBubbleColor);
   });
 
-  test.each(themes)("tints each turn subtly without overwhelming configured colors in $name", ({ background, foreground }) => {
-    const theme = { background, foreground };
-    const base = "#b0b0b0";
-    const settings = { userBubbleColor: base, agentBubbleColor: base };
-    for (const role of ["user", "assistant"] as const) {
-      const colors = new Set<string>();
-      for (let turn = 1; turn <= 16; turn++) {
-        const tinted = rpcBubbleSurface(theme, turn, role, settings);
-        colors.add(tinted);
-        // A hint, not a solid turn color: even at full strength the hue only
-        // changes a few byte values of a mid-gray configured surface.
-        expect(distance(tinted, base)).toBeLessThanOrEqual(5);
-        expect(rpcBubbleSurface(theme, turn, role, { ...settings, turns: false })).toBe(base);
-      }
-      expect(colors.size).toBeGreaterThan(1);
+  test.each(themes)("keeps configured colors unchanged across turns in $name", ({ background, foreground }) => {
+    const theme = { background, foreground, accent: "#4385e8" };
+    const settings = { userBubbleColor: "#b0b0b0", agentBubbleColor: "#314159" };
+    for (let turn = 0; turn <= 16; turn++) {
+      expect(rpcBubbleSurface(theme, turn, "user", settings)).toBe(settings.userBubbleColor);
+      expect(rpcBubbleSurface(theme, turn, "assistant", settings)).toBe(settings.agentBubbleColor);
+      expect(rpcBubbleSurface(theme, turn, "user", { ...settings, turns: false })).toBe(settings.userBubbleColor);
+      expect(rpcBubbleSurface(theme, turn, "assistant", { ...settings, turns: false })).toBe(settings.agentBubbleColor);
     }
   });
 });
