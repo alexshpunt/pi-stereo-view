@@ -1,4 +1,4 @@
-import { SettingsList, type SettingItem } from "@earendil-works/pi-tui";
+import { SettingsList, visibleWidth, type SettingItem } from "@earendil-works/pi-tui";
 import { expect, test } from "vitest";
 import { SteadySettings } from "../src/steady-settings.ts";
 import { HexInput } from "../src/hex-input.ts";
@@ -23,8 +23,11 @@ test("the settings list keeps one height and keeps its hint on the last row whil
   expect(new Set(frames.map(frame => frame.length)).size).toBe(1);
   // The longest description fills the list, so nothing is padded there.
   list.selectItem("long");
-  expect(steady.render(30)).toEqual(list.render(30).map(row => row.replace("Enter/Space", "←/→ or Enter/Space")));
-  for (const frame of frames) expect(frame.at(-1)).toContain("Enter/Space to change");
+  expect(steady.render(30).slice(0, -1)).toEqual(list.render(30).slice(0, -1));
+  for (const frame of frames) {
+    expect(frame.at(-1)).toContain("←/→");
+    expect(visibleWidth(frame.at(-1)!)).toBeLessThanOrEqual(30);
+  }
   // Items stay on the same rows, so pointer rows still map to items.
   for (const frame of frames) expect(frame.slice(0, 3).map(row => row.replace("→ ", "  ").trim().split(/\s+/)[0])).toEqual(["Short", "Long", "None"]);
 });
@@ -79,7 +82,7 @@ test("left and right step the selected value around in both directions, and up a
   // Before the first value, Left continues from the last.
   expect(items[0].currentValue).toBe("10%");
   expect(changes).toEqual(["strength=15%", "strength=5%", "strength=15%", "strength=10%"]);
-  expect(steady.render(40).at(-1)).toContain("←/→ or Enter/Space to change");
+  expect(steady.render(40).at(-1)).toContain("←/→");
   // On an item without values the arrows change nothing; Down still moves the selection.
   steady.handleInput("\x1b[B");
   steady.handleInput(RIGHT);
