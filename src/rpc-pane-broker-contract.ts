@@ -8,3 +8,177 @@ export interface RpcPaneAttachment {
   childId: string;
   pid: number;
 }
+
+/** Wire protocol for the shared service. This is separate from the local port adapter above. */
+export const SHARED_PANE_PROTOCOL_VERSION = 2 as const;
+
+/** Canonical Core endpoint and incarnation, never the broker generation. Core has no
+ * incarnation ID: use the PID from server.status on this socket together with Linux
+ * /proc/<pid>/stat starttime, and re-check status and liveness at start to fence a
+ * restart race. hello.generation is a protocol version, not a Core incarnation. */
+export interface SharedCoreIdentity {
+  endpoint: string;
+  generation: string;
+}
+
+/**
+ * A new broker incarnation has a unique, unpredictable generation. Every message after
+ * registration is fenced by this generation; neither side accepts an earlier incarnation.
+ * These identifiers are opaque and must not contain capabilities or other secrets.
+ */
+export interface SharedPaneFence {
+  brokerGeneration: string;
+  paneId: string;
+}
+
+/**
+ * The 0700 runtime directory and Unix socket establish the trust boundary: the same
+ * Unix uid is trusted (as is root). No SO_PEERCRED or native addon is required; a
+ * hostile same-uid process is out of scope. The stub generates an unguessable
+ * capability at start and retains it for its lifetime. The broker binds it to paneId
+ * at initial registration and checks it at reattach; it separates pane routes, not
+ * hostile same-uid processes. Never log it, expose it in Core labels or pass it to Pi.
+ * Verify Core incarnation, pane root, child and session identity independently.
+ */
+export interface SharedPaneRegister {
+  type: "register";
+  protocolVersion: typeof SHARED_PANE_PROTOCOL_VERSION;
+  registrationCapability: string;
+  core: SharedCoreIdentity;
+  paneId: string;
+  rootPid: number;
+  childId: string;
+  childPid: number;
+  sessionId: string;
+  sessionFile: string;
+  headless: boolean;
+  attachment: "initial" | "reattach";
+  /** Epoch and last acknowledged record retained by the stub. */
+  stream: SharedPanePosition;
+  /** First record of the unfinished turn, or null when no turn is active. */
+  turnStart: SharedPanePosition | null;
+}
+
+export type SharedPaneRegistration =
+  | { type: "registered"; protocolVersion: typeof SHARED_PANE_PROTOCOL_VERSION; fence: SharedPaneFence }
+  /** No old-protocol compatibility: visible panes fall back; headless panes restart. */
+  | { type: "incompatible"; supportedVersion: number }
+  | { type: "registration-rejected"; reason: string };
+
+/** Epoch changes when the Pi stream is replaced; records start at 1. Position 0 is before the first record. */
+export interface SharedPanePosition {
+  epoch: string;
+  sequence: number;
+}
+
+/**
+ * A complete, ordered Pi RPC JSON record. The stub retains all records from the
+ * current unfinished turn's agent_start, including acknowledged records; it frees
+ * that window only once the turn ends and its end has been acknowledged. A new
+ * controller rebuilds persisted state from the session file and get_state, then
+ * replays the live turn from that boundary. No separate snapshot format is needed.
+ */
+export interface SharedPaneRecord extends SharedPaneFence, SharedPanePosition {
+  type: "record";
+  record: string;
+}
+
+/** Cumulative acknowledgement after controller processing, not after socket receipt.
+ * Ack does not free records from the current unfinished turn. */
+export interface SharedPaneAck extends SharedPaneFence, SharedPanePosition {
+  type: "ack";
+}
+
+/** Request records strictly after this position. Reattach starts before turnStart; an epoch mismatch is a gap. */
+export interface SharedPaneReplay extends SharedPaneFence {
+  type: "replay";
+  after: SharedPanePosition;
+}
+
+/** Missing, invalid or unavailable records make recovery fail closed, never silently skip. */
+export interface SharedPaneGap extends SharedPaneFence {
+  type: "gap";
+  requested: SharedPanePosition;
+  earliestAvailable: SharedPanePosition | null;
+  reason: "epoch" | "missing" | "quota" | "storage" | "malformed";
+}
+
+/** A complete JSON extension request, including its original request ID. */
+export interface SharedPendingUiRequest {
+  requestId: string;
+  request: string;
+}
+
+/**
+ * The initial snapshot and ordered changes share a monotonic revision. The barrier
+ * pairs the state at that revision with a stream position. A replacement applies
+ * every change through the barrier, re-shows unresolved requests, and does not report
+ * reattachment until both the stream and UI revision reach that barrier. Missing
+ * revisions or an inconsistent barrier fail closed.
+ */
+export type SharedPanePendingUi = SharedPaneFence & (
+  | { type: "pending-ui-snapshot"; revision: number; requests: SharedPendingUiRequest[] }
+  | { type: "pending-ui-upsert"; revision: number; request: SharedPendingUiRequest }
+  | { type: "pending-ui-remove"; revision: number; requestId: string }
+  | { type: "pending-ui-barrier"; revision: number; position: SharedPanePosition }
+);
+
+/**
+ * The stub atomically accepts a response or cancel by requestId at most once.
+ * A response or cancel arriving while the broker is gone remains not sent and is
+ * never sent automatically. If still pending after reattach the request is re-shown.
+ */
+export interface SharedPaneUiResponse extends SharedPaneFence {
+  type: "pending-ui-response";
+  requestId: string;
+  response: string;
+}
+
+/**
+ * Reattachment is not initial launch: never spawn or kill the owned Pi or validate a
+ * stale initial history boundary. Rebuild stream, pending UI, bridges and coherent
+ * snapshot before this message; no mutations are accepted until it is sent. If any
+ * transient state cannot be restored, report unrecoverable rather than publishing it.
+ */
+export type SharedPaneRecovery =
+  | (SharedPaneFence & { type: "reattached"; position: SharedPanePosition; uiRevision: number })
+  | (SharedPaneFence & { type: "unrecoverable"; reason: string });
+
+/**
+ * Stub-local recovery trigger. The 60-second default is configurable and applies only
+ * to visible panes; headless panes wait without a deadline. An incompatible visible
+ * pane or unrecoverable transient state falls back immediately. An incompatible
+ * headless pane restarts on a new stub. Automatic transitions abort the turn, fence
+ * the old writer, reopen the same session and send the distinct prompt «продолжай».
+ */
+export type SharedPaneRecoveryTrigger =
+  | { type: "recovery-timeout" }
+  | { type: "protocol-incompatible" }
+  | { type: "unrecoverable-state"; reason: string };
+
+/**
+ * Each mutation has an ID unique to the pane. Its commit point is the stub writing
+ * the request to Pi stdin. A disconnect after that point without a result means
+ * outcome unknown: reconcile from authoritative state, never resend that requestId.
+ * Rejected means the request is guaranteed not to have reached Pi. A fallback
+ * continue prompt is a new mutation, not a replay of an uncertain operation.
+ */
+export interface SharedPaneMutation extends SharedPaneFence {
+  type: "mutation";
+  requestId: string;
+  request: string;
+}
+
+export type SharedPaneMutationResult = SharedPaneFence & (
+  | { type: "mutation-result"; requestId: string; outcome: "completed"; response: string }
+  | { type: "mutation-result"; requestId: string; outcome: "rejected"; reason: string }
+  | { type: "mutation-result"; requestId: string; outcome: "unknown" }
+);
+
+/** Normal pane closure destroys registration; socket loss/detach does not. */
+export interface SharedPaneClose extends SharedPaneFence {
+  type: "pane-close";
+}
+
+export type SharedPaneStubMessage = SharedPaneRegister | SharedPaneRecord | SharedPaneGap | SharedPanePendingUi | SharedPaneMutationResult | SharedPaneClose;
+export type SharedPaneBrokerMessage = SharedPaneRegistration | SharedPaneAck | SharedPaneReplay | SharedPaneRecovery | SharedPaneMutation | SharedPaneUiResponse;
