@@ -211,6 +211,10 @@ export async function loadRpcComposer() {
   return createRpcComposer;
 }
 
+function queuedPreviewHeight(shown, width) {
+  return shown?.state === "ready" ? Math.min(USER_IMAGE_HEIGHT, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET) : USER_FILE_HEIGHT;
+}
+
 /** One opt-in conversation. The broker owns the only Pi process and the session file. */
 export class RpcPreviewView {
   constructor(cx, spawnStream, assets, shown) {
@@ -414,33 +418,9 @@ export class RpcPreviewView {
           inset: INSET,
           assetRoot: "mods/stereo-view/paste-composer",
           ...(this.activity ? { busySend: true, guiV2: true, secondaryIconColor: rpcActionColor } : {}),
-          request: async (op, fields) => {
-            this.clearNotice();
-            const composer = this.composer;
-            const revision = composer?.rpcDraftRevision;
-            const session = this.composerState?.sessionId;
-            const response = await this.client?.request(op, fields);
-            if (response?.error) throw new Error(response.error);
-            if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
-            if (op === "prompt" && typeof fields?.message === "string") {
-              const draft = this.reconnectDraft;
-              if (draft && draft.session === session && draft.text === fields.message && draft.revision === revision) {
-                this.reconnectDraft = undefined;
-              }
-              if (composer && composer.rpcDraftRevision === revision &&
-                  (composer.rpcClosed || composer.input.value() === fields.message)) {
-                if (!composer.rpcClosed) composer.input.set_value("");
-                // The relay can lose writability before its acknowledgement.
-                // Clear the accepted draft even when persistRpcDraft refuses writes.
-                try {
-                  const key = `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${session}`;
-                  if (session && localStorage.getItem(key) === fields.message) localStorage.removeItem(key);
-                } catch { /* The composer reports storage errors separately. */ }
-              }
-            }
-            return response;
-          },
+          request: (op, fields) => this.requestComposer(op, fields),
         }, next);
+        this.guardComposerSend(this.composer, next);
         // Staging is asynchronous: fence the broker before its request leaves,
         // not only when the next attachment snapshot arrives.
         const stage = this.composer.stage.bind(this.composer);
@@ -470,6 +450,90 @@ export class RpcPreviewView {
     cx.timer.after(TICK_MS, () => this.tick());
   }
 
+  diagnostic(context, error, rowId) {
+    const message = String(error?.stack ?? error?.message ?? error);
+    try {
+      if (!this.client?.stream) throw new Error("Diagnostic relay is unavailable");
+      this.client.stream.write(JSON.stringify({ op: "diagnostic", context, message, ...(rowId ? { rowId } : {}) }));
+    } catch (relayError) {
+      console.error("Stereo diagnostic relay failed", relayError, context, rowId, message);
+    }
+  }
+
+  guardComposerSend(composer, cx) {
+    if (typeof composer.sendRpc !== "function") return;
+    const send = composer.sendRpc.bind(composer);
+    composer.sendRpc = (...args) => {
+      try { return send(...args); }
+      catch (error) {
+        this.diagnostic("send", error);
+        const message = "Send failed. Check the conversation and draft before trying again.";
+        if (composer.busySend) composer.rpcSendError = message;
+        else composer.error = message;
+        cx.notify();
+      }
+    };
+  }
+  async requestComposer(op, fields) {
+    try {
+      this.clearNotice();
+      const composer = this.composer;
+      const revision = composer?.rpcDraftRevision;
+      const session = this.composerState?.sessionId;
+      const response = await this.client?.request(op, fields);
+      if (response?.error) throw new Error(response.error);
+      if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
+      if (op === "prompt" && typeof fields?.message === "string") {
+        const draft = this.reconnectDraft;
+        if (draft && draft.session === session && draft.text === fields.message && draft.revision === revision) {
+          this.reconnectDraft = undefined;
+        }
+        if (composer && composer.rpcDraftRevision === revision &&
+            (composer.rpcClosed || composer.input.value() === fields.message)) {
+          if (!composer.rpcClosed) composer.input.set_value("");
+          try {
+            const key = `stereo-rpc-draft:${props()?.rpcMachine ?? ""}:${session}`;
+            if (session && localStorage.getItem(key) === fields.message) localStorage.removeItem(key);
+          } catch { /* The composer reports storage errors separately. */ }
+        }
+      }
+      return response;
+    } catch (error) {
+      this.diagnostic("send", error);
+      throw error; // The composer retains the draft and displays the failure.
+    }
+  }
+
+  estimateQueuedPreview(row, preview, width) {
+    try {
+      const height = queuedPreviewHeight(this.composer?.preview(preview.source), width);
+      this.previewEstimateErrors?.delete(row.id);
+      return height;
+    } catch (error) {
+      this.previewEstimateErrors ??= new Set();
+      if (!this.previewEstimateErrors.has(row.id)) {
+        this.previewEstimateErrors.add(row.id);
+        this.diagnostic("row-paint", error, row.id);
+      }
+      return USER_FILE_HEIGHT;
+    }
+  }
+  safeRow(column, row, t) {
+    try {
+      const painted = this.row(column, row, t);
+      this.rowPaintErrors?.delete(row.id);
+      return painted;
+    } catch (error) {
+      this.rowPaintErrors ??= new Map();
+      const message = String(error?.stack ?? error?.message ?? error);
+      if (this.rowPaintErrors.get(row.id) !== message) {
+        this.rowPaintErrors.set(row.id, message);
+        this.diagnostic("row-paint", error, row.id);
+      }
+      return div().w_full().h(column.sizes[column.index.get(row.id)] ?? 0)
+        .text_color(t.muted).child("Message could not be displayed.");
+    }
+  }
   wake(history = true) {
     if (this.closed) return;
     if (history && !this.activity) this.generation++;
@@ -1099,10 +1163,13 @@ export class RpcPreviewView {
     const header = this.messageHeaderHeight(row, headerHeight);
     const actions = row.kind === "notice" || row.pendingSend ? 0 : ACTION_HEIGHT + PART_GAP;
     const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
-    const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) + (row.queuedPreviews?.length || 0) : 0;
+    const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) : 0;
+    const previews = row.kind === "user" ? row.queuedPreviews || [] : [];
+    const previewHeight = previews.reduce((height, preview) => height +
+      this.estimateQueuedPreview(row, preview, width) + USER_IMAGE_GAP, 0);
     const fileCount = row.kind === "user" ? row.fileAttachments?.length || 0 : 0;
-    return line * (row.text || !(imageCount + fileCount) ? wraps : 0) + header + actions + receipt +
-      (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) +
+    return line * (row.text || !(imageCount + previews.length + fileCount) ? wraps : 0) + header + actions + receipt +
+      (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) + previewHeight +
         fileCount * (USER_FILE_HEIGHT + USER_IMAGE_GAP) : this.activity && row.kind === "assistant" ? 2 * CARD_INSET : 0);
   }
 
@@ -3113,7 +3180,7 @@ export class RpcPreviewView {
         for (const preview of previews) {
           const shown = this.composer?.preview(preview.source);
           if (shown?.state === "ready") {
-            const size = Math.min(USER_IMAGE_HEIGHT, width * BUBBLE_MAX_FRACTION - 2 * CARD_INSET);
+            const size = queuedPreviewHeight(shown, width);
             bubble.child(div().w(size).h(size).flex_none().rounded(USER_IMAGE_RADIUS).overflow_hidden()
               .tooltip(preview.name).child(image(shown.rel).size_full()));
           } else {
@@ -3506,7 +3573,7 @@ export class RpcPreviewView {
         .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
           range => {
             this.afterHistoryLayout(column);
-            return rows.slice(range.start, range.end).map(row => this.row(column, row, t));
+            return rows.slice(range.start, range.end).map(row => this.safeRow(column, row, t));
           },
           this.columnCacheOptions(column, t)).w_full().h(viewportHeight).track_scroll(scroll));
       // Leave the legacy single-lane view's fade and scrollbar in their existing order.
