@@ -1042,8 +1042,9 @@ export class RpcPreviewView {
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
     if (this.activity && column === this.chat) {
-      const byId = new Map(projected.map(row => [row.id, row]));
-      const sequence = chatWorkGroups(projected, { active: !!this.busy, startedAt: this.workStartedAt });
+      const groupedRows = collapseErrorRows(projected);
+      const byId = new Map(groupedRows.map(row => [row.id, row]));
+      const sequence = chatWorkGroups(groupedRows, { active: !!this.busy, startedAt: this.workStartedAt });
       let previousUser;
       const lane = sequence.map(item => {
         if (item.kind !== "agent") { if (item.kind === "user") previousUser = item; return item; }
@@ -2956,6 +2957,47 @@ export class RpcPreviewView {
       clock: jump ? clock : "", height, content };
   }
 
+  errorCard(column, row, t, fill) {
+    const open = this.expanded.has(row.id);
+    const surface = rpcToolErrorSurface(t, fill ?? t.background);
+    const details = row.truncated ? this.errorDetails.get(row.id) : undefined;
+    const title = errorTitle(row.text);
+    const card = v_flex().w_full().min_w(0).rounded(BUBBLE_RADIUS).bg(surface).px(CARD_INSET).py(CARD_INSET);
+    const header = h_flex().w_full().min_w(0).items_center().gap(PART_GAP);
+    header.child(Button.new(`rpc-error-${row.id}`).flex_1().min_w(0).cursor_pointer().justify_start()
+      .accessibility_label(`${open ? "Collapse" : "Expand"} error details`)
+      .focus(style => style.border_2().border_color(t.accent))
+      .on_click((_event, cx) => {
+        this.toggleDisclosure(column, row);
+        if (!open && row.truncated && (!this.errorDetails.has(row.id) || this.errorDetails.get(row.id)?.error)) {
+          this.errorDetails.set(row.id, { loading: true });
+          cx.spawn(async () => {
+            try { this.errorDetails.set(row.id, { text: await this.copySource(row) }); }
+            catch (error) { this.errorDetails.set(row.id, { error: error.message }); }
+            this.wakeRow(row);
+          });
+        }
+        this.wakeRow(row);
+      })
+      .child(h_flex().w_full().min_w(0).items_center().gap(PART_GAP)
+        .child(rpcFold({ h_flex, svg }, open, rpcFoldChevronColor(t, surface)))
+        .child(div().min_w(0).truncate().tooltip(title).child(title))));
+    if (row.errorCount > 1) header.child(div().flex_none().text_color(t.muted).child(`×${row.errorCount}`));
+    const clock = this.visibleClock(row) || messageClock(row.timestamp);
+    if (clock) header.child(div().flex_none().text_color(t.muted).child(clock));
+    if (this.display?.showCopyButtons !== false) header.child(this.copyButton(row, t, surface));
+    card.child(header);
+    if (open) {
+      const body = details?.loading ? "Loading error details…" : details?.error ? `Could not load error details: ${details.error}` : details?.text ?? row.text;
+      const occurrences = row.errorOccurrences?.map(occurrence =>
+        this.visibleClock({ kind: row.kind, ...occurrence }) || messageClock(occurrence.timestamp) || "Time unavailable");
+      const text = occurrences ? `Occurrences:\n${occurrences.join("\n")}\n\n${body}` : body;
+      const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(text)).selectable(true).scrollable(false);
+      card.child(div().pt(PART_GAP).child(this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column)));
+    }
+    return card;
+  }
+
   // Paint a tool in its owning column; presentation can be selected independently.
   toolRow(column, row, t, { width, fill, ctx, mono, activityRow }) {
     const open = this.expanded.has(row.id);
@@ -3149,44 +3191,7 @@ export class RpcPreviewView {
             .items_center().child(this.activityClock(clock, t, row, true, fill)))));
       } else content.child(this.reasoningCard(column, row, t, fill, restingTint));
     } else if (isErrorRow(row)) {
-      const open = this.expanded.has(row.id);
-      const surface = rpcToolErrorSurface(t, fill ?? t.background);
-      const details = row.truncated ? this.errorDetails.get(row.id) : undefined;
-      const title = errorTitle(row.text);
-      const card = v_flex().w_full().min_w(0).rounded(BUBBLE_RADIUS).bg(surface).px(CARD_INSET).py(CARD_INSET);
-      const header = h_flex().w_full().min_w(0).items_center().gap(PART_GAP);
-      header.child(Button.new(`rpc-error-${row.id}`).flex_1().min_w(0).cursor_pointer().justify_start()
-        .accessibility_label(`${open ? "Collapse" : "Expand"} error details`)
-        .focus(style => style.border_2().border_color(t.accent))
-        .on_click((_event, cx) => {
-          this.toggleDisclosure(column, row);
-          if (!open && row.truncated && (!this.errorDetails.has(row.id) || this.errorDetails.get(row.id)?.error)) {
-            this.errorDetails.set(row.id, { loading: true });
-            cx.spawn(async () => {
-              try { this.errorDetails.set(row.id, { text: await this.copySource(row) }); }
-              catch (error) { this.errorDetails.set(row.id, { error: error.message }); }
-              this.wakeRow(row);
-            });
-          }
-          this.wakeRow(row);
-        })
-        .child(h_flex().w_full().min_w(0).items_center().gap(PART_GAP)
-          .child(rpcFold({ h_flex, svg }, open, rpcFoldChevronColor(t, surface)))
-          .child(div().min_w(0).truncate().tooltip(title).child(title))));
-      if (row.errorCount > 1) header.child(div().flex_none().text_color(t.muted).child(`×${row.errorCount}`));
-      const clock = this.visibleClock(row) || messageClock(row.timestamp);
-      if (clock) header.child(div().flex_none().text_color(t.muted).child(clock));
-      if (this.display?.showCopyButtons !== false) header.child(this.copyButton(row, t, surface));
-      card.child(header);
-      if (open) {
-        const body = details?.loading ? "Loading error details…" : details?.error ? `Could not load error details: ${details.error}` : details?.text ?? row.text;
-        const occurrences = row.errorOccurrences?.map(occurrence =>
-          this.visibleClock({ kind: row.kind, ...occurrence }) || messageClock(occurrence.timestamp) || "Time unavailable");
-        const text = occurrences ? `Occurrences:\n${occurrences.join("\n")}\n\n${body}` : body;
-        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(text)).selectable(true).scrollable(false);
-        card.child(div().pt(PART_GAP).child(this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column)));
-      }
-      content.child(card);
+      content.child(this.errorCard(column, row, t, fill));
     } else if (row.kind === "extension-notice") {
       const firstLine = this.noticeLineHeight();
       const clock = this.visibleClock(row);
@@ -3202,6 +3207,22 @@ export class RpcPreviewView {
       for (const part of row.chatParts ?? row.mergedParts ?? [row]) {
         if (part.kind === "work") {
           body.child(this.paintWork(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, ctx, mono, !!bubbleColor));
+          continue;
+        }
+        if (isErrorRow(part)) {
+          body.child(this.errorCard(column, part, t, bubbleColor ?? fill));
+          continue;
+        }
+        if (part.kind === "extension-notice") {
+          const firstLine = this.noticeLineHeight();
+          const clock = this.visibleClock(part);
+          const surface = bubbleColor ?? fill;
+          const copy = this.display?.showCopyButtons === false ? null
+            : this.copyButton(part, t, surface, this.activityControlsVisible(part));
+          const notice = renderNotice(part, { t, firstLine, copy,
+            textRole: view => textTypography(view, { body: this.bodyRole(column) }),
+            clock: clock ? this.noticeClock(part, clock, t, surface, firstLine) : null });
+          body.child(this.watchTurnPointer(notice, part, "header"));
           continue;
         }
         if (part.kind !== "assistant") {
@@ -3571,7 +3592,8 @@ export class RpcPreviewView {
         row.chatParts ? [this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
           this.workFocus.has(part.id), part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
           part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id),
-            this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])] : null)] : null,
+            this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
+          : [part.id, this.rowVersion(part), this.expanded.has(part.id), this.turnHover.highlightsRow(part), this.activityControlsVisible(part)])] : null,
         rich ? [(row.mergedParts ?? [row]).map(part => this.rowVersion(this.replies.get(part.id)?.data)), this.richRevision, this.imageRevision] : null,
       ]));
     }
