@@ -7,12 +7,14 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { PaneTestProcesses } from "./pane-test-processes.ts";
 import { afterEach, describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fixture = join(root, "test/fixtures/rpc-pane-switch-pi.js");
 let dir: string;
 let socketDir: string | undefined;
+const paneProcesses = new PaneTestProcesses();
 let pane: ChildProcess | undefined;
 let core: Server | undefined;
 function traceErrors<T extends EventEmitter>(stream: T, source: string): T {
@@ -22,11 +24,7 @@ function traceErrors<T extends EventEmitter>(stream: T, source: string): T {
 }
 
 afterEach(async () => {
-  if (pane && pane.exitCode === null && pane.signalCode === null) {
-    const closed = once(pane, "exit");
-    pane.kill("SIGKILL");
-    await closed;
-  }
+  await paneProcesses.stop();
   pane = undefined;
   if (core?.listening) {
     const closed = once(core, "close");
@@ -179,7 +177,7 @@ process.once("exit", () => {
 `;
   let stderr = "";
   function spawnPane(command: string[], cwd: string, env: NodeJS.ProcessEnv) {
-    const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ["pipe", "ignore", "pipe"] });
+    const child = paneProcesses.track(spawn(command[0], command.slice(1), { cwd, env, detached: true, stdio: ["pipe", "ignore", "pipe"] }));
     const source = env.CASE_COLD === "yes" ? "recovered pane" : "original pane";
     traceErrors(child, source);
     if (child.stdin) traceErrors(child.stdin, `${source} stdin`);
