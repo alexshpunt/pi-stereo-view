@@ -3222,11 +3222,11 @@ export class RpcPreviewView {
   activityToggle(t, split) {
     const hot = this.splitToggleHover && this.splitToggleOpen === split.open;
     const pressed = hot && this.splitTogglePressed;
-    const label = split.open ? "Hide Activity" : "Show Activity";
-    const icon = split.open ? "rpc-activity-hide" : "rpc-activity-show";
+    const label = split.open ? "Hide History" : "Show History";
+    const icon = split.open ? "rpc-activity-hide" : "history";
     const button = Button.new(SPLIT_TOGGLE).size(ACTION_HEIGHT)
       .rounded(TOOL_RADIUS).border_2().border_color("#00000000")
-      .track_focus(this.splitToggleFocus).tab_stop(true).cursor_pointer().accessibility_label(label)
+      .track_focus(this.splitToggleFocus).tab_stop(true).cursor_pointer().accessibility_label(label).tooltip(label)
       .bg(t.background)
       .on_hover(hovered => {
         if (this.splitToggleHover === hovered && this.splitToggleOpen === split.open) return;
@@ -3278,7 +3278,7 @@ export class RpcPreviewView {
   divider(t) {
     const active = !!(this.hoverDivider || this.drag);
     const rail = div().id("rpc-history-divider").absolute().inset_0()
-      .cursor_col_resize().accessibility_label("Resize conversation and activity")
+      .cursor_col_resize().accessibility_label("Resize conversation and history")
       .on_hover(hovered => {
         if (this.hoverDivider === hovered) return;
         this.hoverDivider = hovered;
@@ -3329,7 +3329,7 @@ export class RpcPreviewView {
     const activity = column === this.activity;
     const pill = Button.new(`${column.id}-latest`).h(jump.height).px(CARD_INSET).rounded_full()
       .border_1().border_color(t.border).bg(t.raised ?? t.surface)
-      .when(true, el => paintRole(el, this.metaRole(column))).accessibility_label(activity ? "Jump to latest activity" : "Jump to latest")
+      .when(true, el => paintRole(el, this.metaRole(column))).accessibility_label(activity ? "Jump to latest history" : "Jump to latest")
       .cursor_pointer().hover(e => e.bg(t.hover)).tooltip("Jump to latest")
       .on_click((_event, cx) => {
         cx.stop_propagation();
@@ -3459,7 +3459,7 @@ export class RpcPreviewView {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
     const area = div().id(`${id}-viewport`).role("list")
-      .accessibility_label(activity ? "Activity history" : "Chat history").relative().size_full().min_w(0).min_h(0)
+      .accessibility_label(activity ? "History" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
         this.logScroll(column, "wheel", event.delta?.y ?? 0);
         scrollbarGesture(this, column);
@@ -3512,12 +3512,12 @@ export class RpcPreviewView {
       if (!this.activity && jump) area.child(this.jumpControl(column, t, jump));
     } else if (!rows.length) {
       const empty = this.historyLoadError ?? (this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
-        : !this.ready ? "Loading Pi history…" : activity ? "No activity yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.");
+        : !this.ready ? "Loading Pi history…" : activity ? "No history yet." : this.historyOnly ? "No messages yet." : "No messages yet. Type below to start.");
       area.child(h_flex().size_full().items_center().justify_center().text_color(t.muted).child(empty));
     }
     if (column.initialLanding && !this.failure && !this.historyLoadError && (rows.length || !this.historyLoadComplete)) {
       const skeleton = v_flex().absolute().inset_0().bg(t.background).p(20).gap(12)
-        .accessibility_label(activity ? "Loading activity" : "Loading conversation");
+        .accessibility_label(activity ? "Loading history" : "Loading conversation");
       for (const fraction of [0.35, 0.85, 0.65, 0.45, 0.8, 0.55]) {
         skeleton.child(div().w(Math.max(1, this.bodyWidth(column) * fraction)).h(12).rounded_full().bg(t.surface));
       }

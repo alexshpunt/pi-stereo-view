@@ -421,7 +421,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(split.byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.has("focus_visible")).toBe(true);
       split.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
-      expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show Activity"]);
+      expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show History"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
       expectNotices(draw());
