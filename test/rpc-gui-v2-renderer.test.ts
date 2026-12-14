@@ -160,6 +160,41 @@ test("keeps consecutive replies in one bubble until the next visible user messag
   } finally { close(); }
 });
 
+test("keeps Chat rows unchanged when History is hidden and shown", () => {
+  const answeredAsk = { id: "ask", kind: "tool", name: "ask_user", status: "completed", askStatus: "answered", args: { title: "Choose" }, turn: 1 } as const;
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start work", turn: 1 },
+    { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, turn: 1 },
+    answeredAsk,
+    { id: "thought", kind: "reasoning", text: "A thought", streaming: false, turn: 1 },
+    { id: "delivery", kind: "user", text: '<hc from="t1">Background update</hc>', turn: 2 },
+    { id: "follow", kind: "user", text: "Continue", turn: 3, sendReceipt: { mode: "followUp", at: 100 } },
+    { id: "reply", kind: "assistant", text: "Work complete", turn: 3 },
+    { id: "error", kind: "notice", severity: "error", text: "Error: fixture failure", turn: 3 },
+    { id: "notice", kind: "extension-notice", lane: "chat", severity: "info", text: "Fixture notice", timestamp: 200, turn: 3 },
+  ];
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
+  try {
+    view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    syncVisible();
+    const ids = (column: { rows: { id: string }[] }) => column.rows.map(row => row.id);
+    expect(ids(view.activity)).toEqual(expect.arrayContaining(["tool", "ask", "thought", "delivery", "follow.send-receipt"]));
+    const expectedChat = ["human", "follow", "reply", "error", "notice"];
+    const assertChat = () => {
+      expect(ids(view.chat)).toEqual(expectedChat);
+      const chat = [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
+      const parts = [...chat.walk()].map(node => node.identifier).filter(id => typeof id === "string" && id.startsWith("rpc-turn-part-"));
+      expect(parts).toEqual(expectedChat.map(id => `rpc-turn-part-${id}`));
+    };
+    const toggle = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+    assertChat();
+    toggle();
+    assertChat();
+    toggle();
+    assertChat();
+  } finally { close(); }
+});
+
 test("groups consecutive visible errors and expands their occurrence times", () => {
   const times = [1, 2, 3, 4].map(second => new Date(2026, 11, 8, 12, 34, second).getTime());
   const error = 'Error: OAuth failure: {"error_description":"Token expired"}; url=https://example.test/token\n    at secretStack (private.js:1)';
