@@ -400,12 +400,15 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       id: `notify:fixture-${index}`, kind: "extension-notice", lane: "chat", severity, text, timestamp: 345_000, turn: 1,
     }));
     const { draw, syncVisible, close } = renderSession(theme, width, rows);
-    const countNotices = (tree: Element) => [...tree.walk()].filter(el =>
-      String(el.identifier).startsWith("rpc-extension-notice-")).length;
+    const expectNotices = (tree: Element) => {
+      for (const index of [0, 1]) expect(tree.byId(`rpc-extension-notice-notify:fixture-${index}`)).toBeDefined();
+      expect(tree.byId("rpc-error-notify:fixture-2").styles.get("accessibility_label")).toEqual(["Expand error details"]);
+      expect(tree.byId("rpc-copy-notify:fixture-2").styles.get("accessibility_label")).toEqual(["Copy notice"]);
+    };
     try {
       syncVisible();
       const split = draw();
-      expect(countNotices(split)).toBe(NOTICE_SAMPLES.length);
+      expectNotices(split);
       const noticeText = (tree: Element) => [...tree.walk()].find(el => el.kind === "TextView.html" && el.args[0] === "rpc-notice-text-notify:fixture-1")!;
       expect(noticeText(split).styles.get("typography")?.[0]).toMatchObject({ body: defaultTypography.roles["chrome.tab"] });
       const body = { ...defaultTypography.roles["chrome.tab"], family: "Test Serif", sizeDip: 19, lineHeightDip: 29.45 };
@@ -421,7 +424,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show Activity"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
-      expect(countNotices(draw())).toBe(NOTICE_SAMPLES.length);
+      expectNotices(draw());
     } finally { close(); }
   });
 
