@@ -1,6 +1,6 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { includesNestedUsage, usageLabel, type RecordedUsage } from "./recorded-metrics.ts";
-import { savedAskCompletions, withAskCompletion } from "./rpc-ask-history.ts";
+import { askAnswerMessages, savedAskCompletions, withAskCompletion } from "./rpc-ask-history.ts";
 import { LiveNested, savedNested, type ToolTree } from "./rpc-preview-nested.ts";
 import { savedTerminalEnds, type TerminalEnd } from "./rpc-terminal-notices.ts";
 import { sessionCard, type SessionCard } from "./rpc-session-cards.ts";
@@ -95,7 +95,7 @@ export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text:
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string;
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
-export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & { turn?: number; textSpans?: HistorySpan[] };
+export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & { turn?: number; textSpans?: HistorySpan[]; stopReason?: string };
 
 type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work"; sendReceipt?: SendReceipt };
 type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
@@ -150,11 +150,11 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
     if (message.role === "custom") {
       const card = sessionCard(message, hasTool);
       if (card) {
-        turn = advanceTranscriptTurn(turn, "work");
-        const cardId = options.cardStart + cardCount++;
+        if (!card.chatOnly) turn = advanceTranscriptTurn(turn, "work");
+        const cardId = options.cardStart + (card.chatOnly ? cardCount : cardCount++);
         const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(message.content)
           ? message.content.flatMap(block => block?.type === "text" && block.textSpan ? [block.textSpan] : []) : [];
-        rows.push({ ...card, id: stableId ?? `s${cardId}`, kind: "session-card", entryId,
+        rows.push({ ...card, id: stableId ?? (card.chatOnly && entryId ? `ask-answer:${entryId}` : `s${cardId}`), kind: "session-card", entryId,
           timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn, ...(textSpans.length ? { textSpans } : {}) });
       }
       continue;
@@ -267,6 +267,8 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       if (unique) calls.set(block.id, call);
       rows.push(call);
     }
+    // The final visible part carries the persisted assistant boundary into Chat.
+    if (!streaming && stop && rows.length > startOfMessage) rows[rows.length - 1]!.stopReason = stop;
     // A response without visible reasoning belongs to its first tool; text-only
     // responses have no Activity row. Tool-result usage remains separate.
     if (firstReasoning && (usageInActivity || streaming)) {
@@ -313,9 +315,12 @@ function savedCustomMessage(entry: Entry): Message | undefined {
 function projectSaved(branch: readonly Entry[], initialTurn: TranscriptTurnState, stableIds: boolean,
   receipts?: ReadonlyMap<string, SendReceipt>) {
   const messages: EventMessage[] = [];
+  const answers = askAnswerMessages(savedAskCompletions(branch));
   const savedStarts = new Map<string, SavedStart | null>();
   let messageCount = 0;
   for (const entry of branch) {
+    const answer = answers.get(entry.id);
+    if (answer) messages.push({ message: answer.message, entryId: entry.id, savedAt: entry.timestamp });
     if (entry.type === "message" && entry.message) {
       messages.push({ message: entry.message, entryId: entry.id, savedAt: entry.timestamp, sendReceipt: receipts?.get(entry.id) });
       if (entry.message.role !== "custom") messageCount++;
@@ -526,7 +531,17 @@ export class RpcPreviewHistory {
   }
 
   refreshWindowAsk(branch: readonly Entry[]) {
+    this.updateAskCompletions(branch);
+  }
+
+  private updateAskCompletions(branch: readonly Entry[]) {
     this.askCompletions = savedAskCompletions(branch);
+    const answers = askAnswerMessages(this.askCompletions);
+    this.live = this.live.filter(item => item.message.customType !== "stereo-ask-answer" || (item.entryId && answers.has(item.entryId)));
+    for (const [id, answer] of answers) {
+      if (this.live.some(item => item.entryId === id) || this.savedRows.some(row => row.entryId === id)) continue;
+      this.live.push({ message: answer.message, entryId: id, savedAt: answer.entry.timestamp, serial: ++this.serial });
+    }
   }
 
   /** An ask can close while Pi is idle or still streaming. Only refresh its
@@ -534,7 +549,7 @@ export class RpcPreviewHistory {
   refreshAskCompletions({ entries, leafId }: Entries, since: string | undefined): boolean {
     if (since !== this.cursor) return false;
     const incoming = new Map(entries.map(entry => [entry.id, entry]));
-    this.askCompletions = savedAskCompletions(activeBranch(leafId, id => incoming.get(id) ?? this.entries.get(id)));
+    this.updateAskCompletions(activeBranch(leafId, id => incoming.get(id) ?? this.entries.get(id)));
     return true;
   }
 
@@ -612,7 +627,10 @@ export class RpcPreviewHistory {
   }
 
   rows(): HistoryRow[] {
-    const liveMessages = this.partial ? [...this.live, this.partial] : this.live;
+    // A journal answer can arrive in the middle of a streaming message. Its
+    // position follows the message start, not the later message_end event.
+    const liveMessages = [...this.live, ...(this.partial ? [this.partial] : [])]
+      .sort((a, b) => (a.rowSerial ?? a.serial ?? 0) - (b.rowSerial ?? b.serial ?? 0));
     const liveRows = project(liveMessages, this.executions, {
       start: this.savedMessageCount, cardStart: this.savedCardCount, savedCallIds: this.savedCallIds,
       initialTurn: this.savedTurn, nested: this.nested.treesByRoot, stableIds: this.stableIds,

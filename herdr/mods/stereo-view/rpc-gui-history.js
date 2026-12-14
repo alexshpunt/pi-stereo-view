@@ -36,6 +36,11 @@ export class RpcGuiHistory {
       const advance = Math.max(0, current - sourceTurn);
       sourceTurn = current;
       const delivery = row.kind === "user" || row.kind === "session-card" ? this.#delivery(row) : null;
+      // Chat-only answers must not alter History's turn numbering.
+      if (row.chatOnly && delivery) {
+        result.push({ ...row, kind: "delivery", turn, delivery });
+        continue;
+      }
 
       if (delivery && row.kind === "user") {
         // The broker counted this as input. Keep any additional boundaries for

@@ -145,6 +145,26 @@ describe("RPC preview history", () => {
     expect(history.rows()[3]).toMatchObject({ status: "completed", result: { content: [t("Final output")] } });
   });
 });
+describe("Chat grouping metadata", () => {
+  it("retains the saved assistant boundary and linked notice metadata through live delivery and replay", () => {
+    const assistant = { role: "assistant", stopReason: "stop", content: [t("Done")] };
+    const notice = { role: "custom", customType: "web-search-background-result", display: true, content: "Result",
+      details: { parentToolCallId: "launch", requestId: "request" } };
+    const live = new RpcPreviewHistory();
+    live.receive({ type: "message_end", message: assistant });
+    live.receive({ type: "message_end", message: notice });
+    const saved = new RpcPreviewHistory();
+    saved.commit({ leafId: "n", entries: [
+      { id: "a", parentId: null, type: "message", message: assistant },
+      { id: "n", parentId: "a", type: "custom_message", customType: notice.customType,
+        display: true, content: notice.content, details: notice.details },
+    ] });
+    for (const history of [live, saved]) {
+      expect(history.rows()[0]).toMatchObject({ stopReason: "stop" });
+      expect(history.rows()[1]).toMatchObject({ customType: notice.customType, parentToolCallId: "launch", requestId: "request" });
+    }
+  });
+});
 describe("RPC session cards", () => {
   it("keeps visible notices before their replies through live delivery and saved replay without starting a turn", () => {
     const timestamp = Date.parse("2026-12-08T12:02:43.261Z");

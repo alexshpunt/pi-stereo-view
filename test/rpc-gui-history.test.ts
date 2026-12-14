@@ -12,6 +12,17 @@ const delivery = (id: string, turn: number, body = "Work update") =>
   input(id, turn, `<hc from="${sender} ${name}">${body}</hc>`);
 
 describe("GUI history projection", () => {
+  it("does not let a Chat-only answer change the History turn", () => {
+    const user = input("u", 1);
+    const next = input("next", 2);
+    const answer: RpcPreviewRow = { id: "answer", kind: "session-card", turn: 1, chatOnly: true, text: "Yes" };
+    const projection = new RpcGuiHistory();
+    const baseline = projection.project([user, next]);
+    const withAnswer = projection.project([user, answer, next]);
+    expect(withAnswer.filter(row => row.id !== "answer")).toEqual(baseline);
+    expect(withAnswer[1]).toMatchObject({ kind: "delivery", chatOnly: true, turn: 1 });
+  });
+
   it("keeps agent deliveries and their replies in the active turn without disturbing order or Copy IDs", () => {
     const body = "  Progress\n\n`file.ts`  ";
     const prefix = "2026-12-05T05:23:00.001Z";
