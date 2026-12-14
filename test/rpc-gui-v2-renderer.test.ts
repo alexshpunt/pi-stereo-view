@@ -770,17 +770,18 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
       const inner = paint.nodes.find((node): node is Element => node instanceof Element && node.styles.has("pl") && node.styles.has("pr"))!;
       const left = numberStyle(outer, "pl") + numberStyle(inner, "pl");
       const right = numberStyle(outer, "pr") + numberStyle(inner, "pr");
-      expect(left).toBe(toggleWidth + 5);
-      expect(right).toBe(toggleWidth + 5);
+      expect(left).toBe(right);
 
+      const viewportPath = pathTo(tree, "rpc-preview-history-viewport")!;
+      const chatColumn = [...viewportPath].reverse().find(node => typeof node.styles.get("w")?.[0] === "number")!;
+      const contentWidth = numberStyle(chatColumn, "w");
       const messagePath = pathTo(tree, "rpc-human")!;
       const bubble = [...messagePath].reverse().find(node => node.styles.has("max_w"))!;
-      expect(numberStyle(bubble, "max_w")).toBeCloseTo((split.chatWidth - left - right) * 0.78);
-      const toggleLeft = open ? numberStyle(toggleBox, "left")
-        : split.chatWidth - numberStyle(toggleBox, "right") - toggleWidth;
-      // Both controls start at the top; their horizontal intervals must be disjoint even there.
-      expect(toggleLeft).toBeGreaterThanOrEqual(split.chatWidth - right);
-      expect(toggleLeft + toggleWidth).toBeGreaterThanOrEqual(split.chatWidth - right);
+      expect(numberStyle(bubble, "max_w")).toBeCloseTo((contentWidth - left - right) * 0.78);
+      const toggleLeft = numberStyle(toggleBox, "left");
+      // The control has space on both sides and does not cover the Chat scrollbar.
+      expect(toggleLeft).toBeGreaterThan(contentWidth);
+      expect(toggleLeft + toggleWidth).toBeLessThan(split.chatWidth);
       if (open) {
         toggle.fire("on_click", {}, { stop_propagation() {} });
         now += 320;

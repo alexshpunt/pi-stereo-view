@@ -25,7 +25,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -58,7 +58,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -267,7 +267,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -300,7 +300,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -805,7 +805,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -838,7 +838,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -1059,7 +1059,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -1092,7 +1092,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -1589,7 +1589,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -1622,7 +1622,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -1831,7 +1831,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -1864,7 +1864,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2369,7 +2369,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2402,7 +2402,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2623,7 +2623,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2656,7 +2656,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=453.96 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
