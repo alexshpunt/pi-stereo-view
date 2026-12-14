@@ -65,8 +65,17 @@ describe("GUI chat bubble colors", () => {
       expect(channel).toBeLessThanOrEqual(Math.max(base, target));
     }
     expect(distance(user, accent)).toBeLessThan(distance(background, accent));
+    expect(rpcBubbleSurface({ ...theme, accent: "#e84385" }, 0, "user", defaults)).not.toBe(user);
     expect(luminance(agent)).toBeLessThan(luminance(background));
     expect(contrast(agent, background)).toBeLessThan(1.1);
+    expect(contrast(user, background)).toBeGreaterThan(contrast(agent, background));
+    expect(rpcBubbleSurface({ ...theme, accent: "#e84385" }, 0, "assistant", defaults)).toBe(agent);
+    const backgroundChannels = channels(background);
+    const agentChannels = channels(agent);
+    const scale = agentChannels[0]! / backgroundChannels[0]!;
+    for (const [index, channel] of agentChannels.entries()) {
+      expect(Math.abs(channel - backgroundChannels[index]! * scale)).toBeLessThanOrEqual(1.5);
+    }
     for (let turn = 0; turn <= 16; turn++) {
       expect(rpcBubbleSurface(theme, turn, "user", defaults)).toBe(user);
       expect(rpcBubbleSurface(theme, turn, "assistant", defaults)).toBe(agent);
