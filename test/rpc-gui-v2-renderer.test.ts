@@ -200,6 +200,63 @@ test("keeps Chat rows unchanged when History is hidden and shown", () => {
   } finally { close(); }
 });
 
+test.each([
+  ["hidden", false, false],
+  ["shown", true, true],
+  ["shown-then-hides", true, false],
+])("live work follows the %s visibility setting through completion", (policy, liveOpen, doneOpen) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
+  const user = { id: "human", kind: "user", text: "Start work", turn: 1 };
+  const thought = { id: "thought", kind: "reasoning", text: "Consider the result", streaming: false, timestamp: 1000, turn: 1 };
+  const publish = (rows: object[], busy: boolean) => {
+    view.updateRows(rows, busy, undefined, view.composerState, undefined, { ...display, liveWorkGroup: policy }, undefined, undefined);
+    syncVisible();
+  };
+  const expanded = () => String(draw().byId("chat-work-work:human").styles.get("accessibility_label")?.[0]).endsWith("expanded");
+  try {
+    publish([user, thought], true);
+    expect(expanded()).toBe(liveOpen);
+    publish([user, thought, { id: "reply", kind: "assistant", text: "Done", timestamp: 3000, turn: 1 }], false);
+    expect(expanded()).toBe(doneOpen);
+  } finally { close(); }
+});
+
+test("opening one work group survives re-projection without opening another", () => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
+  const user = { id: "human", kind: "user", text: "Start work", turn: 1 };
+  const thought = { id: "thought", kind: "reasoning", text: "Consider", streaming: false, timestamp: 1000, turn: 1 };
+  const reply = { id: "reply", kind: "assistant", text: "First result", timestamp: 3000, turn: 1 };
+  const tool = { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, startedAt: 4000, turn: 1 };
+  const publish = (rows: object[]) => {
+    view.updateRows(rows, false, undefined, view.composerState, undefined, display, undefined, undefined);
+    syncVisible();
+  };
+  const state = (id: string) => String(draw().byId(`chat-work-work:${id}`).styles.get("accessibility_label")?.[0]);
+  try {
+    publish([user, thought, reply, tool]);
+    open(draw(), "chat-work-work:human");
+    expect(state("human")).toContain("expanded");
+    expect(state("reply")).toContain("collapsed");
+    publish([user, { ...thought, text: "Consider the result" }, reply, tool]);
+    expect(state("human")).toContain("expanded");
+    expect(state("reply")).toContain("collapsed");
+  } finally { close(); }
+});
+
+test("a completed work group shorter than a second has no duration", () => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "thought", kind: "reasoning", text: "Consider", streaming: false, timestamp: 1000, turn: 1 },
+    { id: "reply", kind: "assistant", text: "Done", timestamp: 1999, turn: 1 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const label = String(draw().byId("chat-work-work:human").styles.get("accessibility_label")?.[0]);
+    expect(label).toBe("Thought, collapsed");
+  } finally { close(); }
+});
+
 test("groups consecutive visible errors and expands their occurrence times", () => {
   const times = [1, 2, 3, 4].map(second => new Date(2026, 11, 8, 12, 34, second).getTime());
   const error = 'Error: OAuth failure: {"error_description":"Token expired"}; url=https://example.test/token\n    at secretStack (private.js:1)';
