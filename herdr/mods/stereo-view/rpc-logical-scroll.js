@@ -47,7 +47,7 @@ export function paintLogicalScrollbar(view, column, theme, viewport) {
 
   return div().id(`${column.id}-logical-scrollbar`).absolute().right_0().top_0().w(HIT_WIDTH).h(viewport)
     .cursor_pointer()
-    .accessibility_label(column === view.activity ? "Activity scrollbar" : "Chat scrollbar")
+    .accessibility_label(column === view.activity ? "History scrollbar" : "Chat scrollbar")
     .on_mouse_down("left", (event, cx) => {
       if (!event.local_position) return;
       const y = event.local_position.y;

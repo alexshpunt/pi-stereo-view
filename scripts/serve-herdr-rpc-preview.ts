@@ -213,7 +213,7 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
       (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr)) return false;
   return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
     a.text === b.text && a.severity === b.severity && a.copyText === b.copyText && sameUserImages(a.userImages, b.userImages) &&
-    JSON.stringify(a.fileAttachments) === JSON.stringify(b.fileAttachments) && a.streaming === b.streaming &&
+    JSON.stringify(a.fileAttachments) === JSON.stringify(b.fileAttachments) && JSON.stringify(a.queuedPreviews) === JSON.stringify(b.queuedPreviews) && a.streaming === b.streaming &&
     a.entryId === b.entryId && a.timestamp === b.timestamp && a.usage === b.usage &&
     a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
     a.pendingSend?.state === b.pendingSend?.state && a.pendingSend?.mode === b.pendingSend?.mode &&
@@ -745,9 +745,9 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
-  async function messagePrompt(fields: { message: string }, behavior: SendMode, timeout?: number): Promise<unknown> {
+  async function messagePrompt(fields: { message: string }, behavior: SendMode, timeout?: number, attachments?: import("../src/rpc-preview-send-queue.ts").QueuedAttachment[]): Promise<unknown> {
     if (busy) {
-      sendQueue.begin(fields.message, behavior);
+      sendQueue.begin(fields.message, behavior, attachments);
       wake();
     }
     try {
@@ -766,12 +766,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     }
   }
 
-  async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void, accepted: () => Promise<void>): Promise<unknown> {
+  async function submitDuringAnswerWait(text: string, waitId: string, acknowledge: () => void, accepted: () => Promise<void>, attachments?: import("../src/rpc-preview-send-queue.ts").QueuedAttachment[]): Promise<unknown> {
     const input = live?.headless ? { type: "prompt" as const, fields: { message: text }, command: undefined } : routeRpcInput(text, commands);
     if (input.type !== "prompt" || input.command) throw new Error("Send a message, or put the questions aside before running a command.");
     // Pi runs input hooks and validates the real prompt before reporting that it was queued. Never release the wait for
     // a refused, handled, or unconfirmed prompt, or for any prompt that did not come from the writable composer.
-    const result = await messagePrompt(input.fields, "steer");
+    const result = await messagePrompt(input.fields, "steer", undefined, attachments);
     if ((result as { disposition?: string })?.disposition === "queued") {
       // A slow or lost defer acknowledgment must not make an already-queued prompt look unsent.
       acknowledge();
@@ -782,7 +782,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     return result;
   }
 
-  async function submit(text: string, behavior: SendMode, acknowledge: () => void): Promise<unknown> {
+  async function submit(text: string, behavior: SendMode, acknowledge: () => void, attachments?: import("../src/rpc-preview-send-queue.ts").QueuedAttachment[]): Promise<unknown> {
     const input = live?.headless ? { type: "prompt" as const, fields: { message: text }, command: undefined } : routeRpcInput(text, commands);
     const command = input.type === "prompt" && input.command;
     const direct = input.type !== "prompt" || command;
@@ -794,7 +794,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     wake();
     try {
       // Pi decides whether to start a turn or queue this prompt. The broker view may lag a turn boundary.
-      const result = direct ? await rpc(input.type, input.fields, null) : await messagePrompt(input.fields, behavior);
+      const result = direct ? await rpc(input.type, input.fields, null) : await messagePrompt(input.fields, behavior, undefined, attachments);
       if (isBash) {
         const { output, exitCode, cancelled } = result as { output?: string; exitCode?: number; cancelled?: boolean };
         notice(output || (cancelled ? "Shell command stopped." : `Shell command exited (${exitCode ?? "no exit code"}).`));
@@ -1342,6 +1342,12 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                   const id = (item as { id?: unknown } | null)?.id;
                   return Number.isSafeInteger(id) ? [id as number] : [];
                 });
+                const queuedAttachments = !live?.headless && message.source !== "mini" && sentIds.length ? pasteState.staged.flatMap(value => {
+                  const item = value as { id?: unknown; name?: unknown; label?: unknown; kind?: unknown; preview?: unknown } | null;
+                  if (!item || !sentIds.includes(item.id as number)) return [];
+                  const name = typeof item.name === "string" && item.name ? item.name : typeof item.label === "string" ? item.label.replace(/^\[|\]$/g, "") : "Attachment";
+                  return [{ name, image: item.kind === "image", ...(item.kind === "image" && typeof item.preview === "string" && item.preview ? { source: item.preview } : {}) }];
+                }) : undefined;
                 let cleaned = false;
                 const accepted = async () => {
                   if (cleaned) return;
@@ -1365,7 +1371,7 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
                   );
                 };
                 const deliver = async () => {
-                  const delivered = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge, accepted) : await submit(text, behavior, acknowledge);
+                  const delivered = waitId ? await submitDuringAnswerWait(text, waitId, acknowledge, accepted, queuedAttachments) : await submit(text, behavior, acknowledge, queuedAttachments);
                   const disposition = (delivered as { disposition?: string })?.disposition;
                   if (disposition === "started" || disposition === "queued") await accepted();
                   return delivered;

@@ -470,7 +470,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(split.byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
       expect(split.byId("rpc-copy-notify:fixture-1").styles.has("focus_visible")).toBe(true);
       split.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
-      expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show Activity"]);
+      expect(draw().byId("rpc-activity-toggle").styles.get("accessibility_label")).toEqual(["Show History"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.get("accessibility_label")).toEqual(["Copy notice"]);
       expect(draw().byId("rpc-copy-notify:fixture-1").styles.has("tooltip")).toBe(false);
       expectNotices(draw());
@@ -530,7 +530,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     } finally { close(); }
   });
 
-  test.each(["cancelled", "answered"] as const)("discloses the %s ask using the original Activity row", async outcome => {
+  test.each(["cancelled", "answered"] as const)("keeps the %s ask in Activity when it is hidden", async outcome => {
     const rows: HistoryRow[] = [
       { id: "request", kind: "user", text: "Prepare the greenhouse.", turn: 1 },
       { id: "ask", kind: "tool", name: "ask_user", status: "completed", args: { title: "Greenhouse opening" }, durationMs: 38_000, turn: 1,
@@ -540,14 +540,15 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     ];
     const { draw, syncVisible, drain, close } = renderSession(theme, width, rows);
     const contents = () => [...draw().walk()].flatMap(node => node.nodes.filter((item): item is string => typeof item === "string"));
+    const hasAsk = () => [...draw().walk()].some(node => node.identifier === "rpc-tool-ask");
     try {
       syncVisible();
-      const entry = draw().byId("rpc-tool-ask");
-      expect(entry.styles.get("accessibility_label")?.[0]).toContain(`38.0 s · ${outcome} · Greenhouse opening`);
-      expect(contents()).not.toContain("Note · Keep both entrances clear.");
       const toggleActivity = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      expect(hasAsk()).toBe(true);
       toggleActivity();
-      expect(contents()).not.toContain("Note · Keep both entrances clear.");
+      expect(hasAsk()).toBe(false);
+      toggleActivity();
+      expect(draw().byId("rpc-tool-ask").styles.get("accessibility_label")?.[0]).toContain(`38.0 s · ${outcome} · Greenhouse opening`);
       open(draw(), "rpc-tool-ask");
       await drain();
       expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
@@ -556,11 +557,13 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       expect(draw().byId("rpc-tool-ask").styles.has("focus_visible")).toBe(true);
       expect(draw().byId("rpc-tool-ask").styles.has("focus")).toBe(false);
       expect(draw().byId("rpc-copy-ask").styles.get("accessibility_label")?.[0]).toBe("Copy original tool payload");
-      toggleActivity();
-      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
       expect(draw().byId("rpc-jump-ask").styles.get("accessibility_label")?.[0]).toBe("Go to");
-      open(draw(), "rpc-tool-ask");
+      toggleActivity();
+      expect(hasAsk()).toBe(false);
       expect(contents()).not.toContain("Note · Keep both entrances clear.");
+      toggleActivity();
+      expect(hasAsk()).toBe(true);
+      expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
     } finally { close(); }
   });
   test("keeps saved custom notices in Activity when the Activity lane is hidden", () => {
