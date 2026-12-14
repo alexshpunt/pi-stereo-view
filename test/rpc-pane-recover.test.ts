@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { recoverPane, rpcChildArgs, type Host } from "../src/rpc-pane-runtime.ts";
+import { prepareSharedPane, recoverPane, rpcChildArgs, type Host } from "../src/rpc-pane-runtime.ts";
 
 class Exec {
   readonly program: string;
@@ -58,6 +58,35 @@ function host(options: { env?: NodeJS.ProcessEnv; serve?: Host["serve"]; checkEn
   };
   return { host: value, calls };
 }
+
+describe("shared child preparation", () => {
+  it("preserves the session, writer fence and Pi entry without putting environment into controller metadata", async () => {
+    const prepared = await prepareSharedPane(writePlan({ agentDir: dir }), dir);
+    expect(prepared).toMatchObject({ runtime: entry, sessionId: "s", sessionFile: session, headless: false,
+      controller: { cwd: dir, agentDir: dir, directory: dir, terminal: "t9", model: "fake/fake-1", thinking: "off", leafId: "old" } });
+    expect(prepared.controller).not.toHaveProperty("env");
+    expect(prepared.launch.program).toBe("/usr/bin/setpriv");
+    expect(prepared.launch.args).toContain(join(dir, "plans", "x.lock"));
+    expect(prepared.launch.args).toContain("--mode");
+    expect(prepared.launch.env.PI_HERDR_RPC_OWNER).toBe(String(process.pid));
+    expect(prepared.launch.env.PI_AGENT_IDE_TERMINAL_BRIDGE).toBe(join(dir, "t"));
+    expect(prepared.launch.env.PI_AGENT_ASK_BRIDGE).toBe(join(dir, "a"));
+    expect(prepared.launch.env.PI_AGENT_IDE_TERMINAL_BRIDGE_TOKEN).toBe(prepared.controller.bridgeTokens.terminal);
+    expect(prepared.launch.env.PI_AGENT_ASK_BRIDGE_TOKEN).toBe(prepared.controller.bridgeTokens.ask);
+    expect(prepared.controller.bridgeTokens.terminal).not.toBe(prepared.controller.bridgeTokens.ask);
+    expect(prepared.launch.env.PI_STEREO_PROCESS_SOCKET).toBeUndefined();
+  });
+
+  it("gives headless Pi a stable process bridge using its registration token", async () => {
+    const prepared = await prepareSharedPane(writePlan({ agentDir: dir, headless: true }), dir);
+    expect(prepared.launch.env.PI_STEREO_PROCESS_SOCKET).toBe(join(dir, "p"));
+    expect(prepared.launch.env.PI_STEREO_PROCESS_TOKEN).toBe(prepared.controller.bridgeTokens.process);
+    expect(prepared.controller.bridgeTokens.process).toMatch(/^[a-f0-9]{48}$/);
+  });
+  it("refuses an unreconciled Teleport before a child can start", async () => {
+    await expect(prepareSharedPane(writePlan({ teleport: join(dir, "op") }), dir)).rejects.toThrow();
+  });
+});
 
 describe("the recovery flag of the RPC child (LPT-2249)", () => {
   const args = ["--session", "/s.jsonl", "--model", "fake/fake-1", "--thinking", "off"];

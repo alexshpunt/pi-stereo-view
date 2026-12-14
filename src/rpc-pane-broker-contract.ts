@@ -75,7 +75,9 @@ export interface SharedPaneControllerMetadata {
  * hostile same-uid processes. Never log it, expose it in Core labels or pass it to Pi.
  * Verify Core incarnation, pane root, child and session identity independently.
  */
-export interface SharedPaneRegister {
+export type SharedPaneBridgeState = Record<"terminal" | "ask" | "process", { connected: boolean; everConnected: boolean }>;
+
+export type SharedPaneRegister = {
   type: "register";
   protocolVersion: typeof SHARED_PANE_PROTOCOL_VERSION;
   registrationCapability: string;
@@ -90,14 +92,17 @@ export interface SharedPaneRegister {
   sessionFile: string;
   headless: boolean;
   controller: SharedPaneControllerMetadata;
-  attachment: "initial" | "reattach";
-  /** Stub-observed bridge connections for this Pi incarnation; required on reattach. */
-  bridgeState?: Record<"terminal" | "ask" | "process", { connected: boolean; everConnected: boolean }>;
   /** Epoch and last acknowledged record retained by the stub. */
   stream: SharedPanePosition;
-  /** First record of the unfinished turn, or null when no turn is active. */
+  /** First record of the earliest turn without an acknowledged post-persistence settled head; null otherwise. */
   turnStart: SharedPanePosition | null;
-}
+} & ({ attachment: "initial"; bridgeState?: never } | {
+  attachment: "reattach";
+  /** Connections observed on the stub's stable listeners during this Pi incarnation.
+   * everConnected also includes an accepted connection that could not reach a broker;
+   * false does not prove that the extension is absent or will not connect later. */
+  bridgeState: SharedPaneBridgeState;
+});
 
 export type SharedPaneRegistration =
   | { type: "registered"; protocolVersion: typeof SHARED_PANE_PROTOCOL_VERSION; fence: SharedPaneFence }
@@ -113,8 +118,8 @@ export interface SharedPanePosition {
 
 /**
  * A complete, ordered Pi RPC JSON record. The stub retains all records from the
- * current unfinished turn's agent_start, including acknowledged records; it frees
- * that window only once the turn ends and its end has been acknowledged. A new
+ * earliest turn without an acknowledged post-persistence settled head, including acknowledged
+ * records; it frees that window only after that settled head is pinned and acknowledged. A new
  * controller rebuilds persisted state from the session file and get_state, then
  * replays the live turn from that boundary. No separate snapshot format is needed.
  */
@@ -123,14 +128,19 @@ export interface SharedPaneRecord extends SharedPaneFence, SharedPanePosition {
   byteLength: number;
 }
 
-/** Latest pinned Pi history-head status. Sent before replay records; its original position does not advance ack. */
+/** On reattach the stub sends its latest pinned stereo-history-head status before
+ * ordinary replay, even when its original position was already acknowledged. This
+ * frame does not advance acknowledgement; replay still starts at after + 1. The
+ * broker must verify the head against the session and its boundary, and ensure the
+ * position is not later than the snapshot barrier. Missing or unverifiable proof
+ * makes reattachment unsafe. The raw payload is the original Pi status record. */
 export interface SharedPaneHistoryHead extends SharedPaneFence, SharedPanePosition {
   type: "history-head";
   byteLength: number;
 }
 
 /** Cumulative acknowledgement after controller processing, not after socket receipt.
- * Ack does not free records from the current unfinished turn. */
+ * Ack does not free records from a turn until its settled history head is also acknowledged. */
 export interface SharedPaneAck extends SharedPaneFence, SharedPanePosition {
   type: "ack";
 }
@@ -157,6 +167,11 @@ export interface SharedPaneGap extends SharedPaneFence {
  * through the barrier, re-shows unresolved requests, and does not report reattachment
  * until both stream and UI revision reach that barrier. Missing revisions or an
  * inconsistent barrier fail closed. Upserts carry the original Pi request as raw JSON.
+ * Pi RPC silently resolves dialogs on timeout or AbortSignal without a cancellation
+ * record. Until subsequent stream events establish that the owning step moved on,
+ * a snapshot can therefore re-show a stale dialog. Pi ignores a response for an
+ * unknown request ID; the stub does not attempt to reproduce Pi's timer. Call ownership
+ * is inferred only when exactly one tool is active and is otherwise ambiguous.
  */
 export type SharedPanePendingUi = SharedPaneFence & (
   | { type: "pending-ui-upsert"; revision: number; requestId: string; byteLength: number }
@@ -166,8 +181,11 @@ export type SharedPanePendingUi = SharedPaneFence & (
 
 /**
  * The stub atomically accepts a response or cancel by requestId at most once.
- * A response or cancel arriving while the broker is gone remains not sent and is
- * never sent automatically. If still pending after reattach the request is re-shown.
+ * Writing the response line to Pi stdin is its commit point: the claimed request is
+ * removed with a new revision and is never re-shown, even if the broker disconnects.
+ * A response or cancel not yet accepted when the broker is gone is never sent
+ * automatically; the still-pending request is re-shown after reattach. An stdin
+ * write failure ends this Pi incarnation rather than reattaching it.
  */
 export interface SharedPaneUiResponse extends SharedPaneFence {
   type: "pending-ui-response";

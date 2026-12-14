@@ -28,9 +28,10 @@ const fence = shape({ brokerGeneration: id, paneId: id });
 const fenceFields = { brokerGeneration: id, paneId: id };
 const boundary = shape({ dev: natural, ino: natural, size: natural });
 const bridgeTokens = shape({ terminal: id, ask: id }, { process: id });
-const targets = shape({ terminal: id, ask: id }, { process: id });
-const bridgeConnection = shape({ connected: boolean, everConnected: boolean });
+const bridgeConnection: Check = value => shape({ connected: boolean, everConnected: boolean })(value) &&
+  (!(value as { connected: boolean }).connected || (value as { everConnected: boolean }).everConnected);
 const bridgeState = shape({ terminal: bridgeConnection, ask: bridgeConnection, process: bridgeConnection });
+const targets = shape({ terminal: id, ask: id }, { process: id });
 const controller = shape({ cwd: id, agentDir: id, directory: id, model: string, thinking: string,
   leafId: nullable(string), initialBoundary: nullable(boundary), bridgeTokens },
   { terminal: string, piVersion: string, verboseStartup: boolean, holdWritesUntilReady: boolean });
@@ -95,11 +96,8 @@ export function decodeSharedPaneMessage(frame: SharedBrokerFrame, direction: "st
   const schema = Object.hasOwn(schemas, message.type) ? schemas[message.type] : undefined;
   if (!schema) throw new Error("Unknown shared pane message");
   if (!shape({ type: oneOf(message.type), ...schema.required }, schema.optional)(message)) throw new Error("Invalid shared pane message fields");
-  if (message.type === "register") {
-    if ((message.attachment === "reattach") !== Object.hasOwn(message, "bridgeState")) throw new Error("Invalid bridge recovery state");
-    if (message.bridgeState && Object.values(message.bridgeState as Record<string, { connected: boolean; everConnected: boolean }>).some(value => value.connected && !value.everConnected)) {
-      throw new Error("Invalid bridge recovery state");
-    }
+  if (message.type === "register" && ((message.attachment === "reattach") !== Object.hasOwn(message, "bridgeState"))) {
+    throw new Error("Invalid bridge recovery state");
   }
   const needsRaw = typeof schema.raw === "function" ? schema.raw(message) : schema.raw === true;
   if (needsRaw !== (typeof frame.raw === "string") || needsRaw !== Object.hasOwn(message, "byteLength")) {

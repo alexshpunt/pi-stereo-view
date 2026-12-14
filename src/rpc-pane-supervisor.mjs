@@ -1,7 +1,7 @@
 // Staged before Pi shuts down and passed to Node as source, not a file to load after exec.
 // This process must be able to reopen the TUI even when the GUI package cannot be loaded.
 import { execFile, spawn } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -45,6 +45,10 @@ process.on("uncaughtExceptionMonitor", error => diagnostic("supervisor-uncaught"
 let args = launch.args;
 let attempt = launch.attempt;
 let worker;
+let sharedStarted = false;
+let workerExited = false;
+let sharedMode = process.env.PI_STEREO_SHARED_BROKER === "1";
+let spoolDirectory;
 let child;
 let childId;
 let childClosed;
@@ -94,11 +98,52 @@ function run(program, args, label) {
   });
 }
 
+// Names include the kernel start time so PID reuse cannot identify a live owner as stale.
+function processStart(pid) {
+  let stat;
+  try { stat = readFileSync(`/proc/${pid}/stat`, "utf8"); }
+  catch (error) { if (error?.code === "ENOENT") return null; throw error; }
+  const end = stat.lastIndexOf(")");
+  const fields = stat.slice(end + 2).trim().split(/\s+/);
+  if (end < 0 || !/^\d+$/.test(fields[19] ?? "")) throw new Error("Invalid stub process identity");
+  return fields[19];
+}
+
+function prepareSpoolDirectory() {
+  const parent = realpathSync(dirname(launch.file));
+  const info = lstatSync(parent);
+  if (!info.isDirectory() || (info.mode & 0o077) || info.uid !== process.getuid?.()) throw new Error("Unsafe pane spool directory");
+  const type = statfsSync(parent).type >>> 0;
+  // RAM-backed state directories must keep using the old path rather than pinning spool data in memory.
+  if (type === 0x01021994 || type === 0x858458f6) return false;
+  for (const name of readdirSync(parent)) {
+    const match = /^live-([1-9]\d*)-(\d+)-[A-Za-z0-9]{6}$/.exec(name);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    const dir = join(parent, name);
+    let stat;
+    try { stat = lstatSync(dir); }
+    catch (error) { if (error?.code === "ENOENT") continue; throw error; }
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) continue;
+    if (processStart(pid) !== match[2]) rmSync(dir, { recursive: true, force: true });
+  }
+  const start = processStart(process.pid);
+  if (start === null) throw new Error("Cannot identify pane stub");
+  spoolDirectory = mkdtempSync(join(parent, `live-${process.pid}-${start}-`));
+  return true;
+}
 function cleanSocketDirectory() {
   escape?.close();
-  if (!directory) return;
-  try { rmSync(directory, { recursive: true, force: true }); }
-  catch { /* Stale socket files must not prevent the pane from reopening. */ }
+  if (directory) {
+    try { rmSync(directory, { recursive: true, force: true }); }
+    catch { /* Stale socket files must not prevent the pane from reopening. */ }
+  }
+  if (spoolDirectory) {
+    try { rmSync(spoolDirectory, { recursive: true, force: true }); }
+    catch { /* A later stub sweeps storage owned by dead incarnations. */ }
+    spoolDirectory = undefined;
+  }
 }
 
 function toBroker(message) {
@@ -138,15 +183,37 @@ function spawnPi(message) {
   }));
 }
 
-async function stop(force = false) {
+async function closeSharedRegistration(force = false) {
+  if (!worker || !sharedStarted || workerExited) return;
+  await new Promise(resolve => {
+    const timer = setTimeout(done, force ? 1_000 : WAIT_LIMIT_MS);
+    function done() {
+      clearTimeout(timer);
+      worker?.off("message", onMessage);
+      worker?.off("exit", done);
+      resolve();
+    }
+    function onMessage(message) { if (message?.type === "shared-closed") done(); }
+    worker.on("message", onMessage);
+    worker.once("exit", done);
+    try { worker.postMessage({ type: "shared-close" }); }
+    catch { done(); }
+  });
+}
+async function stop(force = false, abortTurn = false) {
   child?.stdout.resume();
   brokerLabel.abort();
+  await closeSharedRegistration(force);
   workerStopped = worker?.terminate().then(() => true, () => false);
+  if (sharedStarted && workerStopped) await waitForStoppedWorker();
   if (!child) return;
   const stopping = child;
   if (!force) publishWait("waiting for Pi to exit");
   if (force) stopping.kill("SIGKILL");
-  else stopping.stdin.end();
+  else {
+    if (abortTurn) stopping.stdin.write('{"type":"abort"}\n');
+    stopping.stdin.end();
+  }
   let timedOut = false;
   const kill = setTimeout(() => { timedOut = true; stopping.kill("SIGKILL"); }, WAIT_LIMIT_MS);
   await childClosed;
@@ -260,12 +327,12 @@ async function waitForStoppedWorker() {
   }
 }
 
-async function reopen(mode, reason = "", runtime) {
+async function reopen(mode, reason = "", runtime, continueTurn = false) {
   if (closing) return;
   closing = true;
   clearStartupTimer();
   try {
-    if (await stop()) reason = `${reason} Timed out waiting for Pi to exit; it was killed.`.trim();
+    if (await stop(false, continueTurn)) reason = `${reason} Timed out waiting for Pi to exit; it was killed.`.trim();
     cleanSocketDirectory();
     if (!launch.headless) {
       await waitForStoppedWorker();
@@ -277,7 +344,8 @@ async function reopen(mode, reason = "", runtime) {
     if (mode === "restart" && typeof runtime === "string" && runtime.startsWith("file://")) {
       process.chdir(launch.cwd);
       const fallback = JSON.stringify({ hc: launch.hc, cwd: launch.cwd, entry: launch.entry, args, env: {} });
-      process.execve(process.execPath, [process.execPath, fileURLToPath(runtime), "refresh", launch.file, launch.view, fallback], process.env);
+      process.execve(process.execPath, [process.execPath, fileURLToPath(runtime), "refresh", launch.file, launch.view, fallback,
+        ...(continueTurn ? ["--continue"] : [])], process.env);
       throw new Error("Could not restart GUI v2.");
     }
     if (launch.headless) {
@@ -300,7 +368,7 @@ async function reopen(mode, reason = "", runtime) {
     delete env.PI_HERDR_RPC_OWNER;
     if (mode === "gui") env.PI_HERDR_PANE_RECOVERY = launch.file;
     else delete env.PI_HERDR_PANE_RECOVERY;
-    process.execve(process.execPath, [process.execPath, launch.entry, ...args], env);
+    process.execve(process.execPath, [process.execPath, launch.entry, ...args, ...(continueTurn ? ["--herdr-workflow-recovery"] : [])], env);
   } catch (error) {
     if (cancellation.signal.aborted) return;
     console.error(error instanceof Error ? error.message : "Could not reopen the saved Pi terminal safely.");
@@ -311,13 +379,17 @@ async function reopen(mode, reason = "", runtime) {
 function failed(reason) {
   const note = launch.recovery?.note;
   // A headless pane has no terminal to reopen: it reports the reason and ends.
-  void reopen("tui", `${reason}${launch.headless ? "" : " Reopening the saved Pi session in the terminal."}${note ? ` ${note}` : ""}`);
+  const shared = sharedMode;
+  const message = `${reason}${launch.headless ? "" : " Reopening the saved Pi session in the terminal."}${note ? ` ${note}` : ""}`;
+  if (shared && launch.headless) void reopen("restart", message, launch.runtime, true);
+  else void reopen("tui", message, undefined, shared);
 }
 
 function lostBroker(reason) {
   if (closing || brokerLost) return;
   brokerLost = true;
-  if (!ready || returning || child?.exitCode !== null || child?.signalCode !== null) {
+  // Shared worker failure is not a broker restart: its volatile stub state is gone.
+  if (sharedStarted || !ready || returning || child?.exitCode !== null || child?.signalCode !== null) {
     failed(reason);
     return;
   }
@@ -329,6 +401,9 @@ function lostBroker(reason) {
 function handle(message) {
   if (closing) return;
   switch (message.type) {
+    case "shared-started":
+      sharedStarted = true;
+      break;
     case "startup-phase":
       if (!ready && !returning && Number.isSafeInteger(message.phase) && message.phase > startPhase) {
         startPhase = message.phase;
@@ -422,6 +497,7 @@ function acceptEscape(socket) {
 
 try {
   directory = mkdtempSync("/tmp/pi-rpc-preview-");
+  if (sharedMode) sharedMode = prepareSpoolDirectory();
   escape = createServer(acceptEscape);
   escape.on("error", error => failed(`The terminal recovery socket failed: ${error.message}.`));
   escape.listen(join(directory, "e"));
@@ -429,21 +505,25 @@ try {
   // or closing either of the live Pi child's pipes.
   worker = new Worker(`
     const { parentPort, workerData } = require("node:worker_threads");
-    import(workerData.runtime).then(runtime =>
-      runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
+    import(workerData.runtime).then(runtime => workerData.shared
+      ? runtime.serveSharedStagedPane(workerData.file, workerData.directory, workerData.spoolDirectory, parentPort, workerData.recovery)
+      : runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
     ).catch(error => {
       parentPort.postMessage({ type: "diagnostic", source: "broker-load", message: error?.stack ?? String(error) });
       parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." });
     });
   `, { eval: true, execArgv: [], stderr: true, workerData: { runtime: launch.runtime, file: launch.file, view: launch.view, directory,
-    recovery: launch.recovery } });
+    recovery: launch.recovery, shared: sharedMode, spoolDirectory } });
   captureStderr(worker.stderr, "broker-stderr");
   worker.on("message", handle);
   worker.once("error", error => {
     diagnostic("broker-uncaught", error.stack ?? error.message);
     lostBroker("The GUI v2 broker stopped unexpectedly.");
   });
-  worker.once("exit", code => lostBroker(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`));
+  worker.once("exit", code => {
+    workerExited = true;
+    lostBroker(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`);
+  });
   startTimer(startLabel);
 } catch {
   failed("The GUI v2 broker could not start.");

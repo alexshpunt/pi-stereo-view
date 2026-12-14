@@ -14,7 +14,7 @@ const cases: Case[] = [
     direction: "stub",
     envelope: {
       type: "register", protocolVersion: 2, registrationCapability: "capability", core: { endpoint: "/tmp/core", generation: "1:10" },
-      paneId: "pane-1", rootPid: 20, childId: "child-1", childPid: 21, childStartTime: "100", sessionId: "session-1", sessionFile: "/tmp/session",
+      paneId: "pane-1", rootPid: 20, childId: "child-1", childPid: 21, childStartTime: "900719925474099300", sessionId: "session-1", sessionFile: "/tmp/session",
       headless: false, attachment: "initial", stream: position, turnStart: null,
       controller: { cwd: "/tmp", agentDir: "/tmp/agent", directory: "/tmp/pane", model: "model", thinking: "off", leafId: null,
         initialBoundary: null, bridgeTokens: { terminal: "terminal-token", ask: "ask-token" } },
@@ -22,6 +22,7 @@ const cases: Case[] = [
     required: ["protocolVersion", "registrationCapability", "core", "paneId", "rootPid", "childId", "childPid", "childStartTime", "sessionId", "sessionFile", "headless", "controller", "attachment", "stream", "turnStart"],
   },
   { direction: "stub", envelope: { type: "record", ...fence, ...position, byteLength: bytes }, raw, required: ["brokerGeneration", "paneId", "epoch", "sequence", "byteLength"] },
+  { direction: "stub", envelope: { type: "history-head", ...fence, ...position, byteLength: bytes }, raw, required: ["brokerGeneration", "paneId", "epoch", "sequence", "byteLength"] },
   { direction: "stub", envelope: { type: "gap", ...fence, requested: position, earliestAvailable: null, reason: "missing" }, required: ["brokerGeneration", "paneId", "requested", "earliestAvailable", "reason"] },
   { direction: "stub", envelope: { type: "pending-ui-upsert", ...fence, revision: 1, requestId: "request", byteLength: bytes }, raw, required: ["brokerGeneration", "paneId", "revision", "requestId", "byteLength"] },
   { direction: "stub", envelope: { type: "pending-ui-remove", ...fence, revision: 2, requestId: "request" }, required: ["brokerGeneration", "paneId", "revision", "requestId"] },
@@ -56,6 +57,21 @@ function frame(test: Case): SharedBrokerFrame {
 }
 
 describe("shared pane protocol decoder", () => {
+  it("requires a consistent bridge-state snapshot only for reattachment", () => {
+    const initial = cases[0].envelope;
+    const bridgeState = {
+      terminal: { connected: false, everConnected: true },
+      ask: { connected: true, everConnected: true },
+      process: { connected: false, everConnected: false },
+    };
+    const reattach = { ...initial, attachment: "reattach", bridgeState };
+    expect(decodeSharedPaneMessage({ envelope: reattach }, "stub")).toEqual(reattach);
+    expect(() => decodeSharedPaneMessage({ envelope: { ...initial, attachment: "reattach" } }, "stub")).toThrow();
+    expect(() => decodeSharedPaneMessage({ envelope: { ...initial, bridgeState } }, "stub")).toThrow();
+    expect(() => decodeSharedPaneMessage({ envelope: { ...reattach, bridgeState: { ...bridgeState, ask: { connected: true, everConnected: false } } } }, "stub")).toThrow();
+    expect(() => decodeSharedPaneMessage({ envelope: { ...reattach, bridgeState: { terminal: bridgeState.terminal, ask: bridgeState.ask } } }, "stub")).toThrow();
+  });
+
   it.each(cases)("accepts $direction $envelope.type", test => {
     expect(decodeSharedPaneMessage(frame(test), test.direction)).toEqual(test.envelope);
   });
@@ -100,6 +116,7 @@ describe("shared pane protocol decoder", () => {
     const invalid: Array<[Direction, SharedBrokerEnvelope]> = [
       ["stub", { ...register, core: { endpoint: "/tmp/core" } }],
       ["stub", { ...register, rootPid: -1 }],
+      ...["", "-1", "1e4", "01", 100].map(childStartTime => ["stub" as const, { ...register, childStartTime }] as [Direction, SharedBrokerEnvelope]),
       ["stub", { ...register, attachment: "unknown" }],
       ["stub", { ...register, stream: { epoch: "epoch", sequence: -1 } }],
       ["stub", { ...register, turnStart: { epoch: "epoch", sequence: 1.5 } }],
