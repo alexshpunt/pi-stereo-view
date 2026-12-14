@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
@@ -476,6 +477,31 @@ test("retains overlapping descriptions across scrolling and invalidates each hov
     expect(keys(draw(), "rpc-preview-history", 0, 2)).toEqual(chat);
     setHostTheme(themes.Ink, 520);
     expect(changed(resting, activityKeys(draw()))).toHaveLength(9);
+  } finally { close(); }
+});
+
+test("the History toggle uses the arrow when open and the clock when collapsed", () => {
+  const labels = JSON.parse(readFileSync(new URL("./fixtures/history-labels.json", import.meta.url), "utf8")).guiV2;
+  const { draw, close } = renderSession("Paper", 520);
+  const checkToggle = (tree: Element, label: string, icon: string) => {
+    const toggle = tree.byId("rpc-activity-toggle");
+    expect(toggle.styles.get("accessibility_label")).toEqual([label]);
+    expect(toggle.styles.get("tooltip")).toEqual([label]);
+    const icons = [...toggle.walk()].filter(node => node.kind === "svg");
+    expect(icons).toHaveLength(1);
+    expect(icons[0].args).toEqual([`mods/stereo-view/icons/${icon}.svg`]);
+    expect(icons[0].styles.get("size")).toEqual([14]);
+  };
+  try {
+    const open = draw();
+    checkToggle(open, labels.open, "rpc-activity-hide");
+    expect(open.byId("rpc-preview-activity-viewport").styles.get("accessibility_label")).toEqual([labels.viewport]);
+    expect(open.byId("rpc-history-divider").styles.get("accessibility_label")).toEqual([labels.divider]);
+    open.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+    const collapsed = draw();
+    checkToggle(collapsed, labels.closed, "history");
+    collapsed.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+    checkToggle(draw(), labels.open, "rpc-activity-hide");
   } finally { close(); }
 });
 
