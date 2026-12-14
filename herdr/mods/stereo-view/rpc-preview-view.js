@@ -3033,7 +3033,8 @@ export class RpcPreviewView {
     const firstLineEndInset = showActions ? reserved : 0;
     const firstLineActionOverlay = showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false, column);
-    const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay, singleLine: true, hideCallStatus: true,
+    const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay,
+      singleLine: shown.askStatus !== "Waiting for your answer", hideCallStatus: true,
       paintCallNamePlaceholder: row.placeholder ? () => this.skeleton(t, SKELETON_TOOL_WIDTH) : undefined,
       paintResponseUsage: this.display?.showModelUsage === true ? (row.responseUsage
         ? () => this.responseUsageMetric(row, t) : row.usagePending ? () => this.skeleton(t, SKELETON_USAGE_WIDTH) : undefined) : undefined };
