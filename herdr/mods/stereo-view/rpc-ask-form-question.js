@@ -315,7 +315,8 @@ export function editorBox(ctx, question) {
     return v_flex().id("rpc-ask-editor-box").w_full().min_w(0).px(8).pb(6).gap(4).child(row)
       .when(ctx.answers?.windowOpen(), box => box.child(text().text_color(t.muted).child("Editing in the answer window…")))
       .when(Boolean(imageTarget), box => box.child(editorImages(ctx, target, imageTarget)))
-      .child(text().text_color(t.muted).child(ctx.sendHint));
+      .when(Boolean(ctx.sendHint), box => box.child(text().text_color(t.muted).child(ctx.sendHint)))
+      .when(!ctx.sendHint, box => box.child(ctx.button("rpc-ask-save-next", "Save & continue", () => saveEditor(ctx, { advance: true }), { primary: true })));
   }
   return v_flex().id("rpc-ask-editor-box").w_full().min_w(0).mt(10).p(8).gap(6).rounded(8).border_1().border_color(palette.line).bg(t.background)
     .child(h_flex().w_full().min_h(SMALL_CONTROL).items_center()
