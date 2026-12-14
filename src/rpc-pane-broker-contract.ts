@@ -12,6 +12,19 @@ export interface RpcPaneAttachment {
 /** Wire protocol for the shared service. This is separate from the local port adapter above. */
 export const SHARED_PANE_PROTOCOL_VERSION = 2 as const;
 
+/**
+ * A Unix stream carries UTF-8 JSONL envelopes. `record` and `mutation` envelopes
+ * are followed by one raw Pi JSON line; all other envelopes stand alone. byteLength
+ * is the exact number of UTF-8 bytes in the raw line, excluding its LF delimiter.
+ * Raw lines are never JSON-escaped into an envelope or truncated. Enforce both
+ * limits while reading, before buffering an unbounded line. Invalid JSON, an
+ * oversized line or a length mismatch fails that pane closed with a malformed gap:
+ * a visible pane automatically falls back to TUI; a headless pane waits or restarts
+ * according to its recovery trigger. Never silently skip a malformed frame.
+ */
+export const SHARED_PANE_MAX_ENVELOPE_BYTES = 64 * 1024;
+export const SHARED_PANE_MAX_PI_LINE_BYTES = 128 * 1024 * 1024;
+
 /** Canonical Core endpoint and incarnation, never the broker generation. Core has no
  * incarnation ID: use the PID from server.status on this socket together with Linux
  * /proc/<pid>/stat starttime, and re-check status and liveness at start to fence a
@@ -80,7 +93,7 @@ export interface SharedPanePosition {
  */
 export interface SharedPaneRecord extends SharedPaneFence, SharedPanePosition {
   type: "record";
-  record: string;
+  byteLength: number;
 }
 
 /** Cumulative acknowledgement after controller processing, not after socket receipt.
@@ -166,7 +179,7 @@ export type SharedPaneRecoveryTrigger =
 export interface SharedPaneMutation extends SharedPaneFence {
   type: "mutation";
   requestId: string;
-  request: string;
+  byteLength: number;
 }
 
 export type SharedPaneMutationResult = SharedPaneFence & (
