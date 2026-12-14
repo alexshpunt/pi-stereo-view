@@ -479,6 +479,55 @@ test("retains overlapping descriptions across scrolling and invalidates each hov
   } finally { close(); }
 });
 
+test("keeps Chat content symmetrically clear of the History toggle", () => {
+  const rows: HistoryRow[] = [{ id: "human", kind: "user", text: "A long message ".repeat(100), turn: 1 }];
+  const { draw, view, syncVisible, close } = renderSession("Paper", 520, rows);
+  const pathTo = (root: Element, id: string): Element[] | undefined => {
+    if (root.identifier === id || (root.kind.startsWith("TextView.") && root.args[0] === id)) return [root];
+    for (const child of root.nodes) {
+      if (!(child instanceof Element)) continue;
+      const path = pathTo(child, id);
+      if (path) return [root, ...path];
+    }
+  };
+  const numberStyle = (node: Element, name: string) => {
+    const value = node.styles.get(name)?.[0];
+    expect(typeof value, `${name} on ${node.identifier ?? node.kind}`).toBe("number");
+    return value as number;
+  };
+  try {
+    for (const open of [true, false]) {
+      syncVisible();
+      const tree = draw();
+      const split = view.splitLayout();
+      expect(split.open).toBe(open);
+      const togglePath = pathTo(tree, "rpc-activity-toggle")!;
+      const toggle = togglePath.at(-1)!;
+      const toggleBox = togglePath.at(-2)!;
+      const toggleWidth = numberStyle(toggle, "size");
+      expect(numberStyle(toggleBox, "size")).toBe(toggleWidth);
+      const rowPath = pathTo(tree, "rpc-turn-part-human")!;
+      const outer = rowPath.at(-3)!;
+      const paint = rowPath.at(-1)!;
+      const inner = paint.nodes.find((node): node is Element => node instanceof Element && node.styles.has("pl") && node.styles.has("pr"))!;
+      const left = numberStyle(outer, "pl") + numberStyle(inner, "pl");
+      const right = numberStyle(outer, "pr") + numberStyle(inner, "pr");
+      expect(left).toBe(toggleWidth + 5);
+      expect(right).toBe(toggleWidth + 5);
+
+      const messagePath = pathTo(tree, "rpc-human")!;
+      const bubble = [...messagePath].reverse().find(node => node.styles.has("max_w"))!;
+      expect(numberStyle(bubble, "max_w")).toBeCloseTo((split.chatWidth - left - right) * 0.78);
+      const toggleLeft = open ? numberStyle(toggleBox, "left")
+        : split.chatWidth - numberStyle(toggleBox, "right") - toggleWidth;
+      // Both controls start at the top; their horizontal intervals must be disjoint even there.
+      expect(toggleLeft).toBeGreaterThanOrEqual(split.chatWidth - right);
+      expect(toggleLeft + toggleWidth).toBeGreaterThanOrEqual(split.chatWidth - right);
+      if (open) toggle.fire("on_click", {}, { stop_propagation() {} });
+    }
+  } finally { close(); }
+});
+
 const appearance = [
   { theme: "Paper", width: 520 }, { theme: "Paper", width: 280 },
   { theme: "Ink", width: 520 }, { theme: "Ink", width: 280 },
