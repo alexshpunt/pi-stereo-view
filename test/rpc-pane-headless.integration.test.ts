@@ -1,10 +1,10 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PaneTestProcesses } from "./pane-test-processes.ts";
 import { afterEach, describe, expect, it } from "vitest";
@@ -134,11 +134,27 @@ console.log(JSON.stringify(record));
     } while (performance.now() < deadline);
     throw new Error(`The pane did not start: ${JSON.stringify(readCore())}\n${stderr}`);
   }
+  function updateCore(patch: Partial<CoreRecord>) {
+    // The test is another Core client: its updates must use the same lock as hc and Pi.
+    execFileSync("/usr/bin/flock", ["-x", file + ".lock", process.execPath, "-e", `
+      const fs = require("node:fs");
+      const [path, patch] = process.argv.slice(1);
+      const record = JSON.parse(fs.readFileSync(path));
+      for (const [key, value] of Object.entries(JSON.parse(patch))) {
+        if (value === null) delete record[key];
+        else record[key] = value;
+      }
+      fs.writeFileSync(path + ".next", JSON.stringify(record));
+      fs.renameSync(path + ".next", path);
+    `, file, JSON.stringify(patch, (_key, value) => value === undefined ? null : value)]);
+  }
   const route = () => until(() => {
     const label = readCore()?.labels["herdr.rpc"];
-    return label ? JSON.parse(label) as { version: number; owner: number; pid: number; session: string; socket: string; agentDir: string } : undefined;
+    if (!label) return undefined;
+    const parsed = JSON.parse(label) as { version: number; owner: number; pid: number; session: string; socket: string; agentDir: string };
+    return parsed.owner === pane?.pid ? parsed : undefined;
   });
-  return { env, work, agentDir, marker, keepRequests, readCore, spawnPane, start, until, route, file, helloCount: () => helloCount };
+  return { env, work, agentDir, marker, keepRequests, readCore, spawnPane, start, until, route, updateCore, file, helloCount: () => helloCount };
 }
 
 function sessionFiles(agentDir: string): string[] {
@@ -193,10 +209,10 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     pane!.kill("SIGKILL");
     await once(pane!, "exit");
     const { command, folder, env } = current.keepRequests[0]!.recover;
-    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), labels: {}, pid: undefined, childArgs: undefined }));
+    current.updateCore({ labels: {}, pid: undefined, childArgs: undefined });
     const recovered = current.spawnPane(command, folder, { ...current.env, ...env, HC_SCOPE: "recovered" });
     pane = recovered;
-    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
+    current.updateCore({ pid: recovered.pid });
     await current.route();
     expect(current.readCore()).toMatchObject({ recovered: true, labels: { "herdr.view": "gui-v2" } });
     expect(current.readCore()!.childArgs).toEqual(["--mode", "rpc", "--session", session, "--no-tools", "--model", "offline/fixture", "--thinking", "off", "--herdr-depth", "1", "--herdr-workflow-recovery"]);
@@ -219,13 +235,37 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     expect(JSON.parse(readFileSync(command[3]!, "utf8")).agentDir).toBe(expected);
     pane!.kill("SIGKILL");
     await once(pane!, "exit");
-    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), labels: {}, pid: undefined, childArgs: undefined }));
+    current.updateCore({ labels: {}, pid: undefined, childArgs: undefined });
     const recovered = current.spawnPane(command, folder, { ...current.env, PI_CODING_AGENT_DIR: "/wrong-recovery", HC_SCOPE: "recovered" });
     pane = recovered;
-    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
+    current.updateCore({ pid: recovered.pid });
     expect((await current.route()).agentDir).toBe(expected);
     await current.until(() => current.keepRequests.length >= 2 ? true : undefined);
     expect(current.keepRequests[1]!.recover.env.PI_CODING_AGENT_DIR).toBe(expected);
+  });
+
+  it("waits for the new owner when Core still contains the lost pane's route", async () => {
+    const current = await setup();
+    current.start(["--no-tools"]);
+    await current.route();
+    const stale = current.readCore()!;
+    pane!.kill("SIGKILL");
+    await once(pane!, "exit");
+    const { command, folder, env } = current.keepRequests[0]!.recover;
+
+    // Force the stale-snapshot interleaving before recovery can publish anything.
+    const placeholder = current.spawnPane([process.execPath, "-e", "process.stdin.resume()"], current.work, current.env);
+    pane = placeholder;
+    current.updateCore({ labels: stale.labels, childArgs: stale.childArgs, pid: placeholder.pid });
+    const pending = current.route().then(route => ({ route }), error => ({ error }));
+    expect(await Promise.race([pending.then(() => "stale"), nextTurn().then(() => "waiting")])).toBe("waiting");
+
+    const recovered = current.spawnPane(command, folder, { ...current.env, ...env, HC_SCOPE: "recovered" });
+    pane = recovered;
+    current.updateCore({ pid: recovered.pid });
+    const result = await pending;
+    expect(result).toHaveProperty("route.owner", recovered.pid);
+    expect(current.readCore()!.childArgs).toContain("--herdr-workflow-recovery");
   });
 
   it.each([false, true])("restores a later model and thinking change (has messages: %s)", async hasMessages => {
@@ -243,10 +283,10 @@ describe.skipIf(process.platform !== "linux")("the headless entry", () => {
     pane!.kill("SIGKILL");
     await once(pane!, "exit");
     const { command, folder, env } = current.keepRequests[0]!.recover;
-    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), labels: {}, pid: undefined, childArgs: undefined }));
+    current.updateCore({ labels: {}, pid: undefined, childArgs: undefined });
     const recovered = current.spawnPane(command, folder, { ...current.env, ...env, HC_SCOPE: "recovered" });
     pane = recovered;
-    writeFileSync(current.file, JSON.stringify({ ...current.readCore(), pid: recovered.pid }));
+    current.updateCore({ pid: recovered.pid });
     await current.route();
     expect(current.readCore()!.childArgs).toEqual(["--mode", "rpc", "--session", session,
       ...(hasMessages ? [] : ["--provider", "new", "--model", "second", "--thinking", "high"]), "--herdr-workflow-recovery"]);
