@@ -177,7 +177,7 @@ process.once("exit", () => {
 `;
   let stderr = "";
   function spawnPane(command: string[], cwd: string, env: NodeJS.ProcessEnv) {
-    const child = paneProcesses.track(spawn(command[0], command.slice(1), { cwd, env, detached: true, stdio: ["pipe", "ignore", "pipe"] }));
+    const child = paneProcesses.track(spawn(command[0]!, command.slice(1), { cwd, env, detached: true, stdio: ["pipe", "ignore", "pipe"] }));
     const source = env.CASE_COLD === "yes" ? "recovered pane" : "original pane";
     traceErrors(child, source);
     if (child.stdin) traceErrors(child.stdin, `${source} stdin`);
