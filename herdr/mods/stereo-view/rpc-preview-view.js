@@ -1165,9 +1165,14 @@ export class RpcPreviewView {
       t, role: this.bodyRole(column), metrics: this.workMetrics, inBubble,
       focus: this.workFocus.get(part.id),
       onHover: hovered => { this.workHover = hovered ? part.id : undefined; this.workRevision++; this.wake(); },
-      onToggle: () => { for (const id of part.memberIds) {
-        if (open) this.expanded.delete(`communication:${id}`); else this.expanded.add(`communication:${id}`);
-      } this.workRevision++; this.syncVisible(); this.wake(); },
+      onToggle: () => {
+        const followingTail = column.follow && nearEnd(column.scroll);
+        for (const id of part.memberIds) {
+          if (open) this.expanded.delete(`communication:${id}`); else this.expanded.add(`communication:${id}`);
+        }
+        if (followingTail) this.followTail(column);
+        this.workRevision++; this.syncVisible(); this.wake();
+      },
       body });
   }
 
@@ -3030,10 +3035,12 @@ export class RpcPreviewView {
 
   toggleDisclosure(column, row) {
     const section = row.kind === "reasoning" ? this.closedReasoning : this.expanded;
+    const followingTail = column !== this.activity && column.follow && nearEnd(column.scroll);
     column.anchor = undefined;
-    this.setColumnFollow(column, false);
+    if (!followingTail) this.setColumnFollow(column, false);
     column.pendingScroll = true;
     if (section.has(row.id)) section.delete(row.id); else section.add(row.id);
+    if (followingTail) this.scrollEnd(column);
     if (column !== this.activity) return;
 
     const index = column.index.get(row.id);

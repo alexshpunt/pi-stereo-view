@@ -87,12 +87,13 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
     .on_key_down((event, cx) => {
       if (event.key === "enter" || event.key === "space" || event.key === " ") { cx.stop_propagation(); onToggle(); }
     });
+  if (segments.some(segment => segment.weight !== undefined)) heading.min_w(0).max_w_full();
   if (focus) heading.track_focus(focus);
   focusRing(heading, t);
   if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${id}`, metrics, role, weight));
   for (const [index, segment] of segments.entries()) {
-    const ink = paintRole(div().flex_none().whitespace_nowrap(), role);
-    if (segment.weight !== undefined) ink.font_weight(segment.weight);
+    const ink = paintRole(segment.weight === undefined ? div().flex_none().whitespace_nowrap() : div().min_w(0).truncate(), role);
+    if (segment.weight !== undefined) ink.font_weight(segment.weight).tooltip(segment.text);
     const trailingSpace = index === segments.length - 1 && Number.isFinite(milliseconds) ? " " : "";
     heading.child(ink.child(segment.text + trailingSpace));
   }
