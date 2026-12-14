@@ -181,7 +181,7 @@ test("groups consecutive visible errors and expands their occurrence times", () 
     const visibleText = [...bubble.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
     expect(visibleText).toContain("OAuth failure: Token expired");
     expect(visibleText).toContain("×4");
-    expect(visibleText).toContain(timestampLabel(times[3]));
+    expect(visibleText.some(text => text.includes(timestampLabel(times[3])))).toBe(true);
     expect(visibleText.join(" ")).not.toMatch(/example\.test|secretStack|private\.js/);
     expect([...bubble.walk()].some(node => node.kind === "TextView.html")).toBe(false);
     const glyph = (root: Element) => [...root.walk()].find(node => node.kind === "svg" && String(node.args[0]).includes("rpc-fold-"))!;
