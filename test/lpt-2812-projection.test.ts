@@ -34,16 +34,21 @@ describe('inline work in a conversation', () => {
     expect(parts(streaming[1])[0]).toMatchObject({ state: 'thinking', startedAt: 125, memberIds: ['r'] });
   });
 
-  it('folds thinking to thought and working to worked, including delivery-only groups', () => {
+  it('shows a stopped incoming message as communication rather than work', () => {
+    const rows = [row('u', 'user'), row('d', 'delivery', { timestamp: 200, delivery: { body: 'hello' } })];
+    expect(parts(chatWorkGroups(rows)[1])).toEqual([
+      expect.objectContaining({ kind: 'communication', communicationKind: 'message', memberIds: ['d'] }),
+    ]);
+  });
+
+  it('folds thinking to thought and working to worked', () => {
     const user = row('u', 'user');
     const reasoning = row('r', 'reasoning');
     const tool = row('t', 'tool');
-    const delivery = row('d', 'delivery');
     const samples = [
       { rows: [user, reasoning], live: 'thinking', done: 'thought', members: ['r'] },
       { rows: [user, reasoning, tool], live: 'working', done: 'worked', members: ['r', 't'] },
       { rows: [user, tool], live: 'working', done: 'worked', members: ['t'] },
-      { rows: [user, delivery], live: 'working', done: 'worked', members: ['d'] },
     ];
     for (const sample of samples) {
       expect(state(chatWorkGroups(sample.rows, { active: true, startedAt: 100 })[1]))
