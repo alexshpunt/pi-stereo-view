@@ -1005,8 +1005,10 @@ export class RpcPreviewView {
         const result = slot.glide.advance(slot.last === undefined ? 0 : (now - slot.last) / 1000);
         slot.pending = result.pending;
         slot.last = now;
-        body.child(renderChatReasoning(TextView, { id: member.id, clock: this.visibleClock(member), text: result.text },
-          { muted: t.muted, textRole: view => textTypography(view, { body: this.bodyRole(column) }) }));
+        body.child(renderChatReasoning(TextView, { id: member.id, clock: this.visibleClock(member), text: result.text,
+          source: member.text, html: member.thoughtHtml },
+          { muted: t.muted, width, size: this.bodyRole(column).sizeDip,
+            textRole: view => textTypography(view, { body: this.bodyRole(column) }) }));
       } else if (member.kind === "tool") {
         body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true }));
       } else if (member.kind === "delivery") {

@@ -9,6 +9,7 @@ const DIGITS = "0123456789";
 const DOT_SIZE = 3;
 const DOT_GAP = 2.5;
 const BODY_RADIUS = 6;
+const BODY_RAIL = 2;
 
 /** A shared, font-specific measurement; create one per chat view and keep it across renders. */
 export class WorkDigitMetrics {
@@ -93,10 +94,11 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
   const root = v_flex().w_full().min_w(0).items_start().child(heading);
   if (open) {
     const box = v_flex().relative().w_full().min_w(0).mt(5).rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
-      .border_l_2().border_color(t.border ?? t.muted).px(12).pt(6).pb(7);
+      .px(12).pt(6).pb(7);
     // Use the surface token over the bubble; a separate layer leaves the rows opaque.
     box.child(div().absolute().inset_0().rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
       .bg(inBubble ? t.background : (t.raised ?? t.surface)).opacity(inBubble ? 0.65 : 0.5));
+    box.child(div().absolute().left_0().top_0().h_full().w(BODY_RAIL).bg(t.border ?? t.muted));
     box.child(body);
     root.child(box);
   }
