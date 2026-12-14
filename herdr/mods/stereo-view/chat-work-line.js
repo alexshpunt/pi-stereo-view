@@ -9,6 +9,7 @@ const DIGITS = "0123456789";
 const DOT_SIZE = 3;
 const DOT_GAP = 2.5;
 const BODY_RADIUS = 6;
+const BODY_RAIL = 2;
 
 /** A shared, font-specific measurement; create one per chat view and keep it across renders. */
 export class WorkDigitMetrics {
@@ -76,7 +77,7 @@ function dots(t, frame, hovered) {
 export function renderWorkLine({ id, label, milliseconds, live, open, hovered, frame, t, role, semibold,
   metrics, focus, onHover, onToggle, body, inBubble }) {
   const heading = h_flex().id(`chat-work-${id}`).relative().flex_none().items_baseline().cursor_pointer()
-    .tab_stop(true).role("button").accessibility_label(`${label} ${formatWorkDuration(milliseconds)}, ${open ? "expanded" : "collapsed"}`)
+    .tab_stop(true).role("button").accessibility_label(`${label}${Number.isFinite(milliseconds) ? ` ${formatWorkDuration(milliseconds)}` : ""}, ${open ? "expanded" : "collapsed"}`)
     .opacity(hovered ? 0.9 : 0.5).text_color(t.foreground)
     .on_hover(onHover).on_click(onToggle)
     .on_key_down((event, cx) => {
@@ -84,19 +85,20 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
     });
   if (focus) heading.track_focus(focus);
   focusRing(heading, t);
-  heading.child(digitProbes(`chat-work-${id}`, metrics, role, semibold));
-  heading.child(paintRole(div().flex_none().whitespace_nowrap(), role).child(`${label} `));
-  heading.child(duration(milliseconds, metrics, role, semibold));
+  if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${id}`, metrics, role, semibold));
+  heading.child(paintRole(div().flex_none().whitespace_nowrap(), role).child(`${label}${Number.isFinite(milliseconds) ? " " : ""}`));
+  if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, semibold));
   if (open) heading.child(h_flex().ml(6).items_center().child(rpcFold({ h_flex, svg }, true, t.foreground)));
   if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).child(dots(t, frame, hovered)));
 
   const root = v_flex().w_full().min_w(0).items_start().child(heading);
   if (open) {
     const box = v_flex().relative().w_full().min_w(0).mt(5).rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
-      .border_l_2().border_color(t.border ?? t.muted).px(12).pt(6).pb(7);
+      .px(12).pt(6).pb(7);
     // Use the surface token over the bubble; a separate layer leaves the rows opaque.
     box.child(div().absolute().inset_0().rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
       .bg(inBubble ? t.background : (t.raised ?? t.surface)).opacity(inBubble ? 0.65 : 0.5));
+    box.child(div().absolute().left_0().top_0().h_full().w(BODY_RAIL).bg(t.border ?? t.muted));
     box.child(body);
     root.child(box);
   }

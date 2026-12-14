@@ -49,17 +49,16 @@ describe("RPC reasoning", () => {
     const update = (assistantMessageEvent: RpcEvent["assistantMessageEvent"], message?: Message) =>
       history.receive({ type: "message_update", assistantMessageEvent, message });
     history.receive({ type: "message_start", message: assistant([]) });
-    const pending = { id: "p:1.pending-chat", kind: "assistant", placeholder: true };
     update({ type: "thinking_start", contentIndex: 0 });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", kind: "reasoning", placeholder: true }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", kind: "reasoning", placeholder: true }]);
     update({ type: "thinking_delta", contentIndex: 0, delta: " A" });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A", streaming: true, timestamp: 1200 }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A", streaming: true, timestamp: 1200 }]);
     update({ type: "thinking_delta", contentIndex: 0, delta: " β" }, assistant([thinking(" A β")]));
-    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A β", streaming: true }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A β", streaming: true }]);
     update({ type: "thinking_delta", contentIndex: 0, delta: " C" });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A β C", streaming: true }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A β C", streaming: true }]);
     update({ type: "thinking_end", contentIndex: 0, content: " A β C  ", partial: assistant([thinking(" A β C  ")]) });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A β C  ", streaming: false }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A β C  ", streaming: false }]);
     update({ type: "text_delta", contentIndex: 1, delta: "Answer" });
     expect(history.rows()).toMatchObject([{ id: "m0.0", text: " A β C  ", streaming: false },
       { id: "m0.1", text: "Answer", streaming: true }]);
@@ -126,14 +125,13 @@ describe("RPC reasoning", () => {
   it("reserves blank reasoning while streaming without exposing its signature", () => {
     const history = new RpcPreviewHistory();
     const assistant = (content: Message["content"]): Message => ({ role: "assistant", content });
-    const pending = { id: "p:1.pending-chat", kind: "assistant", placeholder: true };
     history.receive({ type: "message_start", message: assistant([]) });
     history.receive({ type: "message_update", message: assistant([thinking("", "PRESIGNED")]),
       assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", kind: "reasoning", placeholder: true, streaming: true }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", kind: "reasoning", placeholder: true, streaming: true }]);
     history.receive({ type: "message_update", message: assistant([thinking("", "ENCRYPTED")]),
       assistantMessageEvent: { type: "thinking_end", contentIndex: 0, content: "" } });
-    expect(history.rows()).toMatchObject([{ id: "m0.0", kind: "reasoning", placeholder: true, streaming: false }, pending]);
+    expect(history.rows()).toMatchObject([{ id: "m0.0", kind: "reasoning", placeholder: true, streaming: false }]);
     expect(JSON.stringify(history.rows())).not.toMatch(/PRESIGNED|ENCRYPTED/);
     history.receive({ type: "message_end", message: assistant([thinking("", "ENCRYPTED")]) });
     expect(history.rows()).toEqual([]);

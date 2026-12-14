@@ -7,7 +7,7 @@ import { defaults, loadPreferences, savePreferences, watchPreferences, type Pref
 const arrangement = {
   side: "right", chatWidth: 73, layout: "rows", chatHeight: 17, activitySideGap: 16,
   showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32,
-  userBubbleColor: "#314159", agentBubbleColor: "#abcdef", guiTurnStripe: true,
+  userBubbleColor: "#314159", agentBubbleColor: "#abcdef", guiTurnStripe: true, liveWorkGroup: "shown",
   showTimestamps: false, showCopyButtons: false, showToolDurations: true, showModelUsage: false, compactTools: true, groupTools: false, nestedTree: false, streamTools: true, streamDelay: 8, buttonStyle: "icons",
   turns: true, turnClock: false, turnStripe: "line", turnStripeWidth: 4, turnBackground: true, turnSeparator: true, turnClockMix: 20, turnStripeMix: 50,
   turnBackgroundMix: 3, turnHoverMix: 40, turnHoverColor: "#3b82f6", turnHover: false, goTo: "button", piWindows: "maximize",

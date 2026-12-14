@@ -40,6 +40,9 @@ const GROUPS = [
     option("compactTools", "Finished tool calls", "Choose how much a completed call shows.", "compact", [choice("compact", "One line"), choice("full", "Full")], flag("compact", "full")),
     option("groupTools", "Repeated tool calls", "Combine adjacent calls to the same tool.", "group", [choice("group", "Merge"), choice("separate", "Separate")], flag("group", "separate")),
     option("nestedTree", "Codemode calls", "Show the calls a tool made, such as Codemode's, as a tree or display the raw output.", "tree", [choice("tree", "Tree"), choice("raw", "Raw output")], flag("tree", "raw")),
+    option("liveWorkGroup", "Live work group (GUI v2)", "Choose whether live work is shown in Conversation.", "hidden", [choice("hidden", "Hidden"), choice("shown", "Shown"), choice("shown-then-hides", "Shown then hides")], {
+      ...identity, fromStored: saved => ["hidden", "shown", "shown-then-hides"].includes(saved) ? saved : undefined,
+    }),
     option("streamTools", "Running tool calls", "Choose how much a live call shows before it folds.", "full", [choice("full", "Full"), choice("compact", "One line")], flag("full", "compact")),
     { id: "streamDelay", label: "Fold finished calls after", description: "Seconds before a finished live call folds.", type: "number", integer: true, min: 1, max: 300, step: 1, unit: "s", default: 5, ...identity, isValid: saved => Number.isInteger(saved) && saved >= 1 && saved <= 300 },
     bool("showToolDurations", "Tool durations", "Show each call's elapsed time.", false),

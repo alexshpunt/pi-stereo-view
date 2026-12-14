@@ -152,10 +152,10 @@ test("keeps consecutive replies in one bubble until the next visible user messag
     const nodes = [...chat.walk()];
     for (const id of ["first", "second", "third", "next-reply"]) expect(nodes.some(node => node.identifier === `rpc-reply-part-${id}`)).toBe(true);
     expect(nodes.filter(node => String(node.identifier).startsWith("rpc-copy-")).map(node => node.identifier)).toEqual([
-      "rpc-copy-human", "rpc-copy-first", "rpc-copy-next-human", "rpc-copy-next-reply",
+      "rpc-copy-human", "rpc-copy-agent:human", "rpc-copy-next-human", "rpc-copy-agent:next-human",
     ]);
     expect(nodes.filter(node => String(node.identifier).startsWith("rpc-clock-")).map(node => node.identifier)).toEqual([
-      "rpc-clock-first", "rpc-clock-next-reply",
+      "rpc-clock-agent:human", "rpc-clock-agent:next-human",
     ]);
   } finally { close(); }
 });
@@ -179,9 +179,14 @@ test("keeps Chat rows unchanged when History is hidden and shown", () => {
     syncVisible();
     const ids = (column: { rows: { id: string }[] }) => column.rows.map(row => row.id);
     expect(ids(view.activity)).toEqual(expect.arrayContaining(["tool", "ask", "thought", "delivery", "follow.send-receipt"]));
-    const expectedChat = ["human", "follow", "reply", "error", "notice"];
+    const expectedChat = ["human", "agent:human", "follow", "agent:follow"];
     const assertChat = () => {
       expect(ids(view.chat)).toEqual(expectedChat);
+      // Activity belongs inside the folded work group, never as separate Chat rows.
+      const work = view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts;
+      expect(work.map((part: { kind: string }) => part.kind)).toEqual(["work"]);
+      expect(work[0].members.map((member: { id: string }) => member.id)).toEqual(["tool", "ask", "thought", "delivery"]);
+      expect(view.workOpen(work[0])).toBe(false);
       const chat = [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
       const parts = [...chat.walk()].map(node => node.identifier).filter(id => typeof id === "string" && id.startsWith("rpc-turn-part-"));
       expect(parts).toEqual(expectedChat.map(id => `rpc-turn-part-${id}`));
@@ -199,8 +204,8 @@ test("groups consecutive visible errors and expands their occurrence times", () 
   const times = [1, 2, 3, 4].map(second => new Date(2026, 11, 8, 12, 34, second).getTime());
   const error = 'Error: OAuth failure: {"error_description":"Token expired"}; url=https://example.test/token\n    at secretStack (private.js:1)';
   const rows: HistoryRow[] = [
-    { id: "first-error", kind: "notice", severity: "error", text: error, timestamp: times[0], turn: 1 },
     { id: "hidden", kind: "reasoning", text: "Hidden thought", streaming: false, turn: 1 },
+    { id: "first-error", kind: "notice", severity: "error", text: error, timestamp: times[0], turn: 1 },
     { id: "second-error", kind: "notice", severity: "error", text: error, timestamp: times[1], turn: 1 },
     { id: "third-error", kind: "notice", severity: "error", text: error, timestamp: times[2], turn: 1 },
     { id: "fourth-error", kind: "notice", severity: "error", text: error, timestamp: times[3], turn: 1 },
@@ -215,7 +220,7 @@ test("groups consecutive visible errors and expands their occurrence times", () 
     const chat = [...collapsed.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
     const buttons = [...chat.walk()].filter(node => String(node.identifier).startsWith("rpc-error-"));
     expect(buttons.map(node => node.identifier)).toEqual(["rpc-error-first-error", "rpc-error-after-user"]);
-    const bubble = collapsed.byId("rpc-turn-part-first-error");
+    const bubble = collapsed.byId("rpc-turn-part-agent:start");
     const visibleText = [...bubble.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
     expect(visibleText).toContain("OAuth failure: Token expired");
     expect(visibleText).toContain("×4");
@@ -247,7 +252,7 @@ test("GUI bubbles have radius 8 and do not draw turn separators", () => {
   try {
     syncVisible();
     const tree = draw();
-    for (const id of ["human", "first", "next-human", "next-reply"]) {
+    for (const id of ["human", "agent:human", "next-human", "agent:next-human"]) {
       const part = tree.byId(`rpc-turn-part-${id}`);
       expect([...part.walk()].some(node => node.styles.get("rounded")?.[0] === 8 && node.styles.has("bg"))).toBe(true);
     }
@@ -418,7 +423,7 @@ test("plain queued rows settle after measurement", () => {
     expect(wake.mock.calls.length).toBeLessThanOrEqual(1);
   } finally { close(); }
 });
-test("agent deliveries appear only in Activity after delivery while user sends stay in Chat", () => {
+test("agent deliveries appear in work and Activity while user sends stay in Chat", () => {
   const fixture = renderSession("Paper", 520, []);
   try {
     const { view } = fixture;
@@ -439,7 +444,8 @@ test("agent deliveries appear only in Activity after delivery while user sends s
     const after = { id: "after", kind: "tool", turn: 2, name: "read", text: "after" };
     const steer = { id: "steer", kind: "user", turn: 2, text: "My steer", sendReceipt: { mode: "steer", at: 100 } };
     publish([user, before, deliveredAgent, after, steer, followUp]);
-    expect(ids(view.chat)).toEqual(["human", "steer", "follow-pending"]);
+    expect(ids(view.chat)).toEqual(["human", "agent:human", "steer", "agent:steer", "follow-pending"]);
+    expect(view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts[0].members.map((row: { id: string }) => row.id)).toEqual(["before", "agent", "after"]);
     expect(ids(view.activity)).toEqual(["before", "agent", "after"]);
     expect(view.activity.rows.find((row: { id: string }) => row.id === "agent")).toMatchObject({ kind: "delivery", delivery: { body: "A progress update" } });
   } finally { fixture.close(); }
@@ -740,7 +746,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     try {
       syncVisible();
       const tree = draw();
-      expect(visibleText(tree.byId("rpc-clock-reply"))).toContain("12:34:56");
+      expect(visibleText(tree.byId("rpc-clock-agent:start"))).toContain("12:34:56");
       expect(visibleText(tree.byId("rpc-extension-notice-notify:clock"))).toContain("12:34:56");
     } finally { close(); }
   });
@@ -752,7 +758,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
     };
     const user: HistoryRow = { id: "user", kind: "user", text: "Hello", turn: 1 };
     const { draw, syncVisible, close } = renderSession(theme, width, [user, notice]);
-    const rowPlates = (tree: Element) => tree.byId("rpc-turn-part-notify:hover").nodes
+    const rowPlates = (tree: Element) => tree.byId("rpc-turn-part-agent:user").nodes
       .filter((node): node is Element => node instanceof Element && node.styles.has("bg") && node.styles.has("rounded")).length;
     try {
       syncVisible();
@@ -774,10 +780,10 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       node instanceof Element && node.styles.has("bg") && node.styles.has("rounded"));
     try {
       syncVisible();
-      draw().byId("rpc-copy-reply").fire("on_hover", true);
-      expect(rowPlates(draw(), "reply")).toHaveLength(0);
+      draw().byId("rpc-copy-agent:user").fire("on_hover", true);
+      expect(rowPlates(draw(), "agent:user")).toHaveLength(0);
       draw().byId("rpc-copy-notify:hover").fire("on_hover", true);
-      expect(rowPlates(draw(), "notify:hover")).toHaveLength(0);
+      expect(rowPlates(draw(), "agent:user")).toHaveLength(0);
     } finally { close(); }
   });
 
