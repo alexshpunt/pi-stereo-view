@@ -34,6 +34,7 @@ import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { collapseErrorRows, errorTitle, isErrorRow } from "./rpc-error-bubble.js";
+import { FOLD_MAJOR as TOOL_FOLD_MAJOR, rpcFold } from "./rpc-fold.js";
 import { RpcStartupView } from "./rpc-startup-view.js";
 import { estimateNotice, renderNotice } from "./rpc-f-notice.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
@@ -125,8 +126,6 @@ const TOOL_SECTION_GAP = 12; // Separate payload sections more tightly than mess
 const TOOL_STATUS_GAP = 4; // Join the state marker to its tool name.
 const TOOL_LABEL_GAP = 8; // Between the fold and body, and between tool labels.
 const TOOL_LIGHT_SIZE = 10; // Status halo; the solid centre remains smaller.
-const TOOL_FOLD_MAJOR = 6; // Tight triangle bounds; the open icon rotates the dimensions.
-const TOOL_FOLD_MINOR = 5;
 const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
@@ -1603,9 +1602,7 @@ export class RpcPreviewView {
       icon: (name, color) => this.actionIcon(name, color),
       maxHeight: this.height > 0 ? this.dockMaxHeight(placement) : undefined,
       // The same fold glyphs as the Activity rows, so the dock header reads like a row.
-      fold: (open, color) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
-        .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
-          .w(open ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(open ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR).flex_none()),
+      fold: (open, color) => rpcFold({ h_flex, svg }, open, color),
     };
   }
 
@@ -2699,10 +2696,7 @@ export class RpcPreviewView {
     const control = `rpc-disclosure-${id}`;
     const hovered = this.turnHover.owns("header", id) || this.turnHover.owns("clock", id) || this.turnHover.owns("action", control);
     const color = rpcFoldChevronColor(t, surface, hovered);
-    return h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1).items_center().justify_center()
-      .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
-        .w(open ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(open ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR)
-        .flex_none());
+    return rpcFold({ h_flex, svg }, open, color);
   }
 
   reasoningCard(column, row, t, fill, restingTint) {
@@ -2721,8 +2715,7 @@ export class RpcPreviewView {
     else if (row.usagePending && this.display?.showModelUsage === true) heading.child(this.skeleton(t, SKELETON_USAGE_WIDTH));
     heading.child(h_flex().min_w(0).items_center().gap(2).text_color(color)
       .child(paintRole(div().min_w(0).truncate(), this.metaRole(column)).child("Reasoning"))
-      .child(this.actionIcon(`rpc-fold-${open ? "open" : "closed"}`, color)
-        .w(open ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(open ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR).flex_none()));
+      .child(rpcFold({ h_flex, svg }, open, rpcFoldChevronColor(t, surface))));
 
     const action = open ? "Show fewer lines" : "Show full text";
     const responseUsage = usage?.replace(/^Model usage:/, "Model usage for this response:");
@@ -2943,7 +2936,7 @@ export class RpcPreviewView {
           this.wake();
         }).child(activity?.content ?? h_flex().w_full().items_start().gap(this.activityColumnGap())
           .child(h_flex().h(this.toolHeight()).flex_none().items_center()
-            .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted)))
+            .child(rpcFold({ h_flex, svg }, open, rpcFoldChevronColor(t, headerSurface))))
           .child(paintCallLabel({ div, h_flex, v_flex }, row, legacyLabel))));
       if (activity?.clock) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
         .items_center().child(this.activityClock(activity.clock, t, row, true, headerSurface)));
@@ -2951,11 +2944,7 @@ export class RpcPreviewView {
         ...ctx, ...this.callLabelContext(t, expandedSurface, width),
         markdownParent: activityRow || failed ? expandedSurface : ctx.markdownParent,
         hideCallStatus: true, narrowSpecialty: compactToolCard, copyEnd,
-        paintSpecialtyFold: (expanded, hot, surface) => h_flex().size(TOOL_FOLD_MAJOR).flex_none().relative().top(1)
-          .items_center().justify_center()
-          .child(svg(`mods/stereo-view/icons/rpc-fold-${expanded ? "open" : "closed"}.svg`)
-            .w(expanded ? TOOL_FOLD_MAJOR : TOOL_FOLD_MINOR).h(expanded ? TOOL_FOLD_MINOR : TOOL_FOLD_MAJOR)
-            .text_color(rpcFoldChevronColor(t, surface, hot))),
+        paintSpecialtyFold: (expanded, hot, surface) => rpcFold({ h_flex, svg }, expanded, rpcFoldChevronColor(t, surface, hot)),
         monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wakeRow(row),
         revealToolSection: () => {
           // Keep the new lines where the disclosure was, not at the moved button.
@@ -3055,7 +3044,7 @@ export class RpcPreviewView {
           this.wakeRow(row);
         })
         .child(h_flex().w_full().min_w(0).items_center().gap(PART_GAP)
-          .child(svg(`mods/stereo-view/icons/${open ? "rpc-chevron-down" : "rpc-chevron-right"}.svg`).size(ICON).text_color(t.muted))
+          .child(rpcFold({ h_flex, svg }, open, rpcFoldChevronColor(t, surface)))
           .child(div().min_w(0).truncate().tooltip(title).child(title))));
       if (row.errorCount > 1) header.child(div().flex_none().text_color(t.muted).child(`×${row.errorCount}`));
       const clock = this.visibleClock(row) || messageClock(row.timestamp);

@@ -1,11 +1,12 @@
 import { paintRole } from "../rpc-typography.js";
+import { FOLD_MAJOR, rpcFold } from "../rpc-fold.js";
 import { CALL_LABEL_GAP, callDisclosureLabel, callLabelHeight, paintCallLabel } from "./call-label.js";
 import { DETAIL_DISCLOSURE_GAP } from "./detail-group.js";
 import { detailColors, toolHoverSurface } from "./presentation.js";
 import { LINE_RATIO } from "./render.js";
 
 export const DETAIL_FOLD_TARGET = 24;
-export const DETAIL_FOLD_ICON = 6;
+export const DETAIL_FOLD_ICON = FOLD_MAJOR;
 export const DETAIL_FOLD_GAP = 4;
 const FOCUS_STROKE = 2;
 const FOLD_PADDING = 6; // Air from the focus stroke to the arrow.
@@ -24,16 +25,12 @@ export function paintDetailLabel(gpui, ctx, label) {
 }
 
 export function paintDetailDisclosure(gpui, id, label, open, onClick, ctx, state, { call, width, firstLineEndInset }) {
-  const { Button, h_flex, svg } = gpui;
+  const { Button, h_flex } = gpui;
   const { theme: t } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
   const caption = call ? callDisclosureLabel(call, open, ctx.showDuration) : `${open ? "Collapse" : "Expand"} ${label}`;
   const hot = state?.hotFold === id;
-  const fold = ctx.paintSpecialtyFold?.(open, hot, ctx.toolSurface) ?? h_flex().size(DETAIL_FOLD_ICON).flex_none()
-    .items_center().justify_center()
-    .child(svg(`mods/stereo-view/icons/rpc-fold-${open ? "open" : "closed"}.svg`)
-      .w(open ? DETAIL_FOLD_ICON : DETAIL_FOLD_ICON - 1).h(open ? DETAIL_FOLD_ICON - 1 : DETAIL_FOLD_ICON)
-      .text_color(hot ? colors.foldHover : colors.foldRest));
+  const fold = ctx.paintSpecialtyFold?.(open, hot, ctx.toolSurface) ?? rpcFold(gpui, open, hot ? colors.foldHover : colors.foldRest);
   const callCtx = { ...ctx, width: width - DETAIL_FOLD_OUTSET - DETAIL_FOLD_ICON - CALL_LABEL_GAP, firstLineEndInset };
   const height = call ? callLabelHeight(call, callCtx) : Math.max(DETAIL_FOLD_TARGET, Math.ceil(ctx.sectionRole?.lineHeightDip ?? 0));
   const content = call ? paintCallLabel(gpui, call, callCtx) : paintDetailLabel(gpui, ctx, label);
