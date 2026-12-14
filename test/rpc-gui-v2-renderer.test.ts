@@ -205,7 +205,8 @@ test.each([false, true])("feed fades follow each column's jump control without c
     view.composerMissing = true;
     syncVisible();
     for (const column of [view.chat, view.activity]) {
-      column.follow = true;
+      column.follow = false;
+      column.pendingScroll = false;
       column.scroll.offset = () => ({ x: 0, y: 1200 });
       column.scroll.viewport_size = () => ({ width: 800, height: viewHeight });
       column.scroll.content_size = () => ({ width: 800, height: 2400 });
@@ -235,7 +236,7 @@ test.each([false, true])("feed fades follow each column's jump control without c
       expect(directPaints(scrolled.byId("rpc-history-area"))).toHaveLength(1);
       expect(directPaints(scrolled.byId(`${column.id}-viewport`))).toHaveLength(1);
       expect(layout(scrolled)).toEqual(endLayout);
-      column.follow = true;
+      column.scroll.offset = () => ({ x: 0, y: 1200 });
     }
   } finally { close(); }
 });
