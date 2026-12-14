@@ -58,6 +58,7 @@ function harness(stored?: string, probe?: ProbeFixture) {
   class Element {
     name?: string;
     nodes: Element[] = [];
+    texts: string[] = [];
     click?: (...args: any[]) => void;
     mouseDown?: (...args: any[]) => void;
     mouseUp?: (...args: any[]) => void;
@@ -82,6 +83,7 @@ function harness(stored?: string, probe?: ProbeFixture) {
           if (prop !== "child" && prop !== "children") target.styles[String(prop)] = args;
           if (prop === "id") target.name = args[0];
           if (prop === "child" && args[0] instanceof Element) target.nodes.push(args[0]);
+          if (prop === "child" && typeof args[0] === "string") target.texts.push(args[0]);
           if (prop === "children") target.nodes.push(...args[0]);
           if (prop === "on_click") target.click = args[0];
           if (prop === "on_mouse_down") { target.mouseDownByButton[args[0]] = args[1]; if (args[0] === "left") target.mouseDown = args[1]; }
@@ -763,6 +765,21 @@ test("loads the live layout and sends toolbar actions to the same bridge", async
   expect(h.calls).toContainEqual({ v: 1, op: "action", action: "swap" });
   expect(h.calls.filter(call => call.op === "state").length).toBeGreaterThan(1);
 });
+test("keeps the legacy GUI panel headings", async () => {
+  const labels = JSON.parse(readFileSync(new URL("./fixtures/history-labels.json", import.meta.url), "utf8")).legacyGui;
+  const h = harness();
+  h.view.init({}, h.cx);
+  try {
+    await h.flush();
+    const text = (node: any): string[] => [...node.texts, ...node.nodes.flatMap(text)];
+    expect(text(h.view.render())).toContain(labels.split);
+    h.state.mode = "combined";
+    h.view.refresh(h.cx);
+    await h.flush();
+    expect(text(h.view.render())).toContain(labels.combined);
+  } finally { h.view.close(); }
+});
+
 test("reflects pane order, zoom and header visibility from the live state", async () => {
   const h = harness();
   h.view.init({}, h.cx);

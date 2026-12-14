@@ -1,0 +1,14 @@
+{
+  "guiV2": {
+    "open": "Hide History",
+    "closed": "Show History",
+    "viewport": "History",
+    "divider": "Resize conversation and history"
+  },
+  "legacyGui": {
+    "split": "Activity",
+    "combined": "History",
+    "settingsSection": "Activity tools",
+    "pickerChoices": ["full screen", "maximize Activity", "inside Activity"]
+  }
+}
