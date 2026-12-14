@@ -132,7 +132,8 @@ const TOOL_LIGHT_SIZE = 10; // Status halo; the solid centre remains smaller.
 const MIN_ACTIVITY_HEADER_BODY = 196; // Keep configured side gaps from stealing the header's text budget.
 const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
-// The toggle overlays Chat; reserve its control width plus a small gap on both sides.
+// Controls occupy their own lane between Chat's scrollbar and the divider.
+const TOGGLE_LANE_WIDTH = ACTION_HEIGHT + 2 * PART_GAP;
 const CHAT_SIDE_INSET = ACTION_HEIGHT + 5 - BLOCK_INSET;
 const NESTED_HOVER_INSET = 4;
 const NESTED_ROW_BLEED = 6;
@@ -1362,8 +1363,8 @@ export class RpcPreviewView {
   }
 
   bodyWidth(column) {
-    const width = this.activity && column === this.chat
-      ? this.splitLayout().chatWidth : column?.width || this.width;
+    const split = this.activity && column === this.chat ? this.splitLayout() : null;
+    const width = split ? split.chatWidth - (split.canOpen ? TOGGLE_LANE_WIDTH : 0) : column?.width || this.width;
     if (column && column === this.activity) {
       // The divider and Activity use the same extent; a cached native column
       // measurement can still describe the previous width during a drag.
@@ -3690,7 +3691,6 @@ export class RpcPreviewView {
         this.wake();
       })
       .on_mouse_down("left", (_event, cx) => {
-        // The toggle overlays the divider or scrollbar, not their hit areas.
         cx.stop_propagation();
         this.splitToggleFocus.focus();
         this.splitToggleHover = true;
@@ -3705,13 +3705,11 @@ export class RpcPreviewView {
         this.setActivityOpen(!open);
       })
       .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
-    // The control belongs to the divider, not to a scrolling message.
-    const box = div().absolute().top_0().size(ACTION_HEIGHT).child(
+    return div().absolute().top_0().left(split.chatWidth - TOGGLE_LANE_WIDTH + PART_GAP).size(ACTION_HEIGHT).child(
       this.keyboardFocus(button, SPLIT_TOGGLE, el => el.border_2().border_color(t.accent)));
-    return split.open ? box.left(split.chatWidth + (DIVIDER_WIDTH - ACTION_HEIGHT) / 2) : box.right(2);
   }
 
-  questionsToggle(t) {
+  questionsToggle(t, split) {
     const count = this.asks.open().filter(flow => !this.askForm.finished.has(flow.flowId))
       .reduce((sum, flow) => sum + flow.questions.length, 0) || 1;
     const label = this.dialog.dialog ? "Open pending dialog" : `Open questions, ${count} pending`;
@@ -3723,8 +3721,8 @@ export class RpcPreviewView {
         this.panelFolded = false;
         this.wake();
       }).child(this.actionIcon("ask-inbox", t.foreground).size(ICON))
-      .child(paintRole(div().absolute().right_0().top_0(), this.metaRole()).text_color(t.foreground).child(String(count)));
-    return div().absolute().top(ACTION_HEIGHT).right(2).size(ACTION_HEIGHT).child(button);
+      .child(paintRole(div().absolute().right_0().top_0(), this.metaRole()).text_color(t.foreground).child(count > 99 ? "99+" : String(count)));
+    return div().absolute().top(ACTION_HEIGHT).left(split.chatWidth - TOGGLE_LANE_WIDTH + PART_GAP).size(ACTION_HEIGHT).child(button);
   }
 
   dividerPaint(t, active) {
@@ -4127,6 +4125,8 @@ export class RpcPreviewView {
     } else if (this.width > 0) {
       const split = this.splitLayout();
       const { chatWidth } = split;
+      const laneWidth = split.canOpen ? TOGGLE_LANE_WIDTH : 0;
+      const chatContentWidth = chatWidth - laneWidth;
       // The ordinary draft and the send menu belong to Chat. Keep global Pi
       // dialogs and the Ask answer editor in their existing full-width lane.
       embeddedFooter = !!(split.open && footer && (!this.dialog.dialog || panelDialog) && (this.historyOnly || (this.composer && !this.composer.answering?.())));
@@ -4137,7 +4137,7 @@ export class RpcPreviewView {
       // The dock is pinned below Activity while Activity is open, and above the composer in Chat when it is hidden.
       const activityDock = split.open ? this.renderDock("activity", t) : null;
       chatDock = split.open ? null : this.renderDock("chat", t);
-      const chatColumn = v_flex().w(chatWidth).h_full().flex_none().min_h(0)
+      const chatColumn = v_flex().w(chatContentWidth).h_full().flex_none().min_h(0)
         .child(div().flex_1().min_h(0).w_full().child(this.renderColumn(this.chat, t, chatJump)));
       if (embeddedFooter) chatColumn.child(div().flex_none().w_full().on_size_change(({ height }) => {
         const next = height / this.type.zoom;
@@ -4146,6 +4146,7 @@ export class RpcPreviewView {
         this.wake();
       }).child(footer));
       const history = h_flex().size_full().min_w(0).min_h(0).child(chatColumn);
+      if (laneWidth) history.child(div().w(laneWidth).h_full().flex_none());
       if (split.open) {
         const panelShown = !this.panelFolded && (panelDialog || (this.askForm.flow() && this.askOccupant.size() === "dock"));
         const panel = panelShown ? (this.panelAnimation && this.panelAnimation.key === this.panelKey && !this.panelAnimation.folding
@@ -4168,16 +4169,16 @@ export class RpcPreviewView {
       area.child(history);
       if (footer !== null && this.height > 0) {
         if (split.open) {
-          if (chatJump) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
+          if (chatJump) area.child(this.historyFade(t, 0, chatContentWidth, embeddedFooter ? this.splitFooterHeight : 0));
           if (activityJump) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
-        } else if (chatJump) area.child(this.historyFade(t));
+        } else if (chatJump) area.child(this.historyFade(t, 0, chatContentWidth));
       }
-      if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
+      if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatContentWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump && (!this.panelKey || this.panelFolded)) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
       // Keep scrollbars above the fades and Jump to latest controls.
-      if (this.chat.rows.length && this.viewportHeight(this.chat) > 0) area.child(div().absolute().top_0().left_0().w(chatWidth)
+      if (this.chat.rows.length && this.viewportHeight(this.chat) > 0) area.child(div().absolute().top_0().left_0().w(chatContentWidth)
         .h(this.viewportHeight(this.chat)).child(paintLogicalScrollbar(this, this.chat, t, this.viewportHeight(this.chat))));
       if (split.open && (!this.panelKey || this.panelFolded) && this.activity.rows.length && this.viewportHeight(this.activity) > 0) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
         .right_0().h(this.viewportHeight(this.activity))
@@ -4199,7 +4200,7 @@ export class RpcPreviewView {
         if (motion) area.child(motion);
       }
       if (split.canOpen) area.child(this.activityToggle(t, split));
-      if (split.canOpen && !split.open && this.panelKey) area.child(this.questionsToggle(t));
+      if (split.canOpen && !split.open && this.panelKey) area.child(this.questionsToggle(t, split));
     }
     return app.when(header !== null, el => el.child(header))
       .when(!!this.historySearch, el => el.child(this.historySearch.bar.render(this.historySearch, t)))
