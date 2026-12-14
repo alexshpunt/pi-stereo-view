@@ -75,7 +75,11 @@ function revealThought(html, fraction) {
       }
     } else if (left > 0) {
       const chars = token.startsWith("&") ? [token] : Array.from(token);
-      result += `<em>${chars.slice(0, left).join("")}</em>`;
+      const fragment = chars.slice(0, left).join("");
+      const leading = /^\s*/u.exec(fragment)?.[0] ?? "";
+      const trailing = /\s*$/u.exec(fragment)?.[0] ?? "";
+      const content = fragment.slice(leading.length, fragment.length - trailing.length);
+      result += leading + (content ? `<em>${content}</em>` : "") + (content ? trailing : "");
       left -= chars.length;
     }
   }
@@ -85,9 +89,9 @@ function revealThought(html, fraction) {
 /** Render the revealed inert Markdown with the containing column's typography.
  * @param {{html: Function, markdown: Function}} TextView
  * @param {{id: string, clock: string, text: string, source: string, html?: string}} row
- * @param {{muted: string, textRole: Function, width: number, size: number}} style
+ * @param {{muted: string, textRole: Function, width: number, size: number, codeSurface: string}} style
  */
-export function renderChatReasoning(TextView, row, { muted, textRole, width, size }) {
+export function renderChatReasoning(TextView, row, { muted, textRole, width, size, codeSurface }) {
   const prefix = row.clock ? `${row.clock} · ` : "";
   const id = `chat-reasoning-${row.id}`;
   let view;
@@ -99,6 +103,7 @@ export function renderChatReasoning(TextView, row, { muted, textRole, width, siz
   } else {
     view = TextView.markdown(id, prefix + inertMarkdown(row.text)).raw_html(false).italic();
   }
-  view = view.static_code(true).selectable(false).scrollable(false).text_color(muted).w_full().min_w(0).flex_none();
+  view = view.static_code(true).inline_code_style(codeSurface, 0.175, muted)
+    .selectable(false).scrollable(false).text_color(muted).w_full().min_w(0).flex_none();
   return textRole(view);
 }

@@ -788,7 +788,10 @@ export class RpcPreviewView {
     this.composer?.syncRpcDraft();
     if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.reportComposerState();
-    if (busy && !this.busy) this.workStartedAt = this.ready ? Date.now() : undefined;
+    if (busy && !this.busy) {
+      this.workStartedAt = this.ready ? Date.now() : undefined;
+      this.observedWorkStart = this.workStartedAt;
+    }
     if (!busy) this.workStartedAt = undefined;
     this.busy = busy;
     this.failure = failure;
@@ -804,6 +807,7 @@ export class RpcPreviewView {
       if (previousHistory && history && (previousHistory.sessionId !== history.sessionId || previousHistory.branch !== history.branch)) {
         this.tools.clear();
         this.workStates.clear();
+        this.observedWorkStart = undefined;
         this.reasoningGlides.clear();
       }
       this.historyRows = rows;
@@ -983,7 +987,8 @@ export class RpcPreviewView {
     let state = this.workStates.get(work.id);
     if (!state) {
       const policy = this.display?.liveWorkGroup ?? "hidden";
-      state = { policy, manual: undefined, wasLive: work.state !== "done" };
+      const observed = Number.isFinite(this.observedWorkStart) && Number.isFinite(work.startedAt) && work.startedAt >= this.observedWorkStart;
+      state = { policy, manual: undefined, wasLive: work.state !== "done" || observed, startedAt: work.startedAt };
       this.workStates.set(work.id, state);
     }
     if (work.state !== "done") state.wasLive = true;
@@ -1008,6 +1013,7 @@ export class RpcPreviewView {
         body.child(renderChatReasoning(TextView, { id: member.id, clock: this.visibleClock(member), text: result.text,
           source: member.text, html: member.thoughtHtml },
           { muted: t.muted, width, size: this.bodyRole(column).sizeDip,
+            codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) }));
       } else if (member.kind === "tool") {
         body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true }));
@@ -1048,8 +1054,8 @@ export class RpcPreviewView {
           const state = this.workStates.get(part.id);
           if (part.state !== "done" && Number.isFinite(part.startedAt)) state.startedAt = part.startedAt;
           if (part.state === "done" && state.wasLive && Number.isFinite(state.startedAt)) {
-            state.endedAt ??= part.endedAt > state.startedAt ? part.endedAt : Date.now();
-            part.duration = state.endedAt - state.startedAt;
+            state.endedAt ??= part.endedAt >= state.startedAt ? part.endedAt : Date.now();
+            part.duration ??= Math.max(0, state.endedAt - state.startedAt);
           }
         }
         const replies = parts.filter(part => part.kind === "assistant");
@@ -1973,12 +1979,14 @@ export class RpcPreviewView {
     if (this.turnHover.clear()) this.wake();
   }
 
-  watchTurnPointer(element, row, slot, id = row.id, collapsedActions = false) {
+  watchTurnPointer(element, row, slot, id = row.id, collapsedActions = false, nested = false) {
     return element.on_hover(hovered => {
       if (hovered) {
         if (this.turnHover.enter(slot, row, id)) this.wake();
       } else if (this.turnHover.leave(slot, id)) this.wake();
-    }).on_mouse_move(event => {
+    }).on_mouse_move((event, cx) => {
+      // A quote's tool header owns the pointer instead of its surrounding bubble.
+      if (nested) cx.stop_propagation();
       const bounds = this.pointerHitbox(event);
       let changed = this.turnHover.enter(slot, row, id, bounds);
       if (collapsedActions && bounds) {
@@ -2088,7 +2096,8 @@ export class RpcPreviewView {
     const label = text ?? div().whitespace_nowrap().child(clock);
     const layers = rpcClockLayers(t, this.turnColors(row, t), parent, this.rowIsHighlighted(row));
     const hot = this.turnHover.owns("clock", row.id);
-    const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : layers.rest;
+    const inlineTool = column === this.chat && row.kind === "tool" && !column.index.has(row.id);
+    const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : inlineTool ? undefined : layers.rest;
     const ink = this.clockInk(label, column);
     if (bg) ink.bg(bg);
     const el = this.clockFrame(action ? Button.new(id) : h_flex().id(id), column)
@@ -2608,7 +2617,9 @@ export class RpcPreviewView {
         return pending && this.display?.showTimestamps !== false
           ? slot.child(this.skeleton(t, SKELETON_CLOCK_WIDTH).absolute().right_0().top_0()) : slot;
       },
-      pill: (visible, right) => this.clockPill(row, clock, t, this.activityClockLabel(visible), action, surface, column)
+      pill: (visible, right) => this.clockPill(row, clock, t,
+        column === this.chat && row?.kind === "tool" && !column.index.has(row.id)
+          ? this.clockDigits(visible.digits) : this.activityClockLabel(visible), action, surface, column)
         .absolute().right(right).top_0(),
     }, false, row ? clock : "", this.clockInkHeight(column) + 2 * CLOCK_OUTSET);
   }
@@ -3059,9 +3070,9 @@ export class RpcPreviewView {
         .left(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET).right(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
         .top_0().bottom_0().rounded(TOOL_RADIUS).bg(headerSurface));
       strips.child(header);
-      card.child(this.watchTurnPointer(strips, row, "header"));
+      card.child(this.watchTurnPointer(strips, row, "header", row.id, false, column === this.chat));
     } else {
-      card.child(activity ? this.watchTurnPointer(header, row, "header", row.id, !open) : header);
+      card.child(activity ? this.watchTurnPointer(header, row, "header", row.id, !open, column === this.chat) : header);
     }
     if (activity && this.visibleUsage(row)) {
       card.child(this.activityContinuation(this.activityMetric(row, t), t));
@@ -3559,7 +3570,8 @@ export class RpcPreviewView {
           this.detailState.drag?.name, focusedByPointer] : null,
         row.chatParts ? [this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
           this.workFocus.has(part.id), part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
-          part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.rowVersion(this.tools.get(member.id)?.data)])] : null)] : null,
+          part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id),
+            this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])] : null)] : null,
         rich ? [(row.mergedParts ?? [row]).map(part => this.rowVersion(this.replies.get(part.id)?.data)), this.richRevision, this.imageRevision] : null,
       ]));
     }
