@@ -600,6 +600,14 @@ export class AskFormOccupant {
         return;
       }
       if (!ctx.active) return;
+      // Plain Enter remains the focused control's activation; modified composer send keys advance the form.
+      if (stroke.includes("-") && ctx.sendKeys?.includes(stroke)) {
+        handled();
+        if (ctx.selectQuestion && !ctx.selectQuestion()) return;
+        if (question) ctx.stepTo(() => controller.next());
+        else if (controller.canSubmit(controller.form())) controller.review("submit");
+        return;
+      }
       if (stroke === "left") { handled(); ctx.stepTo(() => controller.back()); return; }
       if (stroke === "right") { handled(); ctx.stepTo(() => controller.next()); return; }
       if ((stroke === "up" || stroke === "down") && optionIndex !== undefined && !ctx.page) {

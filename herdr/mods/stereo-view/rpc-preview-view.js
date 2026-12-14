@@ -422,7 +422,8 @@ export class RpcPreviewView {
         const { createRpcComposer, RPC_COMPOSER_SEND_BINDINGS } = await loadRpcComposer();
         if (this.closed) return;
         next.bind_keys(askEditorSendBindings(RPC_COMPOSER_SEND_BINDINGS));
-        const sendKey = RPC_COMPOSER_SEND_BINDINGS[0]?.keystroke;
+        this.askSendKeys = RPC_COMPOSER_SEND_BINDINGS.map(binding => binding.keystroke);
+        const sendKey = this.askSendKeys[0];
         this.askSendHint = sendKey ? `${sendKey.charAt(0).toUpperCase()}${sendKey.slice(1)} — Next` : "";
         // The composer's answer mode needs the answer route (an older embedded composer has none: then answers stay in the form).
         const answer = typeof this.askForm.setEditorText === "function" ? await this.askAnswer.install({
@@ -1843,6 +1844,7 @@ export class RpcPreviewView {
       overlayHeight: Math.max(0, (placement === "chat" ? this.height + this.dockMeasuredChat : this.height) - OVERLAY_VERTICAL),
       answers: this.askAnswer,
       sendHint: this.askSendHint ?? "",
+      sendKeys: this.askSendKeys ?? [],
       viewportHeight: this.dockViewportHeight(),
       paintOverflowFade, paintTopScrollFade,
       // The focus handle of a key (see ensureAskFocus); undefined until it exists.
