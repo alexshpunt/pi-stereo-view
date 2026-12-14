@@ -6,7 +6,9 @@ export function collapseErrorRows(rows) {
   for (const row of rows) {
     const previous = result.at(-1);
     if (isErrorRow(row) && previous && isErrorRow(previous) && !row.truncated && !previous.truncated && row.text === previous.text) {
+      const occurrences = previous.errorOccurrences ?? [{ timestamp: previous.timestamp, clock: previous.clock }];
       result[result.length - 1] = { ...previous, errorCount: (previous.errorCount ?? 1) + 1,
+        errorOccurrences: [...occurrences, { timestamp: row.timestamp, clock: row.clock }],
         timestamp: row.timestamp, clock: row.clock };
     } else result.push(row);
   }
