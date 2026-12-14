@@ -784,7 +784,8 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
   }, () => {
     if (!attached) startupFault ??= new RpcPaneStartupError("oversized");
     failure = "Pi RPC response exceeds its size limit";
-    if (!attaching) pi.kill();
+    if (attaching) channelFailed(failure);
+    else pi.kill();
   });
 
   function notice(message: string): void {
