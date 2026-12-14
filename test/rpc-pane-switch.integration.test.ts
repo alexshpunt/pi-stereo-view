@@ -24,7 +24,12 @@ function traceErrors<T extends EventEmitter>(stream: T, source: string): T {
 }
 
 afterEach(async () => {
-  await paneProcesses.stop();
+  try {
+    await paneProcesses.stop();
+  } catch (error) {
+    if (core?.listening) core.close();
+    throw error;
+  }
   pane = undefined;
   if (core?.listening) {
     const closed = once(core, "close");

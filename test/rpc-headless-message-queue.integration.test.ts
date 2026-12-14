@@ -25,7 +25,12 @@ let core: Server | undefined;
 let stderr = "";
 
 afterEach(async () => {
-  await paneProcesses.stop();
+  try {
+    await paneProcesses.stop();
+  } catch (error) {
+    if (core?.listening) core.close();
+    throw error;
+  }
   pane = undefined;
   if (core?.listening) {
     const closed = once(core, "close");
