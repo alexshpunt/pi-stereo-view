@@ -1,0 +1,104 @@
+import { div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { rpcFold } from "./rpc-fold.js";
+import { focusRing } from "./rpc-terminal-dock.js";
+import { paintRole } from "./rpc-typography.js";
+import { formatWorkDuration, workDotFrame, workDurationCells } from "./chat-work-line-model.js";
+
+const DIGITS = "0123456789";
+const DOT_SIZE = 3;
+const DOT_GAP = 2.5;
+const BODY_RADIUS = 6;
+
+/** A shared, font-specific measurement; create one per chat view and keep it across renders. */
+export class WorkDigitMetrics {
+  constructor(wake) {
+    this.wake = wake;
+    this.key = "";
+    this.widths = new Map();
+  }
+
+  select(role, weight) {
+    const key = `${role.family}/${role.sizeDip}/${weight}`;
+    if (key !== this.key) { this.key = key; this.widths.clear(); }
+    return key;
+  }
+
+  record(key, digit, width) {
+    if (key !== this.key || this.widths.get(digit) === width || width <= 0) return;
+    this.widths.set(digit, width);
+    this.wake();
+  }
+
+  width() { return this.widths.size === DIGITS.length ? Math.max(...this.widths.values()) : undefined; }
+}
+
+function timerInk(element, role, weight) {
+  const styled = paintRole(element, role).font_weight(weight).italic();
+  if (typeof styled.tabular_numbers === "function") styled.tabular_numbers();
+  return styled;
+}
+
+function digitProbes(id, metrics, role, weight) {
+  const key = metrics.select(role, weight);
+  const probes = h_flex().absolute().left_0().top_0().w(8192).opacity(0);
+  for (const digit of DIGITS) {
+    probes.child(timerInk(div().id(`${id}-digit-probe-${digit}`).flex_none().whitespace_nowrap(), role, weight)
+      .on_size_change(({ width }) => metrics.record(key, digit, width)).child(digit));
+  }
+  return probes;
+}
+
+function duration(milliseconds, metrics, role, weight) {
+  const row = h_flex().flex_none().items_baseline();
+  const width = metrics.width();
+  for (const cell of workDurationCells(milliseconds)) {
+    const ink = timerInk(div().flex_none().whitespace_nowrap(), role, weight).child(cell.text);
+    row.child(cell.digit && width !== undefined ? h_flex().flex_none().w(width).justify_center().child(ink) : ink);
+  }
+  return row;
+}
+
+function dots(t, frame, hovered) {
+  const row = h_flex().flex_none().items_baseline().gap(DOT_GAP);
+  for (const dot of workDotFrame(frame, hovered)) {
+    row.child(div().relative().top(-dot.lift).size(DOT_SIZE).rounded_full().bg(t.foreground).opacity(dot.opacity));
+  }
+  return row;
+}
+
+/**
+ * Paint one work group. The caller owns `open`, `hovered`, focus, elapsed time,
+ * and the shared animation clock. Render only visible rows; run that clock only
+ * while at least one live row is on screen and the window is visible.
+ * `body` is the already-painted History/reasoning content; no row view is copied.
+ */
+export function renderWorkLine({ id, label, milliseconds, live, open, hovered, frame, t, role, semibold,
+  metrics, focus, onHover, onToggle, body, inBubble }) {
+  const heading = h_flex().id(`chat-work-${id}`).relative().flex_none().items_baseline().cursor_pointer()
+    .tab_stop(true).role("button").accessibility_label(`${label} ${formatWorkDuration(milliseconds)}, ${open ? "expanded" : "collapsed"}`)
+    .opacity(hovered ? 0.9 : 0.5).text_color(t.foreground)
+    .on_hover(onHover).on_click(onToggle)
+    .on_key_down((event, cx) => {
+      if (event.key === "enter" || event.key === "space" || event.key === " ") { cx.stop_propagation(); onToggle(); }
+    });
+  if (focus) heading.track_focus(focus);
+  focusRing(heading, t);
+  heading.child(digitProbes(`chat-work-${id}`, metrics, role, semibold));
+  heading.child(paintRole(div().flex_none().whitespace_nowrap(), role).child(`${label} `));
+  heading.child(duration(milliseconds, metrics, role, semibold));
+  if (open) heading.child(h_flex().ml(6).items_center().child(rpcFold({ h_flex, svg }, true, t.foreground)));
+  if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).child(dots(t, frame, hovered)));
+
+  const root = v_flex().w_full().min_w(0).items_start().child(heading);
+  if (open) {
+    const box = v_flex().relative().w_full().min_w(0).mt(5).rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
+      .border_l_2().border_color(t.border ?? t.muted).px(12).pt(6).pb(7);
+    // Use the surface token over the bubble; a separate layer leaves the rows opaque.
+    box.child(div().absolute().inset_0().rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
+      .bg(inBubble ? t.background : (t.raised ?? t.surface)).opacity(inBubble ? 0.65 : 0.5));
+    box.child(body);
+    root.child(box);
+  }
+  return root;
+}

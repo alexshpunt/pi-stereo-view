@@ -31,6 +31,14 @@ test("offers all saved display settings with their current values", () => {
   expect(rows.find((row: any) => row.key === "turnStripeWidth")).toMatchObject({ value: 7, values: [2, 3, 4, 5, 6, 7, 8] });
 });
 
+test("keeps the legacy GUI Activity settings labels", () => {
+  const labels = JSON.parse(readFileSync(new URL("./fixtures/history-labels.json", import.meta.url), "utf8")).legacyGui;
+  const groups = settingsModule().settingGroups({});
+  expect(groups.map((group: any) => group.title)).toContain(labels.settingsSection);
+  const picker = groups.flatMap((group: any) => group.rows).find((row: any) => row.key === "piWindows");
+  expect(picker.labels).toEqual(labels.pickerChoices);
+});
+
 test("cycles choices in both directions including existing custom strengths", () => {
   const { nextSetting } = settingsModule();
   expect(nextSetting([true, false], true, 1)).toBe(false);

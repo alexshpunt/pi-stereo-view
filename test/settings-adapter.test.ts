@@ -42,7 +42,7 @@ let dir: string;
 let file: string;
 const ctx = () => ({ agentDir: dir, projectTrusted: false, home: dir, JsonStore: TestStore, SettingsError: TestError });
 const schema = adapter.schema(ctx());
-const rows: Array<{ id: string; type: string; default: unknown; choices?: Array<{ value: string }>; min?: number; max?: number }> =
+const rows: Array<{ id: string; type: string; default: unknown; choices?: Array<{ value: string; label: string }>; min?: number; max?: number }> =
   schema.sections.flatMap((section: { rows: never[] }) => section.rows);
 
 beforeEach(async () => {
@@ -55,6 +55,12 @@ const read = async () => adapter.read(ctx(), "global");
 const saved = async (): Promise<Record<string, unknown>> => JSON.parse(await readFile(file, "utf8"));
 
 describe("Stereo View settings adapter", () => {
+  it("uses History in the GUI settings labels", async () => {
+    const labels = JSON.parse(await readFile(new URL("./fixtures/history-labels.json", import.meta.url), "utf8")).guiV2;
+    expect(schema.extension.description).toBe(labels.settingsDescription);
+    expect(schema.sections.find((section: { id: string }) => section.id === "activity").title).toBe(labels.settingsSection);
+    expect(rows.find(row => row.id === "piWindows")!.choices!.map(choice => choice.label)).toEqual(labels.pickerChoices);
+  });
   it("is declared in package.json and ships in the package", () => {
     expect(packageJson.herdrSettings).toEqual({ contract: 1, adapter: "./src/settings-adapter.mjs" });
     expect(packageJson.files).toContain("src");

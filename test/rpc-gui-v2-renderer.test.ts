@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
@@ -576,6 +577,80 @@ test("retains overlapping descriptions across scrolling and invalidates each hov
     expect(keys(draw(), "rpc-preview-history", 0, 2)).toEqual(chat);
     setHostTheme(themes.Ink, 520);
     expect(changed(resting, activityKeys(draw()))).toHaveLength(9);
+  } finally { close(); }
+});
+
+test("the History toggle uses the arrow when open and the clock when collapsed", () => {
+  const labels = JSON.parse(readFileSync(new URL("./fixtures/history-labels.json", import.meta.url), "utf8")).guiV2;
+  const { draw, close } = renderSession("Paper", 520);
+  const checkToggle = (tree: Element, label: string, icon: string) => {
+    const toggle = tree.byId("rpc-activity-toggle");
+    expect(toggle.styles.get("accessibility_label")).toEqual([label]);
+    expect(toggle.styles.get("tooltip")).toEqual([label]);
+    const icons = [...toggle.walk()].filter(node => node.kind === "svg");
+    expect(icons).toHaveLength(1);
+    expect(icons[0].args).toEqual([`mods/stereo-view/icons/${icon}.svg`]);
+    expect(icons[0].styles.get("size")).toEqual([14]);
+  };
+  try {
+    const open = draw();
+    checkToggle(open, labels.open, "rpc-activity-hide");
+    expect(open.byId("rpc-preview-activity-viewport").styles.get("accessibility_label")).toEqual([labels.viewport]);
+    expect(open.byId("rpc-history-divider").styles.get("accessibility_label")).toEqual([labels.divider]);
+    open.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+    const collapsed = draw();
+    checkToggle(collapsed, labels.closed, "history");
+    collapsed.byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+    checkToggle(draw(), labels.open, "rpc-activity-hide");
+  } finally { close(); }
+});
+
+test("keeps Chat content symmetrically clear of the History toggle", () => {
+  const rows: HistoryRow[] = [{ id: "human", kind: "user", text: "A long message ".repeat(100), turn: 1 }];
+  const { draw, view, syncVisible, close } = renderSession("Paper", 520, rows);
+  const pathTo = (root: Element, id: string): Element[] | undefined => {
+    if (root.identifier === id || (root.kind.startsWith("TextView.") && root.args[0] === id)) return [root];
+    for (const child of root.nodes) {
+      if (!(child instanceof Element)) continue;
+      const path = pathTo(child, id);
+      if (path) return [root, ...path];
+    }
+  };
+  const numberStyle = (node: Element, name: string) => {
+    const value = node.styles.get(name)?.[0];
+    expect(typeof value, `${name} on ${node.identifier ?? node.kind}`).toBe("number");
+    return value as number;
+  };
+  try {
+    for (const open of [true, false]) {
+      syncVisible();
+      const tree = draw();
+      const split = view.splitLayout();
+      expect(split.open).toBe(open);
+      const togglePath = pathTo(tree, "rpc-activity-toggle")!;
+      const toggle = togglePath.at(-1)!;
+      const toggleBox = togglePath.at(-2)!;
+      const toggleWidth = numberStyle(toggle, "size");
+      expect(numberStyle(toggleBox, "size")).toBe(toggleWidth);
+      const rowPath = pathTo(tree, "rpc-turn-part-human")!;
+      const outer = rowPath.at(-3)!;
+      const paint = rowPath.at(-1)!;
+      const inner = paint.nodes.find((node): node is Element => node instanceof Element && node.styles.has("pl") && node.styles.has("pr"))!;
+      const left = numberStyle(outer, "pl") + numberStyle(inner, "pl");
+      const right = numberStyle(outer, "pr") + numberStyle(inner, "pr");
+      expect(left).toBe(toggleWidth + 5);
+      expect(right).toBe(toggleWidth + 5);
+
+      const messagePath = pathTo(tree, "rpc-human")!;
+      const bubble = [...messagePath].reverse().find(node => node.styles.has("max_w"))!;
+      expect(numberStyle(bubble, "max_w")).toBeCloseTo((split.chatWidth - left - right) * 0.78);
+      const toggleLeft = open ? numberStyle(toggleBox, "left")
+        : split.chatWidth - numberStyle(toggleBox, "right") - toggleWidth;
+      // Both controls start at the top; their horizontal intervals must be disjoint even there.
+      expect(toggleLeft).toBeGreaterThanOrEqual(split.chatWidth - right);
+      expect(toggleLeft + toggleWidth).toBeGreaterThanOrEqual(split.chatWidth - right);
+      if (open) toggle.fire("on_click", {}, { stop_propagation() {} });
+    }
   } finally { close(); }
 });
 
