@@ -1086,7 +1086,8 @@ export class RpcPreviewView {
     if (row.kind === "tool") return toolHeight + (this.visibleUsage(row) ? line : 0);
     if (isErrorRow(row)) {
       const details = this.errorDetails.get(row.id)?.text ?? row.text;
-      const lines = this.expanded.has(row.id) ? details.split("\n").length : 0;
+      const lines = this.expanded.has(row.id)
+        ? details.split("\n").length + (row.errorOccurrences ? row.errorOccurrences.length + 2 : 0) : 0;
       return 2 * CARD_INSET + this.toolHeight() + lines * line;
     }
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(),
@@ -3049,7 +3050,10 @@ export class RpcPreviewView {
       card.child(header);
       if (open) {
         const body = details?.loading ? "Loading error details…" : details?.error ? `Could not load error details: ${details.error}` : details?.text ?? row.text;
-        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(body)).selectable(true).scrollable(false);
+        const occurrences = row.errorOccurrences?.map(occurrence =>
+          this.visibleClock({ kind: row.kind, ...occurrence }) || messageClock(occurrence.timestamp) || "Time unavailable");
+        const text = occurrences ? `Occurrences:\n${occurrences.join("\n")}\n\n${body}` : body;
+        const view = TextView.html(`rpc-error-detail-${row.id}`, plainHtml(text)).selectable(true).scrollable(false);
         card.child(div().pt(PART_GAP).child(this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column)));
       }
       content.child(card);
