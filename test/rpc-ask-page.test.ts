@@ -360,7 +360,7 @@ test("the view gives maximized questions the pane's full height and anchors the 
   const view = new RpcPreviewView(viewContext(), () => stream, { get: () => "" }, () => true);
   try {
     const draw = (): Element => view.render();
-    draw().byId("rpc-history-area").fire("on_size_change", { width: 1168, height: 800 });
+    draw().byId("rpc-history-area").fire("on_size_change", { width: 600, height: 800 });
     view.composerState = { ...view.composerState, writable: true };
     view.asks.receive(bridge.state(true));
     view.asks.receive(bridge.snapshot("e1", 0, [TWO]));

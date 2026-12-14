@@ -1678,8 +1678,8 @@ export class RpcPreviewView {
 
   /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
   syncDock() {
-    if (!this.activity) return;
     this.askOccupant?.syncBodyScroll();
+    if (!this.activity) return;
     const shown = this.dockHost.shown;
     if (shown !== this.dockWasShown) {
       this.dockWasShown = shown;

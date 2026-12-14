@@ -475,8 +475,9 @@ describe("the form in the real view", () => {
     send({ type: "ready", count: rows.length, display: defaults, composer: { writable: true } });
     send(bridge.state(true));
     send(bridge.snapshot("e1", 0, [queued, blocking]));
+    draw().byId("rpc-ask-fold").fire("on_click");
     expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · queued · Opening plan");
-    expect(label(draw(), "rpc-tool-blocking-call")).toContain("ask_user · reply required · Opening plan");
+    expect(label(draw(), "rpc-tool-blocking-call")).toContain("ask_user · Waiting for your answer · Opening plan");
     expect(label(draw(), "rpc-tool-old-call")).toContain("ask_user · Done · title: Opening plan");
     send(bridge.closed("e1", 1, blocking.flowId, "answered"));
     expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · waiting · Opening plan");
@@ -486,7 +487,7 @@ describe("the form in the real view", () => {
     vi.stubGlobal("window", { ...windowHost, viewport_size: () => ({ width: 1280, height: 930 }) });
     const { view, send, draw } = liveView();
     setHostTheme(paper, 280);
-    draw().byId("rpc-history-area").fire("on_size_change", { width: 1280, height: 600 });
+    draw().byId("rpc-history-area").fire("on_size_change", { width: 600, height: 600 });
     let answering = false;
     view.composer = { answering: () => answering, render: () => null };
     expect(view.dockMaxHeight("activity")).toBe(300);
@@ -530,14 +531,15 @@ describe("the form in the real view", () => {
     const topFade = draw().byId("rpc-ask-body-fade-top");
     expect(topFade.styles.get("h")).toEqual(view.topHistoryFade(paper).styles.get("h"));
   });
-  test("a flow from the hub opens the form in the dock, in Activity and in Chat; its answer leaves as an ask request", async () => {
+  test("a flow from the hub opens the form in the panel, or in Chat when the panel cannot open; its answer leaves as an ask request", async () => {
     const { view, send, draw, written } = liveView();
     send(bridge.state(true));
     send(bridge.snapshot("e1", 0, [PRINT]));
     view.syncDock();
     let tree = draw();
-    expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-dock-activity", "rpc-ask-form"]));
-    view.splitLayout = () => ({ open: false, canOpen: true, chatWidth: 640 + 8 + 520, activityWidth: 0 });
+    expect(ids(tree)).toContain("rpc-ask-form");
+    expect(ids(tree)).not.toContain("rpc-dock-activity");
+    view.splitLayout = () => ({ open: false, canOpen: false, chatWidth: 600, activityWidth: 0 });
     tree = draw();
     expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-dock-chat", "rpc-ask-form"]));
     tree.byId("rpc-ask-option-1").fire("on_click");
