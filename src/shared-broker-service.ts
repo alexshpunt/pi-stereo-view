@@ -14,6 +14,7 @@ import { sharedBrokerSocket, type SharedBrokerIdentity } from "./shared-broker-d
 import { withSocketCore } from "./rpc-pane-keep.ts";
 import { verifySharedBrokerIdentity } from "./shared-broker-identity.ts";
 import { SharedBrokerController } from "./shared-broker-controller.ts";
+import { SharedBrokerIdle } from "./shared-broker-idle.ts";
 
 const LIMITS = { envelopeBytes: SHARED_PANE_MAX_ENVELOPE_BYTES, rawBytes: SHARED_PANE_MAX_PI_LINE_BYTES,
   pendingBytes: SHARED_PANE_MAX_PI_LINE_BYTES + SHARED_PANE_MAX_ENVELOPE_BYTES + 2 };
@@ -155,9 +156,21 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
       if (reserved && registration) active.delete(registration.paneId);
     }
   };
-  const server = createServer(socket => { void accept(socket); });
+  const idle = new SharedBrokerIdle(() => {
+    // Stop accepting before telling the lock holder to retire the service.
+    server.close();
+    if (!process.connected) return process.exit(1);
+    process.send!({ type: "broker-idle" }, error => { if (error) process.exit(1); });
+  });
+  const server = createServer(socket => {
+    idle.connected();
+    void accept(socket).finally(() => idle.disconnected());
+  });
   server.on("error", () => { process.exit(1); });
-  server.listen(socketPath, () => { void chmod(socketPath, 0o600).catch(() => process.exit(1)); });
+  server.listen(socketPath, () => {
+    void chmod(socketPath, 0o600).catch(() => process.exit(1));
+    idle.start();
+  });
 }
 
 if (process.argv[3] && process.argv[3] === new URL(import.meta.url).href) {

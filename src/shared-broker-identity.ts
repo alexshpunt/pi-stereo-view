@@ -28,7 +28,8 @@ function sameProcess(a: ProcessSnapshot, b: ProcessSnapshot): boolean {
   return a.startTime === b.startTime && a.parent === b.parent && a.uid === b.uid;
 }
 
-function checkedTerminal(value: unknown, registration: SharedPaneRegister): void {
+/** Validate the Core terminal record against the pane's claimed identity. */
+export function verifySharedBrokerTerminal(value: unknown, registration: SharedPaneRegister): void {
   const terminal = object(value);
   const labels = object(terminal?.labels);
   let pi: Record<string, unknown> | undefined;
@@ -66,9 +67,9 @@ export async function verifySharedBrokerIdentity(registration: SharedPaneRegiste
       throw new Error("Core or pane process identity does not match the registration.");
     }
     const params = { terminal: registration.paneId, fields: ["address", "state", "pid", "labels"] };
-    checkedTerminal(await call("terminal.get", params), registration);
+    verifySharedBrokerTerminal(await call("terminal.get", params), registration);
     const lastStatus = object(await call("server.status", {}));
-    checkedTerminal(await call("terminal.get", params), registration);
+    verifySharedBrokerTerminal(await call("terminal.get", params), registration);
     const [lastCore, lastRoot, lastChild, lastSocket, lastPath] = await Promise.all([
       processSnapshot(corePid), processSnapshot(registration.rootPid), processSnapshot(registration.childPid),
       stat(endpoint), realpath(endpoint),

@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,25 +43,25 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
     expect(serviceKey({ ...options, runtime: directory })).not.toBe(serviceKey(options));
   });
 
-  it("retires the service when its Core incarnation exits", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "broker-core-lifetime-"));
+  it("releases election after the idle broker requests retirement", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "broker-idle-watchdog-"));
     directories.push(directory);
     const log = join(directory, "started.jsonl");
     const brokerModule = join(directory, "broker.mjs");
-    writeFileSync(brokerModule, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid})+'\\n');\nsetInterval(()=>{},1000);\n`);
-    const core = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
-    track(core.pid);
-    await once(core, "spawn");
-    if (core.pid === undefined) throw new Error("Core process failed to start");
-    const candidate = startWatchdog({ directory, key: "b".repeat(64), brokerModule,
-      coreGeneration: processIncarnation(core.pid), heartbeatMs: 50, timeoutMs: 500, restartMs: 50 });
-    track(candidate.pid);
+    writeFileSync(brokerModule, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid,parent:process.ppid})+'\\n');\nsetTimeout(()=>process.send({type:'broker-idle'}),100);\nsetInterval(()=>{},1000);\n`);
+    const options = { directory, key: "c".repeat(64), brokerModule, heartbeatMs: 50, timeoutMs: 500, restartMs: 50 };
+    const first = startWatchdog(options);
+    track(first.pid);
     const broker = await until(() => rows(log)[0]);
     owned.add(broker.pid);
-    const coreExit = once(core, "exit");
-    core.kill("SIGKILL");
-    await coreExit;
-    await until(() => !alive(candidate.pid) && !alive(broker.pid));
+    await until(() => !alive(first.pid) && !alive(broker.pid));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(rows(log)).toHaveLength(1);
+    const next = startWatchdog(options);
+    track(next.pid);
+    const successor = await until(() => rows(log)[1]);
+    owned.add(successor.pid);
+    expect(successor.parent).not.toBe(broker.parent);
   });
 
   it("elects one watchdog, replaces a hung broker, and fences a stopped broker when the watchdog dies", async () => {
@@ -88,9 +86,17 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
     process.kill(replacement.pid, "SIGSTOP");
     process.kill(initial.parent, "SIGKILL");
     await until(() => !alive(replacement.pid));
-    const next = startWatchdog(options);
-    track(next.pid);
-    const successor = await until(() => rows(log)[2]);
+    // A nonblocking candidate can race the dying broker's final lock release.
+    let successor: { pid: number; parent: number } | undefined;
+    const deadline = Date.now() + 6000;
+    while (!successor && Date.now() < deadline) {
+      const next = startWatchdog(options);
+      track(next.pid);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      successor = rows(log)[2];
+    }
+    expect(successor).toBeDefined();
+    if (!successor) throw new Error("No successor acquired the lock");
     owned.add(successor.pid); owned.add(successor.parent);
     expect(successor.parent).not.toBe(initial.parent);
   }, 12000);

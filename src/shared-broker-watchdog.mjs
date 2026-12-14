@@ -62,7 +62,9 @@ export function runWatchdog({ lock, brokerModule, brokerArgs = [], coreGeneratio
     lastPong = performance.now();
     pending = 0;
     processChild.on("message", message => {
-      if (message?.type === "watchdog-pong" && message.sequence === pending) {
+      if (message?.type === "broker-idle") {
+        void stop();
+      } else if (message?.type === "watchdog-pong" && message.sequence === pending) {
         lastPong = performance.now();
         pending = 0;
       }
