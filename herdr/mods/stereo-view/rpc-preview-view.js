@@ -55,6 +55,10 @@ import { rpcTurnStripeGeometry, rpcTurnStripeSpans, rpcTurnStripeWidth } from ".
 import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
+import { chatWorkGroups } from "./chat-work-groups.js";
+import { renderWorkLine, WorkDigitMetrics } from "./chat-work-line.js";
+import { WorkLineClock } from "./chat-work-line-model.js";
+import { ReasoningGlide, renderChatReasoning } from "./chat-reasoning.js";
 import { HistoryAll } from "./rpc-history-all.js";
 import { paintLogicalScrollbar, scrollbarGesture } from "./rpc-logical-scroll.js";
 import { createSearchBar } from "./search-bar.js";
@@ -87,7 +91,6 @@ const GAP = 20; // Space between messages; adjacent tool rows have their own com
 const PART_GAP = 6;
 const TURN_SEPARATOR_THICKNESS = 2; // Guarantees a full-coverage core at fractional display scales.
 const TURN_BLOCK_PAD = 8;
-const BETWEEN_TURNS = 22;
 const CHAT_INSIDE_TURN = 6;
 const ACTIVITY_INSIDE_TURN = 3;
 const TURN_JOIN_OVERLAP = 1; // Cover subpixel raster seams between virtual rows of the same turn.
@@ -256,6 +259,13 @@ export class RpcPreviewView {
     this.expanded = new Set();
     this.errorDetails = new Map();
     this.closedReasoning = new Set();
+    this.workStates = new Map();
+    this.workHover = undefined;
+    this.workFocus = new Map();
+    this.reasoningGlides = new Map();
+    this.workMetrics = new WorkDigitMetrics(() => { this.workRevision++; this.wake(); });
+    this.workRevision = 0;
+    this.workClock = new WorkLineClock({ after: (ms, task) => this.cx.timer.after(ms, task), wake: () => { this.workRevision++; this.wake(); } });
     /** @type {Map<string, number>} */
     /** @type {WeakMap<object, Map<string, {fit: SummaryFit, key: number}>>} */
     this.summaryFits = new WeakMap();
@@ -626,6 +636,7 @@ export class RpcPreviewView {
       try { search?.bar.dispose(); }
       finally { this.livePages?.hide(true); }
     } finally {
+      this.workClock.dispose();
       try { this.terminalPopupHost.dispose(); }
       finally { this.windowKit.dispose(); }
     }
@@ -634,6 +645,8 @@ export class RpcPreviewView {
     this.clockFocus.clear();
     for (const handle of this.activityControlFocus.values()) handle.release();
     this.activityControlFocus.clear();
+    for (const handle of this.workFocus.values()) handle.release();
+    this.workFocus.clear();
     for (const handle of this.dockItemFocus.values()) handle.release();
     this.dockItemFocus.clear();
     for (const handle of this.dockFocus.values()) handle.release();
@@ -775,6 +788,8 @@ export class RpcPreviewView {
     this.composer?.syncRpcDraft();
     if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.reportComposerState();
+    if (busy && !this.busy) this.workStartedAt = this.ready ? Date.now() : undefined;
+    if (!busy) this.workStartedAt = undefined;
     this.busy = busy;
     this.failure = failure;
     this.refreshFailure = refreshFailure;
@@ -786,9 +801,17 @@ export class RpcPreviewView {
     if ((history || !this.historyWindow) && (this.historyRows !== rows || this.historyKey !== historyKey)) {
       for (const column of this.visibleColumns()) this.syncColumnScroll(column);
       const previousHistory = this.historyWindow;
-      if (previousHistory && history && (previousHistory.sessionId !== history.sessionId || previousHistory.branch !== history.branch)) this.tools.clear();
+      if (previousHistory && history && (previousHistory.sessionId !== history.sessionId || previousHistory.branch !== history.branch)) {
+        this.tools.clear();
+        this.workStates.clear();
+        this.reasoningGlides.clear();
+      }
       this.historyRows = rows;
       this.historyWindow = history;
+      for (const [id, state] of this.workStates) {
+        const saved = `work:${this.savedRowId(id.slice(5))}`;
+        if (saved !== id) { this.workStates.delete(id); if (!this.workStates.has(saved)) this.workStates.set(saved, state); }
+      }
       this.updateAllHistory(history, rows, previousHistory);
       for (const expanded of [this.expanded, this.closedReasoning]) for (const id of expanded) {
         const saved = this.savedRowId(id);
@@ -803,6 +826,7 @@ export class RpcPreviewView {
         if (column.initialLanding && history && column.rows.length && column.follow && !column.pendingScroll) this.scrollEnd(column);
       }
     }
+    if (stateChanged && this.activity) changed = this.syncChatRows() || changed;
     if (composerChanged && this.activity) changed = this.syncChatRows() || changed;
     if (displayChanged) {
       changed = this.syncHistoryColumns() || changed;
@@ -955,36 +979,92 @@ export class RpcPreviewView {
     return row.kind === "reasoning" && (row.usageOnly === true || (row.id.endsWith(".usage") && row.text === "Model usage"));
   }
 
+  workOpen(work) {
+    let state = this.workStates.get(work.id);
+    if (!state) {
+      const policy = this.display?.liveWorkGroup ?? "hidden";
+      state = { policy, manual: undefined, wasLive: work.state !== "done" };
+      this.workStates.set(work.id, state);
+    }
+    if (work.state !== "done") state.wasLive = true;
+    if (state.manual !== undefined) return state.manual;
+    return state.wasLive && (state.policy === "shown" || state.policy === "shown-then-hides" && work.state !== "done");
+  }
+
+  workBody(column, work, t, width, fill, ctx, mono) {
+    const body = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
+    for (const member of work.members) {
+      if (member.kind === "reasoning") {
+        let slot = this.reasoningGlides.get(member.id);
+        if (!slot) {
+          slot = { glide: new ReasoningGlide(member.streaming ? "" : member.text), last: undefined };
+          this.reasoningGlides.set(member.id, slot);
+        }
+        slot.glide.setTarget(member.text);
+        const now = Date.now();
+        const result = slot.glide.advance(slot.last === undefined ? 0 : (now - slot.last) / 1000);
+        slot.pending = result.pending;
+        slot.last = now;
+        body.child(renderChatReasoning(TextView, { id: member.id, clock: this.visibleClock(member), text: result.text },
+          { muted: t.muted, textRole: view => textTypography(view, { body: this.bodyRole(column) }) }));
+      } else if (member.kind === "tool") {
+        body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true }));
+      } else if (member.kind === "delivery") {
+        body.child(this.deliveryRow(column, member, t, fill, undefined));
+      }
+    }
+    return body;
+  }
+
+  paintWork(column, work, t, width, fill, ctx, mono, inBubble) {
+    const live = work.state !== "done";
+    const open = this.workOpen(work);
+    const milliseconds = live && Number.isFinite(work.startedAt) ? Math.max(0, Date.now() - work.startedAt) : work.duration;
+    const labels = { thinking: "Thinking for", working: "Working for", thought: "Thought for", worked: "Worked for" };
+    const label = Number.isFinite(milliseconds) ? labels[work.label] : labels[work.label].replace(/ for$/, "");
+    return renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,
+      frame: this.workClock.frame(), t, role: this.bodyRole(column), semibold: this.type.weights.label,
+      metrics: this.workMetrics, inBubble,
+      focus: this.workFocus.get(work.id),
+      onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workRevision++; this.wake(); },
+      onToggle: () => { this.workStates.get(work.id).manual = !open; this.workRevision++; this.syncVisible(); this.wake(); },
+      body: open ? this.workBody(column, work, t, width, fill, ctx, mono) : undefined });
+  }
+
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
+    if (this.activity && column === this.chat) {
+      const byId = new Map(projected.map(row => [row.id, row]));
+      const sequence = chatWorkGroups(projected, { active: !!this.busy, startedAt: this.workStartedAt });
+      let previousUser;
+      const lane = sequence.map(item => {
+        if (item.kind !== "agent") { if (item.kind === "user") previousUser = item; return item; }
+        const parts = item.parts.map(part => part.kind === "work"
+          ? { ...part, members: part.memberIds.map(id => byId.get(id)).filter(Boolean) } : part);
+        for (const part of parts) if (part.kind === "work") {
+          this.workOpen(part);
+          const state = this.workStates.get(part.id);
+          if (part.state !== "done" && Number.isFinite(part.startedAt)) state.startedAt = part.startedAt;
+          if (part.state === "done" && state.wasLive && Number.isFinite(state.startedAt)) {
+            state.endedAt ??= part.endedAt > state.startedAt ? part.endedAt : Date.now();
+            part.duration = state.endedAt - state.startedAt;
+          }
+        }
+        const replies = parts.filter(part => part.kind === "assistant");
+        const first = replies[0] ?? parts.flatMap(part => part.members ?? [part])[0] ?? previousUser ?? {};
+        return { ...first, id: item.id, kind: "assistant", turn: first.turn ?? previousUser?.turn,
+          chatParts: parts, mergedParts: replies, text: replies.map(part => part.text).join("\n\n"),
+          rich: replies.some(part => part.rich), streaming: replies.some(part => part.streaming), placeholder: false };
+      });
+      return { lane, projected };
+    }
     const lane = collapseErrorRows(projected.filter(row => {
       if (this.usageOnlyRow(row)) return false;
-      if (this.activity && column === this.chat &&
-          (row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt")) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
-      if (!this.activity) return row.kind !== "reasoning" && row.kind !== "delivery" && !row.pendingSend;
-      return true;
+      return row.kind !== "reasoning" && row.kind !== "delivery" && !row.pendingSend;
     }));
     if (column === this.activity) this.sortActivityTimes(lane);
-    if (this.activity && column === this.chat) {
-      let replyIndex;
-      const merged = [];
-      for (const row of lane) {
-        if (row.kind === "user") replyIndex = undefined;
-        if (row.kind !== "assistant") { merged.push(row); continue; }
-        if (replyIndex === undefined) {
-          replyIndex = merged.length;
-          merged.push(row);
-        } else {
-          const first = merged[replyIndex];
-          const parts = [...(first.mergedParts ?? [first]), row];
-          merged[replyIndex] = { ...first, mergedParts: parts, text: parts.map(part => part.text).join("\n\n"),
-            rich: first.rich || row.rich, streaming: row.streaming, saved: row.saved };
-        }
-      }
-      return { lane: merged, projected };
-    }
     return { lane, projected };
   }
 
@@ -1089,6 +1169,8 @@ export class RpcPreviewView {
     }
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(),
       !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : ACTION_HEIGHT);
+    const workExtra = row.chatParts?.reduce((sum, part) => sum + (part.kind === "work" ? line + PART_GAP +
+      (this.workOpen(part) ? part.members.reduce((height, member) => height + (member.kind === "reasoning" ? line * Math.max(1, Math.ceil(member.text.length / Math.max(12, width / averageGlyph))) : toolHeight), 12) : 0) : 0), 0) ?? 0;
     const lines = this.messageText(row).split("\n");
     // Code units suffice for an estimate; only visible rows need exact native
     // measurements. Expanding every historical line into code points is costly.
@@ -1101,7 +1183,7 @@ export class RpcPreviewView {
     const receipt = row.pendingSend || (this.activity && row.sendReceipt) ? line + PART_GAP : 0;
     const imageCount = row.kind === "user" ? Math.max(0, row.imageCount || 0) + (row.queuedPreviews?.length || 0) : 0;
     const fileCount = row.kind === "user" ? row.fileAttachments?.length || 0 : 0;
-    return line * (row.text || !(imageCount + fileCount) ? wraps : 0) + header + actions + receipt +
+    return workExtra + line * (row.text || !(imageCount + fileCount) ? wraps : 0) + header + actions + receipt +
       (row.kind === "user" ? 2 * CARD_INSET + imageCount * (USER_IMAGE_HEIGHT + USER_IMAGE_GAP) +
         fileCount * (USER_FILE_HEIGHT + USER_IMAGE_GAP) : this.activity && row.kind === "assistant" ? 2 * CARD_INSET : 0);
   }
@@ -1406,6 +1488,7 @@ export class RpcPreviewView {
   tick() {
     if (this.closed) return;
     if (this.shown()) {
+      // The visible work clock is stopped below when the window is hidden.
       if (this.retryAt && Date.now() >= this.retryAt) this.connect();
       this.composer?.tickUi(this.cx);
       this.reportComposerState();
@@ -1416,7 +1499,11 @@ export class RpcPreviewView {
       for (const column of this.visibleColumns()) this.syncColumnScroll(column);
       if (this.activity && this.splitLayout().open && this.showActivityLabels(this.activity) !== this.activityLabels) this.wake();
       this.syncVisible();
-    } else if (this.livePages?.hide()) this.wakeRich();
+    } else {
+      this.workClock.setActive(false);
+      for (const glide of this.reasoningGlides.values()) glide.last = undefined;
+      if (this.livePages?.hide()) this.wakeRich();
+    }
     this.cx.timer.after(TICK_MS, () => this.tick());
   }
 
@@ -1635,11 +1722,15 @@ export class RpcPreviewView {
     const chat = this.visibleRows(this.chat);
     const activity = this.activity ? (this.splitLayout().open ? this.visibleRows(this.activity)
       : { first: 0, limit: 0, includes: () => false }) : chat;
-    const toolVisible = id => activity.includes(id) || chat.includes(id);
+    const toolVisible = id => activity.includes(id) || chat.includes(id) || inlineTools.has(id);
     const jobs = [];
     const visibleReplies = new Set();
     const clockIds = new Set();
     const controlIds = new Set();
+    const inlineTools = new Set();
+    const activeReasoning = new Set();
+    const workIds = new Set();
+    let animateWork = false;
     for (const column of this.visibleColumns()) {
       const { first, limit } = column === this.chat ? chat : activity;
       for (let i = first; i < column.rows.length && column.starts[i] < limit; i++) {
@@ -1656,6 +1747,22 @@ export class RpcPreviewView {
           controlIds.add(`rpc-disclosure-${row.id}`);
           if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
         }
+        for (const work of row.chatParts ?? []) {
+          if (work.kind !== "work") continue;
+          workIds.add(work.id);
+          if (work.state !== "done") animateWork = true;
+          if (!this.workOpen(work)) continue;
+          for (const member of work.members) {
+            if (member.kind === "reasoning") { activeReasoning.add(member.id); animateWork ||= !!this.reasoningGlides.get(member.id)?.pending; }
+            if (member.kind !== "tool" && member.kind !== "delivery") continue;
+            if (this.canGoTo(member, "clock", column)) clockIds.add(member.id);
+            if (member.kind === "tool") inlineTools.add(member.id);
+            controlIds.add(`rpc-disclosure-${member.id}`);
+            if (this.canGoTo(member, "button", column)) controlIds.add(`rpc-jump-${member.id}`);
+            if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${member.id}`);
+            if (member.kind === "tool" && this.expanded.has(member.id)) this.fetch(this.tools, member, "tool");
+          }
+        }
         if (row.kind === "assistant") for (const part of row.mergedParts ?? [row]) {
           visibleReplies.add(part.id);
           if (!part.rich) continue;
@@ -1665,6 +1772,9 @@ export class RpcPreviewView {
         if (row.kind === "tool" && this.expanded.has(row.id)) this.fetch(this.tools, row, "tool");
       }
     }
+    this.workClock.setActive(animateWork);
+    for (const [id, slot] of this.reasoningGlides) if (!activeReasoning.has(id)) slot.last = undefined;
+    this.syncFocusHandles(this.workFocus, workIds);
     this.syncFocusHandles(this.clockFocus, clockIds);
     this.syncFocusHandles(this.activityControlFocus, controlIds);
     this.toolScrolls.sync(id => toolVisible(id) && this.expanded.has(id), id => {
@@ -1804,21 +1914,25 @@ export class RpcPreviewView {
 
   visibleUsage(row) { return this.display?.showModelUsage === true ? row.usage : undefined; }
 
-  canGoTo(row, trigger) {
+  canGoTo(row, trigger, source) {
     if (row.kind === "extension-notice" || !this.activity || this.display?.turns === false ||
         (trigger === "clock" && !this.visibleClock(row))) return false;
     const mode = this.display?.goTo ?? "both";
     if (mode !== trigger && mode !== "both") return false;
-    const opposite = row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" ? this.chat : this.activity;
+    const opposite = source ? (source === this.chat ? this.activity : this.chat)
+      : row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt" ? this.chat : this.activity;
     return opposite.rows.length > 0 && (opposite === this.chat || this.splitLayout().canOpen);
   }
 
-  goTo(row) {
+  goTo(row, sourceColumn) {
     const restoreEditor = this.goToEditorFocus === row.id;
     this.goToEditorFocus = undefined;
     if (restoreEditor) this.composer?.input.focus();
-    const source = this.activity?.index.has(row.id) ? this.activity : this.chat;
-    const target = rpcCounterpart(source.historyProjection ?? this.projectedRows, row.id);
+    const source = sourceColumn ?? (this.activity?.index.has(row.id) ? this.activity : this.chat);
+    const sourceId = row.chatParts ? row.mergedParts[0]?.id ?? row.chatParts.find(part => part.memberIds?.length)?.memberIds[0] : row.id;
+    const target = sourceColumn === this.chat && row.kind !== "assistant"
+      ? { column: "activity", id: sourceId }
+      : rpcCounterpart(source.historyProjection ?? this.projectedRows, sourceId);
     const column = target ? target.column === "chat" ? this.chat : this.activity : source === this.chat ? this.activity : this.chat;
     if (!column) return;
     if (target && this.landHistoryRow(column, target.id)) return;
@@ -1827,7 +1941,7 @@ export class RpcPreviewView {
   landHistoryRow(column, id) {
     let index = column?.index.get(id);
     if (index === undefined && column === this.chat) {
-      index = column.rows.findIndex(row => row.mergedParts?.some(part => part.id === id));
+      index = column.rows.findIndex(row => row.mergedParts?.some(part => part.id === id) || row.chatParts?.some(part => part.memberIds?.includes(id)));
       if (index >= 0) id = column.rows[index].id;
       else index = undefined;
     }
@@ -1967,7 +2081,7 @@ export class RpcPreviewView {
 
   clockPill(row, clock, t, text = undefined, clickable = true, parent = undefined, column = this.chat) {
     const id = `rpc-clock-${row.id}`;
-    const action = clickable && this.canGoTo(row, "clock");
+    const action = clickable && this.canGoTo(row, "clock", column);
     const label = text ?? div().whitespace_nowrap().child(clock);
     const layers = rpcClockLayers(t, this.turnColors(row, t), parent, this.rowIsHighlighted(row));
     const hot = this.turnHover.owns("clock", row.id);
@@ -1986,7 +2100,7 @@ export class RpcPreviewView {
           this.rememberGoToFocus(row);
           this.rememberPress(id, row, event);
         })
-        .on_click((_event, cx) => { cx.stop_propagation(); this.goTo(row); });
+        .on_click((_event, cx) => { cx.stop_propagation(); this.goTo(row, column); });
     }
     return layers.rest || (row.turn && this.display?.turnHover) ? this.watchTurnPointer(el, row, "clock") : el;
   }
@@ -2018,12 +2132,12 @@ export class RpcPreviewView {
     });
   }
 
-  goToButton(row, t, parent, toolCard = false, visible = true) {
+  goToButton(row, t, parent, toolCard = false, visible = true, column) {
     const id = `rpc-jump-${row.id}`;
     const button = Button.new(id).flex_none().size(ACTION_HEIGHT)
       .rounded(TOOL_RADIUS).cursor_pointer()
       .accessibility_label("Go to")
-      .on_click((_event, cx) => { cx.stop_propagation(); this.goTo(row); })
+      .on_click((_event, cx) => { cx.stop_propagation(); this.goTo(row, column); })
       .child(this.actionWell("go-to", t, id, parent, undefined, toolCard, visible));
     this.keyboardFocus(button, id, el => el.border_2().border_color(t.accent));
     return this.pressAction(this.trackActivityControl(button, id), id, row, true);
@@ -2093,7 +2207,7 @@ export class RpcPreviewView {
     if (row.kind === "tool") {
       return collectToolCopy(offset => this.client.request("copy-tool", { id: row.id, offset }));
     }
-    if (row.mergedParts?.length > 1) return (await Promise.all(row.mergedParts.map(part => this.copySource(part)))).join("\n\n");
+    if (row.chatParts || row.mergedParts?.length > 1) return (await Promise.all((row.mergedParts ?? []).map(part => this.copySource(part)))).join("\n\n");
     if (row.pendingSend) return row.copyText ?? row.text;
     const result = await this.client.request("copy", { id: row.sourceId ?? row.id });
     if (typeof result?.text !== "string") throw new Error(result?.error ?? "Could not copy this message.");
@@ -2145,8 +2259,8 @@ export class RpcPreviewView {
     return this.pressAction(this.trackActivityControl(button, id), id, row);
   }
 
-  activityActions(row, t, surface, open, coverText = false) {
-    const go = this.canGoTo(row, "button");
+  activityActions(row, t, surface, open, coverText = false, column = this.activity) {
+    const go = this.canGoTo(row, "button", column);
     const copy = this.display?.showCopyButtons !== false;
     const terminal = !!this.terminalLink(row);
     if (!go && !copy && !terminal) return null;
@@ -2155,7 +2269,7 @@ export class RpcPreviewView {
     const visible = open || this.activityControlsVisible(row);
     const actions = h_flex().flex_none().h(this.toolHeight()).items_center()
       .when(terminal, el => el.child(this.terminalButton(row, t, surface, visible)))
-      .when(go, el => el.child(this.goToButton(row, t, surface, false, visible)))
+      .when(go, el => el.child(this.goToButton(row, t, surface, false, visible, column)))
       .when(copy, el => el.child(this.copyButton(row, t, surface, visible)))
       .when(!copy && go && row.kind === "tool", el => el.pr(ACTION_HEIGHT));
     if (!coverText || open) return actions;
@@ -2193,7 +2307,7 @@ export class RpcPreviewView {
     const compact = this.activityTextWidth(width, false, column) < NARROW_ACTIVITY_BODY_MIN;
     const base = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, base);
-    const jump = this.canGoTo(row, "clock");
+    const jump = this.canGoTo(row, "clock", column);
     const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id, column);
     const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
       .when(open, el => el.bg(base).rounded(TOOL_RADIUS));
@@ -2218,7 +2332,7 @@ export class RpcPreviewView {
         .when(!!status, el => el.child(this.deliveryLabel(status, div().flex_none().text_color(t.muted))))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface, column)));
-    const actions = this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr);
+    const actions = this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr, column);
     if (actions) header.child(actions);
     this.watchTurnPointer(header, row, "header");
     card.child(header);
@@ -2343,9 +2457,9 @@ export class RpcPreviewView {
       .when(!!clock, header => header.child(this.clockPill(row, clock, t, undefined, true, parent)
         .when(row.kind === "user" && !usage, el => el.mr(-CLOCK_OUTSET))
         .when(row.kind !== "user" || !!usage, el => el.ml(-CLOCK_OUTSET - CLOCK_INK_PAD))))
-      .when(!clock && row.streaming && this.display?.showTimestamps !== false, header => header.child(this.skeleton(t, SKELETON_CLOCK_WIDTH)))
+      .when(!row.chatParts && !clock && row.streaming && this.display?.showTimestamps !== false, header => header.child(this.skeleton(t, SKELETON_CLOCK_WIDTH)))
       .when(!!usage, header => header.child(div().min_w(0).truncate().text_color(t.muted).tooltip(usage).child(usage)))
-      .when(!usage && row.usagePending && this.display?.showModelUsage === true, header => header.child(this.skeleton(t, SKELETON_USAGE_WIDTH)));
+      .when(!row.chatParts && !usage && row.usagePending && this.display?.showModelUsage === true, header => header.child(this.skeleton(t, SKELETON_USAGE_WIDTH)));
   }
 
   syncTypography() {
@@ -2801,7 +2915,7 @@ export class RpcPreviewView {
   /** `shown` is the row as the label reads it: the same call, with the state of the terminals it started (rpc-terminal-rows.js). */
   activityHeader(row, open, width, t, surface, endInset = 0, shown = row, column = this.activity) {
     const clock = this.visibleClock(row);
-    const jump = this.canGoTo(row, "clock");
+    const jump = this.canGoTo(row, "clock", column);
     const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id, column);
     // The controls live beside the name, not beside the full disclosure.
     const actionWidth = this.activityActionWidth(row);
@@ -2899,8 +3013,9 @@ export class RpcPreviewView {
         // Keep the new lines where the disclosure was, not at the moved button.
         this.setColumnFollow(column, false);
         column.pendingScroll = true;
-        const i = column.index.get(row.id);
-        const reveal = { id: row.id, at: column.scroll.offset().y - column.starts[i], before: column.measured[i] };
+        const i = column.index.get(row.id) ?? column.rows.findIndex(owner => owner.chatParts?.some(part => part.memberIds?.includes(row.id)));
+        if (i < 0) return;
+        const reveal = { id: column.rows[i].id, at: column.scroll.offset().y - column.starts[i], before: column.measured[i] };
         column.toolReveal = reveal;
         this.cx.timer.after(500, () => {
           if (column.toolReveal === reveal) column.toolReveal = undefined;
@@ -2932,7 +3047,7 @@ export class RpcPreviewView {
         return this.pressAction(this.keyboardFocus(button, id, style => style.border_2().border_color(actionTheme.accent)), id, row);
       },
     };
-    const controls = activity ? this.activityActions(row, t, headerSurface, open)
+    const controls = activity ? this.activityActions(row, t, headerSurface, open, false, column)
       : chatAskCopy ? this.copyButton(row, t, headerSurface, true) : null;
     if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
     if (typedHeader) {
@@ -3070,10 +3185,18 @@ export class RpcPreviewView {
     } else if (row.kind === "assistant") {
       const body = v_flex().w_full().min_w(0).gap(PART_GAP)
         .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
-      for (const part of row.mergedParts ?? [row]) {
+      for (const part of row.chatParts ?? row.mergedParts ?? [row]) {
+        if (part.kind === "work") {
+          body.child(this.paintWork(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, ctx, mono, !!bubbleColor));
+          continue;
+        }
+        if (part.kind !== "assistant") {
+          body.child(paintRole(div().w_full().min_w(0), this.bodyRole(column)).text_color(t.muted).child(part.text ?? ""));
+          continue;
+        }
         const data = this.replies.get(part.id)?.data;
         const reply = typeof data?.markdown === "string" && (data.markdown === part.text || !part.streaming) ? data : { markdown: part.text };
-        const partBody = part.placeholder ? this.skeleton(t, SKELETON_BODY_WIDTH)
+        const partBody = !row.chatParts && part.placeholder ? this.skeleton(t, SKELETON_BODY_WIDTH)
           : this.renderReply({ diagrams: this.diagrams }, { id: part.id, m: { replyStreaming: !!part.rich && (!!part.streaming || !part.saved) } }, reply, Math.max(1, width - (bubbleColor ? 2 * CARD_INSET : 0)), ctx, {
             pages: this.livePages && typeof data?.markdown === "string" && reply === data ? this.livePages : undefined,
             headerHeight,
@@ -3431,6 +3554,9 @@ export class RpcPreviewView {
         expandedTool || row.kind === "user" && row.imageCount ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
           this.detailState.drag?.name, focusedByPointer] : null,
+        row.chatParts ? [this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
+          this.workFocus.has(part.id), part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
+          part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.rowVersion(this.tools.get(member.id)?.data)])] : null)] : null,
         rich ? [(row.mergedParts ?? [row]).map(part => this.rowVersion(this.replies.get(part.id)?.data)), this.richRevision, this.imageRevision] : null,
       ]));
     }

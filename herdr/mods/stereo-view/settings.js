@@ -26,6 +26,7 @@ export function settingGroups(p) {
       row("compactTools", "Finished tool calls", bool, ["one line", "full"]),
       row("groupTools", "Repeated tool calls", bool, ["merge", "separate"]),
       row("nestedTree", "Codemode calls", bool, ["tree", "raw output"]),
+      { ...row("liveWorkGroup", "Live work group (GUI v2)", ["hidden", "shown", "shown-then-hides"], ["hidden", "shown", "shown then hides"]), value: p.liveWorkGroup ?? "hidden" },
       row("streamTools", "Running tool calls", bool, ["full", "one line"]),
       row("streamDelay", "Fold finished calls after", [...new Set([...DELAYS, p.streamDelay])].sort((a, b) => a - b)),
       row("showToolDurations", "Tool durations", bool),

@@ -709,7 +709,6 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
       busy = true;
       wake();
     } else if (event.type === "agent_settled") {
-      history.settlePendingChat();
       reportHistory("agent_settled");
       sendQueue.settle();
       const revision = ++activityRevision;
