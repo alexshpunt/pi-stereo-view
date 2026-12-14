@@ -147,7 +147,8 @@ type WireRow = {
   id: string; kind: string; text?: string; turn?: number; thoughtHtml?: string; rich?: boolean; saved?: boolean; streaming?: boolean; truncated?: boolean; textVersion?: number;
   timestamp?: number; clock?: string; usage?: string; responseUsage?: string; name?: string; startedAt?: number; startSource?: "recorded" | "observed"; version?: number;
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true;
-  title?: string; caption?: string; herdr?: true;
+  title?: string; caption?: string; herdr?: true; stopReason?: string; chatOnly?: true; customType?: string;
+  parentToolCallId?: string; requestId?: string; noticeStatus?: string; agentKind?: "replica" | "sub-agent"; sender?: { name?: string; address?: string };
   lane?: "chat"; severity?: import("../src/rpc-f-notices.ts").NoticeSeverity;
   pendingSend?: PendingSend; sendReceipt?: SendReceipt; receiptClock?: string; imageCount?: number;
   /** Pi's id of a tool call and the saved endings of the background terminals it started (terminal rows, LPT-2256). */
@@ -162,7 +163,7 @@ function summarize(row: HistoryRow, version: number, textVersion = 0): WireRow {
     const clock = timestampLabel(row.startedAt) || (owner ? `~${owner}` : "");
     return { id: row.id, kind: row.kind, name: row.name, turn: row.turn, callId: row.callId,
       startedAt: row.startedAt, startSource: row.startSource, clock, usage: row.usage, responseUsage: row.responseUsage,
-      placeholder: row.placeholder, usagePending: row.usagePending,
+      placeholder: row.placeholder, usagePending: row.usagePending, stopReason: row.stopReason,
       terminals: row.terminals, ...toolCallHeader(row), version };
   }
   if (row.kind === "reasoning") {
@@ -172,7 +173,7 @@ function summarize(row: HistoryRow, version: number, textVersion = 0): WireRow {
     return {
       id: row.id, kind: row.kind, turn: row.turn, text, truncated: clean !== original || clean !== text || !!row.textSpans?.length, textVersion, thoughtHtml: inertThoughtHtml(text), saved: !!row.entryId,
       streaming: row.streaming, timestamp: row.timestamp, clock: timestampLabel(row.timestamp), usage: row.usage,
-      placeholder: row.placeholder, usagePending: row.usagePending, clockPending: row.clockPending, usageOnly: row.usageOnly,
+      placeholder: row.placeholder, usagePending: row.usagePending, clockPending: row.clockPending, usageOnly: row.usageOnly, stopReason: row.stopReason,
     };
   }
   const { entryId, copyText: _copyText, textSpans: _textSpans, userImages, ...textRow } = row;
@@ -192,7 +193,7 @@ function sameUserImages(a: import("../src/rpc-preview-history.ts").ContentBlock[
 }
 
 function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
-  if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn || !!a.textSpans?.length !== !!b.textSpans?.length) return false;
+  if (!a || a.kind !== b.kind || a.id !== b.id || a.turn !== b.turn || a.stopReason !== b.stopReason || !!a.textSpans?.length !== !!b.textSpans?.length) return false;
   if (a.kind === "tool" && b.kind === "tool") {
     return a.name === b.name && a.status === b.status && a.args === b.args && a.resultEntryId === b.resultEntryId && a.placeholder === b.placeholder && a.usagePending === b.usagePending &&
       a.startedAt === b.startedAt && a.startSource === b.startSource && a.ownerTimestamp === b.ownerTimestamp &&
@@ -210,7 +211,9 @@ function sameRow(a: HistoryRow | undefined, b: HistoryRow): boolean {
       a.placeholder === b.placeholder && a.usagePending === b.usagePending && a.clockPending === b.clockPending && a.usageOnly === b.usageOnly;
   }
   if (a.kind === "session-card" && b.kind === "session-card" &&
-      (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr)) return false;
+      (a.title !== b.title || a.caption !== b.caption || a.herdr !== b.herdr || a.customType !== b.customType ||
+       a.parentToolCallId !== b.parentToolCallId || a.requestId !== b.requestId || a.noticeStatus !== b.noticeStatus || a.agentKind !== b.agentKind || a.chatOnly !== b.chatOnly ||
+       a.sender?.name !== b.sender?.name || a.sender?.address !== b.sender?.address)) return false;
   return a.kind !== "tool" && a.kind !== "reasoning" && b.kind !== "tool" && b.kind !== "reasoning" &&
     a.text === b.text && a.severity === b.severity && a.copyText === b.copyText && sameUserImages(a.userImages, b.userImages) &&
     JSON.stringify(a.fileAttachments) === JSON.stringify(b.fileAttachments) && JSON.stringify(a.queuedPreviews) === JSON.stringify(b.queuedPreviews) && a.streaming === b.streaming &&

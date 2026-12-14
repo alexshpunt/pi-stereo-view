@@ -6,6 +6,14 @@ export type ChatSourceRow = (RpcPreviewRow | RpcDeliveryRow | RpcSendActivityRow
   usageOnly?: boolean;
   startedAt?: number;
   durationMs?: number;
+  stopReason?: string;
+  callId?: string;
+  customType?: string;
+  chatOnly?: true;
+  parentToolCallId?: string;
+  requestId?: string;
+  agentKind?: 'replica' | 'sub-agent';
+  sender?: { name?: string; address?: string };
 };
 
 /** Request lifecycle supplied by the caller; timestamps are epoch milliseconds. */
@@ -22,7 +30,11 @@ export type ChatWorkRow = {
   /** Positive finished duration in milliseconds, if known. */
   duration?: number;
 };
-export type ChatAgentTurn = { id: string; kind: 'agent'; parts: (ChatSourceRow | ChatWorkRow)[] };
+/** A folded group uses the first member's kind and sender. Times are epoch milliseconds. */
+export type ChatCommunicationRow = { id: string; kind: 'communication'; memberIds: string[];
+  communicationKind: 'message' | 'replica' | 'sub-agent' | 'agents-stopped' | 'answer';
+  sender?: { name?: string; address?: string }; startedAt?: number; endedAt?: number; duration?: number };
+export type ChatAgentTurn = { id: string; kind: 'agent'; parts: (ChatSourceRow | ChatWorkRow | ChatCommunicationRow)[] };
 export type ChatSequenceRow = ChatSourceRow | ChatAgentTurn;
 
 /** Derive one agent bubble per user/steer turn and inline work groups. */

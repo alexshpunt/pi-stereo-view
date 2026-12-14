@@ -1141,7 +1141,7 @@ export class RpcPreviewView {
       return { lane, projected };
     }
     const lane = collapseErrorRows(projected.filter(row => {
-      if (this.usageOnlyRow(row)) return false;
+      if (this.usageOnlyRow(row) || row.chatOnly) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
       return row.kind !== "reasoning" && row.kind !== "delivery" && !row.pendingSend;

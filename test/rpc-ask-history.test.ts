@@ -63,6 +63,33 @@ describe("completed asks in RPC history", () => {
     } finally { assets.close(); }
   });
 
+  test("projects a chat-only answer at its journal time both live and after reload", () => {
+    const saved = completion(answered);
+    const live = loadQueued();
+    live.refreshWindowAsk([call, queued, receipt, saved]);
+    const answer = live.rows().find(row => row.kind === 'session-card' && row.customType === 'stereo-ask-answer');
+    if (!answer || answer.kind !== 'session-card') throw new Error('Missing answer');
+    expect(answer).toMatchObject({ timestamp: Date.parse(saved.timestamp!), parentToolCallId: 'tool1', chatOnly: true });
+    expect(answer?.text).toContain('West bench');
+    const replay = new RpcPreviewHistory();
+    replay.commit({ entries: [call, queued, receipt, saved], leafId: saved.id });
+    expect(replay.rows().find(row => row.kind === 'session-card' && row.customType === 'stereo-ask-answer')).toMatchObject({
+      timestamp: Date.parse(saved.timestamp!), parentToolCallId: 'tool1', chatOnly: true, text: answer?.text,
+    });
+  });
+
+  test("places an answer after an in-flight message that started first", () => {
+    const history = loadQueued();
+    history.receive({ type: "message_start", message: { role: "assistant", content: [{ type: "thinking", thinking: "Thinking" }] } });
+    const saved = completion(answered);
+    history.refreshAskCompletions({ entries: [saved], leafId: saved.id }, history.cursor);
+    const rows = history.rows();
+    const reasoning = rows.findIndex(row => row.kind === "reasoning");
+    const answer = rows.findIndex(row => row.kind === "session-card" && row.customType === "stereo-ask-answer");
+    expect(reasoning).toBeGreaterThanOrEqual(0);
+    expect(answer).toBeGreaterThan(reasoning);
+  });
+
   test("a real blocking result uses the same presentation and its recorded duration", () => {
     const history = new RpcPreviewHistory();
     const final: Entry = { ...receipt, parentId: call.id,

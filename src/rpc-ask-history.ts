@@ -9,7 +9,7 @@ const time = (value: string | undefined) => value === undefined ? NaN : Date.par
 const text = (value: unknown) => typeof value === "string" ? stripTerminalSequences(value) : undefined;
 
 type AskResult = Record<string, unknown> & { cancelled: boolean; questions: unknown[]; answers: Record<string, unknown> };
-type Completion = { requestId: string; details: AskResult; durationMs?: number };
+type Completion = { requestId: string; details: AskResult; entry: Entry; durationMs?: number };
 
 function askResult(value: unknown): AskResult | undefined {
   const data = record(value);
@@ -23,7 +23,7 @@ export function completedAsk(row: ToolRow): AskResult | undefined {
 
 export function savedAskCompletions(branch: readonly Entry[]): ReadonlyMap<string, Completion> {
   const requests = new Map<string, { callId?: string; start: number } | null>();
-  const results = new Map<string, { details?: AskResult; end: number } | null>();
+  const results = new Map<string, { details?: AskResult; end: number; entry: Entry } | null>();
   for (const entry of branch) {
     if (entry.type !== "custom" || (entry.customType !== "ask:queued" && entry.customType !== "ask:queue-completed")) continue;
     const data = record(entry.data);
@@ -33,7 +33,7 @@ export function savedAskCompletions(branch: readonly Entry[]): ReadonlyMap<strin
       if (data.version !== 1) continue;
       requests.set(requestId, requests.has(requestId) ? null : { callId: string(data.toolCallId), start: time(entry.timestamp) });
     } else if (requests.has(requestId)) {
-      results.set(requestId, results.has(requestId) ? null : { details: askResult(data.result), end: time(entry.timestamp) });
+      results.set(requestId, results.has(requestId) ? null : { details: askResult(data.result), end: time(entry.timestamp), entry });
     }
   }
   const byCall = new Map<string, Completion>();
@@ -47,7 +47,7 @@ export function savedAskCompletions(branch: readonly Entry[]): ReadonlyMap<strin
     const outcome = results.get(requestId);
     if (!outcome?.details) continue;
     const durationMs = outcome.end - start;
-    byCall.set(callId, { requestId, details: outcome.details,
+    byCall.set(callId, { requestId, details: outcome.details, entry: outcome.entry,
       ...(Number.isFinite(durationMs) && durationMs >= 0 ? { durationMs } : {}) });
   }
   for (const callId of ambiguous) byCall.delete(callId);
@@ -61,6 +61,21 @@ export function withAskCompletion(row: ToolRow, completions: ReadonlyMap<string,
   const receipt = record(row.result?.details);
   if (!saved || receipt?.status !== "queued" || receipt.requestId !== saved.requestId) return row;
   return { ...row, result: { details: saved.details }, durationMs: saved.durationMs };
+}
+
+/** Entries are already validated and de-duplicated by savedAskCompletions. */
+export function askAnswerMessages(completions: ReadonlyMap<string, Completion>) {
+  return new Map([...completions].map(([callId, completion]) => {
+    const preview = askResultPreview(completion.details);
+    const lines = completion.details.cancelled ? ["Question cancelled"] : [
+      ...preview.questions.map(question => [question.label, question.answer, question.note].filter(Boolean).join(": ")),
+      preview.comment,
+    ].filter((line): line is string => !!line);
+    return [completion.entry.id, { entry: completion.entry, message: {
+      role: "custom", display: true, customType: "stereo-ask-answer", content: lines.join("\n") || "Answer received",
+      details: { parentToolCallId: callId, requestId: completion.requestId },
+    } }] as const;
+  }));
 }
 
 function own(object: Record<string, unknown>, key: string): unknown {
