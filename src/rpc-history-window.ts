@@ -1,4 +1,4 @@
-import { MAX_HISTORY_ENTRIES, RpcHistoryIndex, type HistoryPointer, type HistoryRange, type IndexPage, type IndexState, type ToolLink } from "./rpc-history-index.ts";
+import { MAX_HISTORY_ENTRIES, RpcHistoryIndex, type RpcHistoryIndexPool, type HistoryPointer, type HistoryRange, type IndexPage, type IndexState, type ToolLink } from "./rpc-history-index.ts";
 import { HistorySnapshot, HistorySourceChanged, type SessionBoundary } from "./rpc-history-jsonl.ts";
 import { readHistoryRecord } from "./rpc-history-record.ts";
 import type { HistoryHead } from "./rpc-history-head.ts";
@@ -36,6 +36,7 @@ async function waitForIndex(indexing?: Promise<IndexState>, signal?: AbortSignal
 export class RpcHistoryWindowSource {
   private readonly file: string;
   private readonly root: string;
+  private readonly pool?: RpcHistoryIndexPool;
   private index?: RpcHistoryIndex;
   private desired?: IndexTarget;
   private indexed?: IndexTarget;
@@ -44,9 +45,10 @@ export class RpcHistoryWindowSource {
   private progressListeners = new Set<(bytes: number) => void>();
   private closed = false;
 
-  constructor(file: string, root: string) {
+  constructor(file: string, root: string, pool?: RpcHistoryIndexPool) {
     this.file = file;
     this.root = root;
+    this.pool = pool;
   }
 
   indexHead(head: HistoryHead, progress?: (n: number) => void): Promise<IndexState> {
@@ -60,7 +62,7 @@ export class RpcHistoryWindowSource {
   private async build(progress?: (n: number) => void) {
     while (!this.closed && this.desired && this.indexed !== this.desired) {
       const target = this.desired;
-      this.index ??= new RpcHistoryIndex(this.file, this.root);
+      this.index ??= new RpcHistoryIndex(this.file, this.root, this.pool);
       this.state = await this.index.ensure(target.boundary, target.leafId, bytes => {
         progress?.(bytes);
         for (const listener of this.progressListeners) listener(bytes);
