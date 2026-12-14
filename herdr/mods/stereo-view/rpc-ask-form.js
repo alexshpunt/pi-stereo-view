@@ -141,7 +141,7 @@ export class AskFormOccupant {
   /** The form is in the dock or over the pane; in the sheet it lives in a window of the kit and the dock shows nothing. */
   visible() {
     const flow = this.controller.flow();
-    return flow !== undefined && this.ui.size(flow.flowId) !== "sheet";
+    return flow !== undefined && this.ui.size(flow.flowId) !== "sheet" && !(this.inPanel?.() && this.ui.size(flow.flowId) === "dock");
   }
 
   /** The room an exclusive form leaves above it: a form the reader dragged taller keeps only two rows of the feed. */
@@ -273,9 +273,10 @@ export class AskFormOccupant {
     const trailPill = queue.pill("trail");
     const lineOne = h_flex().w_full().min_w(0).items_center().gap(6).child(title);
     if (titlePill) lineOne.child(titlePill);
-    lineOne.child(ctx.iconButton("rpc-ask-sheet", "ask-sheet", "Open as a sheet", () => this.setSize("sheet"), { always: true }))
-      .child(ctx.iconButton("rpc-ask-max", "ask-max", "Maximize", () => this.setSize("max"), { always: true }))
-      .child(queue.dismiss());
+    lineOne.child(ctx.iconButton("rpc-ask-sheet", "ask-sheet", "Open as a sheet", () => this.setSize("sheet"), { always: true }));
+    if (base.placement !== "panel") lineOne.child(ctx.iconButton("rpc-ask-max", "ask-max", "Maximize", () => this.setSize("max"), { always: true }));
+    if (base.placement === "panel") lineOne.child(ctx.iconButton("rpc-ask-fold", "ask-close", "Show History", () => base.foldPanel(), { always: true }));
+    else lineOne.child(queue.dismiss());
     if (trailPill) trail.child(trailPill);
     const header = v_flex().id("rpc-ask-header").w_full().flex_none().min_w(0)
       .on_size_change(measured => { this.headerHeight = measured.height / (settings().zoom || 1); })
@@ -319,16 +320,17 @@ export class AskFormOccupant {
     const root = v_flex().id("rpc-ask-form").relative().w_full().min_w(0).rounded(RADIUS).overflow_hidden().bg(surface)
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(stale, el => el.opacity(STALE_OPACITY))
-      .when(sized === undefined, el => el.max_h(cap)).when(sized !== undefined, el => el.h(sized).flex_none())
+      .when(base.placement === "panel", el => el.h_full().flex_1().min_h(0))
+      .when(base.placement !== "panel" && sized === undefined, el => el.max_h(cap)).when(base.placement !== "panel" && sized !== undefined, el => el.h(sized).flex_none())
       .child(header).child(queue.list() ?? div()).child(viewportBody).child(this.footer(form, onReview, ctx, text, active))
-      .child(this.handle(ctx, sized))
+      .when(base.placement !== "panel", el => el.child(this.handle(ctx, sized)))
       .when(Boolean(menu), el => el.child(menu));
     return this.trackForm(root, ctx);
   }
 
   /** Sample the last completed layout, including scrollbar drags that move no form control. */
   syncBodyScroll() {
-    if (!this.visible() || this.size() !== "dock") return;
+    if (!this.controller.flow() || this.size() !== "dock") return;
     const height = this.bodyScroll.viewport_size().height;
     if (height <= 0) return;
     const offset = this.bodyScroll.offset().y;
@@ -728,6 +730,7 @@ export class AskFormOccupant {
         .child(div().flex_1())
         .child(ctx.button("rpc-ask-submit", "Submit answers", () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
     } else {
+      if (ctx.placement === "panel") actions.child(ctx.button("rpc-ask-cancel", "Cancel", () => controller.dismiss("Cancel", { cancel: true }), { danger: true }));
       if (lead) actions.child(paintRole(text().flex_none().px(4), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(lead));
       actions.child(div().flex_1())
         .when(!ctx.page, el => el.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()))))

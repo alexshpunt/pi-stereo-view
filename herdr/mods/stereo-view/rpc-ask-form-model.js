@@ -526,13 +526,13 @@ export class AskFormController {
   // Answer and cancel ---------------------------------------------------------------------------------
 
   /** Cancel from the question steps, confirming first when typed text would be discarded. */
-  dismiss(control = "×") {
+  dismiss(control = "×", { cancel = false } = {}) {
     const flow = this.flow();
     const form = this.form();
     if (!flow || !this.canAct(form)) return;
     this.#leave(form);
     // A queued form is not cancelled by the header's button or Escape: they put the whole queue aside, drafts kept.
-    if (this.queue.isBackground(flow)) { void this.queue.putAside(); return; }
+    if (!cancel && this.queue.isBackground(flow)) { void this.queue.putAside(); return; }
     if (this.behaviour.confirmDismissWhenDirty && hasTypedText(form) && form.guard !== "dismiss") {
       form.guard = "dismiss";
       form.notice = `Your draft answers and notes will be lost. Press ${control} again to discard.`;

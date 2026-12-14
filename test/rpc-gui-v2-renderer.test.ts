@@ -749,6 +749,10 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
     expect(typeof value, `${name} on ${node.identifier ?? node.kind}`).toBe("number");
     return value as number;
   };
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  let frame = () => {};
+  view.cx.timer.after = (_delay: number, callback: () => void) => { frame = callback; };
   try {
     for (const open of [true, false]) {
       syncVisible();
@@ -777,9 +781,13 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
       // Both controls start at the top; their horizontal intervals must be disjoint even there.
       expect(toggleLeft).toBeGreaterThanOrEqual(split.chatWidth - right);
       expect(toggleLeft + toggleWidth).toBeGreaterThanOrEqual(split.chatWidth - right);
-      if (open) toggle.fire("on_click", {}, { stop_propagation() {} });
+      if (open) {
+        toggle.fire("on_click", {}, { stop_propagation() {} });
+        now += 320;
+        frame();
+      }
     }
-  } finally { close(); }
+  } finally { clock.mockRestore(); close(); }
 });
 
 const appearance = [
@@ -882,12 +890,20 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
           questions: [{ id: "bench", label: "Bench" }],
           answers: { bench: { values: ["west"], labels: ["West bench"] } } } } },
     ];
-    const { draw, syncVisible, drain, close } = renderSession(theme, width, rows);
+    const { draw, view, syncVisible, drain, close } = renderSession(theme, width, rows);
     const contents = () => [...draw().walk()].flatMap(node => node.nodes.filter((item): item is string => typeof item === "string"));
     const hasAsk = () => [...draw().walk()].some(node => node.identifier === "rpc-tool-ask");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let frame = () => {};
+    view.cx.timer.after = (_delay: number, callback: () => void) => { frame = callback; };
     try {
       syncVisible();
-      const toggleActivity = () => draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+      const toggleActivity = () => {
+        draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
+        now += 320;
+        frame();
+      };
       expect(hasAsk()).toBe(true);
       toggleActivity();
       expect(hasAsk()).toBe(false);
@@ -908,7 +924,7 @@ describe.each(appearance)("GUI v2 $theme at $width DIP Activity", ({ theme, widt
       toggleActivity();
       expect(hasAsk()).toBe(true);
       expect(contents().filter(text => text === "Note · Keep both entrances clear.")).toHaveLength(1);
-    } finally { close(); }
+    } finally { clock.mockRestore(); close(); }
   });
   test("keeps saved custom notices in Activity when the Activity lane is hidden", () => {
     const timestamp = Date.parse("2026-12-08T12:02:43.261Z");

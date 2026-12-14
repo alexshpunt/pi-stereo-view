@@ -247,7 +247,11 @@ export class RpcPreviewView {
         this.chat.pendingScroll = true;
       }) : undefined;
     this.splitState = readRpcSplitState(this.splitStorage, this.splitPane);
+    this.panelKey = undefined;
+    this.panelFolded = false;
+    this.panelAutoOpen = false;
     this.splitToggleFocus = this.activity ? cx.focus_handle() : undefined;
+    this.questionsToggleFocus = this.activity ? cx.focus_handle() : undefined;
     if (this.activity) cx.bind_keys([
       { keystroke: "tab", action: NEXT_CONTROL, context: PREVIEW_TAB_CONTEXT },
       { keystroke: "shift-tab", action: PREVIOUS_CONTROL, context: PREVIEW_TAB_CONTEXT },
@@ -318,7 +322,7 @@ export class RpcPreviewView {
     });
     // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.askContextChanged(); this.askAnswer?.sync(); this.wake(false); },
+      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.askContextChanged(); this.askAnswer?.sync(); this.syncPanel(); this.wake(false); },
       onResync: () => this.client?.subscribeAsk(),
     });
     // The full context of a question (read in pages) and the images of an answer (staged in the extension), slice C of the ask form.
@@ -331,7 +335,7 @@ export class RpcPreviewView {
     this.askForm = new AskFormController({
       store: this.asks,
       call: askCall,
-      wake: () => { this.askAnswer?.sync(); this.wake(false); },
+      wake: () => { this.askAnswer?.sync(); this.syncPanel(); this.wake(false); },
       after: (ms, task) => this.cx.timer.after(ms, task),
       images: this.askImages,
       contexts: this.askContexts,
@@ -363,6 +367,8 @@ export class RpcPreviewView {
       onOpen: item => this.openTerminal(item.id, { kind: "dock", id: item.id }),
       focusHandle: id => this.dockItemFocus.get(id),
     });
+    const terminalPreference = this.terminalDock.preferredMode.bind(this.terminalDock);
+    this.terminalDock.preferredMode = () => this.panelAvailable() && this.panelKey && !this.panelFolded ? "strip" : terminalPreference();
     this.dockHost.register(this.terminalDock);
     // Floating windows (window kit v1): this view is the host that places them; the occupant that owns a kind defines it.
     this.formBox = new FormBox();
@@ -389,9 +395,13 @@ export class RpcPreviewView {
     Object.defineProperty(this.askForm, "answerInComposer", { configurable: true, get: () => this.askAnswer.available() });
     // `context` is what the occupant draws with outside the dock: the sheet lives in a window of the kit.
     this.askOccupant = new AskFormOccupant({ controller: this.askForm, context: () => this.dockContext(this.dockPlacement(), theme()) });
+    this.askOccupant.inPanel = () => this.panelAvailable();
     this.dockHost.register(this.askOccupant);
     // The put-aside queue’s "Resume questions" strip (LPT-2300).
-    this.dockHost.register(new AskResumeStrip({ controller: this.askForm }));
+    const resumeStrip = new AskResumeStrip({ controller: this.askForm });
+    const resumeVisible = resumeStrip.visible.bind(resumeStrip);
+    resumeStrip.visible = () => (!this.panelAvailable() || !this.askForm.flow()) && resumeVisible();
+    this.dockHost.register(resumeStrip);
     this.terminalPopupHost = createTerminalPopupHost({
       store: this.terminals,
       // The popup outlives a reconnect of the hub socket: it asks the current client every time.
@@ -717,6 +727,7 @@ export class RpcPreviewView {
     for (const handle of this.dockFocus.values()) handle.release();
     this.dockFocus.clear();
     this.splitToggleFocus?.release();
+    this.questionsToggleFocus?.release();
     this.startup?.close();
     this.toolScrolls.clear();
     this.toolImageFocus.clear();
@@ -826,6 +837,7 @@ export class RpcPreviewView {
     this.display = display;
     this.displayKey = displayKey;
     const dialogChanged = this.dialog.update(this.historyOnly ? undefined : dialog);
+    if (dialogChanged) this.syncPanel();
     let changed = false;
     const stateChanged = !this.ready || this.busy !== busy || this.failure !== failure || this.refreshFailure !== refreshFailure;
     const composerChanged = JSON.stringify(this.composerState) !== JSON.stringify(composer);
@@ -1734,8 +1746,8 @@ export class RpcPreviewView {
 
   /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
   syncDock() {
-    if (!this.activity) return;
     this.askOccupant?.syncBodyScroll();
+    if (!this.activity) return;
     const shown = this.dockHost.shown;
     if (shown !== this.dockWasShown) {
       this.dockWasShown = shown;
@@ -1780,7 +1792,7 @@ export class RpcPreviewView {
     const formKeys = flow ? [
       ...askFocusKeys(flow),
       // Window sizes (slice W): the controls that change them, the handle, and the page layout's own controls.
-      "rpc-ask-sheet", "rpc-ask-max", "rpc-ask-restore", "rpc-ask-handle", "rpc-ask-back",
+      "rpc-ask-sheet", "rpc-ask-max", "rpc-ask-restore", "rpc-ask-handle", "rpc-ask-back", "rpc-ask-fold",
       ...questions.flatMap((question, qi) => [
         `rpc-ask-q${qi}-note`, `rpc-ask-q${qi}-type`, `rpc-ask-q${qi}-own-edit`, `rpc-ask-q${qi}-context-open`,
         ...Array.from({ length: question.options.length + 1 }, (_, oi) => `rpc-ask-q${qi}-option-${oi}`),
@@ -1816,7 +1828,8 @@ export class RpcPreviewView {
   dockContext(placement, t) {
     return {
       // `width` is the width of the column the dock sits in (the Activity column, or the whole pane above the composer).
-      t, typography: this.type, placement, width: placement === "activity" ? this.splitLayout().activityWidth || this.width : this.width,
+      t, typography: this.type, placement, width: placement === "activity" || placement === "panel" ? this.splitLayout().activityWidth || this.width : this.width,
+      foldPanel: () => this.foldPanel(),
       wake: () => this.wake(false),
       // The floating-window kit (window kit v1) and the tracker an occupant reports its rectangle to (windows open beside it).
       windows: this.windowKit, formBox: this.formBox,
@@ -3082,7 +3095,7 @@ export class RpcPreviewView {
     if (!flow || flow.toolCallId !== row.callId || this.askForm.finished.has(flow.flowId)) return undefined;
     const open = this.askForm.flow()?.flowId === flow.flowId;
     const askStatus = flow.background && this.asks.aside ? "aside" : !open ? "queued"
-      : flow.background ? "waiting" : "reply required";
+      : this.panelFolded ? "Waiting for your answer" : flow.background ? "waiting" : "reply required";
     return { ...row, askStatus, status: open ? "running" : "queued", hint: flow.title ?? "Questions" };
   }
 
@@ -3100,7 +3113,8 @@ export class RpcPreviewView {
     const firstLineEndInset = showActions ? reserved : 0;
     const firstLineActionOverlay = showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false, column);
-    const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay, singleLine: true, hideCallStatus: true,
+    const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay,
+      singleLine: shown.askStatus !== "Waiting for your answer", hideCallStatus: true,
       paintCallNamePlaceholder: row.placeholder ? () => this.skeleton(t, SKELETON_TOOL_WIDTH) : undefined,
       paintResponseUsage: this.display?.showModelUsage === true ? (row.responseUsage
         ? () => this.responseUsageMetric(row, t) : row.usagePending ? () => this.skeleton(t, SKELETON_USAGE_WIDTH) : undefined) : undefined };
@@ -3188,7 +3202,8 @@ export class RpcPreviewView {
       width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0), column), hideCallStatus: true };
     const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
     const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
-      .when(open || failed, el => el.rounded(TOOL_RADIUS))
+      .when(open || failed || shown.askStatus === "Waiting for your answer", el => el.rounded(TOOL_RADIUS))
+      .when(shown.askStatus === "Waiting for your answer", el => el.bg(t.hover))
       .when(failed || (open && !activityRow), el => el.bg(expandedSurface));
     const header = h_flex().w_full().min_w(0).items_start().relative();
     if (!typedHeader && headerHot) {
@@ -3208,6 +3223,10 @@ export class RpcPreviewView {
       .accessibility_label(label)
       .tooltip(label)
       .on_click(() => {
+        if (activityRow && this.panelFolded && this.shownAskRow(row) && this.askForm.flow()?.toolCallId === row.callId) {
+          this.unfoldPanel();
+          return;
+        }
         this.toggleDisclosure(column, row);
         if (!open && this.client && !this.client.closed) this.fetch(this.tools, row, "tool");
         this.syncVisible();
@@ -3510,8 +3529,96 @@ export class RpcPreviewView {
       .child(slot);
   }
 
+  panelAvailable() {
+    return !!this.activity && rpcSplitLayout(this.width, { ...this.splitState, open: true }).canOpen;
+  }
+
+  syncPanel() {
+    const flow = this.askForm?.flow();
+    const key = this.dialog?.dialog ? `dialog:${this.dialog.dialog.id}` : flow ? `ask:${flow.flowId}` : undefined;
+    if (key === this.panelKey) return;
+    const before = this.splitLayout();
+    this.panelKey = key;
+    this.panelFolded = false;
+    this.panelAutoOpen = !!key && !this.splitState.open;
+    const after = rpcSplitLayout(this.width, this.panelAutoOpen ? { ...this.splitState, open: true } : this.splitState);
+    if (before.open !== after.open) this.animateSplit(before.activityWidth, after.open);
+  }
+
+  panelRowTop() {
+    if (this.dialog?.dialog) return 0;
+    const column = this.activity;
+    const callId = this.askForm?.flow()?.toolCallId;
+    const index = column?.rows.findIndex(row => row.callId === callId) ?? -1;
+    if (index < 0) return 0;
+    const top = column.starts[index] - column.scroll.offset().y;
+    return Math.max(0, Math.min(Math.max(0, this.height - ACTION_HEIGHT), top));
+  }
+
+  animatePanel(folding) {
+    const animation = { start: Date.now(), folding, rowTop: this.panelRowTop(), key: this.panelKey };
+    this.panelAnimation = animation;
+    const frame = () => {
+      if (this.panelAnimation !== animation) return;
+      if (Date.now() - animation.start >= 300) this.panelAnimation = undefined;
+      else this.cx.timer.after(16, frame);
+      this.wake();
+    };
+    this.cx.timer.after(16, frame);
+  }
+
+  foldPanel() {
+    this.animatePanel(true);
+    this.panelFolded = true;
+    this.wake();
+  }
+
+  unfoldPanel() {
+    this.animatePanel(false);
+    this.panelFolded = false;
+    this.wake();
+  }
+
+  panelMotion(t, split) {
+    const animation = this.panelAnimation;
+    if (!animation || animation.key !== this.panelKey) return null;
+    const time = Math.min(1, (Date.now() - animation.start) / 300);
+    const ease = 1 - (1 - time) ** 3;
+    const amount = animation.folding ? ease : 1 - ease;
+    const fullHeight = Math.max(ACTION_HEIGHT, this.height - (this.dockHost.shown ? this.dockHeight() : 0));
+    const inset = 12 * amount;
+    const content = this.dialog?.dialog
+      ? this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })
+      : this.askOccupant.render("expanded", this.dockContext("panel", t));
+    return div().absolute().left(split.chatWidth + DIVIDER_WIDTH + inset).right(inset)
+      .top(animation.rowTop * amount).h(fullHeight + (ACTION_HEIGHT - fullHeight) * amount)
+      .rounded(8).overflow_hidden().bg(t.surface).border_1().border_color(t.border)
+      .child(div().h(fullHeight).w_full().child(content));
+  }
+
+  animateSplit(fromWidth, toOpen) {
+    const animation = { start: Date.now(), fromWidth, toOpen };
+    this.splitAnimation = animation;
+    const frame = () => {
+      if (this.splitAnimation !== animation) return;
+      if (Date.now() - animation.start >= 300) this.splitAnimation = undefined;
+      else this.cx.timer.after(16, frame);
+      this.wake();
+    };
+    this.cx.timer.after(16, frame);
+  }
+
   splitLayout() {
-    return rpcSplitLayout(this.width, this.splitState, this.drag?.size);
+    const state = this.panelAutoOpen ? { ...this.splitState, open: true } : this.splitState;
+    const layout = rpcSplitLayout(this.width, state, this.drag?.size);
+    const animation = this.splitAnimation;
+    if (!animation || !layout.canOpen || this.drag) return layout;
+    const target = rpcSplitLayout(this.width, { ...state, open: true });
+    const time = Math.min(1, (Date.now() - animation.start) / 300);
+    const ease = 1 - (1 - time) ** 3;
+    const destination = animation.toOpen ? target.activityWidth : 0;
+    const activityWidth = Math.max(0, animation.fromWidth + (destination - animation.fromWidth) * ease);
+    return { ...target, chatWidth: this.width - DIVIDER_WIDTH - activityWidth, activityWidth };
   }
 
   visibleColumns() {
@@ -3528,11 +3635,14 @@ export class RpcPreviewView {
   }
 
   setActivityOpen(open, restoreWidth = undefined) {
-    const { activityWidth, canOpen } = this.splitLayout();
+    const before = this.splitLayout();
+    const { activityWidth, canOpen } = before;
     if (open && !canOpen) return;
     this.preserveSplitScroll(this.chat);
     if (!open) this.preserveSplitScroll(this.activity);
     this.drag = undefined;
+    this.panelAutoOpen = false;
+    if (!open && this.panelKey) this.panelFolded = true;
     this.hoverDivider = false;
     this.clearTurnHover();
     this.dismissActivityKeyboardFocus();
@@ -3540,6 +3650,7 @@ export class RpcPreviewView {
       open,
       lastActivityWidth: this.splitState.lastActivityWidth ?? restoreWidth ?? (activityWidth || undefined),
     });
+    this.animateSplit(before.activityWidth, open);
     this.wake();
   }
 
@@ -3554,10 +3665,11 @@ export class RpcPreviewView {
   }
 
   activityToggle(t, split) {
-    const hot = this.splitToggleHover && this.splitToggleOpen === split.open;
+    const open = this.panelAutoOpen || this.splitState.open;
+    const hot = this.splitToggleHover && this.splitToggleOpen === open;
     const pressed = hot && this.splitTogglePressed;
-    const label = split.open ? "Hide History" : "Show History";
-    const icon = split.open ? "rpc-activity-hide" : "history";
+    const label = open ? "Hide History" : "Show History";
+    const icon = open ? "rpc-activity-hide" : "history";
     const button = Button.new(SPLIT_TOGGLE).size(ACTION_HEIGHT)
       .rounded(TOOL_RADIUS).border_2().border_color("#00000000")
       .track_focus(this.splitToggleFocus).tab_stop(true).cursor_pointer().accessibility_label(label).tooltip(label)
@@ -3581,13 +3693,29 @@ export class RpcPreviewView {
         cx.stop_propagation();
         this.splitTogglePressed = false;
         this.splitToggleHover = false;
-        this.setActivityOpen(!split.open);
+        this.setActivityOpen(!open);
       })
       .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
     // The control belongs to the divider, not to a scrolling message.
     const box = div().absolute().top_0().size(ACTION_HEIGHT).child(
       this.keyboardFocus(button, SPLIT_TOGGLE, el => el.border_2().border_color(t.accent)));
     return split.open ? box.left(split.chatWidth + (DIVIDER_WIDTH - ACTION_HEIGHT) / 2) : box.right(2);
+  }
+
+  questionsToggle(t) {
+    const count = this.asks.open().filter(flow => !this.askForm.finished.has(flow.flowId))
+      .reduce((sum, flow) => sum + flow.questions.length, 0) || 1;
+    const label = this.dialog.dialog ? "Open pending dialog" : `Open questions, ${count} pending`;
+    const button = Button.new("rpc-questions-toggle").size(ACTION_HEIGHT).relative().rounded(TOOL_RADIUS).bg(t.background)
+      .track_focus(this.questionsToggleFocus).tab_stop(true).cursor_pointer().tooltip(label).accessibility_label(label)
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        this.setActivityOpen(true);
+        this.panelFolded = false;
+        this.wake();
+      }).child(this.actionIcon("ask-inbox", t.foreground).size(ICON))
+      .child(paintRole(div().absolute().right_0().top_0(), this.metaRole()).text_color(t.foreground).child(String(count)));
+    return div().absolute().top(ACTION_HEIGHT).right(2).size(ACTION_HEIGHT).child(button);
   }
 
   dividerPaint(t, active) {
@@ -3979,7 +4107,8 @@ export class RpcPreviewView {
       });
     const historyOnly = this.historyOnly ? div().id("rpc-peek-history-only").px(INSET).py(PART_GAP).truncate()
       .when(true, el => paintRole(el, this.metaRole())).text_color(t.muted).child("History only · The tab can send messages.") : null;
-    const footer = historyOnly ?? (this.dialog.dialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.type) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).when(true, el => paintRole(el, this.metaRole()))
+    const panelDialog = this.panelAvailable() && !!this.dialog.dialog;
+    const footer = historyOnly ?? (this.dialog.dialog && !panelDialog ? this.dialog.render(t, MAX_TRANSCRIPT_WIDTH, this.type) : this.switching ? null : this.composer?.render()) ?? (this.composerMissing ? div().px(INSET).py(PART_GAP).when(true, el => paintRole(el, this.metaRole()))
       .text_color(t.muted).child("Install Paste Composer with the Stereo View installer to type here.") : null);
     let chatDock = null;
     let footerRow = footer;
@@ -3991,7 +4120,7 @@ export class RpcPreviewView {
       const { chatWidth } = split;
       // The ordinary draft and the send menu belong to Chat. Keep global Pi
       // dialogs and the Ask answer editor in their existing full-width lane.
-      embeddedFooter = !!(split.open && footer && !this.dialog.dialog && (this.historyOnly || (this.composer && !this.composer.answering?.())));
+      embeddedFooter = !!(split.open && footer && (!this.dialog.dialog || panelDialog) && (this.historyOnly || (this.composer && !this.composer.answering?.())));
       if (embeddedFooter) footerRow = null;
       if (!embeddedFooter) this.splitFooterHeight = 0;
       const chatJump = this.jumpState(this.chat);
@@ -4009,7 +4138,19 @@ export class RpcPreviewView {
       }).child(footer));
       const history = h_flex().size_full().min_w(0).min_h(0).child(chatColumn);
       if (split.open) {
-        const activityColumn = this.renderColumn(this.activity, t, activityJump);
+        const panelShown = !this.panelFolded && (panelDialog || (this.askForm.flow() && this.askOccupant.size() === "dock"));
+        const panel = panelShown ? (this.panelAnimation && this.panelAnimation.key === this.panelKey && !this.panelAnimation.folding
+          ? div().size_full()
+          : panelDialog
+            ? this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })
+            : this.askOccupant.render("expanded", this.dockContext("panel", t))) : null;
+        let activityColumn = panel ?? this.renderColumn(this.activity, t, activityJump);
+        if (panelDialog && this.panelFolded) {
+          const resume = Button.new("rpc-dialog-resume").w_full().h(ACTION_HEIGHT).cursor_pointer().hover(style => style.bg(t.hover))
+            .accessibility_label("Return to dialog").on_click(() => this.unfoldPanel())
+            .child(paintRole(div().px(INSET), this.metaRole()).text_color(t.foreground).child("Return to dialog"));
+          activityColumn = v_flex().h_full().min_h(0).child(resume).child(div().flex_1().min_h(0).child(activityColumn));
+        }
         history.child(this.divider(t)).child(activityDock
           ? v_flex().flex_1().min_w(0).h_full()
             .child(div().flex_1().min_w(0).min_h(0).w_full().overflow_hidden().child(activityColumn)).child(activityDock)
@@ -4024,12 +4165,12 @@ export class RpcPreviewView {
       }
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
-      if (activityJump) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
+      if (activityJump && (!this.panelKey || this.panelFolded)) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));
       // Keep scrollbars above the fades and Jump to latest controls.
       if (this.chat.rows.length && this.viewportHeight(this.chat) > 0) area.child(div().absolute().top_0().left_0().w(chatWidth)
         .h(this.viewportHeight(this.chat)).child(paintLogicalScrollbar(this, this.chat, t, this.viewportHeight(this.chat))));
-      if (split.open && this.activity.rows.length && this.viewportHeight(this.activity) > 0) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
+      if (split.open && (!this.panelKey || this.panelFolded) && this.activity.rows.length && this.viewportHeight(this.activity) > 0) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
         .right_0().h(this.viewportHeight(this.activity))
         .child(paintLogicalScrollbar(this, this.activity, t, this.viewportHeight(this.activity))));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
@@ -4044,7 +4185,12 @@ export class RpcPreviewView {
             .child(v_flex().flex_1().h_full().min_w(0).min_h(0).when(!split.open, el => el.max_w(OVERLAY_CHAT_MAX_WIDTH)).child(frame)));
         }
       }
+      if (split.open && this.panelAnimation) {
+        const motion = this.panelMotion(t, split);
+        if (motion) area.child(motion);
+      }
       if (split.canOpen) area.child(this.activityToggle(t, split));
+      if (split.canOpen && !split.open && this.panelKey) area.child(this.questionsToggle(t));
     }
     return app.when(header !== null, el => el.child(header))
       .when(!!this.historySearch, el => el.child(this.historySearch.bar.render(this.historySearch, t)))
