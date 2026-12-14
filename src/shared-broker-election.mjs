@@ -16,6 +16,16 @@ export function processIncarnation(pid) {
   return `${pid}:${start}`;
 }
 
+/** Private namespace for one stable Core endpoint, independent of its process generation. */
+export function brokerDirectory(coreEndpoint) {
+  if (typeof process.getuid !== "function" || typeof coreEndpoint !== "string" || !coreEndpoint.startsWith("/")) {
+    throw new Error("An absolute Core endpoint is required");
+  }
+  const endpoint = realpathSync(coreEndpoint);
+  const hash = createHash("sha256").update(endpoint).digest("hex").slice(0, 12);
+  return `/tmp/pi-stereo-${process.getuid()}-${hash}`;
+}
+
 /** One service for one Core incarnation, Unix uid and canonical Pi runtime. */
 export function serviceKey({ coreEndpoint, corePid, runtime }) {
   if (typeof process.getuid !== "function") throw new Error("Unix uid is required");

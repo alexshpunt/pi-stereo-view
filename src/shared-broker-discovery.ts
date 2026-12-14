@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { withSocketCore } from "./rpc-pane-keep.ts";
 import { installedRuntime } from "./rpc-installed.ts";
-import { privateDirectory, processIncarnation, serviceKey, startWatchdog } from "./shared-broker-election.mjs";
+import { brokerDirectory, privateDirectory, processIncarnation, serviceKey, startWatchdog } from "./shared-broker-election.mjs";
 
 const RETRY_MS = 100;
 const ELECTION_RETRY_MS = 1000;
@@ -58,7 +58,7 @@ export async function connectOrStartSharedBroker(options: {
   await verifyCore(endpoint, corePid, generation, signal);
   const key = serviceKey({ coreEndpoint: endpoint, corePid, runtime });
   if (processIncarnation(corePid) !== generation) throw new Error("Core incarnation changed");
-  const directory = `/tmp/pi-stereo-${process.getuid()}`;
+  const directory = brokerDirectory(endpoint);
   privateDirectory(directory);
   const identity: SharedBrokerIdentity = { directory, key, core: { endpoint, generation }, runtime };
   const path = sharedBrokerSocket(identity);

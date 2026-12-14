@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { processIncarnation, serviceKey, startWatchdog } from "../src/shared-broker-election.mjs";
+import { brokerDirectory, processIncarnation, serviceKey, startWatchdog } from "../src/shared-broker-election.mjs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const exec = promisify(execFile);
 
 const owned = new Set<number>();
 const directories: string[] = [];
@@ -66,6 +71,30 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
     await new Promise(resolve => setTimeout(resolve, 200));
     expect(rows(log)).toHaveLength(1);
     expect((await import("node:fs")).existsSync(ownerFile)).toBe(false);
+  });
+
+  it("restarts only the watchdogs belonging to the requested Core endpoint", async () => {
+    const root = mkdtempSync(join(tmpdir(), "broker-core-scope-"));
+    directories.push(root);
+    const endpoints = [join(root, "stable.sock"), join(root, "dev.sock")];
+    for (const endpoint of endpoints) writeFileSync(endpoint, "");
+    const runtimeDirectories = endpoints.map(brokerDirectory);
+    expect(runtimeDirectories[0]).not.toBe(runtimeDirectories[1]);
+    directories.push(...runtimeDirectories);
+    const log = join(root, "started.jsonl");
+    const brokerModule = join(root, "broker.mjs");
+    writeFileSync(brokerModule, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid,parent:process.ppid})+'\\n');\nsetInterval(()=>{},1000);\n`);
+    for (const directory of runtimeDirectories) {
+      const watchdog = startWatchdog({ directory, key: "a".repeat(64), brokerModule, heartbeatMs: 50, timeoutMs: 500, restartMs: 50 });
+      track(watchdog.pid);
+    }
+    await until(() => rows(log).length === 2);
+    const watchdogs = runtimeDirectories.map(directory => JSON.parse(readFileSync(join(directory, `${"a".repeat(64)}.lock.owner`), "utf8")).pid as number);
+    for (const row of rows(log)) { owned.add(row.pid); owned.add(row.parent); }
+    await exec(process.execPath, [fileURLToPath(new URL("../scripts/shared-broker-restart.mjs", import.meta.url)), endpoints[1]]);
+    await until(() => !alive(watchdogs[1]));
+    expect(alive(watchdogs[0])).toBe(true);
+    expect(rows(log).filter(row => row.parent === watchdogs[0]).every(row => alive(row.pid))).toBe(true);
   });
 
   it("kills an unresponsive watchdog after the grace period", async () => {

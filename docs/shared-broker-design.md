@@ -51,6 +51,8 @@ The broker and its stubs trust processes running under the same Unix uid. The se
 
 ## Watchdog and election
 
+Runtime directories and deployment restarts are scoped by a hash of the stable Core endpoint and Unix uid; restarting a development Core never retires a different Core's watchdogs.
+
 Use `flock`, as in the existing writer lock, to elect one tiny watchdog per Core/user/runtime. Its OS-held lock lasts for the service lifetime and releases when it dies. A candidate obtains the lock before binding or unlinking the service socket, publishes a fresh generation after listening, and releases it after shutdown. Losers connect to the winner with bounded retry/backoff. Never break a lock merely because a PID file is old, a timeout fired or a process is stopped. Verify socket ownership, directory ownership/mode and Core identity; only the lock holder cleans a stale socket.
 
 The broker exits when the watchdog dies, for example via a watchdog-owned child/control connection; stubs fence the old generation and elect a replacement. Make exit and fencing effective even if the broker is unresponsive, so a replacement cannot coexist as a writer with its predecessor. The watchdog monitors heartbeats; after a configured heartbeat timeout it sends SIGKILL, waits for broker exit, then restarts it. It also restarts a crashed broker with bounded backoff. It must not be parented to a pane or exit when the first pane closes. An idle grace period after the last pane unregisters is cancellable by a serialized registration. Count the watchdog in memory comparisons.

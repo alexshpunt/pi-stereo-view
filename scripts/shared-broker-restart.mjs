@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { privateDirectory, processIncarnation } from "../src/shared-broker-election.mjs";
+import { brokerDirectory, privateDirectory, processIncarnation } from "../src/shared-broker-election.mjs";
 
 const GRACE_MS = 3000;
 const CHECK_MS = 50;
@@ -87,7 +87,7 @@ async function retireOwner(path) {
 }
 
 /** Retire elected watchdogs in a private runtime directory without starting replacements. */
-export async function restartSharedBrokers(directory = `/tmp/pi-stereo-${process.getuid()}`) {
+export async function restartSharedBrokers(directory) {
   try { lstatSync(directory); }
   catch (error) { if (error.code === "ENOENT") return; throw error; }
   privateDirectory(directory);
@@ -96,5 +96,7 @@ export async function restartSharedBrokers(directory = `/tmp/pi-stereo-${process
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await restartSharedBrokers();
+  const endpoint = process.argv[2] ?? process.env.HC_TERMINAL_SOCKET;
+  if (!endpoint || process.argv.length > 3) throw new Error("Usage: shared-broker-restart.mjs <Core endpoint> (or set HC_TERMINAL_SOCKET)");
+  await restartSharedBrokers(brokerDirectory(endpoint));
 }
