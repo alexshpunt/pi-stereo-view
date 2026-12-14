@@ -3508,7 +3508,7 @@ export class RpcPreviewView {
       }
       const gutterProbe = activity ? this.activityMetricGutterProbe(t) : null;
       if (gutterProbe) area.child(gutterProbe);
-      if (this.activity && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
+      if (this.activity && jump && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
       if (!this.activity && jump) area.child(this.jumpControl(column, t, jump));
     } else if (!rows.length) {
       const empty = this.historyLoadError ?? (this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")
@@ -3679,9 +3679,9 @@ export class RpcPreviewView {
       area.child(history);
       if (footer !== null && this.height > 0) {
         if (split.open) {
-          if (!this.chat.follow) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
-          if (!this.activity.follow) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
-        } else area.child(this.historyFade(t));
+          if (chatJump) area.child(this.historyFade(t, 0, chatWidth, embeddedFooter ? this.splitFooterHeight : 0));
+          if (activityJump) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
+        } else if (chatJump) area.child(this.historyFade(t));
       }
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
