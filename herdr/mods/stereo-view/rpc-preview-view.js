@@ -211,8 +211,7 @@ function historyColumn(id) {
 /** Load the same embedded composer for the App preflight and the live preview. */
 export async function loadRpcComposer() {
   const composer = await import("./paste-composer/main.js");
-  if (typeof composer.createRpcComposer !== "function" || !Array.isArray(composer.RPC_COMPOSER_SEND_BINDINGS))
-    throw new Error("Missing Stereo RPC composer factory or send bindings");
+  if (typeof composer.createRpcComposer !== "function") throw new Error("Missing Stereo RPC composer factory");
   return composer;
 }
 
@@ -421,8 +420,10 @@ export class RpcPreviewView {
       try {
         const { createRpcComposer, RPC_COMPOSER_SEND_BINDINGS } = await loadRpcComposer();
         if (this.closed) return;
-        next.bind_keys(askEditorSendBindings(RPC_COMPOSER_SEND_BINDINGS));
-        this.askSendKeys = RPC_COMPOSER_SEND_BINDINGS.map(binding => binding.keystroke);
+        // Older embedded composers still support chat; they do not expose answer send bindings.
+        const sendBindings = Array.isArray(RPC_COMPOSER_SEND_BINDINGS) ? RPC_COMPOSER_SEND_BINDINGS : [];
+        next.bind_keys(askEditorSendBindings(sendBindings));
+        this.askSendKeys = sendBindings.map(binding => binding.keystroke);
         const sendKey = this.askSendKeys[0];
         this.askSendHint = sendKey ? `${sendKey.charAt(0).toUpperCase()}${sendKey.slice(1)} — Next` : "";
         // The composer's answer mode needs the answer route (an older embedded composer has none: then answers stay in the form).
