@@ -342,7 +342,7 @@ export class RpcPreviewView {
       // Only older embedded composers need the in-form editor. Do not fork field state or focus when answer mode is available.
       editorHost: {
         create: ({ text }) => {
-          if (this.askAnswer?.available() && !this.askAnswer.inlineAnswer()) return undefined;
+          if (this.askAnswer?.available()) return undefined;
           // Keep the panel's Save row in view at a short dock height; longer text scrolls inside the input.
           const state = TextareaState.new({ value: text, placeholder: "Type your answer here", rows: 3 });
           this.cx.timer.after(50, () => {
@@ -386,13 +386,12 @@ export class RpcPreviewView {
       controller: this.askForm, windows: this.windowKit, wake: () => this.wake(false),
       // While the sheet covers the message box, a note opens straight in a window beside it.
       preferWindow: () => this.windowKit.isOpen("sheet"),
-      inlineAnswer: () => this.panelAvailable() && this.askOccupant?.size() === "dock",
       windowOpener: () => this.sheetAnswerOpener(),
       images: answerImagesOf(() => this.askForm.images),
       renderImages: (t, tiles, remove) => this.askOccupant.renderAnswerImages(this.dockContext(this.dockPlacement(), t), tiles, remove),
       complete: prefix => this.composer?.answerComplete?.(prefix) ?? Promise.resolve([]),
     });
-    Object.defineProperty(this.askForm, "answerInComposer", { configurable: true, get: () => this.askAnswer.available() && !this.askAnswer.inlineAnswer() });
+    Object.defineProperty(this.askForm, "answerInComposer", { configurable: true, get: () => this.askAnswer.available() });
     // `context` is what the occupant draws with outside the dock: the sheet lives in a window of the kit.
     this.askOccupant = new AskFormOccupant({ controller: this.askForm, context: () => this.dockContext(this.dockPlacement(), theme()) });
     this.askOccupant.inPanel = () => this.panelAvailable();
@@ -3143,8 +3142,7 @@ export class RpcPreviewView {
       .tooltip(label)
       .on_click(() => {
         if (activityRow && this.panelFolded && this.shownAskRow(row) && this.askForm.flow()?.toolCallId === row.callId) {
-          this.panelFolded = false;
-          this.wake();
+          this.unfoldPanel();
           return;
         }
         this.toggleDisclosure(column, row);
@@ -3453,18 +3451,86 @@ export class RpcPreviewView {
     const flow = this.askForm?.flow();
     const key = this.dialog?.dialog ? `dialog:${this.dialog.dialog.id}` : flow ? `ask:${flow.flowId}` : undefined;
     if (key === this.panelKey) return;
+    const before = this.splitLayout();
     this.panelKey = key;
     this.panelFolded = false;
     this.panelAutoOpen = !!key && !this.splitState.open;
+    const after = rpcSplitLayout(this.width, this.panelAutoOpen ? { ...this.splitState, open: true } : this.splitState);
+    if (before.open !== after.open) this.animateSplit(before.activityWidth, after.open);
+  }
+
+  panelRowTop() {
+    if (this.dialog?.dialog) return 0;
+    const column = this.activity;
+    const callId = this.askForm?.flow()?.toolCallId;
+    const index = column?.rows.findIndex(row => row.callId === callId) ?? -1;
+    if (index < 0) return 0;
+    const top = column.starts[index] - column.scroll.offset().y;
+    return Math.max(0, Math.min(Math.max(0, this.height - ACTION_HEIGHT), top));
+  }
+
+  animatePanel(folding) {
+    const animation = { start: Date.now(), folding, rowTop: this.panelRowTop(), key: this.panelKey };
+    this.panelAnimation = animation;
+    const frame = () => {
+      if (this.panelAnimation !== animation) return;
+      if (Date.now() - animation.start >= 300) this.panelAnimation = undefined;
+      else this.cx.timer.after(16, frame);
+      this.wake();
+    };
+    this.cx.timer.after(16, frame);
   }
 
   foldPanel() {
+    this.animatePanel(true);
     this.panelFolded = true;
     this.wake();
   }
 
+  unfoldPanel() {
+    this.animatePanel(false);
+    this.panelFolded = false;
+    this.wake();
+  }
+
+  panelMotion(t, split) {
+    const animation = this.panelAnimation;
+    if (!animation || animation.key !== this.panelKey) return null;
+    const time = Math.min(1, (Date.now() - animation.start) / 300);
+    const ease = 1 - (1 - time) ** 3;
+    const amount = animation.folding ? ease : 1 - ease;
+    const fullHeight = Math.max(ACTION_HEIGHT, this.height - (this.dockHost.shown ? this.dockHeight() : 0));
+    const inset = 12 * amount;
+    const title = this.dialog?.dialog?.title ?? this.askForm?.flow()?.title ?? "Questions";
+    return div().absolute().left(split.chatWidth + DIVIDER_WIDTH + inset).right(inset)
+      .top(animation.rowTop * amount).h(fullHeight + (ACTION_HEIGHT - fullHeight) * amount)
+      .rounded(8).overflow_hidden().bg(t.surface).border_1().border_color(t.border)
+      .child(paintRole(div().px(12).py(8).truncate(), this.metaRole()).text_color(t.foreground).child(title));
+  }
+
+  animateSplit(fromWidth, toOpen) {
+    const animation = { start: Date.now(), fromWidth, toOpen };
+    this.splitAnimation = animation;
+    const frame = () => {
+      if (this.splitAnimation !== animation) return;
+      if (Date.now() - animation.start >= 300) this.splitAnimation = undefined;
+      else this.cx.timer.after(16, frame);
+      this.wake();
+    };
+    this.cx.timer.after(16, frame);
+  }
+
   splitLayout() {
-    return rpcSplitLayout(this.width, this.panelAutoOpen ? { ...this.splitState, open: true } : this.splitState, this.drag?.size);
+    const state = this.panelAutoOpen ? { ...this.splitState, open: true } : this.splitState;
+    const layout = rpcSplitLayout(this.width, state, this.drag?.size);
+    const animation = this.splitAnimation;
+    if (!animation || !layout.canOpen || this.drag) return layout;
+    const target = rpcSplitLayout(this.width, { ...state, open: true });
+    const time = Math.min(1, (Date.now() - animation.start) / 300);
+    const ease = 1 - (1 - time) ** 3;
+    const destination = animation.toOpen ? target.activityWidth : 0;
+    const activityWidth = Math.max(0, animation.fromWidth + (destination - animation.fromWidth) * ease);
+    return { ...target, chatWidth: this.width - DIVIDER_WIDTH - activityWidth, activityWidth };
   }
 
   visibleColumns() {
@@ -3481,7 +3547,8 @@ export class RpcPreviewView {
   }
 
   setActivityOpen(open, restoreWidth = undefined) {
-    const { activityWidth, canOpen } = this.splitLayout();
+    const before = this.splitLayout();
+    const { activityWidth, canOpen } = before;
     if (open && !canOpen) return;
     this.preserveSplitScroll(this.chat);
     if (!open) this.preserveSplitScroll(this.activity);
@@ -3495,6 +3562,7 @@ export class RpcPreviewView {
       open,
       lastActivityWidth: this.splitState.lastActivityWidth ?? restoreWidth ?? (activityWidth || undefined),
     });
+    this.animateSplit(before.activityWidth, open);
     this.wake();
   }
 
@@ -3509,10 +3577,11 @@ export class RpcPreviewView {
   }
 
   activityToggle(t, split) {
-    const hot = this.splitToggleHover && this.splitToggleOpen === split.open;
+    const open = this.panelAutoOpen || this.splitState.open;
+    const hot = this.splitToggleHover && this.splitToggleOpen === open;
     const pressed = hot && this.splitTogglePressed;
-    const label = split.open ? "Hide History" : "Show History";
-    const icon = split.open ? "rpc-activity-hide" : "history";
+    const label = open ? "Hide History" : "Show History";
+    const icon = open ? "rpc-activity-hide" : "history";
     const button = Button.new(SPLIT_TOGGLE).size(ACTION_HEIGHT)
       .rounded(TOOL_RADIUS).border_2().border_color("#00000000")
       .track_focus(this.splitToggleFocus).tab_stop(true).cursor_pointer().accessibility_label(label).tooltip(label)
@@ -3536,7 +3605,7 @@ export class RpcPreviewView {
         cx.stop_propagation();
         this.splitTogglePressed = false;
         this.splitToggleHover = false;
-        this.setActivityOpen(!split.open);
+        this.setActivityOpen(!open);
       })
       .child(this.actionPlate(icon, t, t.background, { hot, pressed, color: undefined }));
     // The control belongs to the divider, not to a scrolling message.
@@ -3986,7 +4055,7 @@ export class RpcPreviewView {
         let activityColumn = panel ?? this.renderColumn(this.activity, t, activityJump);
         if (panelDialog && this.panelFolded) {
           const resume = Button.new("rpc-dialog-resume").w_full().h(ACTION_HEIGHT).cursor_pointer().hover(style => style.bg(t.hover))
-            .accessibility_label("Return to dialog").on_click(() => { this.panelFolded = false; this.wake(); })
+            .accessibility_label("Return to dialog").on_click(() => this.unfoldPanel())
             .child(paintRole(div().px(INSET), this.metaRole()).text_color(t.foreground).child("Return to dialog"));
           activityColumn = v_flex().h_full().min_h(0).child(resume).child(div().flex_1().min_h(0).child(activityColumn));
         }
@@ -4023,6 +4092,10 @@ export class RpcPreviewView {
             .px(side).items_start().justify_center()
             .child(v_flex().flex_1().h_full().min_w(0).min_h(0).when(!split.open, el => el.max_w(OVERLAY_CHAT_MAX_WIDTH)).child(frame)));
         }
+      }
+      if (split.open && this.panelAnimation) {
+        const motion = this.panelMotion(t, split);
+        if (motion) area.child(motion);
       }
       if (split.canOpen) area.child(this.activityToggle(t, split));
       if (split.canOpen && !split.open && this.panelKey) area.child(this.questionsToggle(t));

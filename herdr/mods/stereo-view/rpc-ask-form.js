@@ -298,7 +298,7 @@ export class AskFormOccupant {
       .px(side).pt(BODY_PAD.top).overflow_y_scroll().track_scroll(this.bodyScroll)
       .child(body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
-    if (form.editor && (base.placement !== "panel" || form.editor.kind === "comment")) {
+    if (form.editor) {
       const editor = editorBox(ctx, question);
       if (editor) scroll.child(editor.flex_none());
     }
@@ -730,7 +730,7 @@ export class AskFormOccupant {
         .child(div().flex_1())
         .child(ctx.button("rpc-ask-submit", "Submit answers", () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
     } else {
-      if (ctx.placement === "panel") actions.child(ctx.button("rpc-ask-cancel", "Cancel", () => controller.dismiss(), { danger: true }));
+      if (ctx.placement === "panel") actions.child(ctx.button("rpc-ask-cancel", "Cancel", () => controller.dismiss("Cancel", { cancel: true }), { danger: true }));
       if (lead) actions.child(paintRole(text().flex_none().px(4), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(lead));
       actions.child(div().flex_1())
         .when(!ctx.page, el => el.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()))))

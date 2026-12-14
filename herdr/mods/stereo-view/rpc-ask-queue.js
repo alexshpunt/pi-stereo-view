@@ -36,7 +36,10 @@ export function textTint(t, alpha) {
 export function queueParts({ controller, ctx, text, flow, narrow, iconButton }) {
   const { queue } = controller;
   const { t } = ctx;
-  const count = queue.pendingQuestions();
+  const count = queue.pendingQuestions() + (ctx.placement === "panel"
+    ? controller.store.open().filter(item => !queue.isBackground(item) && !controller.finished.has(item.flowId))
+      .reduce((sum, item) => sum + item.questions.length, 0)
+    : 0);
   const background = queue.isBackground(flow);
 
   /** Line 1 right of the form name, or at the right end of line 2 in a narrow Activity (mockup: `order: 3` at 280 px). */
