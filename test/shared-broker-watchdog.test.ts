@@ -43,6 +43,64 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
     expect(serviceKey({ ...options, runtime: directory })).not.toBe(serviceKey(options));
   });
 
+  it("retires an elected watchdog without starting a replacement", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "broker-restart-"));
+    directories.push(directory);
+    const log = join(directory, "started.jsonl");
+    const brokerModule = join(directory, "broker.mjs");
+    writeFileSync(brokerModule, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid,parent:process.ppid})+'\\n');\nsetInterval(()=>{},1000);\n`);
+    const key = "d".repeat(64);
+    const watchdog = startWatchdog({ directory, key, brokerModule, heartbeatMs: 50, timeoutMs: 500, restartMs: 50 });
+    track(watchdog.pid);
+    const broker = await until(() => rows(log)[0]);
+    owned.add(broker.pid);
+    const ownerFile = join(directory, `${key}.lock.owner`);
+    const owner = JSON.parse(readFileSync(ownerFile, "utf8"));
+    expect(owner).toMatchObject({ pid: broker.parent, starttime: processIncarnation(broker.parent).split(":")[1] });
+    expect((await import("node:fs")).statSync(ownerFile).mode & 0o777).toBe(0o600);
+    // The restart entrypoint uses the same operation against the private runtime directory.
+    // @ts-expect-error This script is also used directly by Node.
+    const { restartSharedBrokers } = await import("../scripts/shared-broker-restart.mjs");
+    await restartSharedBrokers(directory);
+    await until(() => !alive(broker.parent) && !alive(broker.pid));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(rows(log)).toHaveLength(1);
+    expect((await import("node:fs")).existsSync(ownerFile)).toBe(false);
+  });
+
+  it("kills an unresponsive watchdog after the grace period", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "broker-restart-hung-"));
+    directories.push(directory);
+    const log = join(directory, "started.jsonl");
+    const brokerModule = join(directory, "broker.mjs");
+    writeFileSync(brokerModule, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid,parent:process.ppid})+'\\n');\nsetInterval(()=>{},1000);\n`);
+    const watchdog = startWatchdog({ directory, key: "f".repeat(64), brokerModule, heartbeatMs: 50, timeoutMs: 500, restartMs: 50 });
+    track(watchdog.pid);
+    const broker = await until(() => rows(log)[0]);
+    owned.add(broker.pid);
+    process.kill(broker.parent, "SIGSTOP");
+    // @ts-expect-error This script is also used directly by Node.
+    const { restartSharedBrokers } = await import("../scripts/shared-broker-restart.mjs");
+    await restartSharedBrokers(directory);
+    await until(() => !alive(broker.parent) && !alive(broker.pid));
+    expect(rows(log)).toHaveLength(1);
+  }, 10000);
+
+  it("ignores stale owner files and refuses to signal an unrelated live process", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "broker-stale-owner-"));
+    directories.push(directory);
+    const key = "e".repeat(64);
+    const lock = join(directory, `${key}.lock`);
+    writeFileSync(lock, "", { mode: 0o600 });
+    const ownerFile = `${lock}.owner`;
+    writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, starttime: processIncarnation(process.pid).split(":")[1], revision: "test" }), { mode: 0o600 });
+    // @ts-expect-error This script is also used directly by Node.
+    const { restartSharedBrokers } = await import("../scripts/shared-broker-restart.mjs");
+    await expect(restartSharedBrokers(directory)).rejects.toThrow();
+    writeFileSync(ownerFile, JSON.stringify({ pid: 2147483647, starttime: "1", revision: "test" }));
+    await expect(restartSharedBrokers(directory)).resolves.toBeUndefined();
+  });
+
   it("releases election after the idle broker requests retirement", async () => {
     const directory = mkdtempSync(join(tmpdir(), "broker-idle-watchdog-"));
     directories.push(directory);

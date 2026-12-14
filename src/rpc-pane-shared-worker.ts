@@ -38,7 +38,7 @@ const MUTATIONS_LIMIT = 64;
 
 type Recovery = Parameters<typeof prepareSharedPane>[2];
 type Notice = Parameters<typeof sharedPaneLifecycle>[2];
-type Connector = (options: { coreEndpoint: string; runtime: string; signal?: AbortSignal }) => Promise<{
+type Connector = (options: { coreEndpoint: string; runtime: string; agentDir: string; signal?: AbortSignal }) => Promise<{
   socket: net.Socket; core: unknown;
 }>;
 
@@ -134,7 +134,7 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
       const signal = deadline ? AbortSignal.any([controller.signal, deadline]) : controller.signal;
       try {
         await Promise.race([mutations.waitForSettled(signal), fatal]);
-        const connected = await Promise.race([discovery.connectOrStartSharedBroker({ coreEndpoint: endpoint, runtime: prepared.runtime, signal }), fatal]);
+        const connected = await Promise.race([discovery.connectOrStartSharedBroker({ coreEndpoint: endpoint, runtime: prepared.runtime, agentDir: prepared.controller.agentDir, signal }), fatal]);
         connection = connected.socket;
         const transport = new SharedBrokerJsonl(connection, { envelopeBytes: ENVELOPE_LIMIT, rawBytes: RAW_LIMIT,
           pendingBytes: RAW_LIMIT + ENVELOPE_LIMIT + 2 });

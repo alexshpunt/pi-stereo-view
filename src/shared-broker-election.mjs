@@ -36,15 +36,14 @@ export function privateDirectory(path) {
  * Starting a candidate is not readiness: the caller must await the service socket.
  * The private directory must be on the local filesystem and owned by this uid.
  */
-export function startWatchdog({ directory, key, brokerModule, brokerArgs = [], coreGeneration = "", heartbeatMs = 1000, timeoutMs = 5000, restartMs = 250 }) {
+export function startWatchdog({ directory, key, brokerModule, watchdogModule = fileURLToPath(new URL("./shared-broker-watchdog.mjs", import.meta.url)), brokerArgs = [], coreGeneration = "", heartbeatMs = 1000, timeoutMs = 5000, restartMs = 250 }) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid service key");
   privateDirectory(directory);
   const lock = join(directory, `${key}.lock`);
   const fd = openSync(lock, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   closeSync(fd);
-  const watchdog = fileURLToPath(new URL("./shared-broker-watchdog.mjs", import.meta.url));
   const moduleUrl = pathToFileURL(realpathSync(brokerModule)).href;
-  const candidate = spawn("/usr/bin/flock", ["-x", "-n", "-F", lock, process.execPath, watchdog, lock, moduleUrl,
+  const candidate = spawn("/usr/bin/flock", ["-x", "-n", "-F", lock, process.execPath, realpathSync(watchdogModule), lock, moduleUrl,
     String(heartbeatMs), String(timeoutMs), String(restartMs), coreGeneration, ...brokerArgs], { detached: true, stdio: "ignore" });
   candidate.on("error", () => { /* The caller detects failure while waiting for the service. */ });
   candidate.unref();

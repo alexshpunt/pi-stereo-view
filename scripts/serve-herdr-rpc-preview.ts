@@ -1364,6 +1364,9 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
               throw error;
             }
             await close();
+            // An attached broker detaches from the live Pi on close, so there is
+            // no child close event to tell the stub that a committed return finished.
+            if (attaching) live.exit();
           }
         } else if (op === "terminal") {
           const call = String(message.call);

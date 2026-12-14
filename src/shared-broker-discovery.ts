@@ -1,9 +1,10 @@
 import { realpathSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { withSocketCore } from "./rpc-pane-keep.ts";
+import { installedRuntime } from "./rpc-installed.ts";
 import { privateDirectory, processIncarnation, serviceKey, startWatchdog } from "./shared-broker-election.mjs";
 
 const RETRY_MS = 100;
@@ -41,7 +42,7 @@ async function connect(path: string, signal?: AbortSignal): Promise<Socket> {
 /** Discover or elect the service for this Core incarnation and canonical Pi runtime.
  * The caller owns the returned socket and should supply a signal for its recovery deadline. */
 export async function connectOrStartSharedBroker(options: {
-  coreEndpoint: string; corePid?: number; runtime: string; signal?: AbortSignal;
+  coreEndpoint: string; corePid?: number; runtime: string; agentDir: string; signal?: AbortSignal;
 }): Promise<{ socket: Socket; core: SharedBrokerIdentity["core"] }> {
   const { signal } = options;
   signal?.throwIfAborted();
@@ -62,7 +63,6 @@ export async function connectOrStartSharedBroker(options: {
   const identity: SharedBrokerIdentity = { directory, key, core: { endpoint, generation }, runtime };
   const path = sharedBrokerSocket(identity);
   if (Buffer.byteLength(path) >= 108) throw new Error("Shared broker socket path is too long");
-  const brokerModule = fileURLToPath(new URL("./shared-broker-service.ts", import.meta.url));
   let nextElection = 0;
   while (true) {
     signal?.throwIfAborted();
@@ -83,7 +83,12 @@ export async function connectOrStartSharedBroker(options: {
       } catch (error) { socket.destroy(); throw error; }
     }
     if (Date.now() >= nextElection) {
-      startWatchdog({ directory, key, brokerModule, coreGeneration: generation, brokerArgs: [JSON.stringify(identity)] });
+      // Resolve on every election: a surviving stub may predate the installed broker.
+      const installed = installedRuntime(import.meta.url, options.agentDir);
+      const source = dirname(fileURLToPath(installed.runtime));
+      const brokerModule = join(source, "shared-broker-service.ts");
+      const watchdogModule = join(source, "shared-broker-watchdog.mjs");
+      startWatchdog({ directory, key, brokerModule, watchdogModule, coreGeneration: generation, brokerArgs: [JSON.stringify(identity)] });
       nextElection = Date.now() + ELECTION_RETRY_MS;
     }
     await sleep(RETRY_MS, undefined, { signal });

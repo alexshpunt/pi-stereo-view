@@ -31,6 +31,7 @@
     "src",
     "herdr/mods/stereo-view",
     "scripts/serve-herdr-rpc-preview.ts",
+    "scripts/shared-broker-restart.mjs",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
