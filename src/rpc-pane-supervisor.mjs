@@ -1,6 +1,7 @@
 // Staged before Pi shuts down and passed to Node as source, not a file to load after exec.
 // This process must be able to reopen the TUI even when the GUI package cannot be loaded.
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -66,8 +67,11 @@ let startLabel = "starting the GUI v2 broker";
 const cancellation = new AbortController();
 const brokerLabel = new AbortController();
 let waitLabel;
+let storageWaiting = false;
+let startupTimerGeneration = 0;
 
 function clearStartupTimer() {
+  startupTimerGeneration++;
   clearTimeout(timer);
   timer = undefined;
 }
@@ -85,8 +89,12 @@ function publishWait(label) {
 
 function startTimer(label) {
   clearStartupTimer();
+  if (storageWaiting) return;
   publishWait(label);
-  timer = setTimeout(() => failed(`Timed out while ${label}.`), WAIT_LIMIT_MS);
+  const generation = startupTimerGeneration;
+  timer = setTimeout(() => {
+    if (!storageWaiting && generation === startupTimerGeneration) failed(`Timed out while ${label}.`);
+  }, WAIT_LIMIT_MS);
 }
 
 function run(program, args, label) {
@@ -446,7 +454,21 @@ function handle(message) {
     case "ready":
       ready = true;
       clearStartupTimer();
-      publishWait("");
+      if (!storageWaiting) publishWait("");
+      break;
+    case "storage-wait":
+      if (!sharedMode || !launch.headless || typeof message.reason !== "string" || !message.reason) break;
+      storageWaiting = true;
+      clearStartupTimer();
+      diagnostic("shared-spool", message.reason);
+      publishWait(message.reason.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 256));
+      break;
+    case "storage-resumed":
+      if (!storageWaiting) break;
+      storageWaiting = false;
+      diagnostic("shared-spool", "Headless storage recovered.");
+      if (ready) publishWait("");
+      else startTimer(labelWaiting ? "waiting for the authenticated Pi label" : startLabel);
       break;
     case "returning":
       args = message.args;
@@ -468,6 +490,51 @@ function handle(message) {
   }
 }
 
+// Private /e JSONL request: {op:"increase-spool-quota", owner, session, bytes}.
+// owner is the stub PID, session its current session ID, and bytes a positive
+// safe integer. The reply is {outcome:"ok"|"error"|"unknown"}; unknown means
+// the worker may have applied the increase. Retrying the same monotonic quota
+// is safe. This operation is available only to a headless shared pane.
+function increaseSpoolQuota(socket, bytes) {
+  if (!launch.headless || !sharedMode || !sharedStarted || !worker || workerExited || brokerLost || closing) {
+    socket.end(JSON.stringify({ outcome: "error", error: "The headless shared pane is unavailable." }) + "\n");
+    return;
+  }
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+    socket.end(JSON.stringify({ outcome: "error", error: "The quota must be a positive safe integer." }) + "\n");
+    return;
+  }
+  const id = randomUUID();
+  const owner = worker;
+  let settled = false;
+  let timeout;
+  const finish = result => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    owner.off("message", onMessage);
+    owner.off("exit", onExit);
+    owner.off("error", onExit);
+    socket.off("close", onClose);
+    if (result && !socket.destroyed) socket.end(JSON.stringify(result) + "\n");
+  };
+  const unknown = { outcome: "unknown", error: "The quota update outcome is unknown." };
+  const onMessage = message => {
+    if (message?.type !== "shared-quota-result" || message.id !== id || typeof message.ok !== "boolean") return;
+    finish(message.ok ? { outcome: "ok" } : { outcome: "error", error: "The quota update was rejected." });
+  };
+  const onExit = () => finish(unknown);
+  const onClose = () => finish();
+  owner.on("message", onMessage);
+  owner.once("exit", onExit);
+  owner.once("error", onExit);
+  socket.once("close", onClose);
+  socket.setTimeout(WAIT_LIMIT_MS + 1_000);
+  timeout = setTimeout(() => finish(unknown), WAIT_LIMIT_MS);
+  try { owner.postMessage({ type: "shared-quota", id, bytes }); }
+  catch { finish(unknown); }
+}
+
 function acceptEscape(socket) {
   socket.setTimeout(WAIT_LIMIT_MS, () => socket.destroy());
   socket.setEncoding("utf8");
@@ -480,8 +547,16 @@ function acceptEscape(socket) {
     socket.pause();
     let request;
     try { request = JSON.parse(line); } catch { socket.destroy(); return; }
-    if (request?.op !== "return-tui" || request.owner !== process.pid || request.session !== launch.sessionId) {
+    if (request?.owner !== process.pid || request?.session !== launch.sessionId) {
       socket.end('{"error":"The current Pi identity changed."}\n');
+      return;
+    }
+    if (request.op === "increase-spool-quota") {
+      increaseSpoolQuota(socket, request.bytes);
+      return;
+    }
+    if (request.op !== "return-tui") {
+      socket.end('{"error":"Unknown pane control operation."}\n');
       return;
     }
     if (launch.headless) { socket.end('{"error":"This agent runs headless and has no terminal view to return to."}\n'); return; }

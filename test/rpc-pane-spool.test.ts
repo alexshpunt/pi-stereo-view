@@ -50,6 +50,19 @@ test("quota failure retains all records and capacity returns after acknowledgeme
   expect(spool.append(one)).toBe(2);
 });
 
+test("live quota increases are idempotent and never lower capacity", () => {
+  const one = record("one");
+  const { spool } = fixture(one.length);
+  spool.increaseQuota(one.length * 2);
+  spool.increaseQuota(one.length);
+  spool.increaseQuota(one.length * 2);
+  spool.append(one);
+  spool.append(one);
+  expect(() => spool.append(one)).toThrow(expect.objectContaining({ code: "SPOOL_QUOTA" }));
+  for (const invalid of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => spool.increaseQuota(invalid)).toThrow();
+  }
+});
 test("refuses invalid framing and detects missing or altered data instead of replaying a gap", () => {
   const { spool } = fixture();
   for (const bad of [Buffer.from("{}"), Buffer.from("{}\n{}\n"), Buffer.from("not json\n"), Buffer.from([0xff, 0x0a])]) {
@@ -78,6 +91,38 @@ test("replay has a fixed upper boundary when records arrive during iteration", (
   expect([...spool.replay(2)].map((item: { sequence: number }) => item.sequence)).toEqual([2]);
 });
 
+test("disk-full append can be retried after a partial write without a gap or duplicate", () => {
+  const { parent } = fixture();
+  let first = true;
+  const storage = { ...fs, writeFileSync(fd: number, bytes: Buffer) {
+    if (first) {
+      first = false;
+      fs.writeSync(fd, bytes.subarray(0, 3));
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    }
+    fs.writeFileSync(fd, bytes);
+  } };
+  const spool = createPaneSpool(storage, path, crypto, parent, process.getuid?.(), 1024);
+  const one = record("one");
+  expect(() => spool.append(one)).toThrow(expect.objectContaining({ code: "SPOOL_SPACE" }));
+  expect(fs.readdirSync(spool.directory)).toEqual([]);
+  expect([...spool.replay(1)]).toEqual([]);
+  expect(spool.append(one)).toBe(1);
+  expect([...spool.replay(1)].map((item: { record: Buffer }) => item.record)).toEqual([one]);
+});
+test("a disk-full write with failed cleanup permanently fences the spool", () => {
+  const { parent } = fixture();
+  const storage = { ...fs,
+    writeFileSync(fd: number, bytes: Buffer) {
+      fs.writeSync(fd, bytes.subarray(0, 3));
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    },
+    unlinkSync() { throw Object.assign(new Error("Cleanup failed"), { code: "EIO" }); },
+  };
+  const spool = createPaneSpool(storage, path, crypto, parent, process.getuid?.(), 1024);
+  expect(() => spool.append(record("one"))).toThrow(expect.objectContaining({ code: "SPOOL_IO" }));
+  expect(() => spool.append(record("two"))).toThrow(expect.objectContaining({ code: "SPOOL_IO" }));
+});
 test("reports disk failures and never treats subsequent writes as safely recorded", () => {
   const { parent, spool } = fixture();
   spool.append(record("first"));

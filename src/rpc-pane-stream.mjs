@@ -1,11 +1,12 @@
 // Assemble bounded Pi JSONL records before journalling or forwarding any bytes.
-export function createPaneStream(journal, maxBytes, onRecord) {
+export function createPaneStream(journal, maxBytes, onRecord, headless = false) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || typeof onRecord !== "function") {
     throw new Error("Invalid Pi stream limits");
   }
   let buffer = Buffer.alloc(0);
   let size = 0;
   let remainder;
+  let blockedReason;
   let fault;
   let ended = false;
   const fail = error => { fault = error; throw error; };
@@ -18,9 +19,13 @@ export function createPaneStream(journal, maxBytes, onRecord) {
     let position;
     try { position = journal.append(record); }
     catch (error) {
-      if (error?.code === "SPOOL_QUOTA") return false;
+      if (error?.code === "SPOOL_QUOTA" || (headless && (error?.code === "SPOOL_CAPACITY" || error?.code === "SPOOL_SPACE"))) {
+        blockedReason = error.code;
+        return false;
+      }
       throw error;
     }
+    blockedReason = undefined;
     onRecord(position, record.subarray(0, size));
     buffer = Buffer.alloc(0);
     size = 0;
@@ -51,7 +56,8 @@ export function createPaneStream(journal, maxBytes, onRecord) {
     return true;
   }
   return {
-    // False means the caller must pause the pipe and call resume only after quota is freed.
+    blockedReason: () => blockedReason,
+    // False means the caller must pause the pipe until storage can accept the record.
     write(chunk) {
       check();
       if (remainder !== undefined) throw new Error("Pi stream is backpressured");

@@ -1,6 +1,6 @@
 // Serialize each live record before the UI and command effects derived from it.
 // The caller fences frames and sends them in order, or discards them while detached.
-export function createPaneLive(createStream, journal, ui, mutations, maxRecordBytes, write) {
+export function createPaneLive(createStream, journal, ui, mutations, maxRecordBytes, write, headless = false) {
   let frames;
   const stream = createStream(journal, maxRecordBytes, (position, bytes) => {
     const raw = bytes.toString("utf8");
@@ -11,15 +11,15 @@ export function createPaneLive(createStream, journal, ui, mutations, maxRecordBy
     const result = mutations.complete(raw);
     if (result) frames.push({ envelope: { type: "mutation-result", requestId: result.requestId,
       outcome: "completed", byteLength: Buffer.byteLength(result.raw) }, raw: result.raw });
-  });
+  }, headless);
   function collect(operation) {
     frames = [];
     try {
       const writable = operation();
-      if (!writable && journal.blockedByUnsettledTurn()) {
+      if (!headless && !writable && journal.blockedByUnsettledTurn()) {
         throw Object.assign(new Error("The retained Pi turn exceeds spool capacity"), { code: "PANE_UNRECOVERABLE" });
       }
-      return { writable, frames };
+      return { writable, frames, ...(!writable ? { reason: stream.blockedReason() } : {}) };
     } finally { frames = undefined; }
   }
   return {

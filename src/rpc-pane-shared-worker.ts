@@ -81,19 +81,48 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
   child.once("close", () => fail(new Error("The Pi RPC child exited")));
   const write = (raw: string) => { child.stdin.write(raw); };
   const mutations = createPaneMutations(MUTATIONS_LIMIT, write);
-  const live = createPaneLive(createPaneStream, journal, ui, mutations, RAW_LIMIT, write);
+  const live = createPaneLive(createPaneStream, journal, ui, mutations, RAW_LIMIT, write, prepared.headless);
   let attachment: ReturnType<typeof createPaneAttachment> | undefined;
   let streaming = false;
   let blocked = false;
+  let blockedReason: string | undefined;
+  let storageRetry: NodeJS.Timeout | undefined;
   let connection: net.Socket | undefined;
+  let storageFault: Error | undefined;
+  const waitForStorage = (error: unknown) => {
+    if (storageFault) return;
+    storageFault = error instanceof Error ? error : new Error("Pi stream recovery failed");
+    clearTimeout(storageRetry);
+    storageRetry = undefined;
+    child.stdout.pause();
+    connection?.destroy();
+    notify({ type: "diagnostic", source: "shared-spool", message: storageFault.stack ?? storageFault.message });
+    notify({ type: "storage-wait", reason: "Pi output is paused because its stream cannot be recovered safely." });
+  };
   let serial: Promise<void> = Promise.resolve();
   const run = (action: () => Promise<void> | void) => {
     const task = serial.then(action);
     serial = task.catch(() => {});
     return task;
   };
-  const publish = async (result: { writable: boolean; frames: { envelope: Record<string, unknown>; raw?: string }[] }) => {
+  const publish = async (result: { writable: boolean; reason?: string; frames: { envelope: Record<string, unknown>; raw?: string }[] }) => {
+    if (prepared.headless && !result.writable && (!blocked || blockedReason !== result.reason)) {
+      const reason = result.reason === "SPOOL_SPACE" ? "Pi output is paused because the spool disk is full."
+        : "Pi output is paused because its spool quota is full; increase the quota to resume.";
+      notify({ type: "storage-wait", reason });
+    }
+    if (prepared.headless && result.writable && blocked && !storageFault) notify({ type: "storage-resumed" });
     blocked = !result.writable;
+    blockedReason = result.reason;
+    clearTimeout(storageRetry);
+    storageRetry = undefined;
+    if (prepared.headless && blockedReason === "SPOOL_SPACE") {
+      storageRetry = setTimeout(() => {
+        storageRetry = undefined;
+        void run(resume).catch(waitForStorage);
+      }, 5_000);
+      storageRetry.unref();
+    }
     if (attachment && streaming) {
       try { await attachment.publish(result.frames); }
       catch { connection?.destroy(); }
@@ -103,19 +132,35 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
     child.stdout.pause();
     void run(async () => {
       await publish(live.write(Buffer.from(chunk)));
-      if (!blocked) child.stdout.resume();
-    }).catch(fail);
+      if (!blocked && !storageFault) child.stdout.resume();
+    }).catch(error => { if (prepared.headless) waitForStorage(error); else fail(error); });
   });
   child.stdout.on("error", fail);
   const resume = async () => {
-    if (!blocked) return;
+    if (!blocked || storageFault) return;
     await publish(live.resume());
-    if (!blocked) child.stdout.resume();
+    if (!blocked && !storageFault) child.stdout.resume();
   };
   const capability = crypto.randomBytes(32).toString("hex");
-  port.on("message", (message: { type?: string }) => {
-    if (message?.type !== "shared-close") return;
-    void run(async () => { await attachment?.close(); port.postMessage({ type: "shared-closed" }); }).catch(fail);
+  port.on("message", (message: { type?: string; id?: unknown; bytes?: unknown }) => {
+    if (message?.type === "shared-close") {
+      void run(async () => { await attachment?.close(); port.postMessage({ type: "shared-closed" }); }).catch(fail);
+      return;
+    }
+    if (message?.type !== "shared-quota" || typeof message.id !== "string") return;
+    const id = message.id;
+    void run(async () => {
+      if (!prepared.headless || storageFault || typeof message.bytes !== "number" || !Number.isSafeInteger(message.bytes) || message.bytes <= 0) {
+        port.postMessage({ type: "shared-quota-result", id, ok: false, reason: "The spool quota cannot be changed in this state." });
+        return;
+      }
+      spool.increaseQuota(message.bytes);
+      await resume();
+      port.postMessage({ type: "shared-quota-result", id, ok: true });
+    }).catch(error => {
+      if (prepared.headless) waitForStorage(error); else fail(error);
+      port.postMessage({ type: "shared-quota-result", id, ok: false, reason: "The spool could not resume safely." });
+    });
   });
   port.postMessage({ type: "shared-started" });
   const childId = crypto.randomUUID();
@@ -130,12 +175,16 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
     let initial = true;
     let deadline: AbortSignal | undefined;
     while (true) {
+      // A damaged or incomplete journal cannot safely be replayed. Keep the child
+      // fenced and paused until it exits or the pane is explicitly closed.
+      if (storageFault) await fatal;
       if (!prepared.headless && !deadline) deadline = AbortSignal.timeout(recoveryMs);
       const signal = deadline ? AbortSignal.any([controller.signal, deadline]) : controller.signal;
       try {
         await Promise.race([mutations.waitForSettled(signal), fatal]);
         const connected = await Promise.race([discovery.connectOrStartSharedBroker({ coreEndpoint: endpoint, runtime: prepared.runtime, agentDir: prepared.controller.agentDir, signal }), fatal]);
         connection = connected.socket;
+        if (storageFault) throw storageFault;
         const transport = new SharedBrokerJsonl(connection, { envelopeBytes: ENVELOPE_LIMIT, rawBytes: RAW_LIMIT,
           pendingBytes: RAW_LIMIT + ENVELOPE_LIMIT + 2 });
         const iterator = transport[Symbol.asyncIterator]();
@@ -147,7 +196,7 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         const first = await withAbort(Promise.race([iterator.next(), fatal]), signal);
         if (first.done) throw new Error("Broker closed before registration");
         const registration = decodeSharedPaneMessage(first.value, "broker");
-        if (registration.type === "incompatible") throw Object.assign(new Error("Shared broker protocol is incompatible"), { code: "PANE_UNRECOVERABLE" });
+        if (registration.type === "incompatible") throw Object.assign(new Error("Shared broker protocol is incompatible"), { code: "PANE_INCOMPATIBLE" });
         if (registration.type === "registration-rejected") throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_UNRECOVERABLE" });
         if (registration.type !== "registered") throw new Error("Invalid shared broker registration");
         const fence = registration.fence;
@@ -181,12 +230,20 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         await run(() => { attachment?.disconnect(); attachment = undefined; streaming = false; proxies.clearTargets(); });
         connection = undefined;
         if (fatalError) throw fatalError;
-        if (controller.signal.aborted || deadline?.aborted || (error instanceof Error && "code" in error && error.code === "PANE_UNRECOVERABLE")) throw error;
+        const code = error instanceof Error && "code" in error ? error.code : undefined;
+        const unrecoverable = code === "PANE_UNRECOVERABLE" || code === "SPOOL_IO" || code === "SPOOL_GAP" ||
+          code === "SPOOL_RECORD" || code === "SPOOL_CAPACITY";
+        if (prepared.headless && (storageFault || unrecoverable)) {
+          waitForStorage(error);
+          continue;
+        }
+        if (controller.signal.aborted || deadline?.aborted || code === "PANE_INCOMPATIBLE" || unrecoverable) throw error;
         await Promise.race([new Promise(resolve => setTimeout(resolve, 250)), fatal]);
       }
     }
   } finally {
     controller.abort();
+    clearTimeout(storageRetry);
     connection?.destroy();
     await proxies.close();
   }

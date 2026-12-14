@@ -55,6 +55,11 @@ export function createPaneSpool(fs, path, crypto, parent, uid, quotaBytes) {
   };
   return {
     directory,
+    // Requests establish a minimum, so a retried request cannot lower a later increase.
+    increaseQuota(value) {
+      if (!Number.isSafeInteger(value) || value <= 0) throw error("SPOOL_QUOTA", "Invalid spool quota");
+      quotaBytes = Math.max(quotaBytes, value);
+    },
     pinHistory(sequence, record) {
       check();
       // Invalidate the old head even when the new status is unrepresentable.
@@ -72,17 +77,27 @@ export function createPaneSpool(fs, path, crypto, parent, uid, quotaBytes) {
     append(record) {
       check();
       validate(record);
-      if (record.length > quotaBytes) throw error("SPOOL_RECORD", "RPC record exceeds spool capacity");
+      if (record.length > quotaBytes) throw error("SPOOL_CAPACITY", "RPC record exceeds spool capacity");
       if (record.length > quotaBytes - used) throw error("SPOOL_QUOTA", "Spool quota exceeded");
       if (!Number.isSafeInteger(next + 1)) throw error("SPOOL_GAP", "Spool sequence exhausted");
       const sequence = next;
       let fd;
+      let phase = "open";
       try {
         fd = fs.openSync(filename(sequence), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+        phase = "write";
         fs.writeFileSync(fd, record);
+        phase = "close";
         fs.closeSync(fd);
         fd = undefined;
       } catch (cause) {
+        // Retry only when an uncommitted record is known to have been removed.
+        if ((cause?.code === "ENOSPC" || cause?.code === "EDQUOT") && phase !== "close") {
+          try {
+            if (fd !== undefined) { fs.closeSync(fd); fd = undefined; fs.unlinkSync(filename(sequence)); }
+          } catch (cleanup) { return fail(cleanup); }
+          throw error("SPOOL_SPACE", "Spool storage is full", cause);
+        }
         if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* The spool is faulted regardless. */ } }
         return fail(cause);
       }

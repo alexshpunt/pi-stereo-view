@@ -62,6 +62,8 @@ type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: R
 
 type BrokerNotice =
   | { type: "ready" }
+  | { type: "storage-wait"; reason: string }
+  | { type: "storage-resumed" }
   | { type: "label-wait"; waiting: boolean }
   | { type: "startup-phase"; phase: number; label: string; writer: boolean }
   | { type: "startup-progress"; phase: number; value: number }
