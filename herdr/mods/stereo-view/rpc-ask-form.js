@@ -298,7 +298,7 @@ export class AskFormOccupant {
       .px(side).pt(BODY_PAD.top).overflow_y_scroll().track_scroll(this.bodyScroll)
       .child(body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
-    if (form.editor) {
+    if (form.editor && (ctx.placement !== "panel" || form.editor.kind === "comment")) {
       const editor = editorBox(ctx, question);
       if (editor) scroll.child(editor.flex_none());
     }
@@ -600,6 +600,14 @@ export class AskFormOccupant {
         return;
       }
       if (!ctx.active) return;
+      // Plain Enter remains the focused control's activation; modified composer send keys advance the form.
+      if (stroke.includes("-") && ctx.sendKeys?.includes(stroke)) {
+        handled();
+        if (ctx.selectQuestion && !ctx.selectQuestion()) return;
+        if (question) ctx.stepTo(() => controller.next());
+        else if (controller.canSubmit(controller.form())) controller.review("submit");
+        return;
+      }
       if (stroke === "left") { handled(); ctx.stepTo(() => controller.back()); return; }
       if (stroke === "right") { handled(); ctx.stepTo(() => controller.next()); return; }
       if ((stroke === "up" || stroke === "down") && optionIndex !== undefined && !ctx.page) {
