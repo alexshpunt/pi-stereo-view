@@ -3122,7 +3122,8 @@ export class RpcPreviewView {
       width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0), column), hideCallStatus: true };
     const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
     const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
-      .when(open || failed, el => el.rounded(TOOL_RADIUS))
+      .when(open || failed || shown.askStatus === "Waiting for your answer", el => el.rounded(TOOL_RADIUS))
+      .when(shown.askStatus === "Waiting for your answer", el => el.bg(t.hover))
       .when(failed || (open && !activityRow), el => el.bg(expandedSurface));
     const header = h_flex().w_full().min_w(0).items_start().relative();
     if (!typedHeader && headerHot) {
@@ -3502,11 +3503,13 @@ export class RpcPreviewView {
     const amount = animation.folding ? ease : 1 - ease;
     const fullHeight = Math.max(ACTION_HEIGHT, this.height - (this.dockHost.shown ? this.dockHeight() : 0));
     const inset = 12 * amount;
-    const title = this.dialog?.dialog?.title ?? this.askForm?.flow()?.title ?? "Questions";
+    const content = this.dialog?.dialog
+      ? this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })
+      : this.askOccupant.render("expanded", this.dockContext("panel", t));
     return div().absolute().left(split.chatWidth + DIVIDER_WIDTH + inset).right(inset)
       .top(animation.rowTop * amount).h(fullHeight + (ACTION_HEIGHT - fullHeight) * amount)
       .rounded(8).overflow_hidden().bg(t.surface).border_1().border_color(t.border)
-      .child(paintRole(div().px(12).py(8).truncate(), this.metaRole()).text_color(t.foreground).child(title));
+      .child(div().h(fullHeight).w_full().child(content));
   }
 
   animateSplit(fromWidth, toOpen) {
@@ -4050,9 +4053,11 @@ export class RpcPreviewView {
       const history = h_flex().size_full().min_w(0).min_h(0).child(chatColumn);
       if (split.open) {
         const panelShown = !this.panelFolded && (panelDialog || (this.askForm.flow() && this.askOccupant.size() === "dock"));
-        const panel = panelShown ? (panelDialog
-          ? this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })
-          : this.askOccupant.render("expanded", this.dockContext("panel", t))) : null;
+        const panel = panelShown ? (this.panelAnimation && this.panelAnimation.key === this.panelKey && !this.panelAnimation.folding
+          ? div().size_full()
+          : panelDialog
+            ? this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })
+            : this.askOccupant.render("expanded", this.dockContext("panel", t))) : null;
         let activityColumn = panel ?? this.renderColumn(this.activity, t, activityJump);
         if (panelDialog && this.panelFolded) {
           const resume = Button.new("rpc-dialog-resume").w_full().h(ACTION_HEIGHT).cursor_pointer().hover(style => style.bg(t.hover))
