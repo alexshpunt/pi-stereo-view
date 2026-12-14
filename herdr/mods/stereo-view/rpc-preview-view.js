@@ -958,7 +958,7 @@ export class RpcPreviewView {
   historyLane(column, source) {
     const projected = this.guiHistory?.project(source) ?? source;
     const hidden = this.activity && !this.splitLayout().open;
-    const lane = collapseErrorRows(projected).filter(row => {
+    const lane = collapseErrorRows(projected.filter(row => {
       if (this.usageOnlyRow(row)) return false;
       if (row.lane === "chat") return column === this.chat;
       if (column === this.activity) return row.kind === "tool" || row.kind === "reasoning" || row.kind === "delivery" || row.kind === "send-receipt";
@@ -967,7 +967,7 @@ export class RpcPreviewView {
       if (row.kind === "delivery") return false;
       if (row.kind === "tool") return hidden && (row.askStatus === "answered" || row.askStatus === "cancelled");
       return true;
-    });
+    }));
     if (column === this.activity) this.sortActivityTimes(lane);
     if (this.activity && column === this.chat) {
       let replyIndex;
