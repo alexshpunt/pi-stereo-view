@@ -192,6 +192,55 @@ test("usage and the GUI stripe default off, including absent settings", () => {
   } finally { close(); }
 });
 
+test.each([false, true])("feed fades follow each column's jump control without changing layout (queued: %s)", (queued) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    if (queued) {
+      view.updateRows([
+        { id: "human", kind: "user", turn: 1, text: "Start work" },
+        { id: "tool", kind: "tool", turn: 1, name: "read", text: "Working" },
+        { id: "pending", kind: "user", text: "Queued message", pendingSend: { mode: "steer", state: "queued" } },
+      ], true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    }
+    view.composerMissing = true;
+    syncVisible();
+    for (const column of [view.chat, view.activity]) {
+      column.follow = false;
+      column.pendingScroll = false;
+      column.scroll.offset = () => ({ x: 0, y: 1200 });
+      column.scroll.viewport_size = () => ({ width: 800, height: viewHeight });
+      column.scroll.content_size = () => ({ width: 800, height: 2400 });
+    }
+    const directPaints = (node: Element) => node.nodes.filter(child => child instanceof Element && child.kind === "paint_path");
+    const layout = (tree: Element) => ["rpc-preview-history", "rpc-preview-activity"].map(id => {
+      const viewport = tree.byId(`${id}-viewport`);
+      const list = [...viewport.walk()].find(node => node.kind === "v_virtual_list")!;
+      return { viewport: [...viewport.styles], list: [...list.styles] };
+    });
+    const atEnd = draw();
+    const area = atEnd.byId("rpc-history-area");
+    expect(directPaints(area)).toHaveLength(0);
+    for (const column of [view.chat, view.activity]) {
+      expect(directPaints(atEnd.byId(`${column.id}-viewport`))).toHaveLength(0);
+      expect([...atEnd.walk()].some(node => node.identifier === `${column.id}-latest`)).toBe(false);
+    }
+    if (queued) expect(atEnd.byId("rpc-turn-part-pending")).toBeDefined();
+    const endLayout = layout(atEnd);
+
+    for (const column of [view.chat, view.activity]) {
+      column.follow = false;
+      column.pendingScroll = false;
+      column.scroll.offset = () => ({ x: 0, y: 500 });
+      const scrolled = draw();
+      expect([...scrolled.walk()].some(node => node.identifier === `${column.id}-latest`)).toBe(true);
+      expect(directPaints(scrolled.byId("rpc-history-area"))).toHaveLength(1);
+      expect(directPaints(scrolled.byId(`${column.id}-viewport`))).toHaveLength(1);
+      expect(layout(scrolled)).toEqual(endLayout);
+      column.scroll.offset = () => ({ x: 0, y: 1200 });
+    }
+  } finally { close(); }
+});
+
 test("agent deliveries appear only in Activity after delivery while user sends stay in Chat", () => {
   const fixture = renderSession("Paper", 520, []);
   try {
