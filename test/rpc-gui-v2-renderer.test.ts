@@ -65,6 +65,7 @@ function brokerFor(rows: HistoryRow[], completeHistory = false) {
   const assets = new RpcPreviewAssets(workspace);
   const byId = new Map(rows.map(row => [row.id, row]));
   const pending: Promise<void>[] = [];
+  const diagnostics: object[] = [];
   let receive: (line: string) => void = () => { throw new Error("The renderer did not attach to the broker"); };
   let disconnect: (info: { error: string }) => void = () => { throw new Error("The renderer did not attach to the broker"); };
   const send = (packet: object) => receive(JSON.stringify(packet));
@@ -75,6 +76,7 @@ function brokerFor(rows: HistoryRow[], completeHistory = false) {
     write(line: string) {
       const message = JSON.parse(line) as { op: string; rq?: number; id?: string };
       if (message.op === "subscribe") return;
+      if (message.op === "diagnostic") { diagnostics.push(message); return; }
       if (completeHistory && message.op === "history-page") {
         send({ type: "response", rq: message.rq, result: { sessionId: "fixture", branch: 1, start: 0,
           total: rows.length, sourceCount: rows.length, before: null, rows: rows.map(wireRow) } });
@@ -88,7 +90,7 @@ function brokerFor(rows: HistoryRow[], completeHistory = false) {
     },
   };
   return {
-    stream,
+    stream, diagnostics,
     publish() {
       send({ type: "reset" });
       send({ type: "rows", at: 0, rows: rows.map(wireRow) });
@@ -113,7 +115,7 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   const zoom = view.type.zoom;
   tree.byId("rpc-history-area").fire("on_size_change", { width: (chatWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
   broker.publish();
-  return { rows, view, draw, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
+  return { rows, view, draw, diagnostics: broker.diagnostics, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
 
 async function finishFixtureLanding(view: any) {
@@ -282,6 +284,104 @@ test.each([false, true])("feed fades follow each column's jump control without c
   } finally { close(); }
 });
 
+test("queued preview layout settles while the image loads and becomes ready", () => {
+  const { view, draw, close } = renderSession("Paper", 520, []);
+  try {
+    let state: "loading" | "ready" = "loading";
+    view.composer = { preview: () => state === "ready" ? { state, rel: "fixture.png" } : { state },
+      input: { value: () => "" }, syncRpcDraft() {}, render() {}, closeRpc() {} };
+    const pending = { id: "pending-preview", kind: "user", text: "Queued", pendingSend: { mode: "steer", state: "queued" } };
+    const row = { ...pending, queuedPreviews: [{ name: "fixture.png", source: "/fixture.png" }] };
+    view.updateRows([row], true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    const column = view.chat;
+    const geometry = view.estimateGeometry(column);
+    const baseline = view.estimate(pending, column, geometry);
+    const index = column.index.get(row.id);
+    const wake = vi.spyOn(view, "wake");
+    const currentRow = column.rows[index];
+    const passes: number[] = [];
+    const heights: { estimated: number; painted: number }[] = [];
+    for (state of ["loading", "ready"] as const) {
+      const tree = draw();
+      const nodes = [...tree.byId("rpc-turn-part-pending-preview").walk()];
+      const bubble = nodes.find(node => node.styles.has("gap") && [...node.walk()].some(child => child.styles.get("tooltip")?.[0] === "fixture.png"))!;
+      const preview = nodes.filter(node => node.styles.has("h") && [...node.walk()].some(child => child.styles.get("tooltip")?.[0] === "fixture.png")).at(-1)!;
+      expect(preview).toBeDefined();
+      const gap = Number(bubble.styles.get("gap")?.[0]);
+      const paintedHeight = Number(preview.styles.get("h")?.[0]);
+      const estimatedHeight = view.estimate(row, column, geometry) - baseline;
+      heights.push({ estimated: estimatedHeight, painted: paintedHeight + gap });
+      const calls = wake.mock.calls.length;
+      for (let frame = 0; frame < 20; frame++) {
+        draw();
+        view.measure(column, currentRow, baseline + paintedHeight + gap);
+      }
+      passes.push(wake.mock.calls.length - calls);
+    }
+    expect(passes.every(count => count <= 1)).toBe(true);
+    for (const height of heights) expect(height.estimated).toBe(height.painted);
+  } finally { close(); }
+});
+test("a failed row paint is isolated and reported once while other rows render", () => {
+  const { view, draw, diagnostics, close } = renderSession("Paper", 520, []);
+  try {
+    const queued = { id: "bad-row", kind: "user", text: "Queued", pendingSend: { mode: "steer", state: "queued" },
+      queuedPreviews: [{ name: "fixture.png", source: "/fixture.png" }] };
+    view.composer = { preview: () => ({ state: "loading" }), input: { value: () => "" },
+      syncRpcDraft() {}, render() {}, closeRpc() {} };
+    view.updateRows([queued, { id: "good-row", kind: "user", text: "Still visible" }], true,
+      undefined, view.composerState, undefined, view.display, undefined, undefined);
+    view.composer.preview = () => { throw new Error("fixture preview failure"); };
+    for (let frame = 0; frame < 5; frame++) expect(draw().byId("rpc-turn-part-good-row")).toBeDefined();
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({ op: "diagnostic", context: "row-paint", rowId: "bad-row" });
+    expect(JSON.stringify(diagnostics)).toContain("fixture preview failure");
+  } finally { close(); }
+});
+
+test("a failed send is reported without clearing the draft", async () => {
+  const { view, diagnostics, close } = renderSession("Paper", 520, []);
+  try {
+    const draft = "private fixture draft";
+    const setValue = vi.fn();
+    view.composer = { rpcDraftRevision: 1, input: { value: () => draft, set_value: setValue }, closeRpc() {} };
+    vi.spyOn(view.client, "request").mockRejectedValue(new Error("fixture send failure"));
+    await expect(view.requestComposer("prompt", { message: draft })).rejects.toThrow("fixture send failure");
+    expect(setValue).not.toHaveBeenCalled();
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({ op: "diagnostic", context: "send" });
+    expect(JSON.stringify(diagnostics)).not.toContain(draft);
+  } finally { close(); }
+});
+
+test("a synchronous composer send failure leaves the draft and reports the error", () => {
+  const { view, diagnostics, close } = renderSession("Paper", 520, []);
+  try {
+    const composer = { busySend: true, rpcSendError: "", draft: "private fixture draft",
+      sendRpc() { throw new Error("fixture synchronous send failure"); } };
+    const notify = vi.fn();
+    view.guardComposerSend(composer, { notify });
+    expect(() => composer.sendRpc()).not.toThrow();
+    expect(composer.draft).toBe("private fixture draft");
+    expect(composer.rpcSendError).not.toBe("");
+    expect(notify).toHaveBeenCalledOnce();
+    expect(diagnostics[0]).toMatchObject({ op: "diagnostic", context: "send" });
+    expect(JSON.stringify(diagnostics)).not.toContain(composer.draft);
+  } finally { close(); }
+});
+test("plain queued rows settle after measurement", () => {
+  const { view, draw, close } = renderSession("Paper", 520, []);
+  try {
+    view.updateRows([{ id: "pending", kind: "user", text: "Queued", pendingSend: { mode: "steer", state: "queued" } }],
+      true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    const column = view.chat;
+    const index = column.index.get("pending");
+    const row = column.rows[index];
+    const wake = vi.spyOn(view, "wake");
+    for (let frame = 0; frame < 20; frame++) { draw(); view.measure(column, row, 80); }
+    expect(wake.mock.calls.length).toBeLessThanOrEqual(1);
+  } finally { close(); }
+});
 test("agent deliveries appear only in Activity after delivery while user sends stay in Chat", () => {
   const fixture = renderSession("Paper", 520, []);
   try {

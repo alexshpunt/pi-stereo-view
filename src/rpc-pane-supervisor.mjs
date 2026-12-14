@@ -6,9 +6,42 @@ import { createServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
+import * as diagnosticFs from "node:fs";
+import * as diagnosticPath from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 const ESCAPE_REQUEST_BYTES = 1024;
 const launch = JSON.parse(process.argv[1]);
+let diagnosticLog;
+let diagnosticWarning = false;
+try { diagnosticLog = createPaneDiagnosticLog(diagnosticFs, diagnosticPath, launch.file, launch.terminal, process.getuid?.()); }
+catch { process.stderr.write("GUI v2 diagnostic log is unavailable.\n"); }
+function diagnostic(source, message, rowId) {
+  try { diagnosticLog?.write(source, message, rowId); }
+  catch {
+    if (!diagnosticWarning) process.stderr.write("GUI v2 diagnostic log could not be written.\n");
+    diagnosticWarning = true;
+  }
+}
+function captureStderr(stream, source) {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  const flush = final => {
+    let newline;
+    while ((newline = pending.indexOf("\n")) >= 0) {
+      diagnostic(source, pending.slice(0, newline));
+      pending = pending.slice(newline + 1);
+    }
+    if (pending.length > 8192 || (final && pending)) {
+      diagnostic(source, pending.slice(0, 8192));
+      pending = "";
+    }
+  };
+  stream.on("data", chunk => { process.stderr.write(chunk); pending += decoder.write(chunk); flush(false); });
+  stream.on("end", () => { pending += decoder.end(); flush(true); });
+  stream.on("error", error => diagnostic(`${source}-stream`, error.stack ?? error.message));
+}
+process.on("uncaughtExceptionMonitor", error => diagnostic("supervisor-uncaught", error.stack ?? error.message));
 let args = launch.args;
 let attempt = launch.attempt;
 let worker;
@@ -79,7 +112,8 @@ function spawnPi(message) {
     return;
   }
   const id = message.childId;
-  const launched = spawn(message.program, message.args, { stdio: ["pipe", "pipe", "inherit"], env: message.env, cwd: message.cwd });
+  const launched = spawn(message.program, message.args, { stdio: ["pipe", "pipe", "pipe"], env: message.env, cwd: message.cwd });
+  captureStderr(launched.stderr, "pi-stderr");
   child = launched;
   childId = id;
   launched.on("spawn", () => toBroker({ type: "pi-spawned", childId: id, pid: launched.pid }));
@@ -350,6 +384,9 @@ function handle(message) {
       if (message.reason) failed(message.reason);
       else void reopen(message.mode, "", message.runtime);
       break;
+    case "diagnostic":
+      diagnostic(message.source, message.message, message.rowId);
+      break;
     case "failed":
       lostBroker(message.reason);
       break;
@@ -394,11 +431,18 @@ try {
     const { parentPort, workerData } = require("node:worker_threads");
     import(workerData.runtime).then(runtime =>
       runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
-    ).catch(() => parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." }));
-  `, { eval: true, execArgv: [], workerData: { runtime: launch.runtime, file: launch.file, view: launch.view, directory,
+    ).catch(error => {
+      parentPort.postMessage({ type: "diagnostic", source: "broker-load", message: error?.stack ?? String(error) });
+      parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." });
+    });
+  `, { eval: true, execArgv: [], stderr: true, workerData: { runtime: launch.runtime, file: launch.file, view: launch.view, directory,
     recovery: launch.recovery } });
+  captureStderr(worker.stderr, "broker-stderr");
   worker.on("message", handle);
-  worker.once("error", () => lostBroker("The GUI v2 broker stopped unexpectedly."));
+  worker.once("error", error => {
+    diagnostic("broker-uncaught", error.stack ?? error.message);
+    lostBroker("The GUI v2 broker stopped unexpectedly.");
+  });
   worker.once("exit", code => lostBroker(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`));
   startTimer(startLabel);
 } catch {

@@ -23,10 +23,11 @@ const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
 const WRITER_WATCHDOG = new URL("./rpc-pane-writer-watchdog.mjs", import.meta.url);
 const WAIT_LIMIT = new URL("./rpc-wait-limit.mjs", import.meta.url);
+const DIAGNOSTICS = new URL("./rpc-pane-diagnostics.mjs", import.meta.url);
 
 /** The kept root's recovery must work even if package files disappear after exec. */
 export function stagedSupervisorSource(): string {
-  return [WAIT_LIMIT, WRITER_WATCHDOG, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
+  return [WAIT_LIMIT, WRITER_WATCHDOG, DIAGNOSTICS, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
 }
 const LABEL_POLL_MS = 300;
 const FLOCK = "/usr/bin/flock";
@@ -61,7 +62,8 @@ type BrokerNotice =
   | { type: "fallback"; cwd: string; args: string[]; sessionId: string }
   | { type: "returning"; args: string[]; attempt?: string }
   | { type: "exit"; mode: string; args: string[]; reason?: string; runtime?: string }
-  | { type: "failed"; reason: string };
+  | { type: "failed"; reason: string }
+  | { type: "diagnostic"; source: string; message: string; rowId?: string };
 
 type RecoveredLaunch = { position: Awaited<ReturnType<typeof savedSessionPosition>>; note: string };
 type Supervision = { directory: string; port: MessagePort; notify(message: BrokerNotice): void };
@@ -145,7 +147,11 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
 function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch,
   installed = { runtime: import.meta.url, supervisor: SUPERVISOR, watchdog: WRITER_WATCHDOG }): () => never {
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
-  const source = [WAIT_LIMIT, installed.watchdog, installed.supervisor].map(path => readFileSync(path, "utf8")).join("\n");
+  const supervisor = readFileSync(installed.supervisor, "utf8");
+  const diagnosticPath = new URL("./rpc-pane-diagnostics.mjs", installed.supervisor);
+  // A managed profile can still point at an older compatible supervisor which has no diagnostic helper.
+  const diagnostics = supervisor.includes("createPaneDiagnosticLog(") ? readFileSync(diagnosticPath, "utf8") : "";
+  const source = [readFileSync(WAIT_LIMIT, "utf8"), readFileSync(installed.watchdog, "utf8"), diagnostics, supervisor].join("\n");
   const launch = JSON.stringify({ runtime: installed.runtime, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
     recovery, attempt: recovery ? undefined : plan.attempt, headless: plan.headless });
   return () => {
@@ -358,6 +364,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, fil
     verboseStartup,
     startupPhase: (phase, label, writer) => supervision.notify({ type: "startup-phase", phase, label, writer }),
     startupProgress: (phase, value) => supervision.notify({ type: "startup-progress", phase, value }),
+    diagnostic: (context, message, rowId) => supervision.notify({ type: "diagnostic", source: `renderer-${context}`, message, rowId }),
     directory: teleport?.directory ?? supervision.directory,
     cwd: plan.cwd,
     relocation: teleport?.relocation,
@@ -680,6 +687,7 @@ export async function serveStagedPane(file: string, view: string, directory: str
     labels(plan, { "herdr.rpc.error": "", "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
     await serveTeleportBroker(plan, file, view, { directory, port, notify }, recovery);
   } catch (error) {
+    notify({ type: "diagnostic", source: "broker-start", message: error instanceof Error ? error.stack ?? error.message : String(error) });
     notify({ type: "failed", reason: error instanceof PaneError || error instanceof RpcPaneStartupError ? error.message : "Pi RPC could not start." });
   }
 }

@@ -250,6 +250,7 @@ export type LivePane = {
   verboseStartup?: boolean;
   startupPhase(phase: number, label: string, writer: boolean): void;
   startupProgress(phase: number, value: number): void;
+  diagnostic?(context: "send" | "row-paint", message: string, rowId?: string): void;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   spawn?(program: string, args: string[], env: NodeJS.ProcessEnv): import("../src/rpc-pane-process.ts").RpcPaneProcess;
   start(socket: string, pid: number, signal?: AbortSignal): Promise<void>;
@@ -1081,6 +1082,8 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
     socket.on("error", () => socket.destroy());
     let reading = 0;
     let oneShot = false;
+    let diagnosticSecond = 0;
+    let diagnosticCount = 0;
     receiveLines(socket, MAX_RPC_PREVIEW_REQUEST, line => {
       if (oneShot || reading >= MAX_CONCURRENT_REQUESTS) { socket.destroy(); return; }
       let message: Record<string, unknown>;
@@ -1110,6 +1113,15 @@ export async function serveRpcPane(args: string[], live?: LivePane): Promise<voi
           // The first send reports a taken message as queued; status or a repeated send exposes failure.
           reply(result.outcome === "failed" ? { v: 1, id: key, outcome: "queued" } : result);
         });
+        return;
+      }
+      if (op === "diagnostic") {
+        if ((message.context !== "send" && message.context !== "row-paint") || typeof message.message !== "string") return;
+        const second = Math.floor(Date.now() / 1000);
+        if (diagnosticSecond !== second) { diagnosticSecond = second; diagnosticCount = 0; }
+        if (++diagnosticCount > 10) return;
+        const rowId = typeof message.rowId === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(message.rowId) ? message.rowId : undefined;
+        live?.diagnostic?.(message.context, message.message.slice(0, 8192), rowId);
         return;
       }
       if (op === "composer-state") {
