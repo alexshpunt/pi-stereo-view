@@ -298,7 +298,7 @@ export class AskFormOccupant {
       .px(side).pt(BODY_PAD.top).overflow_y_scroll().track_scroll(this.bodyScroll)
       .child(body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
-    if (form.editor) {
+    if (form.editor && (ctx.placement !== "panel" || form.editor.kind === "comment")) {
       const editor = editorBox(ctx, question);
       if (editor) scroll.child(editor.flex_none());
     }
