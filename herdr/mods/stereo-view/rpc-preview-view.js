@@ -1758,7 +1758,10 @@ export class RpcPreviewView {
           if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${row.id}`);
         }
         for (const work of row.chatParts ?? []) {
-          if (work.kind !== "work") continue;
+          if (work.kind !== "work") {
+            if (work.kind === "extension-notice" && this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${work.id}`);
+            continue;
+          }
           workIds.add(work.id);
           if (work.state !== "done") animateWork = true;
           if (!this.workOpen(work)) continue;
