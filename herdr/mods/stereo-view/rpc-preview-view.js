@@ -1074,11 +1074,19 @@ export class RpcPreviewView {
         const result = slot.glide.advance(slot.last === undefined ? 0 : (now - slot.last) / 1000);
         slot.pending = result.pending;
         slot.last = now;
-        body.child(renderChatReasoning(TextView, { id: member.id, clock: this.visibleClock(member), text: result.text,
+        const clock = this.visibleClock(member);
+        const leading = h_flex().flex_none().items_center().gap(CLOCK_TO_FOLD_GAP)
+          .child(this.activityClock(clock, t, member, false, fill, column))
+          .child(h_flex().size(TOOL_FOLD_MAJOR).flex_none().items_center().justify_center()
+            .child(paintRole(div().text_color(t.muted), this.bodyRole(column)).child("·")));
+        const reasoning = renderChatReasoning(TextView, { id: member.id, clock: "", text: result.text,
           source: member.text, html: member.thoughtHtml },
-          { muted: t.muted, width, size: this.bodyRole(column).sizeDip,
+          { muted: t.muted, width: this.activityTextWidth(width, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
-            textRole: view => textTypography(view, { body: this.bodyRole(column) }) }));
+            textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
+        body.child(h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
+          .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading))
+          .child(v_flex().flex_1().min_w(0).child(reasoning)));
       } else if (member.kind === "tool") {
         body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true }));
       } else if (member.kind === "delivery") {
@@ -1091,11 +1099,12 @@ export class RpcPreviewView {
   paintWork(column, work, t, width, fill, ctx, mono, inBubble) {
     const live = work.state !== "done";
     const open = this.workOpen(work);
-    const milliseconds = live && Number.isFinite(work.startedAt) ? Math.max(0, Date.now() - work.startedAt) : work.duration;
+    const elapsed = live && Number.isFinite(work.startedAt) ? Math.max(0, Date.now() - work.startedAt) : work.duration;
+    const milliseconds = elapsed >= 1000 ? elapsed : undefined;
     const labels = { thinking: "Thinking for", working: "Working for", thought: "Thought for", worked: "Worked for" };
     const label = Number.isFinite(milliseconds) ? labels[work.label] : labels[work.label].replace(/ for$/, "");
     return renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,
-      frame: this.workClock.frame(), t, role: this.bodyRole(column), semibold: this.type.weights.label,
+      frame: this.workClock.frame(), t, role: this.bodyRole(column),
       metrics: this.workMetrics, inBubble,
       focus: this.workFocus.get(work.id),
       onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workRevision++; this.wake(); },
