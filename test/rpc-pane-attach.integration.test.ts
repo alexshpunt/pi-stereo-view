@@ -135,19 +135,22 @@ async function checkAttachment(returnToTui: boolean) {
     startedCore = true;
     await exec(core!, ["run", "--bg", "--no-parent", "--no-notify", "--name", "attach-fixture", "--cwd", work,
       process.execPath, "-e", "setInterval(() => {}, 1000)"], { cwd: work, env });
-    child = spawn(pi, ["--mode", "rpc", "-ne", "-ns", "-np", "-e", extension, "-e", provider, "-e", paste!,
+    const args = ["--mode", "rpc", "-ne", "-ns", "-np", "-e", extension, "-e", provider, "-e", paste!,
       ...(returnToTui ? ["-e", orchestration!] : []),
-      "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", file],
-    { cwd: work, env: { ...env, PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", PI_HERDR_RPC_OWNER: String(process.pid) }, stdio: ["pipe", "pipe", "pipe"] });
+      "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", file];
+    const childEnv = { ...env, PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", PI_HERDR_RPC_OWNER: String(process.pid) };
+    // Seed any model-selection records just as the terminal Pi would before switching views.
+    const seed = spawn(pi, args, { cwd: work, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
+    try { await probeState(seed, "seed"); }
+    finally { const closed = once(seed, "close"); seed.kill("SIGKILL"); await closed; }
+    const position = await savedSessionPosition(file);
+    pane.identity.leafId = position.leafId;
+    pane.sessionBoundary = position.sessionBoundary;
+    child = spawn(pi, args, { cwd: work, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
     child.stderr.on("data", data => { stderr += String(data); });
     await once(child, "spawn");
     const originalPid = child.pid!;
     expect(() => process.kill(originalPid, 0)).not.toThrow();
-    // Capture the position only after Pi and its extensions finish their startup writes.
-    expect(await probeState(child, "before-attach")).toMatchObject({ type: "response", command: "get_state", success: true });
-    const position = await savedSessionPosition(file);
-    pane.identity.leafId = position.leafId;
-    pane.sessionBoundary = position.sessionBoundary;
     owner = pipeOwner(child);
     await attachRpcPane(pane);
     expect(child.pid).toBe(originalPid);
