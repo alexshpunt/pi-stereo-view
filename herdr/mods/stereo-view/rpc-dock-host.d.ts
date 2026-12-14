@@ -8,6 +8,8 @@ export interface DockContext {
   placement: DockPlacement;
   width: number;
   wake(): void;
+  /** Fold a panel occupant back to History without cancelling it. */
+  foldPanel?(): void;
   /**
    * The focus handle the view made for a key (undefined until it exists: the view makes them outside a render), so an occupant
    * can track focus on its controls and move it between them.
