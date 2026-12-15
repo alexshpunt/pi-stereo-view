@@ -176,15 +176,16 @@ function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoS
 /** Draw a field and overlay its actions without changing the document layout. */
 export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, options = {}) {
   const scoped = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
-  const content = paintToolBlockContent(gpui, row, block, key, scoped, plainHtml, options);
-  if (!ctx.fieldBlock || block.kind === "image" || !block.field) return content;
   const text = block.kind === "diff" ? block.rows.map(line => line.text).join("\n") : block.text ?? "";
-  return ctx.fieldBlock({ id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (options.argument ? "Argument" : "Tool output"),
-    text, content, field: block.field }, ctx, row);
+  const wrapField = (content, surface) => !ctx.fieldBlock || block.kind === "image" || !block.field ? content
+    : ctx.fieldBlock({ id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (options.argument ? "Argument" : "Tool output"),
+      text, content, field: block.field,
+      ...(surface ? { surface } : {}) }, ctx, row);
+  return paintToolBlockContent(gpui, row, block, key, scoped, plainHtml, { ...options, wrapField });
 }
 
 /** Draw a single bounded document without imposing a fold on its caller. */
-function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument = false } = {}) {
+function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument = false, wrapField = content => content } = {}) {
   const { div, v_flex, Button, TextView, AnsiRows } = gpui;
   const { theme: t, width, fontFamily, fontSize, monoFamily = fontFamily, monoSize = ctx.codeSize ?? fontSize } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
@@ -350,37 +351,39 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
         : codeView(document, fenced(text, block.command ? "" : block.language).source);
       if (block.kind === "markdown") view.on_link_click((_url, click) => click.stop_propagation());
       const content = div().w_full().min_w(0).child(view);
-      return parts.child(ctx.chatBlock ? ctx.chatBlock({ id: name, title, text, content }) : content);
+      return parts.child(wrapField(ctx.chatBlock ? ctx.chatBlock({ id: name, title, text, content }) : content,
+        ctx.toolSurface ?? t.surface));
     }
-    return parts.child(paintChatToolText(gpui, ctx, {
+    return parts.child(wrapField(paintChatToolText(gpui, ctx, {
       id: name, title, text, surface: colors.panel, role: codeRole,
-    }));
+    })));
   }
 
   if (caption && argument && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
     const free = panelWidth - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
     const cells = Math.floor(free / advance);
     if (cells > 0 && (block.path || stringWidth(value || "(empty)") <= cells)) {
-      return inlineArgument(gpui, name, ctx, {
+      return wrapField(inlineArgument(gpui, name, ctx, {
         caption, value: (block.path ? fitPath(value, cells) : value) || "(empty)",
         tooltip: block.path ? value : undefined, color: colors.metadata, monoSize, monoFamily,
-      });
+      }), ctx.toolSurface ?? t.surface);
     }
   }
 
   if (caption) parts.child(argument
     ? div().w_full().h(DETAIL_FOLD_TARGET).flex().items_center().px(PANEL_INSET).child(paintDetailLabel(gpui, ctx, caption))
     : label(caption));
+  const append = content => parts.child(wrapField(content));
   switch (block.kind) {
-    case "image": return parts.child(image(block.bitmap));
-    case "diff": return parts.child(diff(block.rows, block.language, block.numbered));
+    case "image": return append(image(block.bitmap));
+    case "diff": return append(diff(block.rows, block.language, block.numbered));
     case "terminal": {
       const rows = terminalRows(block, value, Infinity);
-      return parts.child(renderedRows(rows, rows.map(line => line.replace(SGR, ""))));
+      return append(renderedRows(rows, rows.map(line => line.replace(SGR, ""))));
     }
-    case "json": return parts.child(AnsiRows
+    case "json": return append(AnsiRows
       ? renderedRows(jsonRows(value, colors), value.split("\n")) : code(value.split("\n"), "json"));
-    case "code": return parts.child(code(value.split(/\r\n?|\n/), block.command ? "" : block.language));
+    case "code": return append(code(value.split(/\r\n?|\n/), block.command ? "" : block.language));
     case "chip": {
       const lines = (value || "(empty)").split(/\r\n?|\n/);
       const lineHeight = codeRole?.lineHeightDip ?? Math.ceil(monoSize * NATIVE_PROSE_LINE_RATIO);
@@ -390,17 +393,17 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
         .selectable(true).scrollable(false).cursor_text().w_auto().whitespace_nowrap()
         .text_color(t.foreground);
       if (codeRole) textTypography(view, { body: codeRole }); else view.font_family(monoFamily).text_size(monoSize);
-      return parts.child(panel(view, {
+      return append(panel(view, {
         intrinsic: true, contentWidth: pixelWidth(lines), contentHeight: lines.length * lineHeight, lineHeight,
       }));
     }
-    case "markdown": return parts.child(prose(true));
+    case "markdown": return append(prose(true));
     default: {
       if (block.verbatim) {
         const lines = value.replaceAll("\t", "    ").split(/\r\n?|\n/);
-        return parts.child(renderedRows(lines, lines));
+        return append(renderedRows(lines, lines));
       }
-      return parts.child(prose(false));
+      return append(prose(false));
     }
   }
 }
