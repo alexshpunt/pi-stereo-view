@@ -34,7 +34,7 @@ import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { createChatZoomHost, chatBlockNeedsZoom, chatToolNeedsZoom } from "./chat-overflow-zoom.js";
-import { ChatWorkCopy, WORK_COPY_TEXT_RESERVE } from "./chat-work-copy.js";
+import { ChatWorkCopy, WORK_COPY_CONTROL_HEIGHT, WORK_COPY_TEXT_RESERVE } from "./chat-work-copy.js";
 import { formatToolCopy, toolCopyFormats, toolCopyParts } from "./chat-work-copy-model.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { collapseErrorRows, errorTitle, isErrorRow } from "./rpc-error-bubble.js";
@@ -1204,7 +1204,14 @@ export class RpcPreviewView {
             this.workChanged();
           })
           .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading)).child(thought);
-        body.child(this.workCopy.item(member, row, t, this.bodyRole(column).lineHeightDip));
+        const surface = this.headerSurface(member, t, fill);
+        const header = div().w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE);
+        if (surface && surface !== fill) header.child(this.rowActionBand(surface));
+        header.child(row).child(div().absolute().right(-NESTED_HOVER_INSET)
+          .top((this.toolHeight() - WORK_COPY_CONTROL_HEIGHT) / 2)
+          .child(this.workCopy.itemButton(member, { ...t, hover: rpcActionLayers(t, surface ?? fill).hot }, this.chatToolHover === member.id)));
+        this.watchTurnPointer(header, member, "header", member.id, false, true);
+        body.child(this.watchChatHeaderHover(header, member));
       } else if (member.kind === "tool") {
         body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true, inWork: true, onSelect }));
       } else if (member.kind === "delivery") {

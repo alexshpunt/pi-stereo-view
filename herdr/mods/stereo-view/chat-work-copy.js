@@ -5,7 +5,8 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { paintRole } from "./rpc-typography.js";
 import { formatToolCopy, toolCopyFormats, toolCopyParts } from "./chat-work-copy-model.js";
 
-const CONTROL_HEIGHT = 22;
+export const WORK_COPY_CONTROL_HEIGHT = 22;
+const CONTROL_HEIGHT = WORK_COPY_CONTROL_HEIGHT;
 const ICON = 12;
 export const WORK_COPY_GLYPH_INSET = (CONTROL_HEIGHT - ICON) / 2;
 // The copy.svg path ends at x=13.14 with a 1.1 stroke in a 16-unit viewBox.
