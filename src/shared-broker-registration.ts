@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readFile, readdir, realpath, unlink } from "node:fs/promises";
@@ -54,6 +55,39 @@ export class SharedBrokerRegistrationStore {
     return join(this.directory, `pane-${digest(paneId)}.json`);
   }
 
+  // The broker and a retiring stub are separate processes. Keep the lock file
+  // permanently: unlinking it would let another process lock a different inode.
+  private async locked<T>(path: string, action: () => Promise<T>): Promise<T> {
+    const lock = await open(`${path}.lock`, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+    try {
+      const stat = await lock.stat();
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) throw new Error("Unsafe pane registration lock");
+      const holder = spawn("/usr/bin/flock", ["-x", "/proc/self/fd/3", "/bin/sh", "-c", "printf x; cat >/dev/null"],
+        { stdio: ["pipe", "pipe", "ignore", lock.fd] });
+      const stdin = holder.stdin!;
+      const stdout = holder.stdout!;
+      stdin.on("error", () => { /* An exited holder is reported below. */ });
+      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+        holder.once("error", reject);
+        holder.once("exit", (code, signal) => resolve({ code, signal }));
+      });
+      try {
+        await Promise.race([
+          new Promise<void>(resolve => stdout.once("data", () => resolve())),
+          exited.then(() => { throw new Error("Pane registration lock holder exited before acquisition"); }),
+        ]);
+        const result = await action();
+        stdin.end();
+        const status = await exited;
+        if (status.code !== 0 || status.signal) throw new Error("Pane registration lock holder failed");
+        return result;
+      } finally {
+        stdin.end();
+        await exited.catch(() => {});
+      }
+    } finally { await lock.close(); }
+  }
+
   private async read(path: string): Promise<StoredRegistration> {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
@@ -87,47 +121,58 @@ export class SharedBrokerRegistrationStore {
     for (const name of await readdir(this.directory)) {
       if (!/^pane-[a-f0-9]{64}\.json$/.test(name)) continue;
       const path = join(this.directory, name);
-      try {
-        const record = await this.read(path);
-        if (await this.dead(record)) await unlink(path);
-      } catch (error) {
-        // A partial or corrupt record must not prevent other panes from recovering.
-        // Leave it in place so a new registration for that pane still fails closed.
-        if (!(error instanceof InvalidRegistrationError)) throw error;
-      }
+      await this.locked(path, async () => {
+        try {
+          const record = await this.read(path);
+          if (await this.dead(record)) await unlink(path);
+        } catch (error) {
+          // A corrupt record remains fenced; another process may have removed it.
+          if (!(error instanceof InvalidRegistrationError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      });
     }
   }
 
   async create(registration: SharedPaneRegister) {
     if (!registration.registrationCapability) throw new Error("Invalid pane registration capability");
     const path = await this.path(registration.paneId);
-    const startTime = await rootStartTime(registration.rootPid);
-    if (!startTime) throw new Error("Pane stub is not live");
-    const data = JSON.stringify(persisted(registration, startTime));
-    if (Buffer.byteLength(data) > MAX_REGISTRATION_BYTES) throw new Error("Pane registration is too large");
-    let file;
-    try { file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const previous = await this.read(path);
-      if (!await this.dead(previous)) throw new Error("Pane stub is already registered");
-      await unlink(path);
-      file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-    }
-    try { await file.writeFile(data); await file.sync(); }
-    finally { await file.close(); }
+    await this.locked(path, async () => {
+      const startTime = await rootStartTime(registration.rootPid);
+      if (!startTime) throw new Error("Pane stub is not live");
+      const data = JSON.stringify(persisted(registration, startTime));
+      if (Buffer.byteLength(data) > MAX_REGISTRATION_BYTES) throw new Error("Pane registration is too large");
+      let file;
+      try { file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const previous = await this.read(path);
+        if (!await this.dead(previous)) throw new Error("Pane stub is already registered");
+        await unlink(path);
+        file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      }
+      try { await file.writeFile(data); await file.sync(); }
+      finally { await file.close(); }
+    });
   }
 
-  async verify(registration: SharedPaneRegister) {
-    if (!registration.registrationCapability) throw new Error("Invalid pane registration capability");
-    const path = await this.path(registration.paneId);
+  private async verifyLocked(path: string, registration: SharedPaneRegister) {
     const actual = await this.read(path);
     const startTime = await rootStartTime(registration.rootPid);
     if (!startTime || JSON.stringify(actual) !== JSON.stringify(persisted(registration, startTime))) throw new Error("Pane registration changed");
   }
 
+  async verify(registration: SharedPaneRegister) {
+    if (!registration.registrationCapability) throw new Error("Invalid pane registration capability");
+    const path = await this.path(registration.paneId);
+    await this.locked(path, () => this.verifyLocked(path, registration));
+  }
+
   async remove(registration: SharedPaneRegister) {
-    await this.verify(registration);
-    await unlink(await this.path(registration.paneId));
+    if (!registration.registrationCapability) throw new Error("Invalid pane registration capability");
+    const path = await this.path(registration.paneId);
+    await this.locked(path, async () => {
+      await this.verifyLocked(path, registration);
+      await unlink(path);
+    });
   }
 }

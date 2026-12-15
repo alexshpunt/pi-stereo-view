@@ -10,6 +10,10 @@ import { SHARED_PANE_PROTOCOL_VERSION, type SharedPaneRegister } from "../src/rp
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
 
+async function records(directory: string) {
+  return (await readdir(directory)).filter(name => /^pane-[a-f0-9]{64}\.json$/.test(name));
+}
+
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "shared-broker-registration-"));
   directories.push(directory);
@@ -39,33 +43,86 @@ describe("shared broker registration persistence", () => {
       await store.create(registration);
       await expect(store.verify(registration)).resolves.toBeUndefined();
 
-      const path = join(directory, (await readdir(directory))[0]);
+      const path = join(directory, (await records(directory))[0]);
       const record = JSON.parse(await readFile(path, "utf8"));
       record.rootStartTime = "0";
       await writeFile(path, JSON.stringify(record));
       await store.sweep();
-      expect(await readdir(directory)).toEqual([]);
+      expect(await records(directory)).toEqual([]);
     } finally {
       if (stub.exitCode === null && stub.signalCode === null) { stub.kill("SIGKILL"); await once(stub, "exit"); }
     }
+  });
+
+  it("fences an old incarnation when a replacement uses the same live stub", async () => {
+    const { directory, registration } = await fixture();
+    const store = new SharedBrokerRegistrationStore(directory);
+    const old = { ...registration, headless: true };
+    const next = { ...old, registrationCapability: "next-capability", childId: "child-2", childPid: 22, childStartTime: "101" };
+
+    await store.create(old);
+    // execve preserves the root PID and start time; liveness alone does not permit takeover.
+    await expect(store.create(next)).rejects.toThrow();
+    await expect(store.remove({ ...old, registrationCapability: next.registrationCapability })).rejects.toThrow();
+    await expect(store.verify(old)).resolves.toBeUndefined();
+    await store.remove(old);
+    await store.create(next);
+
+    await expect(store.verify(old)).rejects.toThrow();
+    await expect(store.remove(old)).rejects.toThrow();
+    await expect(store.verify(next)).resolves.toBeUndefined();
   });
 
   it("leaves an incomplete registration fenced without blocking the startup sweep", async () => {
     const { directory, registration } = await fixture();
     const store = new SharedBrokerRegistrationStore(directory);
     await store.create(registration);
-    const path = join(directory, (await readdir(directory))[0]);
+    const path = join(directory, (await records(directory))[0]);
     await writeFile(path, "{");
     await expect(store.sweep()).resolves.toBeUndefined();
     await expect(store.create(registration)).rejects.toThrow();
     expect(await readFile(path, "utf8")).toBe("{");
   });
 
+  it("serializes registration operations across processes on the persistent pane lock", async () => {
+    const { directory, registration } = await fixture();
+    const store = new SharedBrokerRegistrationStore(directory);
+    await store.create(registration);
+    const [name] = await records(directory);
+    const lock = join(directory, `${name}.lock`);
+    const next = { ...registration, registrationCapability: "next-capability", childId: "child-2", childPid: 22, childStartTime: "101" };
+
+    async function whileLocked(operation: () => Promise<unknown>) {
+      const holder = spawn("/usr/bin/flock", ["-x", lock, "/bin/sh", "-c", "printf 'ready\\n'; read release"], { stdio: ["pipe", "pipe", "pipe"] });
+      try {
+        const [ready] = await once(holder.stdout!, "data");
+        expect(String(ready)).toContain("ready");
+        let settled = false;
+        const result = operation().then(value => ({ value }), error => ({ error })).finally(() => { settled = true; });
+        await new Promise(resolve => setTimeout(resolve, 100));
+        expect(settled).toBe(false);
+        holder.stdin!.end("release\n");
+        return await result;
+      } finally {
+        if (!holder.stdin?.destroyed) holder.stdin?.end("release\n");
+        if (holder.exitCode === null && holder.signalCode === null) await once(holder, "exit");
+      }
+    }
+
+    expect(await whileLocked(() => store.verify(registration))).toEqual({ value: undefined });
+    expect(await whileLocked(() => store.sweep())).toEqual({ value: undefined });
+    expect(await whileLocked(() => store.create(next))).toHaveProperty("error", expect.any(Error));
+    expect(await whileLocked(() => store.remove(registration))).toEqual({ value: undefined });
+    expect(await whileLocked(() => store.create(next))).toEqual({ value: undefined });
+    await expect(store.remove(registration)).rejects.toThrow();
+    await expect(store.verify(next)).resolves.toBeUndefined();
+  });
+
   it("retains only a capability hash across broker restart and rejects a different identity", async () => {
     const { directory, registration } = await fixture();
     const first = new SharedBrokerRegistrationStore(directory);
     await first.create(registration);
-    const files = await readdir(directory);
+    const files = await records(directory);
     expect(files).toHaveLength(1);
     expect(await readFile(join(directory, files[0]), "utf8")).not.toContain(registration.registrationCapability);
     const replacement = new SharedBrokerRegistrationStore(directory);

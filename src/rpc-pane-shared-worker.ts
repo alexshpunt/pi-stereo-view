@@ -8,7 +8,8 @@ import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import { prepareSharedPane, sharedPaneLifecycle } from "./rpc-pane-shared-runtime.ts";
 import { SharedBrokerJsonl } from "./shared-broker-jsonl.ts";
 import { decodeSharedPaneMessage } from "./shared-broker-protocol.ts";
-import { SHARED_PANE_PROTOCOL_VERSION } from "./rpc-pane-broker-contract.ts";
+import { SHARED_PANE_PROTOCOL_VERSION, type SharedPaneRegister } from "./rpc-pane-broker-contract.ts";
+import { SharedBrokerRegistrationStore } from "./shared-broker-registration.ts";
 // @ts-expect-error This source is also staged in the supervisor.
 import { createPaneSpool } from "./rpc-pane-spool.mjs";
 // @ts-expect-error This source is also staged in the supervisor.
@@ -39,7 +40,7 @@ const MUTATIONS_LIMIT = 64;
 type Recovery = Parameters<typeof prepareSharedPane>[2];
 type Notice = Parameters<typeof sharedPaneLifecycle>[2];
 type Connector = (options: { coreEndpoint: string; runtime: string; agentDir: string; signal?: AbortSignal }) => Promise<{
-  socket: net.Socket; core: unknown;
+  socket: net.Socket; core: SharedPaneRegister["core"]; registrationDirectory: string;
 }>;
 
 async function withAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -188,15 +189,26 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         const transport = new SharedBrokerJsonl(connection, { envelopeBytes: ENVELOPE_LIMIT, rawBytes: RAW_LIMIT,
           pendingBytes: RAW_LIMIT + ENVELOPE_LIMIT + 2 });
         const iterator = transport[Symbol.asyncIterator]();
-        await withAbort(Promise.race([run(() => transport.send({ type: "register", protocolVersion: SHARED_PANE_PROTOCOL_VERSION,
+        const request: SharedPaneRegister = { type: "register", protocolVersion: SHARED_PANE_PROTOCOL_VERSION,
           registrationCapability: capability, core: connected.core, paneId: prepared.controller.terminal, rootPid: process.pid,
           childId, childPid: pid, childStartTime: startTime, sessionId: prepared.sessionId, sessionFile: prepared.sessionFile,
           headless: prepared.headless, controller: prepared.controller, attachment: initial ? "initial" : "reattach",
-          stream: journal.acknowledged(), turnStart: journal.turnStart(), ...(!initial ? { bridgeState: proxies.bridgeState() } : {}) })), fatal]), signal);
+          stream: journal.acknowledged(), turnStart: journal.turnStart(), ...(!initial ? { bridgeState: proxies.bridgeState() } : {}) };
+        await withAbort(Promise.race([run(() => transport.send(request)), fatal]), signal);
         const first = await withAbort(Promise.race([iterator.next(), fatal]), signal);
         if (first.done) throw new Error("Broker closed before registration");
         const registration = decodeSharedPaneMessage(first.value, "broker");
-        if (registration.type === "incompatible") throw Object.assign(new Error("Shared broker protocol is incompatible"), { code: "PANE_INCOMPATIBLE" });
+        if (registration.type === "incompatible") {
+          try { await new SharedBrokerRegistrationStore(connected.registrationDirectory).remove(request); }
+          catch (error) {
+            // An initial registration may never have reached the broker. Once it
+            // was acknowledged, missing or unsafe state must stop replacement.
+            if (!initial || (error as NodeJS.ErrnoException).code !== "ENOENT") {
+              throw Object.assign(new Error("Pane registration could not be retired", { cause: error }), { code: "PANE_UNRECOVERABLE" });
+            }
+          }
+          throw Object.assign(new Error("Shared broker protocol is incompatible"), { code: "PANE_INCOMPATIBLE" });
+        }
         if (registration.type === "registration-rejected") throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_UNRECOVERABLE" });
         if (registration.type !== "registered") throw new Error("Invalid shared broker registration");
         const fence = registration.fence;
