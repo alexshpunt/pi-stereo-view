@@ -1686,6 +1686,24 @@ export class RpcPreviewView {
     this.wake();
   }
 
+  userScrolledColumn(column, offset) {
+    column.scroll.cancel_pending_scroll();
+    column.pendingScroll = false;
+    column.scrollTarget = undefined;
+    column.reloadOffset = undefined;
+    column.anchor = undefined;
+    column.reflowAnchor = undefined;
+    column.toolReveal = undefined;
+    column.wheelIntent = false;
+    column.scrollGesture = (column.scrollGesture ?? 0) + 1;
+    const height = column.scroll.viewport_size().height;
+    const extent = column.scroll.content_size().height;
+    column.scrollSample = { offset: offset.y, height, extent };
+    this.setColumnFollow(column, offset.y >= Math.max(0, extent - height));
+    this.syncColumnScroll(column);
+    this.wake();
+  }
+
   syncColumnScroll(column) {
     if (this.closed || !column.rows.length || column.scroll.viewport_size().height <= 0) return;
     const offset = column.scroll.offset().y;
@@ -4329,9 +4347,13 @@ export class RpcPreviewView {
   renderColumn(column, t, jump = this.jumpState(column)) {
     const { id, rows, sizes, scroll } = column;
     const activity = column === this.activity;
+    let nativeUserScroll = false;
     const area = div().id(`${id}-viewport`).role("list")
       .accessibility_label(activity ? "History" : "Chat history").relative().size_full().min_w(0).min_h(0)
       .on_scroll_wheel(event => {
+        // On newer hosts only actual list movement expresses intent; a nested
+        // scroll area can consume the wheel without moving the history.
+        if (nativeUserScroll) return;
         this.logScroll(column, "wheel", event.delta?.y ?? 0);
         scrollbarGesture(this, column);
         column.scrollGesture = (column.scrollGesture ?? 0) + 1;
@@ -4357,13 +4379,15 @@ export class RpcPreviewView {
       // In GUI v2 Jump overlays the viewport. It must not change the
       // geometry that decides whether the list is at the bottom.
       const viewportHeight = this.activity ? this.viewportHeight(column) : this.height - (jump?.band ?? 0);
-      const viewport = div().relative().w_full().h(viewportHeight)
-        .child(v_virtual_list(id, rows.length, sizes, index => rows[index].id,
-          range => {
-            this.afterHistoryLayout(column);
-            return rows.slice(range.start, range.end).map(row => this.safeRow(column, row, t));
-          },
-          this.columnCacheOptions(column, t)).w_full().h(viewportHeight).track_scroll(scroll));
+      const list = v_virtual_list(id, rows.length, sizes, index => rows[index].id,
+        range => {
+          this.afterHistoryLayout(column);
+          return rows.slice(range.start, range.end).map(row => this.safeRow(column, row, t));
+        },
+        this.columnCacheOptions(column, t)).w_full().h(viewportHeight).track_scroll(scroll);
+      nativeUserScroll = typeof list.on_user_scroll === "function" && typeof scroll.cancel_pending_scroll === "function";
+      if (nativeUserScroll) list.on_user_scroll(offset => this.userScrolledColumn(column, offset));
+      const viewport = div().relative().w_full().h(viewportHeight).child(list);
       // Leave the legacy single-lane view's fade and scrollbar in their existing order.
       if (!this.activity) viewport.child(window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE,
         Background.stop(`${t.background.slice(0, 7)}00`, HISTORY_FADE_START), t.background))

@@ -10,6 +10,8 @@ type Child = Element | string;
 let nativeSummaryFit = false;
 let textViewTypography = true;
 let scrollChange = false;
+let userScroll = false;
+export function setUserScroll(supported: boolean) { userScroll = supported; }
 let nativeTextViewMaxLines = false;
 let oldTextViewBridge = false;
 export function setTextViewTypography(supported: boolean) { textViewTypography = supported; }
@@ -45,7 +47,8 @@ export class Element {
       },
       get(node, property, receiver) {
         if (typeof property !== "string" || property in node) return Reflect.get(node, property, receiver);
-        if (property === "then" || property === "toJSON" || (property === "on_scroll_change" && !scrollChange)) return undefined;
+        if (property === "then" || property === "toJSON" || (property === "on_scroll_change" && !scrollChange) ||
+            (property === "on_user_scroll" && !userScroll)) return undefined;
         if (!textViewTypography && node.kind.startsWith("TextView.") && property === "typography") return undefined;
         if (node.kind.startsWith("TextView.") && oldTextViewBridge && ["focus_ring_color", "max_lines"].includes(property)) {
           return () => { throw new Error(`unknown element method ${property}`); };
@@ -205,6 +208,7 @@ function scrollHandle() {
     scroll_to_offset: () => {},
     scroll_to_item: () => {},
     scroll_to_bottom: () => {},
+    ...(userScroll ? { cancel_pending_scroll: () => {} } : {}),
     release: () => {},
   };
 }
