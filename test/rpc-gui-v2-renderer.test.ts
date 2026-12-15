@@ -293,7 +293,8 @@ test("field content keeps a stable clear lane for hover controls", () => {
   try {
     const ctx = { chatWrap: true, wake: () => {} };
     const row = { id: "call", kind: "tool", name: "read" };
-    const block = { id: "output", title: "Output", field: "result", text: "a long first line", content: new Element("content") };
+    const header = new Element("caption");
+    const block = { id: "output", title: "Output", field: "result", text: "a long first line", content: new Element("content"), header };
     const render = (): Element => view.toolFieldBlock(row, block, ctx, themes.Paper, view.chat);
     const rest = render();
     const rowAtRest = rest.nodes[0] as Element;
@@ -307,6 +308,7 @@ test("field content keeps a stable clear lane for hover controls", () => {
     expect(actionSizes).toEqual([22, 22]);
     expect(reserved).toBeGreaterThanOrEqual(right + actionSizes.reduce((a, b) => a + b, 0));
     expect(rowAtRest.styles.get("h")).toEqual([24]);
+    expect(rowAtRest.nodes).toEqual([header]);
     expect(rowHovered.styles).toEqual(rowAtRest.styles);
     expect(rest.nodes[1]).toBe(block.content);
     expect(hovered.nodes[1]).toBe(block.content);
