@@ -580,15 +580,16 @@ try {
   // or closing either of the live Pi child's pipes.
   worker = new Worker(`
     const { parentPort, workerData } = require("node:worker_threads");
-    import(workerData.runtime).then(runtime => workerData.shared
-      ? runtime.serveSharedStagedPane(workerData.file, workerData.directory, workerData.spoolDirectory, parentPort, workerData.recovery)
+    import(workerData.shared ? workerData.sharedRuntime : workerData.runtime).then(runtime => workerData.shared
+      ? runtime.serveSharedPane(workerData.file, workerData.directory, workerData.spoolDirectory, parentPort, workerData.recovery)
       : runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
     ).catch(error => {
       parentPort.postMessage({ type: "diagnostic", source: "broker-load", message: error?.stack ?? String(error) });
       parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." });
     });
-  `, { eval: true, execArgv: [], stderr: true, workerData: { runtime: launch.runtime, file: launch.file, view: launch.view, directory,
-    recovery: launch.recovery, shared: sharedMode, spoolDirectory } });
+  `, { eval: true, execArgv: [], stderr: true, workerData: { runtime: launch.runtime,
+    sharedRuntime: sharedMode ? (launch.sharedRuntime ?? new URL("./rpc-pane-shared-worker.ts", launch.runtime).href) : undefined,
+    file: launch.file, view: launch.view, directory, recovery: launch.recovery, shared: sharedMode, spoolDirectory } });
   captureStderr(worker.stderr, "broker-stderr");
   worker.on("message", handle);
   worker.once("error", error => {

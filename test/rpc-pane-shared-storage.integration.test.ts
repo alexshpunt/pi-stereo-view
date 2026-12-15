@@ -59,6 +59,7 @@ async function withPane(quota: number, check: (fixture: {
   const events = join(dir, "space-events");
   const labelHistory = join(dir, "label-history");
   const diskHook = join(dir, "disk-hook.cjs");
+  const isolationHook = join(dir, "isolation-hook.cjs");
   const hc = join(dir, "hc.cjs");
   const entry = join(dir, "fixture-pi.mjs");
   const planFile = join(dir, "plan.json");
@@ -67,6 +68,17 @@ async function withPane(quota: number, check: (fixture: {
   await mkdir(agentDir);
   await writeFile(labels, JSON.stringify({}));
   await writeFile(sessionFile, JSON.stringify({ type: "session", id: session, cwd: dir }) + "\n");
+  // A shared pane must remain usable without loading the per-pane broker or its UI hubs.
+  await writeFile(isolationHook, `
+if (require('node:worker_threads').threadId !== 0) {
+  require('node:module').registerHooks({ resolve(specifier, context, nextResolve) {
+    if (/\\/(rpc-pane-runtime|terminal-bridge-hub|ask-bridge-hub)\\.ts$/.test(specifier)) {
+      throw new Error('Shared stub loaded a broker module: ' + specifier);
+    }
+    return nextResolve(specifier, context);
+  }});
+}
+`);
   // Fault-inject the OS write once in the actual worker; all other I/O is real.
   await writeFile(diskHook, `
 const fs = require('node:fs');
@@ -127,7 +139,7 @@ setInterval(() => {}, 1000);
   })], { cwd: dir, env: { ...process.env, HC_TERMINAL_ID: plan.terminal, HC_TERMINAL_SOCKET: join(dir, "unavailable-core"),
     PI_STEREO_SHARED_BROKER: "1", PI_STEREO_SHARED_SPOOL_BYTES: String(quota), TEST_LABELS: labels, TEST_CHILD_INFO: infoPath,
     TEST_SPACE_EVENTS: events, TEST_LABEL_HISTORY: labelHistory,
-    ...(diskFullOnce ? { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require=${JSON.stringify(diskHook)}` } : {}), },
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require=${JSON.stringify(isolationHook)}${diskFullOnce ? ` --require=${JSON.stringify(diskHook)}` : ""}`, },
     stdio: ["ignore", "pipe", "pipe"] });
   root.stdout!.resume();
   let stderr = "";

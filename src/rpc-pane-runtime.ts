@@ -1,25 +1,24 @@
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { MessagePort } from "node:worker_threads";
 import { RpcPaneProcess } from "./rpc-pane-process.ts";
-import type { LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
-import { savedSessionPosition, sessionBoundary, type SessionBoundary } from "./rpc-pane-checkpoint.ts";
+import { savedSessionPosition, sessionBoundary } from "./rpc-pane-checkpoint.ts";
 import { effectiveAgentDir, launchEnvironment, restoreLaunchEnvironment, storedLaunchEnvironment } from "./rpc-launch-env.ts";
-import { confirmRecoveryReady, keepRecovery, type RecoveryRecord } from "./rpc-pane-keep.ts";
+import { confirmRecoveryReady, type RecoveryRecord } from "./rpc-pane-keep.ts";
 import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { historyMetric } from "./rpc-history-telemetry.ts";
 import { installedRuntime, runtimeFingerprint } from "./rpc-installed.ts";
 import { WAIT_LIMIT_MS } from "./rpc-wait-limit.mjs";
 import { HeadlessLaunchError, checkHeadlessArgs, findHc, findPiEntry, headlessChildArgs, headlessResumeArgs, loadPiPackage, openSession, splitAgentDir } from "./rpc-headless-launch.ts";
 import { listenTeleportChannel } from "./rpc-pane-teleport-channel.ts";
-import { BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV } from "./terminal-bridge-hub.ts";
-import { ASK_BRIDGE_SOCKET_ENV, ASK_BRIDGE_TOKEN_ENV } from "./ask-bridge-hub.ts";
 import { readTeleportRecord, writeTeleportRecord, type TeleportLocation, type TeleportRecord } from "./rpc-pane-teleport-record.ts";
+import { core, FLOCK, keepPaneRecovery, keepPlainPi, labels, loadPlan, OWNER, PaneError, ROUTE, rpcChildArgs, SETPRIV, setLabels,
+  waitForRpcLabel, type BrokerNotice, type Plan, type RecoveredLaunch } from "./rpc-pane-shared-runtime.ts";
+export { prepareSharedPane, rpcChildArgs, sharedPaneLifecycle } from "./rpc-pane-shared-runtime.ts";
 
 const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
@@ -35,49 +34,18 @@ const SHARED_STUB_SOURCES = ["rpc-pane-spool.mjs", "rpc-pane-journal.mjs", "rpc-
 export function stagedSupervisorSource(): string {
   return [WAIT_LIMIT, WRITER_WATCHDOG, DIAGNOSTICS, ...SHARED_STUB_SOURCES, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
 }
-const LABEL_POLL_MS = 300;
-const FLOCK = "/usr/bin/flock";
-const SETPRIV = "/usr/bin/setpriv";
-const ROUTE = "herdr.rpc";
-const OWNER = "PI_HERDR_RPC_OWNER";
 const PLAN = "PI_HERDR_PANE_RECOVERY";
 const FENCE = "PI_HERDR_PANE_FENCE";
 const VIEW = "PI_HERDR_PANE_VIEW";
 const ERROR = "PI_HERDR_PANE_ERROR";
-/** Version 1 stored a hash of the whole environment; version 2 stores the allow-listed values (LPT-2250). */
-const PLAN_VERSIONS = [1, 2];
 const PLAN_VERSION = 2;
 /** The view a headless pane's recovery command passes: it is never "tui" or "gui". */
 const HEADLESS_VIEW = "headless";
 
-type Plan = LivePane["identity"] & { version: number; entry: string; args: string[]; cwd: string; terminal: string; hc: string;
-  env: Record<string, string> | string; lock: string; fence: string; sessionBoundary?: SessionBoundary; attempt?: string;
-  /** Started by `launch` straight in Pi RPC (LPT-2655): there is no terminal Pi, so no failure or exit ever reopens one. */
-  headless?: true;
-  /** The launch selection is retained for a session that has no saved messages. */
-  resumeArgs?: string[]; agentDir?: string; teleport?: string };
-
 /** What a TUI needs to reopen the same session and folder without the plan. It travels in the recovery command itself. */
 type Fallback = { hc: string; cwd: string; entry: string; args: string[]; env: Record<string, string> };
 
-type BrokerNotice =
-  | { type: "ready" }
-  | { type: "storage-wait"; reason: string }
-  | { type: "storage-resumed" }
-  | { type: "label-wait"; waiting: boolean }
-  | { type: "startup-phase"; phase: number; label: string; writer: boolean }
-  | { type: "startup-progress"; phase: number; value: number }
-  | { type: "fallback"; cwd: string; args: string[]; sessionId: string }
-  | { type: "returning"; args: string[]; attempt?: string }
-  | { type: "exit"; mode: string; args: string[]; reason?: string; runtime?: string }
-  | { type: "failed"; reason: string }
-  | { type: "diagnostic"; source: string; message: string; rowId?: string };
-
-type RecoveredLaunch = { position: Awaited<ReturnType<typeof savedSessionPosition>>; note: string };
 type Supervision = { directory: string; port: MessagePort; notify(message: BrokerNotice): void };
-
-/** An error whose message is safe to show: it never carries a path or an argument. */
-class PaneError extends Error {}
 
 /** The effects of the runtime, so a test can run recovery without replacing its own process. */
 export type Host = {
@@ -96,19 +64,6 @@ function exec(program: string, args: string[], env: NodeJS.ProcessEnv = process.
   if (!process.execve) throw new Error("Node cannot replace this Pi process.");
   process.execve(program, [program, ...args], env);
   throw new Error("Node did not replace the Pi process.");
-}
-
-function core<T = unknown>(hc: string, args: string[]): T {
-  const output = execFileSync(hc, args, { encoding: "utf8", timeout: WAIT_LIMIT_MS, stdio: ["ignore", "pipe", "pipe"] });
-  return output ? JSON.parse(output) as T : undefined as T;
-}
-
-function setLabels(hc: string, terminal: string, fields: Record<string, string>): void {
-  core(hc, ["label", terminal, "--json", ...Object.entries(fields).map(([name, value]) => `${name}=${value}`)]);
-}
-
-function labels(plan: Plan, fields: Record<string, string>): void {
-  setLabels(plan.hc, plan.terminal, fields);
 }
 
 function recoveryDirectory(agentDir: string): string {
@@ -170,25 +125,6 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
 
 function recoverCommand(file: string, view: string, fallback: string, runtime = RUNTIME): string[] {
   return [process.execPath, runtime, "recover", file, view, fallback];
-}
-
-function loadPlan(file: string): Plan {
-  let plan: Plan;
-  try {
-    const stat = lstatSync(file);
-    if (!stat.isFile() || (stat.mode & 0o077) || stat.uid !== process.getuid?.()) throw new PaneError("Unsafe pane recovery plan.");
-    plan = JSON.parse(readFileSync(file, "utf8")) as Plan;
-  } catch (error) {
-    throw error instanceof PaneError ? error : new PaneError("The saved GUI v2 launch plan is missing or unreadable.");
-  }
-  if (!PLAN_VERSIONS.includes(plan?.version)) throw new PaneError("The saved GUI v2 launch plan has an unknown version.");
-  if (plan.terminal !== process.env.HC_TERMINAL_ID || !isAbsolute(plan.entry) ||
-    !isAbsolute(plan.cwd) || !isAbsolute(plan.sessionFile) || !isAbsolute(plan.hc) ||
-    (plan.teleport !== undefined && (typeof plan.teleport !== "string" || !isAbsolute(plan.teleport))) ||
-    dirname(plan.lock) !== dirname(file) || !Array.isArray(plan.args) || !plan.args.every(arg => typeof arg === "string")) {
-    throw new PaneError("Invalid pane recovery plan.");
-  }
-  return plan;
 }
 
 const TELEPORT_LIMIT_MS = 60_000;
@@ -290,130 +226,6 @@ function reopen(plan: Plan, reason: string): never {
   delete env[OWNER];
   delete env[PLAN];
   return exec(process.execPath, [plan.entry, ...plan.args], env);
-}
-
-/**
- * The arguments of the RPC child after its entry file. `recovered` is true only when the Core's recovery command
- * started this pane: the child then gets `--herdr-workflow-recovery`, and Herdr's orchestration extension makes it
- * continue a turn the loss cut off (LPT-2249). A switch from the terminal, and every later start of the same pane,
- * leaves it out, so only a real recovery can prompt the model. It is added here and never stored in `plan.args`,
- * which `stop()` below and the reopened terminal Pi reuse.
- */
-export function rpcChildArgs(plan: { args: string[] }, recovered: boolean): string[] {
-  return ["--mode", "rpc", ...plan.args, ...(recovered ? ["--herdr-workflow-recovery"] : [])];
-}
-
-/** Prepare the exact child and controller inputs before the staged supervisor starts Pi.
- * It returns local launch data only; the supervisor sends the explicit controller fields,
- * never the inherited environment, to the shared broker. */
-export async function prepareSharedPane(file: string, directory: string, recovery?: RecoveredLaunch) {
-  const saved = loadPlan(file);
-  if (saved.teleport) throw new PaneError("Shared broker startup cannot yet recover a Teleport operation.");
-  const resumed = recovery && saved.headless && saved.resumeArgs
-    ? { args: headlessResumeArgs(await loadPiPackage(saved.entry), saved.sessionFile, saved.resumeArgs) } : undefined;
-  const plan = { ...saved, ...resumed, ...recovery?.position };
-  if (!plan.sessionBoundary) throw new Error("Missing saved Pi history boundary.");
-  const entry = realpathSync(plan.entry);
-  const bridgeTokens = {
-    terminal: randomBytes(24).toString("hex"),
-    ask: randomBytes(24).toString("hex"),
-    ...(plan.headless ? { process: randomBytes(24).toString("hex") } : {}),
-  };
-  const env: NodeJS.ProcessEnv = { ...process.env, [OWNER]: String(process.pid), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1",
-    [BRIDGE_SOCKET_ENV]: join(directory, "t"), [BRIDGE_TOKEN_ENV]: bridgeTokens.terminal,
-    [ASK_BRIDGE_SOCKET_ENV]: join(directory, "a"), [ASK_BRIDGE_TOKEN_ENV]: bridgeTokens.ask };
-  delete env.PI_STEREO_PROCESS_SOCKET;
-  delete env.PI_STEREO_PROCESS_TOKEN;
-  if (bridgeTokens.process) {
-    env.PI_STEREO_PROCESS_SOCKET = join(directory, "p");
-    env.PI_STEREO_PROCESS_TOKEN = bridgeTokens.process;
-  }
-  return {
-    runtime: entry,
-    sessionId: plan.sessionId,
-    sessionFile: plan.sessionFile,
-    headless: plan.headless === true,
-    controller: {
-      cwd: plan.cwd,
-      agentDir: plan.agentDir ?? effectiveAgentDir(process.env.PI_CODING_AGENT_DIR, plan.cwd),
-      directory,
-      terminal: plan.terminal,
-      model: plan.model,
-      thinking: plan.thinking,
-      leafId: plan.leafId,
-      initialBoundary: plan.sessionBoundary,
-      bridgeTokens,
-    },
-    launch: {
-      program: SETPRIV,
-      args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
-        "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
-        String(process.pid), process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined)],
-      env,
-      cwd: plan.cwd,
-    },
-  };
-}
-
-function verifySharedRoute(plan: Plan, socket: string, pid: number): void {
-  const record = core<{ labels: Record<string, string> }>(plan.hc, ["get", plan.terminal, "--json"]);
-  const route = JSON.parse(record.labels[ROUTE] || "null");
-  const pi = JSON.parse(record.labels["herdr.pi"] || "null");
-  if (route?.version !== 1 || route.owner !== process.pid || route.pid !== pid || route.session !== plan.sessionId ||
-      route.socket !== socket || pi?.pid !== pid || pi?.session !== plan.sessionId || pi?.rpcOwner !== process.pid || pi?.inspect !== 1) {
-    throw new Error("Core did not confirm the Pi route and identity.");
-  }
-}
-/** Pane-owned Core publication and durable switch state, independent of a broker generation. */
-export function sharedPaneLifecycle(file: string, recovery: RecoveredLaunch | undefined,
-  notify: (message: BrokerNotice) => void) {
-  const plan = loadPlan(file);
-  if (plan.teleport) throw new PaneError("Shared broker startup cannot yet recover a Teleport operation.");
-  let desired = "gui";
-  let resumeArgs = plan.args;
-  let status: string | undefined;
-  let publishedRoute: { socket: string; pid: number } | undefined;
-  return {
-    waitForChild(pid: number, signal?: AbortSignal) { return waitForRpcLabel(plan, pid, signal); },
-    start(socket: string, pid: number) {
-      labels(plan, { [ROUTE]: JSON.stringify({ version: 1, owner: process.pid, pid, session: plan.sessionId, socket,
-        ...(plan.headless ? { agentDir: plan.agentDir ?? effectiveAgentDir(process.env.PI_CODING_AGENT_DIR, plan.cwd) } : {}) }),
-        "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2",
-        "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
-      verifySharedRoute(plan, socket, pid);
-      publishedRoute = { socket, pid };
-    },
-    async ready(signal: AbortSignal) {
-      if (!publishedRoute) throw new Error("The Pi route was not published.");
-      verifySharedRoute(plan, publishedRoute.socket, publishedRoute.pid);
-      const { HC_TERMINAL_SOCKET: socket, HC_SCOPE: scope } = process.env;
-      if (socket && scope) await confirmRecoveryReady(socket, plan.terminal, process.pid, scope, signal);
-      verifySharedRoute(plan, publishedRoute.socket, publishedRoute.pid);
-      notify({ type: "ready" });
-    },
-    status(next: string) {
-      if (next === status) return;
-      status = next;
-      const kind = next === "blocked" ? ":kind=question" : "";
-      process.stdout.write(`\x1b]7501;state=${next}:app=pi${kind}\x1b\\`);
-    },
-    stop(next: "gui" | "tui", selection: { model: string; thinking: string }, deadline: number, attempt?: string) {
-      try {
-        labels(plan, { "herdr.rpc.transition": "Returning to Pi…", "herdr.rpc.attempt": attempt ?? "", "herdr.rpc.error": "" });
-        if (performance.now() >= deadline) throw new Error("The switch took too long. Try again.");
-      } catch (error) {
-        try { labels(plan, { "herdr.rpc.transition": "" }); } catch { /* Core may be unreachable. */ }
-        throw error;
-      }
-      desired = next;
-      resumeArgs = [...plan.args.slice(0, -4), "--model", selection.model, "--thinking", selection.thinking];
-      notify({ type: "returning", args: resumeArgs, attempt });
-    },
-    async exit(reason?: string) {
-      if (!plan.headless && (desired === "tui" || reason)) await keepPlainPi(plan, resumeArgs).catch(() => {});
-      notify({ type: "exit", mode: desired, args: resumeArgs, reason });
-    },
-  };
 }
 
 type TeleportHooks = {
@@ -780,24 +592,17 @@ async function serveTeleportBroker(initial: Plan, file: string, mode: string, su
   } catch (error) { await channel.close(); throw error; }
 }
 
-async function waitForRpcLabel(plan: Plan, pid: number, signal?: AbortSignal): Promise<void> {
-  while (true) {
-    if (signal?.aborted) throw new RpcPaneStartupError("exited");
-    const record = core<{ labels: Record<string, string> }>(plan.hc, ["get", plan.terminal, "--json"]);
-    const pi = JSON.parse(record.labels["herdr.pi"] || "null");
-    if (pi?.pid === pid && pi?.session === plan.sessionId && pi?.rpcOwner === process.pid && pi?.inspect === 1) return;
-    try { await sleep(LABEL_POLL_MS, undefined, { signal }); }
-    catch (error) {
-      if (signal?.aborted) throw new RpcPaneStartupError("exited");
-      throw error;
-    }
-  }
+/** Resolve the headless selection before exec, so the long-lived stub never loads Pi's UI package. */
+async function prepareSharedRecovery(plan: Plan, recovery: RecoveredLaunch): Promise<RecoveredLaunch> {
+  if (!plan.headless || !plan.resumeArgs || recovery.resumeArgs) return recovery;
+  return { ...recovery, resumeArgs: headlessResumeArgs(await loadPiPackage(plan.entry), plan.sessionFile, plan.resumeArgs) };
 }
 
 export async function serveSharedStagedPane(file: string, directory: string, spoolDirectory: string, port: MessagePort,
   recovery?: RecoveredLaunch): Promise<void> {
   const { serveSharedPane } = await import("./rpc-pane-shared-worker.ts");
-  await serveSharedPane(file, directory, spoolDirectory, port, recovery);
+  await serveSharedPane(file, directory, spoolDirectory, port,
+    recovery ? await prepareSharedRecovery(loadPlan(file), recovery) : undefined);
 }
 /** Serve under the kept pane's built-in supervisor. Never exec from this thread. */
 export async function serveStagedPane(file: string, view: string, directory: string, port: MessagePort,
@@ -818,17 +623,6 @@ export async function serveStagedPane(file: string, view: string, directory: str
   }
 }
 
-/** After a deliberate return to the terminal the Core must reopen the plain Pi on a loss. */
-function keepPlainPi(plan: Plan, args: string[]): Promise<unknown> {
-  const env = storedLaunchEnvironment(plan.env) ?? {};
-  const command = [process.execPath, plan.entry, ...args];
-  return keepPaneRecovery(plan.terminal, { command, folder: plan.cwd, env });
-}
-
-function keepPaneRecovery(terminal: string, record: RecoveryRecord): Promise<void> {
-  return keepRecovery(process.env.HC_TERMINAL_SOCKET ?? "", terminal, process.pid, record, process.env);
-}
-
 const realHost: Host = {
   env: process.env,
   exec,
@@ -836,7 +630,8 @@ const realHost: Host = {
   labels: setLabels,
   waitForWriter,
   keep: keepPaneRecovery,
-  serve: async (plan, file, view, recovery) => stageSupervisor(plan, file, view, recovery)(),
+  serve: async (plan, file, view, recovery) => stageSupervisor(plan, file, view,
+    process.env.PI_STEREO_SHARED_BROKER === "1" ? await prepareSharedRecovery(plan, recovery) : recovery)(),
   reopen,
   checkEntry: entry => accessSync(entry, constants.R_OK),
 };
@@ -983,7 +778,9 @@ async function main([action, ...rest]: string[]): Promise<void> {
       savePlan(file, next);
       await keepPaneRecovery(next.terminal, { command: recoverCommand(file, option, extra ?? ""), folder: next.cwd,
         env: storedLaunchEnvironment(next.env) ?? {} });
-      stageSupervisor(next, file, option, continuation === "--continue" ? { position, note: "" } : undefined)();
+      const recovery = continuation === "--continue" ? { position, note: "" } : undefined;
+      stageSupervisor(next, file, option, recovery && process.env.PI_STEREO_SHARED_BROKER === "1"
+        ? await prepareSharedRecovery(next, recovery) : recovery)();
     } catch { reopen(plan, "GUI v2 could not restart after an update. Reopening the saved Pi session in the terminal."); }
   } else if (action === "broker") {
     // A Pi that loaded the previous release before an update still uses this command.

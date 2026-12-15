@@ -56,7 +56,7 @@ async function withHeadlessSupervisor(ready: boolean, check: (fixture: {
     await writeFile(hc, `#!/usr/bin/env node\nimport { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(labels)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`, { mode: 0o700 });
     const broker = join(dir, "broker.mjs");
     await writeFile(broker, `
-export function serveSharedStagedPane(_file, directory, _spool, port) {
+export function serveSharedPane(_file, directory, _spool, port) {
   port.postMessage({ type: "shared-started" });
   port.postMessage({ type: "storage-wait", reason: ${JSON.stringify(storageReason)} });
   port.postMessage({ type: "startup-phase", phase: 1, label: "starting the test worker", writer: true });
@@ -80,7 +80,8 @@ export function serveSharedStagedPane(_file, directory, _spool, port) {
       args: [], hc, terminal: "isolated", headless: true };
     await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
     root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + stagedSupervisorSource(), "--", JSON.stringify({
-      ...plan, runtime: pathToFileURL(broker).href, file: planFile, view: "headless", fence: "", sessionId: "session",
+      ...plan, runtime: pathToFileURL(broker).href, sharedRuntime: pathToFileURL(broker).href,
+      file: planFile, view: "headless", fence: "", sessionId: "session",
     })], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PI_STEREO_SHARED_BROKER: "1" } });
     let stderr = "";
     root.stderr!.on("data", chunk => { stderr += String(chunk); });

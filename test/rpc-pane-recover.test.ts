@@ -83,6 +83,17 @@ describe("shared child preparation", () => {
     expect(prepared.launch.env.PI_STEREO_PROCESS_TOKEN).toBe(prepared.controller.bridgeTokens.process);
     expect(prepared.controller.bridgeTokens.process).toMatch(/^[a-f0-9]{48}$/);
   });
+  it("uses the prepared headless recovery selection without loading Pi in the stub", async () => {
+    const file = writePlan({ headless: true, resumeArgs: ["--model", "fake/fake-1"] });
+    const recovery = { position: { leafId: "recovered", sessionBoundary: { dev: 1, ino: 2, size: 3 } }, note: "" };
+    await expect(prepareSharedPane(file, dir, recovery)).rejects.toThrow();
+    const prepared = await prepareSharedPane(file, dir, { ...recovery, resumeArgs: ["--session", session] });
+    expect(prepared.launch.args).toContain("--herdr-workflow-recovery");
+    expect(prepared.launch.args).toContain(session);
+    expect(prepared.launch.args).not.toContain("fake/fake-1");
+    expect(prepared.controller).toMatchObject({ leafId: "recovered", initialBoundary: recovery.position.sessionBoundary });
+  });
+
   it("refuses an unreconciled Teleport before a child can start", async () => {
     await expect(prepareSharedPane(writePlan({ teleport: join(dir, "op") }), dir)).rejects.toThrow();
   });

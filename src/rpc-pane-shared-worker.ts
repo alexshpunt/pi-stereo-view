@@ -5,7 +5,7 @@ import * as crypto from "node:crypto";
 import { once } from "node:events";
 import type { MessagePort } from "node:worker_threads";
 import { RpcPaneProcess } from "./rpc-pane-process.ts";
-import { prepareSharedPane, sharedPaneLifecycle } from "./rpc-pane-runtime.ts";
+import { prepareSharedPane, sharedPaneLifecycle } from "./rpc-pane-shared-runtime.ts";
 import { SharedBrokerJsonl } from "./shared-broker-jsonl.ts";
 import { decodeSharedPaneMessage } from "./shared-broker-protocol.ts";
 import { SHARED_PANE_PROTOCOL_VERSION } from "./rpc-pane-broker-contract.ts";
