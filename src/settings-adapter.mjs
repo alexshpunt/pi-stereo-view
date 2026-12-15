@@ -46,6 +46,9 @@ const GROUPS = [
     option("liveWorkGroup", "Live work group (GUI v2)", "Choose whether live work is shown in Conversation.", "hidden", [choice("hidden", "Hidden"), choice("shown", "Shown"), choice("shown-then-hides", "Shown then hides")], {
       ...identity, fromStored: saved => ["hidden", "shown", "shown-then-hides"].includes(saved) ? saved : undefined,
     }),
+    option("openedWorkView", "Opened work view (GUI v2)", "Choose how an opened work group is displayed.", "window", [choice("window", "Window"), choice("whole", "Whole"), choice("strip", "Strip")], {
+      ...identity, fromStored: saved => ["window", "whole", "strip"].includes(saved) ? saved : undefined,
+    }),
     option("streamTools", "Running tool calls", "Choose how much a live call shows before it folds.", "full", [choice("full", "Full"), choice("compact", "One line")], flag("full", "compact")),
     { id: "streamDelay", label: "Fold finished calls after", description: "Seconds before a finished live call folds.", type: "number", integer: true, min: 1, max: 300, step: 1, unit: "s", default: 5, ...identity, isValid: saved => Number.isInteger(saved) && saved >= 1 && saved <= 300 },
     bool("showToolDurations", "Tool durations", "Show each call's elapsed time.", false),

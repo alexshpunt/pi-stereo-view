@@ -44,6 +44,8 @@ export interface Preferences {
   nestedTree: boolean;
   /** Control the live work group in GUI v2. */
   liveWorkGroup: "hidden" | "shown" | "shown-then-hides";
+  /** Presentation of opened work groups in GUI v2. */
+  openedWorkView: "window" | "whole" | "strip";
   /** Show the latest tool calls in full while Compact or Group would hide them, then collapse them. */
   streamTools: boolean;
   /** Seconds a finished streamed call stays in full before it collapses. */
@@ -99,7 +101,7 @@ export const defaults: Preferences = {
   showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false,
   userBubbleColor: "auto", agentBubbleColor: "auto", guiTurnStripe: false,
   showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, advancedRendering: false,
-  compactTools: true, groupTools: true, nestedTree: true, liveWorkGroup: "hidden", streamTools: true, streamDelay: 5, buttonStyle: "text",
+  compactTools: true, groupTools: true, nestedTree: true, liveWorkGroup: "hidden", openedWorkView: "window", streamTools: true, streamDelay: 5, buttonStyle: "text",
   // Strengths chosen on dark and light terminals; one gray hover reads as "this turn" without competing with turn hues.
   turns: true, turnClock: true, turnStripe: "block", turnStripeWidth: DEFAULT_TURN_STRIPE_WIDTH, turnBackground: false, turnSeparator: true,
   turnClockMix: 10, turnStripeMix: 20, turnBackgroundMix: 8, turnHoverMix: 10, turnHoverColor: "#808080", turnHover: true, goTo: "both", piWindows: "combined",
@@ -149,6 +151,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
   const groupTools = record.groupTools === undefined ? compactTools : record.groupTools;
   const nestedTree = record.nestedTree === undefined ? defaults.nestedTree : record.nestedTree;
   const liveWorkGroup = record.liveWorkGroup === undefined ? defaults.liveWorkGroup : record.liveWorkGroup;
+  const openedWorkView = record.openedWorkView === undefined ? defaults.openedWorkView : record.openedWorkView;
   const streamTools = record.streamTools === undefined ? defaults.streamTools : record.streamTools;
   const streamDelay = record.streamDelay === undefined ? defaults.streamDelay : record.streamDelay;
   const buttonStyle = record.buttonStyle === undefined ? defaults.buttonStyle : record.buttonStyle;
@@ -178,6 +181,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
       typeof showToolbar !== "boolean" || (typeof showPaneHeaders !== "boolean" && showPaneHeaders !== "auto") ||
       !validAutoPaneHeaderRows(autoPaneHeaderRows) || typeof groupTools !== "boolean" || typeof nestedTree !== "boolean" ||
       (liveWorkGroup !== "hidden" && liveWorkGroup !== "shown" && liveWorkGroup !== "shown-then-hides") ||
+      (openedWorkView !== "window" && openedWorkView !== "whole" && openedWorkView !== "strip") ||
       typeof streamTools !== "boolean" || typeof streamDelay !== "number" || !Number.isInteger(streamDelay) || streamDelay < 1 || streamDelay > 300 ||
       (buttonStyle !== "icons" && buttonStyle !== "text") || typeof turns !== "boolean" || typeof turnClock !== "boolean" ||
       !TURN_STRIPES.includes(turnStripe as TurnStripe) || !validTurnStripeWidth(turnStripeWidth) ||
@@ -187,7 +191,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
     throw new Error("Invalid pi-stereo-view preferences");
   }
   // Legacy files may contain mode/zoom. Every session starts with both panels visible.
-  return { mode: "split", side: record.side, chatWidth: record.chatWidth, layout, chatHeight, activitySideGap, zoom: null, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, liveWorkGroup, streamTools, streamDelay, buttonStyle,
+  return { mode: "split", side: record.side, chatWidth: record.chatWidth, layout, chatHeight, activitySideGap, zoom: null, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, liveWorkGroup, openedWorkView, streamTools, streamDelay, buttonStyle,
     userBubbleColor: userBubbleColor.toLowerCase(), agentBubbleColor: agentBubbleColor.toLowerCase(), guiTurnStripe,
     turns, turnClock, turnStripe: turnStripe as TurnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix,
     turnHoverColor: turnHoverColor.toLowerCase(), turnHover, goTo: goTo as GoTo, piWindows: piWindows as PiWindows };
@@ -212,14 +216,14 @@ export async function savePreferences(file: string, preferences: Preferences): P
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = file + "." + randomUUID() + ".tmp";
   try {
-    const { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, liveWorkGroup, streamTools, streamDelay, buttonStyle,
+    const { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, liveWorkGroup, openedWorkView, streamTools, streamDelay, buttonStyle,
       userBubbleColor, agentBubbleColor, guiTurnStripe, turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows } = preferences;
-    const saved = { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, liveWorkGroup, streamTools, streamDelay, buttonStyle,
+    const saved = { side, chatWidth, layout, chatHeight, activitySideGap, advancedRendering, showTimestamps, showCopyButtons, showToolDurations, showModelUsage, showToolbar, showPaneHeaders, autoPaneHeaderRows, compactTools, groupTools, nestedTree, liveWorkGroup, openedWorkView, streamTools, streamDelay, buttonStyle,
       userBubbleColor, agentBubbleColor, guiTurnStripe, turns, turnClock, turnStripe, turnStripeWidth, turnBackground, turnSeparator, turnClockMix, turnStripeMix, turnBackgroundMix, turnHoverMix, turnHoverColor, turnHover, goTo, piWindows };
     // Settings that only the Herdr GUI reads are written once they differ from their default, so a file saved by
     // the terminal alone stays what it was before the GUI existed and an older release still reads it unchanged.
     const written: Record<string, unknown> = { ...saved };
-    for (const key of ["activitySideGap", "advancedRendering", "turnStripeWidth", "userBubbleColor", "agentBubbleColor", "guiTurnStripe", "liveWorkGroup"] as const) if (saved[key] === defaults[key]) delete written[key];
+    for (const key of ["activitySideGap", "advancedRendering", "turnStripeWidth", "userBubbleColor", "agentBubbleColor", "guiTurnStripe", "liveWorkGroup", "openedWorkView"] as const) if (saved[key] === defaults[key]) delete written[key];
     // Only Herdr Settings owns sharedBroker. Read it while holding the same lock, so a stale
     // pane saving its display preferences cannot undo a concurrent change to the launch setting.
     await withFileLock(file, async () => {

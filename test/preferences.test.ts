@@ -7,11 +7,32 @@ import { defaults, loadPreferences, savePreferences, watchPreferences, type Pref
 const arrangement = {
   side: "right", chatWidth: 73, layout: "rows", chatHeight: 17, activitySideGap: 16,
   showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32,
-  userBubbleColor: "#314159", agentBubbleColor: "#abcdef", guiTurnStripe: true, liveWorkGroup: "shown",
+  userBubbleColor: "#314159", agentBubbleColor: "#abcdef", guiTurnStripe: true, liveWorkGroup: "shown", openedWorkView: "strip",
   showTimestamps: false, showCopyButtons: false, showToolDurations: true, showModelUsage: false, compactTools: true, groupTools: false, nestedTree: false, streamTools: true, streamDelay: 8, buttonStyle: "icons",
   turns: true, turnClock: false, turnStripe: "line", turnStripeWidth: 4, turnBackground: true, turnSeparator: true, turnClockMix: 20, turnStripeMix: 50,
   turnBackgroundMix: 3, turnHoverMix: 40, turnHoverColor: "#3b82f6", turnHover: false, goTo: "button", piWindows: "maximize",
 } as const;
+
+test("opened work view defaults for old files, round-trips each choice, and rejects invalid values", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  try {
+    const { openedWorkView: _openedWorkView, ...old } = arrangement;
+    await writeFile(file, JSON.stringify(old));
+    expect((await loadPreferences(file)).openedWorkView).toBe("window");
+    for (const openedWorkView of ["window", "whole", "strip"] as const) {
+      await savePreferences(file, { ...defaults, openedWorkView });
+      expect((await loadPreferences(file)).openedWorkView).toBe(openedWorkView);
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      if (openedWorkView === "window") expect(saved).not.toHaveProperty("openedWorkView");
+      else expect(saved.openedWorkView).toBe(openedWorkView);
+    }
+    for (const openedWorkView of ["expanded", null, true]) {
+      await writeFile(file, JSON.stringify({ ...arrangement, openedWorkView }));
+      await expect(loadPreferences(file)).rejects.toThrow("Invalid pi-stereo-view preferences");
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test("watches an atomic edit to shared turn and gap preferences", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));

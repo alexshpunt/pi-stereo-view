@@ -89,6 +89,53 @@ test("work disclosure owns input and shows its original body only when open", ()
   expect(open.byId("chat-work-turn-1").styles.get("tab_stop")).toEqual([true]);
 });
 
+test("opened work frames offer shared view controls and a group-only whole override", () => {
+  const body = new Element("body");
+  const changes: string[] = [];
+  let toggles = 0;
+  let stopped = 0;
+  const props = {
+    id: "viewport", label: "Working", milliseconds: undefined, live: true, open: true, hovered: false, frame: 0,
+    t: { background: "#fff", foreground: "#111", muted: "#888", accent: "#00f", surface: "#eee", border: "#ccc", hover: "#ddd" },
+    role: defaultTypography.roles["chrome.tab"], metrics: new WorkDigitMetrics(() => {}), focus: null,
+    onHover: () => {}, onToggle: () => { toggles++; }, body, inBubble: true,
+    view: "window", effectiveView: "window", onViewChange: (view: string) => changes.push(view),
+    onShowWhole: () => changes.push("this-whole"), onBackToStrip: () => changes.push("back"),
+  };
+  const view = renderWorkLine(props) as Element;
+  expect([...view.walk()]).toContain(body);
+  expect(view.byId("chat-work-viewport-frame").styles.has("border_1")).toBe(true);
+  for (const mode of ["window", "whole", "strip"]) {
+    const control = view.byId(`chat-work-viewport-view-${mode}`);
+    expect(control.styles.has("tooltip")).toBe(true);
+    control.fire("on_click", {}, { stop_propagation: () => { stopped++; } });
+  }
+  view.byId("chat-work-viewport-show-whole").fire("on_click", {}, { stop_propagation: () => { stopped++; } });
+  view.byId("chat-work-viewport-collapse").fire("on_click", {}, { stop_propagation: () => { stopped++; } });
+  expect(changes).toEqual(["window", "whole", "strip", "this-whole"]);
+  expect(toggles).toBe(1);
+  expect(stopped).toBe(5);
+  expect([...view.byId("chat-work-viewport").walk()].some(node => node.kind === "svg")).toBe(false);
+
+  const whole = renderWorkLine({ ...props, effectiveView: "whole" }) as Element;
+  expect([...whole.walk()].some(node => node.identifier === "chat-work-viewport-show-whole")).toBe(false);
+  const returned = renderWorkLine({ ...props, view: "strip", backToStrip: true }) as Element;
+  returned.byId("chat-work-viewport-back-strip").fire("on_click", {}, { stop_propagation() {} });
+  expect(changes.at(-1)).toBe("back");
+
+  const closed = renderWorkLine({ ...props, open: false }) as Element;
+  expect([...closed.walk()]).not.toContain(body);
+  expect([...closed.walk()].some(node => node.identifier === "chat-work-viewport-frame")).toBe(false);
+  expect([...closed.walk()].some(node => node.kind === "Button")).toBe(false);
+
+  const pinned = renderWorkLine({ ...props, headerOnly: true, stuck: true }) as Element;
+  expect(pinned.identifier).toBe("chat-work-viewport-sticky-header");
+  expect(pinned.styles.has("border_b_1")).toBe(true);
+  expect([...pinned.walk()]).not.toContain(body);
+  pinned.byId("chat-work-viewport-sticky-collapse").fire("on_click", {}, { stop_propagation() {} });
+  expect(toggles).toBe(2);
+});
+
 test("the timer uses the widest measured digit and resets on font changes", () => {
   const metrics = new WorkDigitMetrics(() => {});
   const role = defaultTypography.roles["chrome.tab"];

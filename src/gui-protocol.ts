@@ -13,6 +13,7 @@ function guiSetting(key: unknown, value: unknown): GuiSetting | undefined {
   let valid = booleans.includes(key) && typeof value === "boolean";
   if (key === "showPaneHeaders") valid = typeof value === "boolean" || value === "auto";
   if (key === "liveWorkGroup") valid = value === "hidden" || value === "shown" || value === "shown-then-hides";
+  if (key === "openedWorkView") valid = value === "window" || value === "whole" || value === "strip";
   if (key === "buttonStyle") valid = value === "icons" || value === "text";
   if (key === "turnStripe") valid = TURN_STRIPES.includes(value as typeof TURN_STRIPES[number]);
   if (key === "turnStripeWidth") valid = validTurnStripeWidth(value);

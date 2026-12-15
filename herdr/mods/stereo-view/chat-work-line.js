@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { Button, h_flex, v_flex } from "gpui-base";
 import { rpcFold } from "./rpc-fold.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { paintRole } from "./rpc-typography.js";
@@ -13,6 +13,15 @@ const FOLD_BASELINE_RISE = 5; // Baseline-aligned fold box needs lifting to the 
 const BODY_RADIUS = 6;
 const BODY_RAIL = 2;
 export const WORK_BODY_INSET = 12; // Symmetric content and copy-glyph inset.
+const FRAME_RADIUS = 8;
+const HEADER_INSET = 6;
+const HEADER_GAP = 6;
+const HEADER_CONTROL = 22;
+const HEADER_ICON_MAX = 12;
+const HEADER_ICON_CAP = 0.7; // Keep action glyphs within the cap height of the inherited text.
+const HEADER_CONTROL_RADIUS = 4;
+const FRAME_BODY_TOP = 2;
+const FRAME_BODY_BOTTOM = 8;
 
 /** Derive one work part's label and timer from its own boundaries, including cuts. */
 export function workLinePresentation(work, now) {
@@ -81,6 +90,43 @@ function dots(t, frame, hovered) {
   return row;
 }
 
+const WORK_VIEWS = [
+  { id: "window", label: "Window", icon: "work-window" },
+  { id: "whole", label: "Whole", icon: "work-whole" },
+  { id: "strip", label: "Strip", icon: "work-strip" },
+];
+
+function workControl(id, label, icon, t, role, action, selected = false) {
+  const glyphSize = Math.min(HEADER_ICON_MAX, role.sizeDip * HEADER_ICON_CAP);
+  return Button.new(id).size(HEADER_CONTROL).flex_none().rounded(HEADER_CONTROL_RADIUS)
+    .cursor_pointer().tab_stop(true).accessibility_label(label).tooltip(label)
+    .text_color(selected ? t.foreground : t.muted)
+    .when(selected, node => node.bg(t.background))
+    .hover(node => node.bg(t.hover).text_color(t.foreground))
+    .focus_visible(node => node.border_1().border_color(t.accent))
+    .on_click((_event, cx) => { cx.stop_propagation(); action(); })
+    .child(svg(`mods/stereo-view/icons/${icon}.svg`).size(glyphSize));
+}
+
+function workHeaderControls({ id, t, role, view, effectiveView, backToStrip,
+  onViewChange, onShowWhole, onBackToStrip, onToggle }) {
+  const segmented = h_flex().flex_none().items_center().rounded(HEADER_CONTROL_RADIUS)
+    .border_1().border_color(t.border ?? t.muted);
+  for (const option of WORK_VIEWS) {
+    segmented.child(workControl(`chat-work-${id}-view-${option.id}`, option.label, option.icon,
+      t, role, () => onViewChange(option.id), option.id === view));
+  }
+  const controls = h_flex().flex_none().items_center().gap(HEADER_GAP).child(segmented);
+  if (backToStrip) {
+    controls.child(workControl(`chat-work-${id}-back-strip`, "Back to strip", "restore",
+      t, role, onBackToStrip));
+  } else if (effectiveView !== "whole") {
+    controls.child(workControl(`chat-work-${id}-show-whole`, "Show this group whole", "maximize",
+      t, role, onShowWhole));
+  }
+  return controls.child(workControl(`chat-work-${id}-collapse`, "Collapse", "ask-up", t, role, onToggle));
+}
+
 /**
  * Paint one work group. The caller owns `open`, `hovered`, focus, elapsed time,
  * and the shared animation clock. Render only visible rows; run that clock only
@@ -88,11 +134,13 @@ function dots(t, frame, hovered) {
  * `body` is the already-painted History/reasoning content; no row view is copied.
  */
 export function renderWorkLine({ id, label, milliseconds, live, open, hovered, frame, t, role,
-  metrics, focus, onHover, onToggle, body, inBubble }) {
+  metrics, focus, onHover, onToggle, body, inBubble, view, effectiveView = view, backToStrip = false,
+  onViewChange, onShowWhole, onBackToStrip, headerOnly = false, stuck = false }) {
+  const renderId = headerOnly ? `${id}-sticky` : id;
   const weight = role.weight;
   const segments = typeof label === "string" ? [{ text: label }] : label;
   const labelText = segments.map(segment => segment.text).join("");
-  const heading = h_flex().id(`chat-work-${id}`).relative().flex_none().items_baseline().cursor_pointer()
+  const heading = h_flex().id(`chat-work-${renderId}`).relative().flex_none().items_baseline().cursor_pointer()
     .tab_stop(true).role("button").accessibility_label(`${labelText}${Number.isFinite(milliseconds) ? ` ${formatWorkDuration(milliseconds)}` : ""}, ${open ? "expanded" : "collapsed"}`)
     .opacity(hovered ? 0.9 : 0.5).text_color(t.foreground)
     .on_hover(onHover).on_click(onToggle)
@@ -102,7 +150,7 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
   if (segments.some(segment => segment.weight !== undefined)) heading.min_w(0).max_w_full();
   if (focus) heading.track_focus(focus);
   focusRing(heading, t);
-  if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${id}`, metrics, role, weight));
+  if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${renderId}`, metrics, role, weight));
   for (const [index, segment] of segments.entries()) {
     const ink = paintRole(segment.weight === undefined ? div().flex_none().whitespace_nowrap() : div().min_w(0).truncate(), role);
     if (segment.weight !== undefined) ink.font_weight(segment.weight).tooltip(segment.text);
@@ -111,8 +159,23 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
   }
   if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, weight));
   if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).child(dots(t, frame, hovered)));
-  if (open) heading.child(h_flex().ml(role.sizeDip * 0.3).relative().top(-FOLD_BASELINE_RISE)
+  if (open && !view) heading.child(h_flex().ml(role.sizeDip * 0.3).relative().top(-FOLD_BASELINE_RISE)
     .child(rpcFold({ h_flex, svg }, true, t.foreground)));
+
+  if (open && view) {
+    const surface = inBubble ? t.surface ?? t.background : t.raised ?? t.surface;
+    const header = h_flex().id(`chat-work-${renderId}-header`).w_full().min_w(0).flex_none()
+      .items_center().gap(HEADER_GAP).pl(WORK_BODY_INSET).pr(HEADER_INSET).py(HEADER_INSET)
+      .bg(surface)
+      .when(stuck, node => node.border_b_1().border_color(t.border ?? t.muted).shadow_md())
+      .child(div().flex_1().min_w(0).overflow_hidden().child(heading))
+      .child(workHeaderControls({ id: renderId, t, role, view, effectiveView, backToStrip,
+        onViewChange, onShowWhole, onBackToStrip, onToggle }));
+    if (headerOnly) return header;
+    return v_flex().id(`chat-work-${renderId}-frame`).w_full().min_w(0).rounded(FRAME_RADIUS)
+      .border_1().border_color(t.border ?? t.muted).bg(surface).child(header)
+      .child(v_flex().w_full().min_w(0).px(WORK_BODY_INSET).pt(FRAME_BODY_TOP).pb(FRAME_BODY_BOTTOM).child(body));
+  }
 
   const root = v_flex().w_full().min_w(0).items_start().child(heading);
   if (open) {
