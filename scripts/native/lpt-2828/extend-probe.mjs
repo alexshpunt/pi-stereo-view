@@ -13,6 +13,7 @@ const extra = `
             chatWidth: this.chat.width, viewportHeight: this.viewportHeight(this.chat),
             work: this.chat.rows.flatMap(row => (row.chatParts ?? []).filter(part => part.kind === "work")
               .map(part => ({ id: part.id, open: this.workOpen(part), hasTools: part.hasTools }))),
+            rowPaintErrors: [...(this.rowPaintErrors ?? new Map()).entries()],
             blockHeights: [...this.chatBlockHeights.entries()],
             toolWidths: [...this.chatToolWidths.entries()],
             terminalWidths: [...this.chatTerminalWidths.entries()],
