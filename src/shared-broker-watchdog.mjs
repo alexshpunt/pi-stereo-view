@@ -5,6 +5,50 @@ import { fileURLToPath } from "node:url";
 import { dirname, basename } from "node:path";
 import { performance } from "node:perf_hooks";
 import { processIncarnation } from "./shared-broker-election.mjs";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { createPaneDiagnosticLog } from "./rpc-pane-diagnostics.mjs";
+
+const DIAGNOSTIC_RECORD_LIMIT = 8192;
+
+function captureBrokerStderr(stream, log) {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  let failed = false;
+  let timer;
+  const write = message => {
+    if (failed || !log) return;
+    try { log.write("shared-broker-stderr", message); }
+    catch (error) {
+      failed = true;
+      console.error("Shared broker diagnostics could not be written:", error);
+    }
+  };
+  const flush = final => {
+    while (pending) {
+      const newline = pending.indexOf("\n");
+      if (newline >= 0 && newline < DIAGNOSTIC_RECORD_LIMIT) {
+        write(pending.slice(0, newline));
+        pending = pending.slice(newline + 1);
+      } else if (pending.length >= DIAGNOSTIC_RECORD_LIMIT) {
+        write(pending.slice(0, DIAGNOSTIC_RECORD_LIMIT));
+        pending = pending.slice(DIAGNOSTIC_RECORD_LIMIT);
+      } else if (final) {
+        write(pending);
+        pending = "";
+      } else break;
+    }
+  };
+  stream.on("data", chunk => {
+    pending += decoder.write(chunk);
+    flush(false);
+    clearTimeout(timer);
+    if (pending) { timer = setTimeout(() => flush(true), 100); timer.unref(); }
+  });
+  stream.on("end", () => { clearTimeout(timer); pending += decoder.end(); flush(true); });
+  stream.on("error", error => write(error.stack ?? error.message));
+}
 
 // flock -F passes the open file description to this process. Give the same
 // description to the broker: after watchdog death, election stays fenced until
@@ -51,6 +95,9 @@ export function runWatchdog({ lock, brokerModule, brokerArgs = [], coreGeneratio
   }
   const lockFd = inheritedLock(lock);
   const removeOwner = registerOwner(lock, brokerModule);
+  let diagnostic;
+  try { diagnostic = createPaneDiagnosticLog(fs, path, lock, basename(lock).replace(/\.lock$/, ""), process.getuid()); }
+  catch (error) { console.error("Shared broker diagnostics are unavailable:", error); }
   let child;
   let timer;
   let restart;
@@ -86,7 +133,8 @@ export function runWatchdog({ lock, brokerModule, brokerArgs = [], coreGeneratio
     if (!coreAlive()) return void stop();
     const processChild = spawn("/usr/bin/setpriv", ["--pdeathsig", "KILL", process.execPath,
       fileURLToPath(new URL("./shared-broker-watchdog-child.mjs", import.meta.url)),
-      String(process.pid), brokerModule, ...brokerArgs], { stdio: ["ignore", "ignore", "ignore", lockFd, "ipc"] });
+      String(process.pid), brokerModule, ...brokerArgs], { stdio: ["ignore", "ignore", "pipe", lockFd, "ipc"] });
+    captureBrokerStderr(processChild.stderr, diagnostic);
     child = processChild;
     lastPong = performance.now();
     pending = 0;
