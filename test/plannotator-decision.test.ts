@@ -28,6 +28,32 @@ describe("Plannotator decisions", () => {
     });
   });
 
+  test("preserves ordinary prompt text following a valid heading", () => {
+    const body = "Please review the examples below.\n\nTarget: this is part of the prompt, not a target.\n\nPlannotator: example.md (pn-12ab) — Approved.\n";
+    expect(plannotatorDecision(`Plannotator: notes.md (pn-12ab) — Feedback.\n\n${body}`)).toEqual({
+      id: "pn-12ab", subject: "notes.md", outcome: "Feedback", comments: 0,
+      targets: [], body, switchedSession: null,
+    });
+  });
+
+  test.each([
+    ["missing final punctuation", "Plannotator: notes.md (pn-12ab) — Approved"],
+    ["extra text after the outcome", "Plannotator: notes.md (pn-12ab) — Approved. Please review"],
+    ["an unknown outcome", "Plannotator: notes.md (pn-12ab) — Approved pending changes."],
+    ["an invalid identifier", "Plannotator: notes.md (pn-12AB) — Approved."],
+    ["a malformed comment count", "Plannotator: notes.md (pn-12ab) — Feedback · two comments."],
+    ["a missing subject", "Plannotator:  (pn-12ab) — Approved."],
+    ["a prefixed heading", "> Plannotator: notes.md (pn-12ab) — Approved."],
+  ])("treats a complete message with %s as ordinary user text", (_description, heading) => {
+    const message = `${heading}\nTarget: /docs/notes.md\n\nPlease revise the document.\n`;
+    expect(plannotatorDecision(message)).toBeNull();
+  });
+
+  test("does not recognize a valid-looking heading embedded in a user message", () => {
+    const message = "Please investigate this example:\n\nPlannotator: notes.md (pn-12ab) — Approved.\nTarget: /docs/notes.md\n\nThe user approved.";
+    expect(plannotatorDecision(message)).toBeNull();
+  });
+
   test.each([
     "Plannotator: test (pn-12ab) — Approved",
     "Plannotator: test (pn-12AB) — Approved.",

@@ -141,6 +141,8 @@ function open(tree: Element, id: string) {
 test.each([
   ["Worked tool", "rpc-preview-history", "rpc-tool-tool", "chat-tool-copy-tool"],
   ["Worked message", "rpc-preview-history", "rpc-delivery-delivery", "chat-item-copy-delivery"],
+  ["Worked review", "rpc-preview-history", "rpc-delivery-review", "chat-item-copy-review"],
+  ["History review", "rpc-preview-activity", "rpc-delivery-review", "rpc-copy-review"],
   ["History tool", "rpc-preview-activity", "rpc-tool-tool", "rpc-copy-tool"],
   ["History message", "rpc-preview-activity", "rpc-delivery-delivery", "rpc-copy-delivery"],
   ["History reasoning", "rpc-preview-activity", "rpc-fold-reasoning-thought", "rpc-copy-thought"],
@@ -150,6 +152,7 @@ test.each([
     { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, turn: 1 },
     { id: "thought", kind: "reasoning", text: "A thought", streaming: false, turn: 1 },
     { id: "delivery", kind: "user", text: '<hc from="t1">Background update</hc>', turn: 2 },
+    { id: "review", kind: "user", text: "Plannotator: notes.md (pn-12ab) — Feedback.\nTarget: /docs/notes.md\n\nPlease revise.", timestamp: 345_000, turn: 2 },
     { id: "reply", kind: "assistant", text: "Done", turn: 2 },
   ];
   const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
@@ -174,6 +177,7 @@ test.each([
     const bands = (header: Element) => header.nodes.filter((node): node is Element => node instanceof Element &&
       node.styles.has("absolute") && node.styles.has("bg") && node.styles.has("left") && node.styles.has("right"));
     const rest = headerPath(draw());
+    if (rowId === "rpc-delivery-review") expect([...rest.header.walk()].filter(node => node.identifier === "rpc-clock-review")).toHaveLength(1);
     expect(bands(rest.header)).toHaveLength(0);
     const headerIndex = rest.ancestors.indexOf(rest.header);
     const hoverTargets = rest.ancestors.slice(0, headerIndex + 1).filter(node => node.handlers.has("on_hover"));
@@ -388,6 +392,46 @@ test.each(["Paper", "Ink"] as const)("nested Worked rows share the hover action 
   } finally { close(); }
 });
 
+test("a review inside Communicated retains its History row and one clock", () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "done", kind: "assistant", text: "Done", stopReason: "stop", timestamp: time - 1000, turn: 1 },
+    { id: "review", kind: "user", text: "Plannotator: notes.md (pn-12ab) — Feedback.\nTarget: /docs/notes.md\n\nPlease revise.", timestamp: time, turn: 2 },
+    { id: "message", kind: "user", text: '<hc from="t1">Update</hc>', timestamp: time + 2000, turn: 2 },
+    { id: "reply", kind: "assistant", text: "Acknowledged", timestamp: time + 3000, turn: 2 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    open(draw(), "chat-work-communication:review");
+    const lane = (tree: Element) => [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
+    const group = lane(draw());
+    expect(group.byId("rpc-delivery-review")).toBeDefined();
+    expect(group.byId("rpc-copy-review")).toBeDefined();
+    expect([...group.walk()].filter(node => node.identifier === "rpc-clock-review")).toHaveLength(1);
+    function path(node: Element, id: string): Element[] | undefined {
+      if (node.identifier === id) return [node];
+      for (const child of node.nodes) if (child instanceof Element) {
+        const found = path(child, id);
+        if (found) return [node, ...found];
+      }
+      return undefined;
+    }
+    const ancestors = path(group, "rpc-copy-review")!;
+    const header = [...ancestors].reverse().find(node => [...node.walk()].some(child => child.identifier === "rpc-delivery-review"))!;
+    const bands = (node: Element) => node.nodes.filter((child): child is Element => child instanceof Element &&
+      child.styles.has("absolute") && child.styles.has("bg") && child.styles.has("left") && child.styles.has("right"));
+    expect(bands(header)).toHaveLength(0);
+    for (const target of ancestors.slice(0, ancestors.indexOf(header) + 1).filter(node => node.handlers.has("on_hover")).slice(-2)) target.fire("on_hover", true);
+    const hotPath = path(lane(draw()), "rpc-copy-review")!;
+    const hotHeader = [...hotPath].reverse().find(node => [...node.walk()].some(child => child.identifier === "rpc-delivery-review"))!;
+    expect(bands(hotHeader)).toHaveLength(1);
+    open(draw(), "rpc-delivery-review");
+    expect([...lane(draw()).walk()].some(node => node.kind.startsWith("TextView.") && node.args.includes("Please revise."))).toBe(true);
+  } finally { close(); }
+});
+
 test("renders a stopped agent's message before its next thought", () => {
   const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
   const rows: HistoryRow[] = [
@@ -432,18 +476,51 @@ test.each(["Paper", "Ink"] as const)("shows and expands a reviewed file bundle i
     syncVisible();
     const tree = draw();
     expect(view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts)).toHaveLength(1);
+    const folded = tree.byId("chat-work-communication:review");
+    const foldedText = [...folded.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+    expect(foldedText).toContain("7 files");
+    expect(foldedText).not.toContain("file-0.md");
     open(tree, "chat-work-communication:review");
     let expanded = draw();
     const strings = () => [...expanded.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
     expect(strings()).toContain("file-4.md");
     expect(strings()).not.toContain("file-5.md");
     expect(strings()).not.toContain("The user approved.");
+    expect(strings()).toContain("+2 more");
     expanded.byId("rpc-review-more-review").fire("on_click", {}, { stop_propagation() {} });
     expanded = draw();
     expect(strings()).toContain("file-6.md");
     expect(view.expanded.has("plannotator-more:review")).toBe(true);
     open(expanded, "chat-work-communication:review");
     expect(view.expanded.has("communication:review")).toBe(false);
+  } finally { close(); }
+});
+
+test.each([
+  { subject: "notes.md", target: "/docs/notes.md", outcome: "Feedback · 2 comments", body: "## Feedback\n\nPlease revise **this section**." },
+  { subject: "pull request", target: "https://github.com/example/project/pull/42", outcome: "Changes requested · 1 comment", body: "## Review\n\nPlease update the implementation." },
+])("shows a folded and expanded review for $subject", ({ subject, target, outcome, body }) => {
+  const text = `Plannotator: ${subject} (pn-abc) — ${outcome}.\nTarget: ${target}\n\n${body}`;
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "done", kind: "assistant", text: "Finished", stopReason: "stop", turn: 1 },
+    { id: "review", kind: "user", text, turn: 2 },
+    { id: "reply", kind: "assistant", text: "Acknowledged", turn: 2 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const tree = draw();
+    const folded = tree.byId("chat-work-communication:review");
+    const foldedText = [...folded.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+    expect(foldedText).toContain(subject === "notes.md" ? "notes.md" : "#42");
+    expect([...folded.walk()].some(node => node.kind.startsWith("TextView.") && node.args.includes(body))).toBe(false);
+    open(tree, "chat-work-communication:review");
+    const expanded = draw();
+    expect([...expanded.walk()].filter(node => node.kind.startsWith("TextView.")).map(node => node.args))
+      .toContainEqual(expect.arrayContaining(["rpc-review-review", body]));
+    const visible = [...expanded.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+    expect(visible).toContain(target);
   } finally { close(); }
 });
 
