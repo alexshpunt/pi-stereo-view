@@ -40,13 +40,15 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:22"
               div truncate text_color="#96989c" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -73,14 +75,16 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:33"
               div truncate text_color="#96989c" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -282,13 +286,15 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:22"
               div truncate text_color="#96989c" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -315,14 +321,16 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:33"
               div truncate text_color="#96989c" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -837,13 +845,15 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:22"
               div truncate text_color="#96989c" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -870,14 +880,16 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:33"
               div truncate text_color="#96989c" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -1091,13 +1103,15 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:22"
               div truncate text_color="#96989c" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -1124,14 +1138,16 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div "Dec 6 10:14:33"
               div truncate text_color="#96989c" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#0a0d13" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#eeeeef" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#96989c" focus_visible={"border_2":[],"border_color":["#91b6ee"]} accessibility_label="Copy Pi reply" on_click
@@ -1638,13 +1654,15 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:22"
               div truncate text_color="#69696a" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
@@ -1671,14 +1689,16 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:33"
               div truncate text_color="#69696a" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
@@ -1880,13 +1900,15 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:22"
               div truncate text_color="#69696a" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
@@ -1913,14 +1935,16 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:33"
               div truncate text_color="#69696a" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
@@ -2435,13 +2459,15 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:22"
               div truncate text_color="#69696a" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
@@ -2468,14 +2494,16 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:33"
               div truncate text_color="#69696a" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
@@ -2689,13 +2717,15 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:22"
               div truncate text_color="#69696a" tooltip="↑282 ↓32 R32 W0 $0.0031" "↑282 ↓32 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m6.0"
-                  v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m0/work:m0/546/1"
+                  h_flex id="chat-work-work:m0" tab_stop=true accessibility_label="Worked for 8s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m0/m6.0/546/1"
+                  div id="rpc-reply-part-m6.0"
+                    v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m0" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
@@ -2722,14 +2752,16 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div "Dec 6 10:14:33"
               div truncate text_color="#69696a" tooltip="↑365 ↓31 R32 W0 $0.0031" "↑365 ↓31 R32 W0 $0.0031"
               v_flex gap=6 bg="#f6f6f6" rounded=8 px=12 py=12
-                h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
-                  div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
-                div id="rpc-reply-part-m14.0"
-                  v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
-                    TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
+                div id="chat-work-part-size-agent:m7/work:m7/546/1"
+                  h_flex id="chat-work-work:m7" tab_stop=true accessibility_label="Worked for 10s, collapsed" opacity=0.5 text_color="#1b1b1e" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
+                    div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                div id="chat-work-part-size-agent:m7/m14.0/546/1"
+                  div id="rpc-reply-part-m14.0"
+                    v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
+                      TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
               Button "rpc-jump-agent:m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
               Button "rpc-copy-agent:m7" size=24 rounded=6 text_color="#69696a" focus_visible={"border_2":[],"border_color":["#1f62d0"]} accessibility_label="Copy Pi reply" on_click
