@@ -40,7 +40,8 @@ test("expanded reasoning and tool names begin in the same text column", () => {
   ] };
   try {
     const body = view.workBody(view.chat, work, theme, 640, theme.background, {}, "Cascadia Mono") as Element;
-    const reasoning = element(element(body.nodes[0]).nodes[0]);
+    const reasoningHeader = element(element(body.nodes[0]).nodes[0]);
+    const reasoning = element(reasoningHeader.nodes[0]);
     const tool = element(body.nodes[1]).byId("rpc-tool-tool");
     const toolRow = element(tool.nodes[0]);
     expect([...element(reasoning.nodes[1]).walk()].some(node => node.args[0] === "chat-reasoning-thought")).toBe(true);
