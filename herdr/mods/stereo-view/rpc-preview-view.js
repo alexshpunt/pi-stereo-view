@@ -3350,7 +3350,6 @@ export class RpcPreviewView {
         row.id, style => style.border_2().border_color(t.accent)))
       .when(!activity && !chatAsk, button => button.focus(style => style.border_2().border_color(t.accent)))
       .accessibility_label(label)
-      .tooltip(label)
       .on_click(() => {
         if (activityRow && this.panelFolded && this.shownAskRow(row) && this.askForm.flow()?.toolCallId === row.callId) {
           this.unfoldPanel();
