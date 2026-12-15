@@ -19,6 +19,21 @@ import { SharedBrokerIdle } from "./shared-broker-idle.ts";
 const LIMITS = { envelopeBytes: SHARED_PANE_MAX_ENVELOPE_BYTES, rawBytes: SHARED_PANE_MAX_PI_LINE_BYTES,
   pendingBytes: SHARED_PANE_MAX_PI_LINE_BYTES + SHARED_PANE_MAX_ENVELOPE_BYTES + 2 };
 
+const REGISTRATION_ERRORS = new Set([
+  "Invalid Core or child identity.", "Invalid Core socket identity.", "Invalid Core process identity.",
+  "Invalid process identity.", "Process identity is unavailable or not live.",
+  "Core or pane process identity does not match the registration.", "Core pane identity does not match the registration.",
+  "Core or pane identity changed during registration.", "Pane stub is not live", "Pane stub is already registered",
+  "Pane registration changed", "Unsafe pane registration", "Invalid pane registration", "Invalid pane registration identity",
+  "Unsafe shared broker registration directory", "Unsafe pane registration lock", "Pane registration lock holder failed",
+  "Pane registration lock holder exited before acquisition", "Invalid pane registration capability", "Pane registration is too large",
+]);
+
+function registrationFailure(stage: string, error: unknown): string {
+  if (error instanceof Error && REGISTRATION_ERRORS.has(error.message)) return `${stage}: ${error.message}`;
+  const code = error instanceof Error && "code" in error ? String(error.code) : "";
+  return `${stage}: verification failed${/^[A-Z][A-Z0-9_]{1,30}$/.test(code) ? ` (${code})` : ""}`;
+}
 function startupIdentity(value: unknown): SharedBrokerIdentity {
   if (!value || typeof value !== "object") throw new Error("Invalid broker identity");
   const identity = value as SharedBrokerIdentity;
@@ -113,18 +128,27 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
         if (!registration) {
           if (message.type !== "register") throw new Error("Expected pane registration");
           registration = message;
-          if (message.core.endpoint !== identity.core.endpoint || message.core.generation !== identity.core.generation || active.has(message.paneId)) {
-            await io.send({ type: "registration-rejected", reason: "Pane identity is unavailable" });
+          if (message.core.endpoint !== identity.core.endpoint || message.core.generation !== identity.core.generation) {
+            await io.send({ type: "registration-rejected", reason: "Core identity does not match the broker" });
+            break;
+          }
+          if (active.has(message.paneId)) {
+            await io.send({ type: "registration-rejected", reason: "Pane already has an active attachment" });
             break;
           }
           active.add(message.paneId);
           reserved = true;
           try {
             await verifySharedBrokerIdentity(message);
+          } catch (error) {
+            await io.send({ type: "registration-rejected", reason: registrationFailure("Pane identity", error) });
+            break;
+          }
+          try {
             if (message.attachment === "reattach") await store.verify(message);
             else await store.create(message);
-          } catch {
-            await io.send({ type: "registration-rejected", reason: "Pane identity or recovery state could not be verified" });
+          } catch (error) {
+            await io.send({ type: "registration-rejected", reason: registrationFailure("Pane recovery state", error) });
             break;
           }
           directory = await mkdtemp(join("/tmp", controllerPrefix));

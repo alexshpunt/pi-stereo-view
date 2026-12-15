@@ -146,7 +146,13 @@ export class SharedBrokerRegistrationStore {
       catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         const previous = await this.read(path);
-        if (!await this.dead(previous)) throw new Error("Pane stub is already registered");
+        if (!await this.dead(previous)) {
+          // The broker may have persisted the registration and died before the
+          // stub received its acknowledgement. Accept only the exact same live
+          // registration; a different capability or identity remains fenced.
+          if (JSON.stringify(previous) === data) return;
+          throw new Error("Pane stub is already registered");
+        }
         await unlink(path);
         file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       }
