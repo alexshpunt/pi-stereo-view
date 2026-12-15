@@ -1,3 +1,21 @@
+/** @param {{ subject: string, targets: string[] }} decision */
+export function plannotatorSubject(decision) {
+  const bundle = /^(\d+) files\b/.exec(decision.subject);
+  if (bundle) return `${bundle[1]} files`;
+  if (decision.targets.length > 1) return `${decision.targets.length} files`;
+  const target = decision.targets[0];
+  if (!target) return decision.subject;
+  try {
+    const url = new URL(target);
+    const pr = /\/(?:pull|pulls)\/(\d+)(?:\/|$)/.exec(url.pathname);
+    if (pr) return `PR #${pr[1]}`;
+    const mr = /\/(?:-\/)?merge_requests\/(\d+)(?:\/|$)/.exec(url.pathname);
+    if (mr) return `MR !${mr[1]}`;
+    return `${url.host}${url.pathname === '/' ? '' : url.pathname}${url.search}`;
+  } catch {
+    return target.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || decision.subject;
+  }
+}
 /**
  * Project ordered history into Chat turns without changing the source.
  * Saved assistant stopReason marks a stopped run except for toolUse; the next
@@ -71,7 +89,7 @@ export function chatWorkGroups(rows, live = { active: false }, options = {}) {
     if (row.kind === 'send-receipt' || (row.kind === 'assistant' && row.placeholder) || row.usageOnly ||
         (row.kind === 'reasoning' && row.id.endsWith('.usage') && row.text === 'Model usage')) continue;
     const communicationKind = row.kind === 'delivery'
-      ? row.customType === 'stereo-ask-answer' ? 'answer' : row.customType === 'herdr-replica' ? row.agentKind === 'sub-agent' ? 'sub-agent' : 'replica'
+      ? row.delivery?.plannotator ? 'plannotator' : row.customType === 'stereo-ask-answer' ? 'answer' : row.customType === 'herdr-replica' ? row.agentKind === 'sub-agent' ? 'sub-agent' : 'replica'
         : row.customType === 'herdr-agents-wait' ? 'agents-stopped'
         : !row.customType && row.delivery ? 'message' : undefined
       : undefined;

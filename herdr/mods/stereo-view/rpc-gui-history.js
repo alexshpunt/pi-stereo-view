@@ -1,4 +1,4 @@
-import { displayedText, herdrDelivery } from "./rpc-message-text.js";
+import { displayedText, herdrDelivery, plannotatorDecision } from "./rpc-message-text.js";
 
 /** @typedef {import("./rpc-gui-history.js").RpcPreviewRow} RpcPreviewRow */
 /** @typedef {import("./rpc-gui-history.js").RpcDeliveryRow} RpcDeliveryRow */
@@ -88,7 +88,8 @@ export class RpcGuiHistory {
         cached = { delivery: { ...envelope, body: envelope?.body ?? text ?? "",
           title: row.title ?? "Session notice", caption: row.caption, herdr: row.herdr } };
       } else {
-        cached = { delivery: herdrDelivery(text) };
+        const decision = plannotatorDecision(text);
+        cached = { delivery: decision ? { title: "Plannotator", caption: `${decision.outcome}${decision.comments ? `, ${decision.comments} ${decision.comments === 1 ? "comment" : "comments"}` : ""}`, body: decision.body, plannotator: decision } : herdrDelivery(text) };
       }
       this.#envelopes.set(row, cached);
     }

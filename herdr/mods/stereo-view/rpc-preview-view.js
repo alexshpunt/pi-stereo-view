@@ -65,7 +65,7 @@ import { chatWorkGroups } from "./chat-work-groups.js";
 import { WorkWindow, renderWorkWindow } from "./chat-work-window.js";
 import { WorkStripView, renderWorkStrip } from "./chat-work-strip-render.js";
 import { renderWorkLine, workLinePresentation, WorkDigitMetrics, WORK_BODY_INSET } from "./chat-work-line.js";
-import { renderCommunicationLine } from "./chat-communication-line.js";
+import { plannotatorSubject, renderCommunicationLine } from "./chat-communication-line.js";
 import { WorkLineClock } from "./chat-work-line-model.js";
 import { ReasoningGlide, renderChatReasoning } from "./chat-reasoning.js";
 import { HistoryAll } from "./rpc-history-all.js";
@@ -156,6 +156,9 @@ const ROW_VERTICAL_BLEED = TURN_BLOCK_PAD - NESTED_ROW_BLEED;
 const TOOL_BODY_END_INSET = CARD_INSET - ROW_VERTICAL_BLEED;
 const ACTIVITY_BAND_RISE = 1; // Align the paint with the pill, rather than the virtual-row pitch.
 const DELIVERY_BODY_TOP_PAD = 3; // Keep a 6-DIP text gap below the hovered delivery header.
+const REVIEW_FILE_LIMIT = 5; // Show the first files before expanding the target list.
+const REVIEW_FILE_INDENT = 14; // Nest file names under their relative folder.
+const REVIEW_RULE_HEIGHT = 1; // Separate targets from the review body.
 const REPLY_ACTION_GLYPH_OUTSET = 4; // Preserve a 2-DIP gutter from the reply layer to the action focus ring.
 const DELIVERY_ACTION_GLYPH_OUTSET = 6; // Align visible ink with the expanded delivery body.
 const JUMP_HEIGHT = 26; // A compact pill, outside both scrolling lists.
@@ -952,8 +955,8 @@ export class RpcPreviewView {
       }
       this.updateAllHistory(history, rows, previousHistory);
       for (const expanded of [this.expanded, this.closedReasoning]) for (const id of expanded) {
-        const saved = id.startsWith("communication:")
-          ? `communication:${this.savedRowId(id.slice("communication:".length))}` : this.savedRowId(id);
+        const prefix = ["communication:", "plannotator-more:"].find(value => id.startsWith(value));
+        const saved = prefix ? `${prefix}${this.savedRowId(id.slice(prefix.length))}` : this.savedRowId(id);
         if (saved !== id) { expanded.delete(id); expanded.add(saved); }
       }
       this.historyKey = historyKey;
@@ -1290,6 +1293,91 @@ export class RpcPreviewView {
     return matches.length === 1 ? matches[0].pane : undefined;
   }
 
+  reviewEstimate(row, line, width, averageGlyph) {
+    const decision = row.delivery.plannotator;
+    const paths = decision.targets;
+    const count = this.expanded.has(`plannotator-more:${row.id}`) ? paths.length : Math.min(paths.length, REVIEW_FILE_LIMIT);
+    const cols = Math.max(12, Math.floor(width / averageGlyph));
+    const body = decision.outcome === "Approved" && !decision.comments ? "" : decision.body;
+    const bodyLines = body ? body.split("\n").reduce((n, value) => n + Math.max(1, Math.ceil(value.length / cols)), 0) : 0;
+    const switchLines = decision.switchedSession ? Math.ceil(decision.switchedSession.length / cols) : 0;
+    return line * (2 + count * 2 + (paths.length > count ? 1 : 0) + bodyLines + switchLines) + 4 * PART_GAP;
+  }
+
+  reviewBody(column, row, t, fill) {
+    const decision = row.delivery.plannotator;
+    const code = this.codeRole();
+    const meta = this.metaRole(column);
+    const header = h_flex().w_full().min_w(0).items_center();
+    const title = h_flex().min_w(0).flex_1().items_center();
+    title.child(paintRole(div().text_color(t.muted), meta).child("Plannotator · "));
+    title.child(paintRole(div().text_color(t.muted), code).child(decision.id));
+    const clock = this.visibleClock(row);
+    if (clock) title.child(paintRole(div().text_color(t.muted), meta).child(` · ${clock}`));
+    header.child(title);
+    if (this.display?.showCopyButtons !== false) header.child(this.copyButton(row, t, fill));
+    const content = v_flex().w_full().min_w(0).gap(PART_GAP).child(header);
+    if (decision.switchedSession) content.child(paintRole(div().text_color(t.muted), meta).child(decision.switchedSession));
+
+    const paths = decision.targets;
+    if (paths.length) {
+      const target = v_flex().w_full().min_w(0);
+      const add = (value, color, indent = 0) => target.child(paintRole(div().min_w(0).pl(indent).text_color(color), code).child(value));
+      const addFolder = (label, folder) => target.child(h_flex().min_w(0)
+        .child(paintRole(div().text_color(t.muted), meta).child(label))
+        .child(paintRole(div().min_w(0).text_color(t.muted), code).child(folder)));
+      if (paths.length === 1) {
+        const path = paths[0];
+        const cut = path.lastIndexOf("/");
+        if (/^https?:\/\//i.test(path)) {
+          target.child(paintRole(div().text_color(t.muted), meta).child(/\/(?:pull|merge_requests)\//.test(path) ? "Pull request" : "Web page"));
+          const line = h_flex().min_w(0);
+          line.child(paintRole(div().text_color(t.muted), code).child(path.slice(0, cut + 1)));
+          line.child(paintRole(div().text_color(t.foreground), code).child(path.slice(cut + 1)));
+          target.child(line);
+        } else {
+          addFolder("File in ", path.slice(0, cut + 1));
+          add(path.slice(cut + 1), t.foreground, REVIEW_FILE_INDENT);
+        }
+      } else {
+        let base = paths[0].slice(0, paths[0].lastIndexOf("/") + 1);
+        while (base && !paths.every(path => path.startsWith(base))) base = base.slice(0, base.slice(0, -1).lastIndexOf("/") + 1);
+        addFolder(`${paths.length} files in `, base);
+        const showAll = this.expanded.has(`plannotator-more:${row.id}`);
+        const groups = new Map();
+        for (const path of (showAll ? paths : paths.slice(0, REVIEW_FILE_LIMIT))) {
+          const relative = path.slice(base.length), cut = relative.lastIndexOf("/");
+          const dir = relative.slice(0, cut + 1);
+          if (!groups.has(dir)) groups.set(dir, []);
+          groups.get(dir).push(relative.slice(cut + 1));
+        }
+        for (const [dir, names] of groups) {
+          if (dir) add(dir, t.muted);
+          for (const name of names) add(name, t.foreground, REVIEW_FILE_INDENT);
+        }
+        if (!showAll && paths.length > REVIEW_FILE_LIMIT) {
+          const id = `rpc-review-more-${row.id}`;
+          const button = Button.new(id).cursor_pointer().text_color(t.muted)
+            .accessibility_label(`Show ${paths.length - REVIEW_FILE_LIMIT} more files`)
+            .on_click((_event, cx) => { cx.stop_propagation(); this.expanded.add(`plannotator-more:${row.id}`); this.workRevision++; this.syncVisible(); this.wake(); })
+            .child(paintRole(div().border_b_1().border_dashed().border_color(t.muted), code).child(`+${paths.length - REVIEW_FILE_LIMIT} more`));
+          this.keyboardFocus(button, id, el => el.border_2().border_color(t.accent));
+          target.child(h_flex().pl(REVIEW_FILE_INDENT).child(button));
+        }
+      }
+      content.child(target);
+    }
+    const body = decision.outcome === "Approved" && !decision.comments
+      ? "" : decision.body;
+    if (body) {
+      if (paths.length) content.child(div().w_full().h(REVIEW_RULE_HEIGHT).bg(t.border));
+      content.child(renderInertMarkdown(TextView, `rpc-review-${row.id}`, body, {
+        theme: t, type: this.type, markdownCategory: "reply", inlineCode: true, markdownParent: fill ?? t.background,
+      }));
+    }
+    return content;
+  }
+
   paintCommunication(column, part, t, width, fill, inBubble, opensBubble) {
     const members = new Map(part.members.map(member => [member.id, member]));
     const lookup = {
@@ -1303,6 +1391,8 @@ export class RpcPreviewView {
     if (open && part.members.length > 1) {
       body = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
       for (const member of part.members) body.child(this.deliveryRow(column, member, t, fill, undefined, width));
+    } else if (open && first?.delivery?.plannotator) {
+      body = this.reviewBody(column, first, t, fill);
     } else if (open && first) {
       const sender = lookup.getSender(first.id);
       const caption = [sender?.name, sender?.address].filter(Boolean).join(" · ") || first.delivery?.caption || first.delivery?.title || "";
@@ -1464,8 +1554,9 @@ export class RpcPreviewView {
 
   estimate(row, column, { width, uiSize, line, toolHeight, headerHeight }) {
     if (row.kind === "startup") return 240;
-    if (row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     const averageGlyph = uiSize * AVERAGE_GLYPH_RATIO;
+    if (row.kind === "delivery" && row.delivery?.plannotator && this.expanded.has(row.id)) return toolHeight + this.reviewEstimate(row, line, width, averageGlyph);
+    if (row.kind === "delivery" || row.kind === "send-receipt" || (row.kind === "tool" && column !== this.activity)) return toolHeight;
     if (row.kind === "reasoning") {
       if (this.usageOnlyRow(row) || !this.activityExpanded(row)) return toolHeight;
       const cols = Math.max(12, Math.floor(width / averageGlyph));
@@ -1482,10 +1573,10 @@ export class RpcPreviewView {
     if (row.kind === "extension-notice") return estimateNotice(row, width, averageGlyph, this.noticeLineHeight(),
       !!this.visibleClock(row), this.display?.showCopyButtons === false ? 0 : ACTION_HEIGHT);
     const workExtra = row.chatParts?.reduce((sum, part) => sum + (part.kind === "work" ? line + PART_GAP +
-      (this.workOpen(part) ? part.members.reduce((height, member) => height + (member.kind === "reasoning" ? line * Math.max(1, Math.ceil(member.text.length / Math.max(12, width / averageGlyph))) : toolHeight), 12) : 0)
+      (this.workOpen(part) ? part.members.reduce((height, member) => height + (member.kind === "reasoning" ? line * Math.max(1, Math.ceil(member.text.length / Math.max(12, width / averageGlyph))) : toolHeight + (member.delivery?.plannotator && this.expanded.has(member.id) ? this.reviewEstimate(member, line, width, averageGlyph) : 0)), 12) : 0)
       : part.kind === "communication" ? line + PART_GAP + (this.communicationOpen(part)
         ? part.members.reduce((height, member) => height + (part.members.length > 1 ? toolHeight : line) +
-          ((part.members.length === 1 || this.expanded.has(member.id)) ? line * Math.max(1, Math.ceil((member.delivery?.body ?? member.text ?? "").length / Math.max(12, width / averageGlyph))) : 0), 12) : 0)
+          ((part.members.length === 1 || this.expanded.has(member.id)) ? (member.delivery?.plannotator ? this.reviewEstimate(member, line, width, averageGlyph) : line * Math.max(1, Math.ceil((member.delivery?.body ?? member.text ?? "").length / Math.max(12, width / averageGlyph)))) : 0), 12) : 0)
       : 0), 0) ?? 0;
     const lines = this.messageText(row).split("\n");
     // Code units suffice for an estimate; only visible rows need exact native
@@ -2455,8 +2546,8 @@ export class RpcPreviewView {
     const label = text ?? div().whitespace_nowrap().child(clock);
     const layers = rpcClockLayers(t, this.turnColors(row, t), parent, this.rowIsHighlighted(row));
     const hot = this.turnHover.owns("clock", row.id);
-    const inlineWork = column === this.chat && (row.kind === "tool" || row.kind === "reasoning") && !column.index.has(row.id);
-    const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : inlineWork ? undefined : layers.rest;
+    const nestedChatRow = column === this.chat && !column.index.has(row.id);
+    const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : nestedChatRow ? undefined : layers.rest;
     const ink = this.clockInk(label, column);
     if (bg) ink.bg(bg);
     const el = this.clockFrame(action ? Button.new(id) : h_flex().id(id), column)
@@ -2700,7 +2791,7 @@ export class RpcPreviewView {
           .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate()), this.type.roles["chrome.title"]).tooltip(tooltip))
         .when(!!caption && (open || !compact || !delivery.title || delivery.herdr), el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
           .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
-        .when(!open, el => el.child(this.deliveryLabel(deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))
+        .when(!open, el => el.child(this.deliveryLabel(delivery.plannotator ? plannotatorSubject(delivery.plannotator) : deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))
         .when(!!status, el => el.child(this.deliveryLabel(status, div().flex_none().text_color(t.muted))))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface, column)));
@@ -2712,7 +2803,7 @@ export class RpcPreviewView {
     this.watchTurnPointer(header, row, "header", row.id, false, inWork);
     card.child(inWork ? this.watchChatHeaderHover(header, row) : header);
     if (open) {
-      const body = renderInertMarkdown(TextView, `rpc-delivery-${row.id}`, delivery.body, {
+      const body = delivery.plannotator ? this.reviewBody(column, row, t, base) : renderInertMarkdown(TextView, `rpc-delivery-${row.id}`, delivery.body, {
         theme: t, type: this.type, markdownCategory: "activity", inlineCode: true,
         markdownParent: base ?? t.background,
       });
@@ -4253,16 +4344,16 @@ export class RpcPreviewView {
         rowMetric ? metricBudget : null, !!rowMetric && (row.kind === "tool" || open) && this.activityLabels,
         activity ? shownRowKey(row, this.terminals) : null,
         askRow?.askStatus, askRow?.hint,
-        open, this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
+        open, this.expanded.has(`plannotator-more:${id}`), this.rowVersion(tool?.data), !!tool && now >= tool.showLoadingAt,
         expandedTool || row.kind === "user" && row.imageCount ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
           this.detailState.drag?.name, focusedByPointer] : null,
         row.chatParts ? [this.chatControlsRevision, this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
           this.workFocus.has(part.id), this.workOpen(part) || part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
-          part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id),
+          part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.expanded.has(`plannotator-more:${member.id}`),
             this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
           : part.kind === "communication" ? [part.id, this.communicationOpen(part), this.workHover === part.id, this.workFocus.has(part.id),
-            part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
+            part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.expanded.has(`plannotator-more:${member.id}`), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
           : [part.id, this.rowVersion(part), this.expanded.has(part.id), this.turnHover.highlightsRow(part), this.activityControlsVisible(part)])] : null,
         rich ? [(row.mergedParts ?? [row]).map(part => this.rowVersion(this.replies.get(part.id)?.data)), this.richRevision, this.imageRevision] : null,
       ]));

@@ -26,6 +26,7 @@ readonly python=${HERDR_NATIVE_PYTHON:-/mnt/c/Users/user/AppData/Local/Programs/
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
+extra_extension=
 out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner=laptop-wsl/t37f scenarios=chain
 driver_file=$here/driver.py   # --driver FILE: a later harness that imports this one's Case and helpers (scripts/native/lpt-2300)
 while (($#)); do
@@ -36,6 +37,7 @@ while (($#)); do
     --ide) ide=$2; shift 2 ;;
     --ask) ask=$2; shift 2 ;;
     --paste) paste=$2; shift 2 ;;
+    --extension) extra_extension=$2; shift 2 ;;
     --themes) themes=$2; shift 2 ;;
     --sizes) sizes=$2; shift 2 ;;
     --scenarios) scenarios=$2; shift 2 ;;
@@ -100,10 +102,10 @@ chmod 700 -- "$runtime/bin/hc"
 
 node --input-type=module -e '
   import { writeFileSync } from "node:fs";
-  const [file, repo, paste, ide, ask, provider] = process.argv.slice(1);
-  writeFileSync(file, JSON.stringify({ packages: [repo, paste, ide, ask], extensions: [provider],
+  const [file, repo, paste, ide, ask, provider, extra] = process.argv.slice(1);
+  writeFileSync(file, JSON.stringify({ packages: [repo, paste, ide, ask], extensions: [provider, ...(extra ? [extra] : [])],
     defaultProvider: "lpt2253", defaultModel: "scripted", defaultThinkingLevel: "off" }));
-' "$runtime/agent/settings.json" "$repo" "$paste" "$ide" "$ask" "$base/provider.ts"
+' "$runtime/agent/settings.json" "$repo" "$paste" "$ide" "$ask" "$base/provider.ts" "$extra_extension"
 node --input-type=module -e '
   import { pathToFileURL } from "node:url";
   const [file, source] = process.argv.slice(1);

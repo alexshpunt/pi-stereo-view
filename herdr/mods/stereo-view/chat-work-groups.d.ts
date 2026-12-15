@@ -36,10 +36,11 @@ export type ChatWorkRow = {
 };
 /** A folded group uses the first member's kind and sender. Times are epoch milliseconds. */
 export type ChatCommunicationRow = { id: string; kind: 'communication'; memberIds: string[];
-  communicationKind: 'message' | 'replica' | 'sub-agent' | 'agents-stopped' | 'answer';
+  communicationKind: 'message' | 'replica' | 'sub-agent' | 'agents-stopped' | 'answer' | 'plannotator';
   sender?: { name?: string; address?: string }; startedAt?: number; endedAt?: number; duration?: number };
 export type ChatAgentTurn = { id: string; kind: 'agent'; startedAt?: number; parts: (ChatSourceRow | ChatWorkRow | ChatCommunicationRow)[] };
 export type ChatSequenceRow = ChatSourceRow | ChatAgentTurn;
 
 /** Derive one agent bubble per user/steer turn and inline work groups. */
 export function chatWorkGroups(rows: readonly ChatSourceRow[], live?: ChatLiveContext, options?: { splitAfterPause?: boolean }): ChatSequenceRow[];
+export function plannotatorSubject(decision: { subject: string; targets: string[] }): string;
