@@ -170,8 +170,12 @@ test("the open disclosure follows the live dots without moving them", () => {
   expect(openChildren.findIndex(hasFold)).toBe(openChildren.length - 1);
   const dots = openChildren.at(-2)!;
   const fold = openChildren.at(-1)!;
+  const timer = openChildren.at(-3)!;
+  const timerText = [...timer.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+  expect(timerText).toContain("17");
   expect([...dots.walk()].filter(node => node.styles.has("rounded_full"))).toHaveLength(3);
   expect(dots.snapshot()).toBe(closedChildren.at(-1)!.snapshot());
+  expect(dots.styles.get("ml")).toEqual(closedChildren.at(-1)!.styles.get("ml"));
   expect(fold.styles.get("ml")).toEqual(dots.styles.get("ml"));
   expect(expanded.styles.has("items_baseline")).toBe(true);
   expect(fold.styles.get("top")).toEqual([-5]);
