@@ -830,7 +830,9 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
       const contentWidth = numberStyle(chatColumn, "w");
       const messagePath = pathTo(tree, "rpc-human")!;
       const bubble = [...messagePath].reverse().find(node => node.styles.has("max_w"))!;
-      expect(numberStyle(bubble, "max_w")).toBeCloseTo((contentWidth - left - right) * 0.78);
+      const available = contentWidth - numberStyle(outer, "pl") - numberStyle(outer, "pr");
+      const column = Math.min(available, Math.max(600, available * 0.8));
+      expect(numberStyle(bubble, "max_w")).toBeCloseTo((column - numberStyle(inner, "pl") - numberStyle(inner, "pr")) * 0.8);
       const toggleLeft = numberStyle(toggleBox, "left");
       // The control has space on both sides and does not cover the Chat scrollbar.
       expect(toggleLeft).toBeGreaterThan(contentWidth);
