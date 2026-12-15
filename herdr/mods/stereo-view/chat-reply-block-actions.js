@@ -9,6 +9,9 @@ const RADIUS = 6;
 const MENU_PADDING = 4;
 const MENU_HEIGHT = 24;
 const MENU_INSET = 8;
+// Native panel padding minus the slot inset; the App does not expose these tokens to mods.
+// See herdr-shell/src/materialize.rs:322 and gpui-kit/base/src/text/node.rs:3696,3830.
+const SLOT_RIGHT_PADDING = 4;
 
 /** Retained native block-action handles belong to individual Markdown documents. */
 export class ChatReplyBlockActions {
@@ -94,7 +97,7 @@ export class ChatReplyBlockActions {
           .hover(el => el.bg(t.hover).text_color(t.foreground)).focus(el => el.border_2().border_color(t.accent))
           .on_click((_event, cx) => { cx.stop_propagation(); this.zoom.open(snapshot); })
           .child(svg("mods/stereo-view/icons/find.svg").size(ICON_SIZE)));
-        return plate.child(copy);
+        return h_flex().pr(SLOT_RIGHT_PADDING).child(plate.child(copy));
       },
     });
   }
