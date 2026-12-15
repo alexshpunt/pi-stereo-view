@@ -66,6 +66,29 @@ export function previewSpecialty(row: ToolRow, register: RegisterImage, lazy?: (
 }
 
 export function exactSpecialtyField(row: ToolRow, field: unknown): string | undefined {
+  if (typeof field === "string") {
+    const args = row.originalArgs ?? row.args;
+    const content = resultContentForGui(row);
+    const details = row.result?.details;
+    const object = (value: unknown): Record<string, unknown> | undefined =>
+      value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+    const text = (value: unknown) => value === undefined ? undefined :
+      typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    if (field.startsWith("argument:")) {
+      const key = field.slice("argument:".length);
+      return text(key === "Input" && !object(args) ? args : object(args)?.[key]);
+    }
+    if (field.startsWith("content:")) return content?.[Number(field.slice("content:".length))]?.text;
+    if (field.startsWith("part:") && row.name === "codemode") {
+      const part = codemodeOutput(row.result?.content)[Number(field.slice("part:".length))];
+      return part && part.kind !== "image" ? part.text : undefined;
+    }
+    if (field.startsWith("mutation:")) {
+      const mutations = object(details)?.mutationRender;
+      return text(Array.isArray(mutations) ? mutations[Number(field.slice("mutation:".length))] : undefined);
+    }
+    if (field === "diff") return text(object(details)?.diff);
+  }
   if (field === "details") {
     const details = row.result?.details;
     return details === undefined || details === null ? undefined : JSON.stringify(details, null, 2);
