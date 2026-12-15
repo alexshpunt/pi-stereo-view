@@ -274,6 +274,8 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
               throw Object.assign(new Error("Pane registration could not be retired", { cause: error }), { code: "PANE_UNRECOVERABLE" });
             }
           }
+          // The supervisor must not wait for a close acknowledgement from this ending child.
+          port.postMessage({ type: "shared-registration-retired" });
           throw Object.assign(new Error("Shared broker protocol is incompatible"), { code: "PANE_INCOMPATIBLE" });
         }
         if (registration.type === "registration-rejected") throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_UNRECOVERABLE" });

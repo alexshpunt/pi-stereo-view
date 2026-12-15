@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -14,6 +16,26 @@ const paste = process.env.PI_STEREO_TEST_PASTE;
 const orchestration = process.env.PI_STEREO_TEST_ORCHESTRATION;
 const pi = join(root, "node_modules/.bin/pi");
 const provider = join(root, "test/fixtures/rpc-preview-provider.ts");
+
+async function routeReady(socketPath: string): Promise<boolean> {
+  const socket = createConnection(socketPath);
+  const lines = createInterface({ input: socket });
+  const timer = setTimeout(() => socket.destroy(), 5_000);
+  try {
+    socket.on("connect", () => socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n"));
+    for await (const line of lines) {
+      const packet = JSON.parse(line);
+      if (packet.type === "ready" && packet.composer?.writable === true) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    lines.close();
+    socket.destroy();
+  }
+}
 
 // Core and Pi are real. Only the broker's reply at reattachment is fault-injected.
 // The separate copy allows the watchdog to restart that broker without changing the checkout.
@@ -78,8 +100,12 @@ async function exerciseIncompatible(retirementFails: boolean) {
       "-e", join(runtime, "src/index.ts"), "-e", provider, "-e", paste!, "-e", orchestration!, "--provider", "rpc-preview-fixture", "--model", "fixture");
     const before = await until(async () => {
       const record = await labels();
-      if (!record.labels["herdr.pi"] || !record.labels["herdr.rpc"]) return;
-      return { root: record.pid, pi: JSON.parse(record.labels["herdr.pi"]), route: JSON.parse(record.labels["herdr.rpc"]) };
+      if (!record.labels["herdr.pi"] || !record.labels["herdr.rpc"] || record.labels["herdr.rpc.wait"]) return;
+      const pi = JSON.parse(record.labels["herdr.pi"]), route = JSON.parse(record.labels["herdr.rpc"]);
+      if (route.pid !== pi.pid || route.owner !== record.pid || route.session !== pi.session) return;
+      // A route label can precede a usable controller.
+      if (!await routeReady(route.socket)) return;
+      return { root: record.pid, pi, route };
     });
     const names = await readdir(registrationDir);
     expect(names.filter(name => /^pane-.*\.json$/.test(name))).toHaveLength(1);
