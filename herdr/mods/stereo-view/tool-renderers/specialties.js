@@ -187,7 +187,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     div().min_w(0).pt(DETAIL_DISCLOSURE_GAP).pb(after)
       .when(inset < 0, el => el.self_stretch().ml(inset))
       .when(inset >= 0, el => el.w_full().pl(inset)).child(rendered);
-  const sectionCopy = (field, label, available) => available && !ctx.chatWrap ? paintToolCopy(gpui, row, {
+  const sectionCopy = (field, label, available) => available && !ctx.chatWrap && !ctx.fieldBlock ? paintToolCopy(gpui, row, {
     ...ctx, copyField: field, copyLabel: label,
   }) : null;
 
@@ -198,7 +198,12 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     const args = data.args && describeToolDetails(row.name, { args: data.args }).arguments;
     if (args?.length) argumentsBody.child(paintToolArguments(gpui, row, args, ctx, ctx.plainHtml));
     return argumentsBody.child(source.pending ? note(gpui, ctx, "Loading source…") : typeof source.text === "string"
-      ? codeViewport(gpui, id, row.id, source.text, state, ctx)
+      ? (() => {
+        const scoped = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
+        const content = codeViewport(gpui, id, row.id, source.text, state, scoped);
+        return ctx.fieldBlock ? ctx.fieldBlock({ id: id + "/source", title: "Script source", text: source.text,
+          field: "source", content }, ctx, row) : content;
+      })()
       : note(gpui, ctx, source.error ?? "Script source unavailable."));
   }, { copy: () => sectionCopy("source", "Copy script source", data.sourceLength !== undefined) }));
 
@@ -296,8 +301,8 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       let block = resultBlocks.get(part);
       if (!block) {
         block = part.kind === "image" ? { kind: "image", bitmap: part.bitmap }
-          : part.kind === "text" ? detectText(part.text ?? "")
-          : { kind: "terminal", text: part.text };
+          : part.kind === "text" ? { ...detectText(part.text ?? ""), field: `part:${index}`, fieldTitle: label }
+          : { kind: "terminal", text: part.text, field: `part:${index}`, fieldTitle: label };
         resultBlocks.set(part, block);
       }
       const inset = hoverInset(depth);

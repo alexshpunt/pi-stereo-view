@@ -3299,6 +3299,45 @@ export class RpcPreviewView {
     return measured;
   }
 
+  toolFieldBlock(row, block, ctx, t, column) {
+    const { id, title, text, content, field } = block;
+    const key = `${column === this.chat ? "chat" : "activity"}/${row.id}/${id}`;
+    const copyId = `rpc-tool-field-copy-${key}`;
+    const load = async () => {
+      if (!this.client) throw new Error("This session is disconnected.");
+      return collectToolCopy(offset => this.client.request("copy-tool", { ...(ctx.requestTool ?? { id: row.id }), field, offset }));
+    };
+    const previous = this.chatBlockSnapshots.get(key);
+    const snapshot = { title, text: previous?.preview === text ? previous.text : text, preview: text,
+      formats: [{ id: "field", label: "Copy", load }] };
+    this.chatBlockSnapshots.set(key, snapshot);
+    const hovered = this.chatBlockHover === key;
+    const box = div().id(`rpc-tool-field-${key}`).relative().w_full().min_w(0)
+      .on_hover(active => {
+        const next = active ? key : this.chatBlockHover === key ? undefined : this.chatBlockHover;
+        if (next !== this.chatBlockHover) { this.chatBlockHover = next; this.chatControlsRevision++; ctx.wake(); }
+      }).child(content);
+    if (hovered) {
+      const copy = this.workCopy.icon(copyId, t, true, `Copy ${title}`)
+        .on_click((_event, cx) => { cx.stop_propagation(); this.workCopy.copy(copyId, load, cx); });
+      const zoom = Button.new(`rpc-tool-field-zoom-${key}`).size(22).flex_none().rounded(6).cursor_pointer()
+        .accessibility_label(`Zoom ${title}`).text_color(t.muted).hover(el => el.bg(t.hover).text_color(t.foreground))
+        .focus(el => el.border_2().border_color(t.accent)).on_click((_event, cx) => {
+          cx.stop_propagation();
+          this.chatZoom.open(() => this.chatBlockSnapshots.get(key) ?? snapshot);
+          cx.spawn(async () => {
+            try {
+              const full = await load();
+              const current = this.chatBlockSnapshots.get(key);
+              if (current?.preview === text) { current.text = full; this.chatZoom.refresh(); }
+            } catch { /* The visible preview remains available when the original cannot be read. */ }
+          });
+        }).child(svg("mods/stereo-view/icons/find.svg").size(12));
+      box.child(h_flex().absolute().right_0().top_0().child(zoom).child(copy));
+    }
+    return box;
+  }
+
   // Paint a tool in its owning column; presentation can be selected independently.
   toolRow(column, row, t, { width, fill, ctx, mono, activityRow }) {
     const open = this.expanded.has(row.id);
@@ -3380,6 +3419,7 @@ export class RpcPreviewView {
         this.wakeRow(row);
       },
       chatBlock: block => this.chatToolBlock(row, block, t, column),
+      fieldBlock: (block, fieldCtx, fieldRow = row) => this.toolFieldBlock(fieldRow, block, fieldCtx, t, column),
       paintSpecialtyFold: (expanded, hot, surface) => rpcFold({ h_flex, svg }, expanded, rpcFoldChevronColor(t, surface, hot)),
       monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wakeRow(row),
       revealToolSection: () => {
