@@ -19,6 +19,9 @@ const extra = `
             terminalWidths: [...this.chatTerminalWidths.entries()],
           })),`;
 let patched = source.replace(anchor, anchor + extra);
+// QuickJS stacks can omit the exception message; preserve both in the staged probe.
+patched = patched.replaceAll('String(error?.stack ?? error?.message ?? error)',
+  'String(error?.message ?? error) + "\\n" + String(error?.stack ?? "")');
 const block = 'const measured = div().id(`rpc-chat-block-${key}`).relative().w_full().min_w(0)';
 if (patched.split(block).length !== 2) throw new Error("Expected one Chat block measurement.");
 patched = patched.replace(block, `${block}.role("group").accessibility_label(` + '`Native fixture block ${title}`' + `)`);

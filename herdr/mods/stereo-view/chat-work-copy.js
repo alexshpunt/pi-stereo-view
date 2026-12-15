@@ -76,7 +76,7 @@ export class ChatWorkCopy {
       const button = paintRole(Button.new(`${id}-${format.id}`).h(CONTROL_HEIGHT).px(8).rounded(RADIUS)
         .justify_start().cursor_pointer(), role).text_color(t.foreground)
         .hover(el => el.bg(t.hover)).focus(el => el.border_2().border_color(t.accent))
-        .role("menuitem").on_click((_event, cx) => {
+        .on_click((_event, cx) => {
           cx.stop_propagation();
           this.copy(id, format.label, () => load(format.id), cx);
         }).child(format.label);
