@@ -1,9 +1,8 @@
 import { WorkStrip } from "./chat-work-strip.js";
 
-const STRIP_LINES = 6;
+const STRIP_ROWS = 6;
 
-// Item sizes are measured independently so the top clip may cut through a
-// multi-line item without leaving a blank band when that item is trimmed.
+// Each item contributes its measured height, including wrapped reasoning.
 function layout(ids, sizes, lineHeight, gap, start = 0) {
   const entries = [];
   let height = 0;
@@ -13,9 +12,7 @@ function layout(ids, sizes, lineHeight, gap, start = 0) {
     entries.push({ index, top: height, height: itemHeight, extent });
     height += extent;
   }
-  const clipped = Math.max(0, height - STRIP_LINES * lineHeight);
-  const visible = entries.find(entry => entry.top + entry.extent > clipped) ?? entries.at(-1);
-  return { entries, height, clipped, visible };
+  return { entries, height };
 }
 
 /**
@@ -55,15 +52,14 @@ export class WorkStripView {
     this.input = input;
     const now = this.now();
     const { ids, activity, lineHeight, gap, live } = input;
-    const before = layout(ids, this.sizes, lineHeight, gap, this.strip.start);
-    const frame = this.strip.update({ ids, activity, now, hovered: this.hovered,
-      visibleStart: before.visible?.index ?? 0 });
+    const visibleStart = Math.max(this.strip.start, ids.length - STRIP_ROWS);
+    const frame = this.strip.update({ ids, activity, now, hovered: this.hovered, visibleStart });
     this.schedule(live ? frame.nextAt : undefined, now);
-    const geometry = layout(ids, this.sizes, lineHeight, gap, frame.start);
+    const start = Math.max(frame.start, ids.length - STRIP_ROWS);
+    const geometry = layout(ids, this.sizes, lineHeight, gap, start);
     const fading = geometry.entries.find(entry => entry.index === frame.fading);
-    const visiblePart = fading ? Math.max(0, fading.top + fading.extent - Math.max(geometry.clipped, fading.top)) : 0;
-    const height = Math.min(geometry.height, STRIP_LINES * lineHeight) - visiblePart * frame.progress;
-    return { ...frame, geometry, height, offset: Math.max(0, geometry.height - height) };
+    const offset = (fading?.extent ?? 0) * frame.progress;
+    return { ...frame, start, geometry, height: geometry.height - offset, offset };
   }
 
   hover(hovered) {
@@ -89,7 +85,7 @@ export class WorkStripView {
 }
 
 /**
- * Paint the last six text rows from compact, inert item elements. The caller
+ * Paint the last six work items at their measured heights. The caller
  * clamps reasoning previews to two lines and supplies `onSelect` to open an
  * item in a Window. `topFade`, when supplied, paints the clipped top edge.
  */
