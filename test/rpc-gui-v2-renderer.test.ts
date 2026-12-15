@@ -178,6 +178,9 @@ test("a pause gives each burst its own header, copy and navigation", async () =>
     const bubbles = view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts);
     expect(bubbles.map((row: { id: string }) => row.id)).toEqual(["agent:human", "agent:incoming"]);
     expect(bubbles.map((row: { timestamp: number }) => row.timestamp)).toEqual([time, time + 180_000]);
+    const secondBubble = draw().byId("rpc-turn-part-agent:incoming");
+    const bubbleText = [...secondBubble.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+    expect(bubbleText).toContain(timestampLabel(time + 180_000));
     expect(bubbles.map((row: { chatParts: { id: string }[] }) => row.chatParts[0].id)).toEqual(["first", "communication:incoming"]);
     const message = draw().byId("chat-work-communication:incoming");
     const text = [...message.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
@@ -191,6 +194,39 @@ test("a pause gives each burst its own header, copy and navigation", async () =>
     view.goTo(bubbles[1], view.chat);
     expect(view.activity.anchor?.id).toBe("incoming");
   } finally { close(); }
+});
+
+test("live and reloaded assistant messages render the same bubbles after a pause", () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  let now = time;
+  const user = { role: "user", content: "Start" };
+  const first = { role: "assistant", timestamp: time, stopReason: "stop", content: [{ type: "text", text: "First" }] };
+  const second = { role: "assistant", timestamp: time + 180_000, stopReason: "stop", content: [{ type: "text", text: "Second" }] };
+  const userEntry = { type: "message", id: "human", parentId: null, timestamp: new Date(time - 1000).toISOString(), message: user };
+  const history = new RpcPreviewHistory(() => now, true);
+  history.commit({ entries: [userEntry], leafId: "human" });
+  for (const message of [first, second]) {
+    now = message.timestamp;
+    history.receive({ type: "message_start", message });
+    history.receive({ type: "message_end", message });
+  }
+  const liveRows = history.rows();
+  const restored = new RpcPreviewHistory();
+  restored.commit({ entries: [userEntry,
+    { type: "message", id: "first", parentId: "human", timestamp: new Date(time).toISOString(), message: first },
+    { type: "message", id: "second", parentId: "first", timestamp: new Date(time + 180_000).toISOString(), message: second },
+  ], leafId: "second" });
+  const project = (rows: HistoryRow[]) => {
+    const { view, syncVisible, close } = renderSession("Paper", 520, rows);
+    try {
+      syncVisible();
+      return view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts)
+        .map((row: { timestamp: number; chatParts: { text: string }[] }) => ({ timestamp: row.timestamp, texts: row.chatParts.map(part => part.text) }));
+    } finally { close(); }
+  };
+  const expected = [{ timestamp: time, texts: ["First"] }, { timestamp: time + 180_000, texts: ["Second"] }];
+  expect(project(liveRows)).toEqual(expected);
+  expect(project(restored.rows())).toEqual(expected);
 });
 
 test("a live work cut keeps both groups independent and repeats the waiting tool", () => {
