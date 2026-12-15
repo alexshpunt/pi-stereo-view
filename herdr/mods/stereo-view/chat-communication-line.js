@@ -38,12 +38,13 @@ function singleLabel(part, lookup, clock, labelWeight) {
  * - getState(id) returns { title?, caption? } or undefined;
  * - getText(id) returns the full message text for the caller's single-row body.
  * The caller supplies the formatted clock, typography label weight, disclosure
- * state and painted body. Group bodies contain the existing History rows.
+ * state and painted body. Set `opensBubble` when the bubble header already shows
+ * the first row's clock. Group bodies contain the existing History rows.
  */
-export function renderCommunicationLine({ part, lookup, clock, labelWeight, ...props }) {
+export function renderCommunicationLine({ part, lookup, clock, labelWeight, opensBubble = false, ...props }) {
   const grouped = part.memberIds.length > 1;
   const milliseconds = grouped && Number.isFinite(part.duration) && part.duration >= 1000 ? part.duration : undefined;
   const label = grouped ? (milliseconds === undefined ? "Communicated" : "Communicated for")
-    : singleLabel(part, lookup, clock, labelWeight);
+    : singleLabel(part, lookup, opensBubble ? undefined : clock, labelWeight);
   return renderWorkLine({ ...props, id: part.id, label, milliseconds, live: false, frame: 0 });
 }

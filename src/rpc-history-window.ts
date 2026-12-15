@@ -72,19 +72,31 @@ export class RpcHistoryWindowSource {
     return this.state;
   }
 
-  private async read(boundary: SessionBoundary, pointers: HistoryPointer[], signal?: AbortSignal) {
+  private async read(boundary: SessionBoundary, range: HistoryRange, signal?: AbortSignal) {
+    const pointers = range.entries;
     if (pointers.length > MAX_HISTORY_ENTRIES) throw new RangeError("Too many history entries in one window.");
     const entries: Entry[] = [];
-    if (!pointers.length) return entries;
+    if (!pointers.length) return { entries, tools: range.tools };
     const snapshot = await HistorySnapshot.open(this.file, { boundary, allowAppend: true });
     try {
-      for (const pointer of pointers) {
+      const readPointer = async (pointer: HistoryPointer) => {
         const entry = await readHistoryRecord(snapshot, pointer, signal);
         if (!entry || entry.id !== pointer.id || entry.type !== pointer.type || entry.parentId !== pointer.parentId) throw new HistorySourceChanged();
-        entries.push(entry);
+        return entry;
+      };
+      for (const pointer of pointers) entries.push(await readPointer(pointer));
+      const byId = new Map(entries.map(entry => [entry.id, entry]));
+      const tools: ToolLink[] = [];
+      for (const { resultPointer, ...link } of range.tools ?? []) {
+        if (resultPointer) {
+          const entry = byId.get(resultPointer.id) ?? await readPointer(resultPointer);
+          const time = typeof entry.timestamp === "string" && entry.timestamp ? Date.parse(entry.timestamp) : NaN;
+          if (Number.isFinite(time)) link.resultTimestamp = time;
+        }
+        tools.push(link);
       }
       await snapshot.verify();
-      return entries;
+      return { entries, tools };
     } finally { await snapshot.close(); }
   }
 
@@ -112,9 +124,10 @@ export class RpcHistoryWindowSource {
   }
 
   private async readRange(boundary: SessionBoundary, range: HistoryRange, signal?: AbortSignal): Promise<HistoryWindow> {
-    return { entries: await this.read(boundary, range.entries, signal), pointers: range.entries,
+    const { entries, tools } = await this.read(boundary, range, signal);
+    return { entries, pointers: range.entries,
       before: range.start > 0 ? range.entries[0]?.id ?? null : null, start: range.start, total: range.total, complete: range.complete,
-      initialTurn: range.initialTurn, tools: range.tools };
+      initialTurn: range.initialTurn, tools };
   }
 
   async close() {

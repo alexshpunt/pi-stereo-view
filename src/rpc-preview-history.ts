@@ -71,7 +71,7 @@ export type ToolResult = { content?: ContentBlock[]; details?: unknown; structur
 type ToolTiming = { startedAt?: number; startSource?: "recorded" | "observed" };
 /** `callId` is Pi's tool call id, set only when exactly one call in the branch has it: it links a row to its background terminal. */
 export type ToolRow = ToolTiming & { id: string; entryId?: string; resultEntryId?: string; kind: "tool"; name: string; status: ToolStatus; args: unknown; callId?: string;
-  originalArgs?: unknown; result?: ToolResult; ownerTimestamp?: number; usage?: string; responseUsage?: string; durationMs?: number; nested?: ToolTree; placeholder?: true; usagePending?: true;
+  originalArgs?: unknown; result?: ToolResult; resultTimestamp?: number; ownerTimestamp?: number; usage?: string; responseUsage?: string; durationMs?: number; nested?: ToolTree; placeholder?: true; usagePending?: true;
   /** How the background terminals this call started ended, as saved in the session (see rpc-terminal-notices.ts). */
   terminals?: TerminalEnd[] };
 // Pi appends these hints after a blank line when normalizing prompt images.
@@ -95,9 +95,12 @@ export type TextRow = { id: string; kind: "user" | "assistant" | "notice"; text:
 export type ReasoningRow = { id: string; kind: "reasoning"; text: string; timestamp?: number; entryId?: string; streaming: boolean; usage?: string;
   placeholder?: true; usagePending?: true; clockPending?: true; usageOnly?: true };
 export type SessionCardRow = Omit<TextRow, "kind"> & SessionCard & { kind: "session-card" };
-export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & { turn?: number; textSpans?: HistorySpan[]; stopReason?: string };
+export type HistoryRow = (TextRow | ToolRow | ReasoningRow | SessionCardRow | ExtensionNoticeRow) & {
+  turn?: number; textSpans?: HistorySpan[]; stopReason?: string;
+  entryTimestamp?: number; messageStartTimestamp?: number; messageEndTimestamp?: number;
+};
 
-type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work"; sendReceipt?: SendReceipt };
+type EventMessage = { message: Message; serial?: number; rowSerial?: number; streaming?: boolean; entryId?: string; savedAt?: string; entryTime?: number; startTime?: number; generating?: Set<number>; finishedThinking?: Set<number>; boundaryOnly?: "work"; sendReceipt?: SendReceipt };
 type Execution = ToolTiming & { status: ToolStatus; args?: unknown; result?: ToolResult; durationMs?: number };
 const LATEST_RESULTS = 128;
 type SavedStart = { messageCount: number; time: number | undefined };
@@ -141,7 +144,8 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
   const hasTool = (id: string) => callIds.has(id) || options.savedCallIds?.has(id) === true;
   let messageIndex = 0;
   let cardCount = 0;
-  for (const { message, serial, rowSerial, streaming, entryId, savedAt, generating, finishedThinking, boundaryOnly, sendReceipt } of messages) {
+  for (const { message, serial, rowSerial, streaming, entryId, savedAt, entryTime, startTime, generating, finishedThinking, boundaryOnly, sendReceipt } of messages) {
+    const entryTimestamp = entryTime ?? messageTime(undefined, savedAt);
     if (boundaryOnly) {
       turn = advanceTranscriptTurn(turn, boundaryOnly);
       continue;
@@ -155,7 +159,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
         const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(message.content)
           ? message.content.flatMap(block => block?.type === "text" && block.textSpan ? [block.textSpan] : []) : [];
         rows.push({ ...card, id: stableId ?? (card.chatOnly && entryId ? `ask-answer:${entryId}` : `s${cardId}`), kind: "session-card", entryId,
-          timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn, ...(textSpans.length ? { textSpans } : {}) });
+          timestamp: messageTime(message.timestamp, savedAt), entryTimestamp, turn: turn.turn, ...(textSpans.length ? { textSpans } : {}) });
       }
       continue;
     }
@@ -163,7 +167,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       turn = advanceTranscriptTurn(turn, "work");
       const text = typeof message.content === "string" ? message.content : "";
       rows.push({ id: stableId ?? `compaction:${entryId}`, kind: "assistant", text, entryId,
-        timestamp: messageTime(message.timestamp, savedAt), turn: turn.turn,
+        timestamp: messageTime(message.timestamp, savedAt), entryTimestamp, turn: turn.turn,
         ...(message.contentSpan ? { textSpans: [message.contentSpan] } : {}) });
       continue;
     }
@@ -179,6 +183,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
           call.durationMs = undefined;
         } else {
           call.status = finalStatus(message.isError);
+          call.resultTimestamp = entryTimestamp;
           if (options.stableIds) call.resultEntryId = entryId;
           call.result = { content: Array.isArray(message.content) ? message.content : [], details: message.details,
             structuredContent: message.structuredContent !== undefined ? message.structuredContent : call.result?.structuredContent };
@@ -207,7 +212,7 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       if (text || userImages.length || fileAttachments?.length) {
         if (sendReceipt?.mode !== "steer" || !turn.turn) turn = advanceTranscriptTurn(turn, "input");
         const textSpans = message.contentSpan ? [message.contentSpan] : Array.isArray(content) ? content.flatMap(block => block.textSpan ? [block.textSpan] : []) : [];
-        rows.push({ id, kind: "user", text, copyText, timestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}),
+        rows.push({ id, kind: "user", text, copyText, timestamp, entryTimestamp, turn: turn.turn, ...(options.stableIds ? { entryId } : {}),
           ...(userImages.length ? { userImages } : {}), ...(fileAttachments?.length ? { fileAttachments } : {}),
           ...(textSpans.length ? { textSpans } : {}), ...(sendReceipt ? { sendReceipt } : {}) });
       }
@@ -287,7 +292,13 @@ function project(messages: readonly EventMessage[], executions: ReadonlyMap<stri
       usage: diagnostic && firstText ? responseUsage || undefined : undefined });
     if (rows.length > startOfMessage || responseUsage) {
       turn = advanceTranscriptTurn(turn, "work");
-      for (let i = startOfMessage; i < rows.length; i++) rows[i]!.turn = turn.turn;
+      for (let i = startOfMessage; i < rows.length; i++) {
+        const row = rows[i]!;
+        row.turn = turn.turn;
+        row.entryTimestamp = entryTimestamp;
+        row.messageStartTimestamp = startTime ?? messageTime(message.timestamp, undefined);
+        row.messageEndTimestamp = entryTimestamp;
+      }
     }
   }
   return { rows, turn, cardCount, callIds, messageCount: messageIndex };
@@ -358,8 +369,8 @@ function linkSavedTools(rows: HistoryRow[], links?: readonly ToolLink[]) {
     const link = byCall.get(row.callId);
     if (!link || link.entryId !== row.entryId && !link.ambiguous) return row;
     if (link.ambiguous) return { ...row, status: "no-result" as const, callId: undefined, result: undefined,
-      resultEntryId: undefined, nested: undefined, terminals: undefined, usage: undefined, durationMs: undefined };
-    if (!row.result && link.resultEntryId) return { ...row, resultEntryId: link.resultEntryId,
+      resultEntryId: undefined, resultTimestamp: undefined, nested: undefined, terminals: undefined, usage: undefined, durationMs: undefined };
+    if (!row.result && link.resultEntryId) return { ...row, resultEntryId: link.resultEntryId, resultTimestamp: link.resultTimestamp,
       status: finalStatus(link.isError === undefined ? undefined : link.isError === 1) };
     return row;
   });
@@ -556,7 +567,8 @@ export class RpcPreviewHistory {
   receive(event: RpcEvent, sendReceipt?: SendReceipt): boolean {
     const { message, type, toolCallId, toolName } = event;
     if (type === "message_start" && message && message.role !== "toolResult") {
-      this.partial = { serial: ++this.serial, message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content },
+      this.partial = { serial: ++this.serial, startTime: message.role === "assistant" ? messageTime(message.timestamp, undefined) : undefined,
+        message: { ...message, content: Array.isArray(message.content) ? [...message.content] : message.content },
         streaming: message.role === "assistant", sendReceipt, generating: new Set(), finishedThinking: new Set() };
       return true;
     }
@@ -607,7 +619,8 @@ export class RpcPreviewHistory {
     }
     if (type === "message_end" && message) {
       const serial = ++this.serial;
-      this.live.push({ message, serial, sendReceipt: message.role === "user" ? this.partial?.sendReceipt : undefined, ...(message.role !== "toolResult" && this.partial ? { rowSerial: this.partial.serial } : {}) });
+      this.live.push({ message, serial, entryTime: this.now(), startTime: message.role === "assistant" ? this.partial?.startTime : undefined,
+        sendReceipt: message.role === "user" ? this.partial?.sendReceipt : undefined, ...(message.role !== "toolResult" && this.partial ? { rowSerial: this.partial.serial } : {}) });
       if (message.role !== "toolResult") this.partial = undefined;
       return true;
     }
@@ -645,10 +658,17 @@ export class RpcPreviewHistory {
       if (row.kind !== "tool" || !row.callId) continue;
       if (seen.has(row.callId)) shared.add(row.callId); else seen.set(row.callId, row);
     }
+    const liveResults = new Map<string, number | undefined>();
+    for (const item of liveMessages) {
+      const id = item.message.role === "toolResult" ? item.message.toolCallId : undefined;
+      if (!id) continue;
+      liveResults.set(id, liveResults.has(id) ? undefined : item.entryTime);
+    }
     return rows.map(row => {
       if (row.kind !== "tool" || !row.callId) return row;
-      if (shared.has(row.callId)) return { ...row, callId: undefined, terminals: undefined };
-      return withAskCompletion(row, this.askCompletions);
+      if (shared.has(row.callId)) return { ...row, callId: undefined, terminals: undefined, resultTimestamp: undefined };
+      const resultTimestamp = !row.result && !row.resultEntryId ? liveResults.get(row.callId) : row.resultTimestamp;
+      return withAskCompletion({ ...row, resultTimestamp }, this.askCompletions);
     });
   }
 }

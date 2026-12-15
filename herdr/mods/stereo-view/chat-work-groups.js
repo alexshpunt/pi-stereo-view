@@ -8,9 +8,10 @@
  *
  * @param {readonly import('./chat-work-groups.js').ChatSourceRow[]} rows
  * @param {import('./chat-work-groups.js').ChatLiveContext} [live]
+ * @param {{ splitAfterPause?: boolean }} [options]
  * @returns {import('./chat-work-groups.js').ChatSequenceRow[]}
  */
-export function chatWorkGroups(rows, live = { active: false }) {
+export function chatWorkGroups(rows, live = { active: false }, options = {}) {
   /** @type {import('./chat-work-groups.js').ChatSequenceRow[]} */
   const sequence = [];
   /** @type {import('./chat-work-groups.js').ChatSourceRow[]} */
@@ -29,10 +30,20 @@ export function chatWorkGroups(rows, live = { active: false }) {
   let lastKind = '';
   let workHasReasoning = false;
   let stopped = false;
+  let splitSinceUser = false;
+  /** @type {number | undefined} */
+  let lastActivity;
+  /** @type {number[]} End and delivery events can occur after later-projected rows. */
+  let pendingActivity = [];
+  /** @type {{ id: string, end?: number }[]} */
+  let tools = [];
+  /** @type {number | undefined} */
+  let burstStart;
 
   const ensureAgent = () => {
     if (!agent) {
       agent = { id: `agent:${anchor}`, kind: 'agent', parts: [] };
+      if (options.splitAfterPause && burstStart !== undefined) agent.startedAt = burstStart;
       sequence.push(agent);
     }
     return agent;
@@ -59,6 +70,54 @@ export function chatWorkGroups(rows, live = { active: false }) {
     if (row.pendingSend) { pending.push(row); continue; }
     if (row.kind === 'send-receipt' || (row.kind === 'assistant' && row.placeholder) || row.usageOnly ||
         (row.kind === 'reasoning' && row.id.endsWith('.usage') && row.text === 'Model usage')) continue;
+    const communicationKind = row.kind === 'delivery'
+      ? row.customType === 'stereo-ask-answer' ? 'answer' : row.customType === 'herdr-replica' ? row.agentKind === 'sub-agent' ? 'sub-agent' : 'replica'
+        : row.customType === 'herdr-agents-wait' ? 'agents-stopped'
+        : !row.customType && row.delivery ? 'message' : undefined
+      : undefined;
+    /** @type {{ id: string, end?: number }[]} */
+    let carry = [];
+    let split = false;
+    let continueWork = false;
+    if (options.splitAfterPause && row.kind !== 'user') {
+      const timed = row.kind === 'assistant' || row.kind === 'reasoning' || row.kind === 'tool' || communicationKind;
+      const time = row.messageStartTimestamp ?? (communicationKind ? row.entryTimestamp : undefined) ?? (row.kind === 'tool' ? row.startedAt : row.timestamp);
+      if (timed && Number.isFinite(time)) {
+        // Ends and result deliveries update the window at their recorded time,
+        // without opening a bubble. They may follow an interleaved message.
+        for (const eventTime of pendingActivity) {
+          if (eventTime <= time && (lastActivity === undefined || eventTime > lastActivity)) lastActivity = eventTime;
+        }
+        pendingActivity = pendingActivity.filter(eventTime => eventTime > time);
+        if (agent && lastActivity !== undefined && time - lastActivity >= 120_000) {
+          continueWork = !!work && !stopped;
+          carry = continueWork ? tools.filter(tool => tool.end === undefined || tool.end > time) : [];
+          if (work) { work.endedAt = time; finishWork(time); }
+          agent = undefined;
+          communication = undefined;
+          anchor = row.id;
+          burstStart = time;
+          split = true;
+          splitSinceUser = true;
+        }
+        if (!agent && burstStart === undefined) burstStart = time;
+        if (lastActivity === undefined || time > lastActivity) lastActivity = time;
+        tools = tools.filter(tool => tool.end === undefined || tool.end > time);
+      }
+      if (Number.isFinite(row.messageEndTimestamp)) pendingActivity.push(row.messageEndTimestamp);
+      if (row.kind === 'tool' && Number.isFinite(row.resultTimestamp)) pendingActivity.push(row.resultTimestamp);
+    }
+    const resumeWork = () => {
+      if (!continueWork) return;
+      const group = createWork();
+      group.memberIds.push(...carry.map(tool => tool.id));
+      group.hasTools = carry.length > 0;
+      workHasReasoning = carry.length === 0;
+      group.startedAt = burstStart;
+      for (const tool of carry) if (tool.end !== undefined && (group.endedAt === undefined || tool.end > group.endedAt)) group.endedAt = tool.end;
+      lastKind = 'work';
+    };
+    if (split && !communicationKind) resumeWork();
     if (row.kind === 'user') {
       finishWork(row.timestamp);
       sequence.push(row);
@@ -67,6 +126,11 @@ export function chatWorkGroups(rows, live = { active: false }) {
       anchor = row.id;
       lastKind = 'user';
       stopped = false;
+      lastActivity = undefined;
+      pendingActivity = [];
+      splitSinceUser = false;
+      burstStart = undefined;
+      tools = [];
       continue;
     }
     if (row.kind === 'assistant') {
@@ -76,6 +140,7 @@ export function chatWorkGroups(rows, live = { active: false }) {
       anchor = row.id;
       lastKind = 'assistant';
       stopped = row.stopReason !== undefined && row.stopReason !== 'toolUse';
+      tools = [];
       continue;
     }
     if (row.kind === 'reasoning' || row.kind === 'tool') {
@@ -88,6 +153,7 @@ export function chatWorkGroups(rows, live = { active: false }) {
         group.hasTools = true;
         lastToolWork = group;
         if (typeof row.callId === 'string') owners.set(row.callId, group);
+        if (options.splitAfterPause) tools.push({ id: row.id, end: row.resultTimestamp });
       } else workHasReasoning = true;
       const start = row.kind === 'tool' ? row.startedAt : row.timestamp;
       if (firstMember && Number.isFinite(start)) group.startedAt = start;
@@ -101,26 +167,26 @@ export function chatWorkGroups(rows, live = { active: false }) {
       continue;
     }
     if (row.kind === 'delivery') {
-      const kind = row.customType === 'stereo-ask-answer' ? 'answer' : row.customType === 'herdr-replica' ? row.agentKind === 'sub-agent' ? 'sub-agent' : 'replica'
-        : row.customType === 'herdr-agents-wait' ? 'agents-stopped'
-        : !row.customType && row.delivery ? 'message' : undefined;
+      const kind = communicationKind;
       if (kind) {
-        if (!stopped && work) {
+        if (!split && !stopped && work) {
           work.memberIds.push(row.id);
           lastKind = 'work';
         } else {
           finishWork(undefined);
           if (!communication) {
             communication = { id: `communication:${row.id}`, kind: 'communication', memberIds: [], communicationKind: kind,
-              startedAt: row.timestamp, sender: row.sender ?? (kind === 'message' ? { name: row.delivery.name, address: row.delivery.address } : undefined) };
+              startedAt: options.splitAfterPause ? row.entryTimestamp ?? row.timestamp : row.timestamp, sender: row.sender ?? (kind === 'message' ? { name: row.delivery.name, address: row.delivery.address } : undefined) };
             ensureAgent().parts.push(communication);
           }
           communication.memberIds.push(row.id);
-          if (Number.isFinite(row.timestamp)) communication.endedAt = row.timestamp;
+          const communicationTime = options.splitAfterPause ? row.entryTimestamp ?? row.timestamp : row.timestamp;
+          if (Number.isFinite(communicationTime)) communication.endedAt = communicationTime;
           if (communication.startedAt !== undefined && communication.endedAt !== undefined && communication.endedAt > communication.startedAt) communication.duration = communication.endedAt - communication.startedAt;
           anchor = row.id;
           lastKind = 'communication';
         }
+        if (split) resumeWork();
         continue;
       }
       const owner = typeof row.parentToolCallId === 'string' ? owners.get(row.parentToolCallId) : typeof row.requestId === 'string' ? owners.get(row.requestId) : undefined;
@@ -136,8 +202,9 @@ export function chatWorkGroups(rows, live = { active: false }) {
     lastKind = 'other';
   }
   if (live.active && (lastKind === 'user' || lastKind === 'work')) {
+    if (options.splitAfterPause && !agent && burstStart === undefined && Number.isFinite(live.startedAt)) burstStart = live.startedAt;
     const group = createWork();
-    if (agent?.parts[0] === group && live.startedAt !== undefined) group.startedAt = live.startedAt;
+    if (agent?.parts[0] === group && live.startedAt !== undefined && (!options.splitAfterPause || !splitSinceUser)) group.startedAt = live.startedAt;
     group.state = group.hasTools || (!workHasReasoning && group.memberIds.length > 0) ? 'working' : 'thinking';
     group.label = group.state;
     group.endedAt = undefined;

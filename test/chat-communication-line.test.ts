@@ -37,6 +37,13 @@ test("single messages show the sender in semibold and support disclosure", () =>
   expect(text(render(part, { lookup: adapted }))).toContain("adapted sender");
 });
 
+test("a communication opening a bubble omits its redundant clock", () => {
+  const heading = render(part, { opensBubble: true }).byId("chat-work-c1");
+  expect(text(heading)).toContain("reviewer");
+  expect(text(heading)).not.toContain("11:30:07");
+  expect(text(render(part).byId("chat-work-c1"))).toContain("11:30:07");
+});
+
 test("stops and answers use metadata from their source row", () => {
   source.set("row1", { title: "Sub-agent failed", caption: "researcher · herdr:workstation/t3" });
   const failed = render({ ...part, communicationKind: "sub-agent", sender: undefined });

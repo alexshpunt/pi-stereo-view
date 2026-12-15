@@ -6,6 +6,104 @@ const row = (id: string, kind: ChatSourceRow['kind'], fields: Record<string, unk
 const agent = (value: ReturnType<typeof chatWorkGroups>[number]) => value as ChatAgentTurn;
 const work = (value: ChatAgentTurn['parts'][number]) => value as ChatWorkRow;
 
+describe('rolling chat bursts', () => {
+  const project = (rows: ChatSourceRow[], active = false) =>
+    chatWorkGroups(rows, active ? { active: true, startedAt: 0 } : { active: false }, { splitAfterPause: true });
+  const message = (id: string, timestamp: number) => row(id, 'delivery', { timestamp, delivery: { body: id, name: 'manager' } });
+
+  it('uses a rolling window and splits exactly at two minutes', () => {
+    const result = project([row('u', 'user'), row('a', 'assistant', { timestamp: 1000, stopReason: 'stop' }),
+      message('m1', 91000), message('m2', 181000), message('m3', 301000)]);
+    expect(result).toHaveLength(3);
+    expect(agent(result[1])).toMatchObject({ startedAt: 1000, parts: [expect.anything(), { kind: 'communication', memberIds: ['m1', 'm2'] }] });
+    expect(agent(result[2])).toMatchObject({ startedAt: 301000, parts: [{ kind: 'communication', memberIds: ['m3'] }] });
+  });
+
+  it('cuts active work at communications and repeats only tools still running', () => {
+    const rows = [row('u', 'user'), row('t', 'tool', { callId: 'wait', startedAt: 1000, durationMs: 900000, resultTimestamp: 901000 }),
+      message('m1', 181000), message('m2', 421000), row('a', 'assistant', { timestamp: 901000, stopReason: 'stop' })];
+    const result = project(rows);
+    expect(result).toHaveLength(4);
+    expect(agent(result[1])).toMatchObject({ startedAt: 1000, parts: [{ kind: 'work', memberIds: ['t'], startedAt: 1000, endedAt: 181000, duration: 180000, label: 'worked' }] });
+    expect(agent(result[2])).toMatchObject({ startedAt: 181000, parts: [{ kind: 'communication', memberIds: ['m1'] }, { kind: 'work', memberIds: ['t'], startedAt: 181000, endedAt: 421000, duration: 240000 }] });
+    expect(agent(result[3])).toMatchObject({ startedAt: 421000, parts: [{ kind: 'communication', memberIds: ['m2'] }, { kind: 'work', memberIds: ['t'], startedAt: 421000, endedAt: 901000, duration: 480000 }, rows[4]] });
+    const live = project(rows.slice(0, 4).map(r => r.id === 't' ? { ...r, durationMs: undefined, resultTimestamp: undefined } : r), true);
+    expect(agent(live[1]).parts).toEqual(agent(result[1]).parts);
+    expect(agent(live[2]).parts).toEqual(agent(result[2]).parts);
+    expect(agent(live[3]).parts[1]).toMatchObject({ startedAt: 421000, state: 'working', memberIds: ['t'] });
+  });
+
+  it('continues thinking after a communication splits live and restored reasoning-only work', () => {
+    const rows = [row('u', 'user'), row('r', 'reasoning', { timestamp: 1000 }), message('m', 121000)];
+    const live = project(rows, true);
+    expect(work(agent(live[1]).parts[0])).toMatchObject({ label: 'thought', startedAt: 1000, endedAt: 121000, memberIds: ['r'] });
+    expect(agent(live[2]).parts[0]).toMatchObject({ kind: 'communication', memberIds: ['m'] });
+    expect(work(agent(live[2]).parts[1])).toMatchObject({ state: 'thinking', label: 'thinking', startedAt: 121000, memberIds: [] });
+    const restored = project([...rows, row('a', 'assistant', { timestamp: 122000, stopReason: 'stop' })]);
+    expect(agent(restored[1]).parts).toEqual(agent(live[1]).parts);
+    expect(work(agent(restored[2]).parts[1])).toMatchObject({ state: 'done', label: 'thought', startedAt: 121000, endedAt: 122000, duration: 1000, memberIds: [] });
+  });
+  it('continues thinking when the next reasoning row opens a burst', () => {
+    const result = project([row('u', 'user'), row('r1', 'reasoning', { timestamp: 1000 }),
+      row('r2', 'reasoning', { timestamp: 121000 })], true);
+    expect(work(agent(result[1]).parts[0])).toMatchObject({ label: 'thought', memberIds: ['r1'], endedAt: 121000 });
+    expect(work(agent(result[2]).parts[0])).toMatchObject({ label: 'thinking', memberIds: ['r2'], startedAt: 121000 });
+  });
+  it('does not repeat tools completed before the new burst', () => {
+    const result = project([row('u', 'user'), row('done', 'tool', { startedAt: 1000, durationMs: 1000, resultTimestamp: 2000 }),
+      row('running', 'tool', { startedAt: 3000 }), message('m', 123000)]);
+    expect(work(agent(result[1]).parts[0]).memberIds).toEqual(['done', 'running']);
+    expect(work(agent(result[2]).parts[1]).memberIds).toEqual(['running']);
+  });
+
+  it('does not split when a timestamp is unavailable', () => {
+    const result = project([row('u', 'user'), row('a', 'assistant', { stopReason: 'stop' }),
+      row('m', 'delivery', { delivery: { body: 'hello' } })]);
+    expect(result).toHaveLength(2);
+    expect(agent(result[1]).startedAt).toBeUndefined();
+  });
+  it('counts a tool finish without splitting a long command from its following text', () => {
+    const result = project([row('u', 'user'), row('t', 'tool', { startedAt: 1000, durationMs: 121000, resultTimestamp: 122000 }),
+      row('a', 'assistant', { timestamp: 123000, stopReason: 'stop' })]);
+    expect(result).toHaveLength(2);
+    expect(agent(result[1]).parts).toHaveLength(2);
+  });
+
+  it('uses the assistant entry end, not the start, for the next rolling window', () => {
+    const result = project([row('u', 'user'),
+      row('a', 'assistant', { timestamp: 1000, messageStartTimestamp: 1000, messageEndTimestamp: 181000, stopReason: 'stop' }),
+      message('m1', 241000), message('m2', 361000)]);
+    expect(result).toHaveLength(3);
+    expect(agent(result[1]).parts).toHaveLength(2);
+    expect(agent(result[2]).startedAt).toBe(361000);
+  });
+
+  it('keeps content blocks from the same streamed message in one bubble', () => {
+    const result = project([row('u', 'user'),
+      row('r', 'reasoning', { timestamp: 1000, messageStartTimestamp: 1000, messageEndTimestamp: 301000 }),
+      row('a', 'assistant', { timestamp: 301000, messageStartTimestamp: 1000, messageEndTimestamp: 301000, stopReason: 'stop' })]);
+    expect(result).toHaveLength(2);
+    expect(agent(result[1]).parts).toHaveLength(2);
+  });
+
+  it('does not use a future assistant end or tool delivery before an interleaved message', () => {
+    const result = project([row('u', 'user'),
+      row('t', 'tool', { startedAt: 1000, messageStartTimestamp: 1000, messageEndTimestamp: 300000, resultTimestamp: 500000 }),
+      message('m', 121000)]);
+    expect(result).toHaveLength(3);
+    expect(agent(result[2]).startedAt).toBe(121000);
+    expect(work(agent(result[2]).parts[1]).memberIds).toEqual(['t']);
+  });
+
+  it('ignores background results for timing and keeps them with their owner', () => {
+    const result = project([row('u', 'user'), row('t', 'tool', { callId: 'job', startedAt: 1000, durationMs: 1000 }),
+      row('a', 'assistant', { timestamp: 3000, stopReason: 'stop' }),
+      row('bg', 'delivery', { timestamp: 500000, customType: 'background', parentToolCallId: 'job' }), message('m', 510000)]);
+    expect(result).toHaveLength(3);
+    expect(work(agent(result[1]).parts[0]).memberIds).toEqual(['t', 'bg']);
+    expect(agent(result[2])).toMatchObject({ startedAt: 510000, parts: [{ kind: 'communication', memberIds: ['m'] }] });
+  });
+});
 describe('Chat work groups', () => {
   it('keeps stopped communications in place and folds consecutive arrivals', () => {
     const rows = [row('u', 'user'), row('a', 'assistant', { stopReason: 'stop', timestamp: 100 }),
