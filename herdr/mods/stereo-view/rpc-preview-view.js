@@ -884,6 +884,9 @@ export class RpcPreviewView {
   updateRows(rows, busy, failure, composer, dialog, display, history, refreshFailure) {
     const displayKey = JSON.stringify(display);
     const displayChanged = this.displayKey !== displayKey;
+    if (this.display && this.display.openedWorkView !== display?.openedWorkView) {
+      for (const state of this.workStates.values()) { state.override = undefined; state.backToStrip = false; }
+    }
     this.display = display;
     this.displayKey = displayKey;
     const dialogChanged = this.dialog.update(this.historyOnly ? undefined : dialog);
