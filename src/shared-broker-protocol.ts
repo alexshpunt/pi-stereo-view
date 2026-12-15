@@ -53,6 +53,8 @@ const stubSchemas: Record<SharedPaneStubMessage["type"], Schema> = {
   "mutation-result": fenced({ requestId: id, outcome: oneOf("completed", "rejected", "unknown") },
     { byteLength: positive, reason: string }, message => message.outcome === "completed"),
   "pane-close": fenced(),
+  "pane-retire": fenced(),
+  "pane-selection": fenced({ requestId: id }),
   "controller-result": fenced({ requestId: id, outcome: oneOf("ok", "error") }, { reason: string }),
   "controller-close": fenced({}, { reason: string }),
 };
@@ -61,6 +63,8 @@ const brokerSchemas: Record<SharedPaneBrokerMessage["type"], Schema> = {
   registered: { required: { protocolVersion: oneOf(SHARED_PANE_PROTOCOL_VERSION), fence } },
   incompatible: { required: { supportedVersion: positive } },
   "registration-rejected": { required: { reason: string } },
+  "pane-retired": fenced(),
+  "pane-selection-result": fenced({ requestId: id, outcome: oneOf("ok", "error") }, { model: id, thinking: id }),
   ack: fenced({ epoch: id, sequence: natural }),
   replay: fenced({ after: position }),
   reattached: fenced({ position, uiRevision: natural }),
@@ -111,6 +115,10 @@ export function decodeSharedPaneMessage(frame: SharedBrokerFrame, direction: "st
   }
   if (message.type === "mutation-result") {
     if ((message.outcome === "rejected") !== Object.hasOwn(message, "reason")) throw new Error("Invalid mutation result");
+  }
+  if (message.type === "pane-selection-result") {
+    const success = message.outcome === "ok";
+    if (success !== Object.hasOwn(message, "model") || success !== Object.hasOwn(message, "thinking")) throw new Error("Invalid pane selection result");
   }
   if (message.type === "controller-result") {
     if ((message.outcome === "error") !== Object.hasOwn(message, "reason")) throw new Error("Invalid controller result");

@@ -583,7 +583,7 @@ try {
   worker = new Worker(`
     const { parentPort, workerData } = require("node:worker_threads");
     import(workerData.shared ? workerData.sharedRuntime : workerData.runtime).then(runtime => workerData.shared
-      ? runtime.serveSharedPane(workerData.file, workerData.directory, workerData.spoolDirectory, parentPort, workerData.recovery)
+      ? runtime.serveSharedPane(workerData.file, workerData.directory, workerData.spoolDirectory, parentPort, workerData.recovery, workerData.view)
       : runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
     ).catch(error => {
       parentPort.postMessage({ type: "diagnostic", source: "broker-load", message: error?.stack ?? String(error) });

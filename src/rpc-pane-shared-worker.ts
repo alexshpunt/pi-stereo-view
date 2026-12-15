@@ -6,6 +6,12 @@ import { once } from "node:events";
 import type { MessagePort } from "node:worker_threads";
 import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import { prepareSharedPane, sharedPaneLifecycle } from "./rpc-pane-shared-runtime.ts";
+import { loadPlan, keepPaneRecovery } from "./rpc-pane-shared-runtime.ts";
+import { storedLaunchEnvironment } from "./rpc-launch-env.ts";
+import { readTeleportRecord } from "./rpc-pane-teleport-record.ts";
+import { hasTeleportContinuation } from "./rpc-pane-teleport-plan.ts";
+import { servePaneTeleport, SafeTeleportStartFailure, UnsafeTeleportRetirement, type TeleportHooks } from "./rpc-pane-teleport.ts";
+import { fileURLToPath } from "node:url";
 import { SharedBrokerJsonl } from "./shared-broker-jsonl.ts";
 import { decodeSharedPaneMessage } from "./shared-broker-protocol.ts";
 import { SHARED_PANE_PROTOCOL_VERSION, type SharedPaneRegister } from "./rpc-pane-broker-contract.ts";
@@ -52,8 +58,39 @@ async function withAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     work.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
   });
 }
+/** The pane owns Teleport and keeps a separate, fenced broker attachment for each child. */
+export async function serveSharedPane(file: string, directory: string, spoolDirectory: string, port: MessagePort,
+  recovery?: Recovery, view = "gui"): Promise<void> {
+  const initial = loadPlan(file);
+  if (initial.teleport && (!recovery || readTeleportRecord(initial.teleport).state === "prepared")) {
+    throw new Error("Teleport recovery was not reconciled before startup.");
+  }
+  await servePaneTeleport(initial, file, directory, {
+    async saveRecovery(plan) {
+      const runtime = fileURLToPath(new URL("./rpc-pane-runtime.ts", import.meta.url));
+      await keepPaneRecovery(plan.terminal, { command: [process.execPath, runtime, "recover", file, view, ""],
+        folder: plan.cwd, env: storedLaunchEnvironment(plan.env) ?? {} });
+    },
+    start(_plan, recovered, hooks) {
+      return new Promise<void>((resolve, reject) => {
+        let ready = false;
+        void serveSharedChild(file, directory, spoolDirectory, port, recovered, hooks, () => { ready = true; resolve(); })
+          .catch(error => {
+            if (!ready) reject(error);
+            else if (!hooks.exited(error instanceof Error ? error.message : undefined)) {
+              port.postMessage({ type: "failed", reason: "The shared Pi connection failed." });
+            }
+          });
+      });
+    },
+    fallback: plan => port.postMessage({ type: "fallback", cwd: plan.cwd, args: plan.args, sessionId: plan.sessionId }),
+    unsafe: plan => port.postMessage({ type: "exit", mode: "tui", args: plan.args,
+      reason: "Teleport could not safely restore the source. Inspect the saved operation before continuing." }),
+  }, recovery);
+}
 /** Runs inside the kept root's worker; Pi and its pipes remain owned by the supervisor. */
-export async function serveSharedPane(file: string, directory: string, spoolDirectory: string, port: MessagePort, recovery?: Recovery): Promise<void> {
+async function serveSharedChild(file: string, directory: string, spoolDirectory: string, port: MessagePort, recovery: Recovery | undefined,
+  hooks: TeleportHooks, started: () => void): Promise<void> {
   const notify: Notice = message => port.postMessage(message);
   const quota = process.env.PI_STEREO_SHARED_SPOOL_BYTES === undefined ? DEFAULT_SPOOL_BYTES : Number(process.env.PI_STEREO_SHARED_SPOOL_BYTES);
   if (!Number.isSafeInteger(quota) || quota <= 0) throw new Error("Invalid shared spool quota");
@@ -61,7 +98,11 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
   if (!Number.isSafeInteger(recoveryMs) || recoveryMs <= 0 || recoveryMs > 2_147_483_647) throw new Error("Invalid shared recovery timeout");
   const endpoint = process.env.HC_TERMINAL_SOCKET;
   if (!endpoint) throw new Error("The Core socket is unavailable");
-  const prepared = await prepareSharedPane(file, directory, recovery);
+  const saved = loadPlan(file);
+  const prepared = await prepareSharedPane(file, directory, recovery, { env: hooks.env, holdWritesUntilReady: hooks.holdWritesUntilReady,
+    resumeWorkflow: recovery !== undefined && hasTeleportContinuation(saved) });
+  // Remote Teleport must not use the legacy bridge while this broker owns the pane.
+  prepared.launch.env.PI_STEREO_SHARED_PANE = "1";
   const lifecycle = sharedPaneLifecycle(file, recovery, notify);
   const controller = new AbortController();
   let fatalReject!: (error: Error) => void;
@@ -77,18 +118,34 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
   const journal = createPaneJournal(spool, crypto.randomUUID(), prepared.sessionId);
   const ui = createPanePendingUi(RAW_LIMIT);
   const child = new RpcPaneProcess(port, prepared.launch.program, prepared.launch.args, prepared.launch.env, prepared.launch.cwd);
-  child.on("error", fail);
-  child.stdin.on("error", fail);
-  child.once("close", () => fail(new Error("The Pi RPC child exited")));
+  let deliberateStop = false;
+  child.on("error", error => { if (!deliberateStop) fail(error); });
+  child.stdin.on("error", error => { if (!deliberateStop) fail(error); });
+  let retirementConfirmed = false;
+  let childClosed = false;
+  let registrationAttempted = false;
+  child.once("close", () => { childClosed = true; if (!deliberateStop) fail(new Error("The Pi RPC child exited")); });
   const write = (raw: string) => { child.stdin.write(raw); };
   const mutations = createPaneMutations(MUTATIONS_LIMIT, write);
   const live = createPaneLive(createPaneStream, journal, ui, mutations, RAW_LIMIT, write, prepared.headless);
   let attachment: ReturnType<typeof createPaneAttachment> | undefined;
   let streaming = false;
+  let hookReady = false;
   let blocked = false;
   let blockedReason: string | undefined;
   let storageRetry: NodeJS.Timeout | undefined;
   let connection: net.Socket | undefined;
+  let finishChild!: () => void;
+  const childFinished = new Promise<void>(resolve => { finishChild = resolve; });
+  let retireReply: { resolve(): void; reject(error: Error): void } | undefined;
+  const selections = new Map<string, { resolve(value: { model: string; thinking: string }): void; reject(error: Error): void }>();
+  function rejectPending(): void {
+    const error = new Error("Shared broker disconnected during Teleport.");
+    retireReply?.reject(error);
+    retireReply = undefined;
+    for (const pending of selections.values()) pending.reject(error);
+    selections.clear();
+  }
   let storageFault: Error | undefined;
   const waitForStorage = (error: unknown) => {
     if (storageFault) return;
@@ -143,7 +200,7 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
     if (!blocked && !storageFault) child.stdout.resume();
   };
   const capability = crypto.randomBytes(32).toString("hex");
-  port.on("message", (message: { type?: string; id?: unknown; bytes?: unknown }) => {
+  const onPortMessage = (message: { type?: string; id?: unknown; bytes?: unknown }) => {
     if (message?.type === "shared-close") {
       void run(async () => { await attachment?.close(); port.postMessage({ type: "shared-closed" }); }).catch(fail);
       return;
@@ -162,7 +219,8 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
       if (prepared.headless) waitForStorage(error); else fail(error);
       port.postMessage({ type: "shared-quota-result", id, ok: false, reason: "The spool could not resume safely." });
     });
-  });
+  };
+  port.on("message", onPortMessage);
   port.postMessage({ type: "shared-started" });
   const childId = crypto.randomUUID();
   const discoveryName = "./shared-broker-discovery.ts";
@@ -194,6 +252,8 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
           childId, childPid: pid, childStartTime: startTime, sessionId: prepared.sessionId, sessionFile: prepared.sessionFile,
           headless: prepared.headless, controller: prepared.controller, attachment: initial ? "initial" : "reattach",
           stream: journal.acknowledged(), turnStart: journal.turnStart(), ...(!initial ? { bridgeState: proxies.bridgeState() } : {}) };
+        // Once the request may reach the broker, only an acknowledged retirement is safe.
+        registrationAttempted = true;
         await withAbort(Promise.race([run(() => transport.send(request)), fatal]), signal);
         const first = await withAbort(Promise.race([iterator.next(), fatal]), signal);
         if (first.done) throw new Error("Broker closed before registration");
@@ -212,19 +272,58 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         if (registration.type === "registration-rejected") throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_UNRECOVERABLE" });
         if (registration.type !== "registered") throw new Error("Invalid shared broker registration");
         const fence = registration.fence;
+        const select = async () => {
+          const requestId = crypto.randomUUID();
+          const result = new Promise<{ model: string; thinking: string }>((resolve, reject) => selections.set(requestId, { resolve, reject }));
+          void result.catch(() => {});
+          try {
+            await run(() => transport.send({ type: "pane-selection", ...fence, requestId }));
+            return await withAbort(result, AbortSignal.timeout(recoveryMs));
+          } finally { selections.delete(requestId); }
+        };
+        const retire = async () => {
+          deliberateStop = true;
+          try {
+            const closed = once(child, "close");
+            child.stdin.end();
+            try { await withAbort(closed, AbortSignal.timeout(recoveryMs)); }
+            catch {
+              child.kill("SIGKILL");
+              await withAbort(once(child, "close"), AbortSignal.timeout(recoveryMs));
+            }
+            const acknowledged = new Promise<void>((resolve, reject) => { retireReply = { resolve, reject }; });
+            void acknowledged.catch(() => {});
+            await run(() => transport.send({ type: "pane-retire", ...fence }));
+            await withAbort(acknowledged, AbortSignal.timeout(recoveryMs));
+            controller.abort();
+            await childFinished;
+          } catch (error) {
+            controller.abort();
+            throw new UnsafeTeleportRetirement("The previous Pi or broker retirement could not be confirmed.", { cause: error });
+          }
+        };
+        hooks.relocation(retire, select);
         const wasInitial = initial;
         initial = false;
         await withAbort(Promise.race([run(async () => {
           attachment = createPaneAttachment({ fence, reattach: !wasInitial, journal, ui, mutations, live, proxies,
             lifecycle: {
               start: (socket: string) => lifecycle.start(socket, pid),
-              ready: async () => { await lifecycle.ready(signal); deadline = undefined; }, status: lifecycle.status,
+              ready: async () => {
+                await lifecycle.ready(signal);
+                if (!hookReady) { await hooks.ready(); hookReady = true; started(); }
+                deadline = undefined;
+              }, status: lifecycle.status,
               phase: (message: { phase: number; label: string; writer: boolean }) => notify({ type: "startup-phase", phase: message.phase, label: message.label, writer: message.writer }),
               progress: (message: { phase: number; value: number }) => notify({ type: "startup-progress", phase: message.phase, value: message.value }),
               stop: (message: { mode: "gui" | "tui"; model: string; thinking: string; deadline: number; attempt?: string }) =>
                 lifecycle.stop(message.mode, message, performance.now() + Math.max(0, message.deadline - Date.now()), message.attempt),
             }, replay: replayPaneSnapshot, send: (envelope: Record<string, unknown> & { type: string }, raw?: string) => transport.send(envelope, raw),
-            resume, exit: async (reason?: string) => { await attachment?.close(); await lifecycle.exit(reason); } });
+            resume, exit: async (reason?: string) => {
+              if (deliberateStop) return;
+              await attachment?.close();
+              await lifecycle.exit(reason);
+            } });
           await attachment.begin();
           streaming = wasInitial;
         }), fatal]), signal);
@@ -232,6 +331,24 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
           const next = await withAbort(Promise.race([iterator.next(), fatal]), deadline ? signal : controller.signal);
           if (next.done) throw new Error("Shared broker disconnected");
           const message = decodeSharedPaneMessage(next.value, "broker");
+          if (message.type === "pane-retired") {
+            if (message.paneId !== fence.paneId || message.brokerGeneration !== fence.brokerGeneration || !retireReply) {
+              throw new Error("Invalid broker retirement acknowledgement");
+            }
+            retirementConfirmed = true;
+            retireReply.resolve();
+            retireReply = undefined;
+            continue;
+          }
+          if (message.type === "pane-selection-result") {
+            if (message.paneId !== fence.paneId || message.brokerGeneration !== fence.brokerGeneration) throw new Error("Invalid selection fence");
+            const pending = selections.get(message.requestId);
+            if (!pending) continue;
+            selections.delete(message.requestId);
+            if (message.outcome === "ok") pending.resolve({ model: message.model, thinking: message.thinking });
+            else pending.reject(new Error("The current Pi selection is unavailable."));
+            continue;
+          }
           await withAbort(Promise.race([run(async () => {
             await attachment!.dispatch(message, next.value.raw);
             if (message.type === "replay") streaming = true;
@@ -239,8 +356,10 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         }
       } catch (error) {
         connection?.destroy();
+        rejectPending();
         await run(() => { attachment?.disconnect(); attachment = undefined; streaming = false; proxies.clearTargets(); });
         connection = undefined;
+        if (deliberateStop) return;
         if (fatalError) throw fatalError;
         const code = error instanceof Error && "code" in error ? error.code : undefined;
         const unrecoverable = code === "PANE_UNRECOVERABLE" || code === "SPOOL_IO" || code === "SPOOL_GAP" ||
@@ -253,10 +372,21 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         await Promise.race([new Promise(resolve => setTimeout(resolve, 250)), fatal]);
       }
     }
+  } catch (error) {
+    // A confirmed dead child which never sent a registration cannot retain a broker writer.
+    if (childClosed && !registrationAttempted) {
+      throw new SafeTeleportStartFailure("The Pi exited before shared registration.", { cause: error });
+    }
+    throw error;
   } finally {
     controller.abort();
     clearTimeout(storageRetry);
     connection?.destroy();
-    await proxies.close();
+    port.off("message", onPortMessage);
+    rejectPending();
+    try {
+      await proxies.close();
+      if (retirementConfirmed) fs.rmSync(spool.directory, { recursive: true, force: true });
+    } finally { finishChild(); }
   }
 }

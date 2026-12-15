@@ -99,6 +99,9 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
     let directory: string | undefined;
     let reserved = false;
     let fence: SharedPaneFence | undefined;
+    let startup: Promise<void> | undefined;
+    let retiring = false;
+    const selections = new Set<string>();
     try {
       for await (const frame of io) {
         let message;
@@ -129,7 +132,9 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
           controller = new SharedBrokerController({ registration: message, fence, directory, historyIndexPool,
             send: (envelope, raw) => io.send({ ...envelope }, raw), onError: () => { socket.destroy(); } });
           await io.send({ type: "registered", protocolVersion: SHARED_PANE_PROTOCOL_VERSION, fence });
-          void controller.start().catch(async () => {
+          startup = controller.start();
+          void startup.catch(async () => {
+            if (retiring) return;
             try { await io.send({ type: "unrecoverable", ...fence!, reason: "Controller could not start" }); }
             finally { socket.destroy(); }
           }).catch(() => { socket.destroy(); });
@@ -137,6 +142,29 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
         }
         if (message.type === "register" || !fence || message.paneId !== fence.paneId || message.brokerGeneration !== fence.brokerGeneration) {
           throw new Error("Invalid broker generation");
+        }
+        if (message.type === "pane-selection") {
+          if (selections.has(message.requestId)) throw new Error("Duplicate pane selection request");
+          selections.add(message.requestId);
+          const requestId = message.requestId;
+          const selectedFence = fence;
+          // Selection uses Pi RPC; keep processing its response frames on this loop.
+          void controller!.selection().then(
+            async selected => { if (!retiring) await io.send({ type: "pane-selection-result", ...selectedFence, requestId, outcome: "ok", ...selected }); },
+            async () => { if (!retiring) await io.send({ type: "pane-selection-result", ...selectedFence, requestId, outcome: "error" }); },
+          ).catch(() => { socket.destroy(); }).finally(() => { selections.delete(requestId); });
+          continue;
+        }
+        if (message.type === "pane-retire") {
+          retiring = true;
+          await controller!.close();
+          await startup?.catch(() => {});
+          await store.remove(registration);
+          if (directory) { await rm(directory, { recursive: true, force: true }); directory = undefined; }
+          active.delete(registration.paneId);
+          reserved = false;
+          await io.send({ type: "pane-retired", ...fence });
+          break;
         }
         if (message.type === "pane-close") {
           await store.remove(registration);
@@ -146,7 +174,7 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
       }
     } catch {
       // A stream gap or invalid transient state is unrecoverable for this pane, not a silent reconnect loop.
-      if (fence && !socket.destroyed) {
+      if (fence && !retiring && !socket.destroyed) {
         await io.send({ type: "unrecoverable", ...fence, reason: "Pane stream or recovery state is invalid" }).catch(() => {});
       }
     } finally {
