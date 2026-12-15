@@ -173,8 +173,18 @@ function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoS
       .text_color(theme.foreground).child(value)));
 }
 
+/** Draw a field and overlay its actions without changing the document layout. */
+export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, options = {}) {
+  const scoped = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
+  const content = paintToolBlockContent(gpui, row, block, key, scoped, plainHtml, options);
+  if (!ctx.fieldBlock || block.kind === "image" || !block.field) return content;
+  const text = block.kind === "diff" ? block.rows.map(line => line.text).join("\n") : block.text ?? "";
+  return ctx.fieldBlock({ id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (options.argument ? "Argument" : "Tool output"),
+    text, content, field: block.field }, ctx, row);
+}
+
 /** Draw a single bounded document without imposing a fold on its caller. */
-export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument = false } = {}) {
+function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument = false } = {}) {
   const { div, v_flex, Button, TextView, AnsiRows } = gpui;
   const { theme: t, width, fontFamily, fontSize, monoFamily = fontFamily, monoSize = ctx.codeSize ?? fontSize } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
@@ -407,9 +417,9 @@ export function paintToolArguments(gpui, row, blocks, ctx, plainHtml) {
 
 export function paintResultDetailsSection(gpui, row, ctx, block, plainHtml = ctx.plainHtml) {
   return paintDetailSection(gpui, row, ctx, "details", "Result details", false,
-    () => paintToolBlock(gpui, row, block, "metadata", ctx, plainHtml), {
+    () => paintToolBlock(gpui, row, { ...block, field: "details", fieldTitle: "Result details" }, "metadata", ctx, plainHtml), {
       copy: (open, copyAppearance) => {
-        if (!open || ctx.chatWrap) return null;
+        if (!open || ctx.chatWrap || ctx.fieldBlock) return null;
         const button = paintToolCopy(gpui, row, { ...ctx, copyAppearance, copyField: "details", copyLabel: "Copy result details" });
         return ctx.copyAction ? button : button?.tab_stop(true);
       },

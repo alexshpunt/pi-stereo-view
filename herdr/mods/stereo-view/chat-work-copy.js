@@ -92,11 +92,11 @@ export class ChatWorkCopy {
           return this.read(client, row);
         }, cx);
       });
-    return div().relative().w_full().min_w(0).on_hover(hovered => {
+    return content.relative().on_hover(hovered => {
       if (hovered === this.hover.has(id)) return;
       if (hovered) this.hover.add(id); else this.hover.delete(id);
       this.wake();
-    }).child(content).child(div().absolute().right_0().top_0().child(button));
+    }).child(div().absolute().right_0().top_0().child(button));
   }
 
   /** Left click copies the main part; the context menu exposes the rest. */

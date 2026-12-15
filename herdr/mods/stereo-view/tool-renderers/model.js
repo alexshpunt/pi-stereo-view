@@ -58,7 +58,7 @@ function diffText(text, label) {
 
 function typedDiff(details) {
   const mutations = Array.isArray(details?.mutationRender) ? details.mutationRender : [];
-  const views = mutations.flatMap(resource => {
+  const views = mutations.flatMap((resource, index) => {
     const rows = resource?.model?.rows;
     if (!Array.isArray(rows) || !rows.length) return [];
     const numbered = rows.flatMap(row => {
@@ -70,11 +70,11 @@ function typedDiff(details) {
       const line = row.kind === "removed" ? row.beforeLine : row.afterLine;
       return [{ kind: row.kind, text: sign + " " + (line ?? " ") + " │ " + row.text }];
     });
-    return numbered.length ? [{ kind: "diff", label: resource.path, rows: numbered, numbered: true }] : [];
+    return numbered.length ? [{ kind: "diff", label: resource.path, rows: numbered, numbered: true, field: `mutation:${index}` }] : [];
   });
   if (views.length) return views;
   if (typeof details?.diff !== "string" || !details.diff.trim()) return [];
-  const block = diffText(details.diff);
+  const block = { ...diffText(details.diff), field: "diff" };
   return Number.isSafeInteger(details.firstChangedLine) && !hasUnifiedDiff(details.diff)
     ? [{ ...block, numbered: true }] : [block];
 }
@@ -113,18 +113,19 @@ function argumentBlocks(args, profile, name, language) {
   if (args === undefined) return [];
   const entries = isObject(args) ? Object.entries(args) : [["Input", args]];
   return entries.map(([key, value]) => {
+    const field = `argument:${key}`;
     let label = labelFor(key, profile);
     if (profile === "mutation" && name === "write" && key === "content") label = "Written content";
     if (typeof value !== "string") {
-      return { label, kind: value !== null && typeof value === "object" ? "json" : "chip", text: displayJson(value) };
+      return { field, label, kind: value !== null && typeof value === "object" ? "json" : "chip", text: displayJson(value) };
     }
-    if (key === "command") return { label, kind: "code", text: value, command: true, language: name === "remote_powershell" ? "powershell" : "bash" };
+    if (key === "command") return { field, label, kind: "code", text: value, command: true, language: name === "remote_powershell" ? "powershell" : "bash" };
     if (CODE_KEYS.test(key) && (language || key === "code" || profile === "mutation")) {
-      return { label, kind: "code", text: value, language };
+      return { field, label, kind: "code", text: value, language };
     }
     const path = PATH_KEY.test(label);
-    if (!/[\r\n]/.test(value)) return { label, kind: "chip", text: value, ...(path ? { path } : {}) };
-    return { label, kind: "plain", text: value };
+    if (!/[\r\n]/.test(value)) return { field, label, kind: "chip", text: value, ...(path ? { path } : {}) };
+    return { field, label, kind: "plain", text: value };
   });
 }
 
@@ -153,12 +154,12 @@ export function describeToolDetails(name, result, failed = false) {
   const renderedDiffs = changes.map(change => change.rows.map(row => row.text).join("\n"));
   const duplicateDiffs = new Set([...renderedDiffs, renderedDiffs.join("\n")].map(normalizeDiff));
   const report = [];
-  for (const block of result.content ?? []) {
+  for (const [index, block] of (result.content ?? []).entries()) {
     if (block?.type === "image") report.push({ kind: "image", bitmap: block.bitmap });
     else if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) {
       // The exact same diff can be returned both as a typed detail and text.
       if (changes.length && duplicateDiffs.has(normalizeDiff(block.text))) continue;
-      report.push(detectText(block.text, options));
+      report.push({ ...detectText(block.text, options), field: `content:${index}` });
     } else if (block?.type !== "text") report.push({ kind: "plain", text: "Unsupported result content" });
   }
   const output = [...changes, ...report];
