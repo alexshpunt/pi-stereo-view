@@ -45,7 +45,7 @@ export function paintDetailDisclosure(gpui, id, label, open, onClick, ctx, state
 
 /** The fold and its Copy action are siblings; opening the body never shifts
  * the Copy column or renders hidden content. */
-export function paintDetailSection(gpui, row, ctx, key, label, initial, renderContent, { copy } = {}) {
+export function paintDetailSection(gpui, row, ctx, key, label, initial, renderContent, { copy, field } = {}) {
   const { div, h_flex, v_flex } = gpui;
   const { detailState, theme, copyEnd = 0 } = ctx;
   const id = "rpc-tool-section-" + row.id + "/" + key;
@@ -53,7 +53,7 @@ export function paintDetailSection(gpui, row, ctx, key, label, initial, renderCo
   const surface = ctx.toolSurface ?? theme.surface;
   const hoverSurface = detailState?.hotFold === id ? toolHoverSurface(theme, surface) : undefined;
   const action = copy?.(open, { surface, hoverSurface });
-  const actionWidth = copyEnd + DETAIL_FOLD_TARGET;
+  const actionWidth = field && ctx.fieldBlock ? Math.max(copyEnd + DETAIL_FOLD_TARGET, 2 * 22 + 8) : copyEnd + DETAIL_FOLD_TARGET;
   const inset = ctx.narrowSpecialty ? DETAIL_FOLD_NARROW_INSET : DETAIL_FOLD_OUTSET;
   const header = h_flex().id(id + "/row").relative().w_full().min_w(0).pl(inset).items_start()
     .when(!!detailState, el => el.on_hover(hovered => {
@@ -75,5 +75,6 @@ export function paintDetailSection(gpui, row, ctx, key, label, initial, renderCo
     .when(!!action, el => el.child(action)));
   const section = v_flex().w_full().min_w(0).child(header);
   if (open) section.child(div().w_full().min_w(0).pt(DETAIL_DISCLOSURE_GAP).child(renderContent()));
-  return section;
+  const sectionField = typeof field === "function" ? field() : field;
+  return open && sectionField && ctx.fieldBlock ? ctx.fieldBlock({ ...sectionField, content: section, section: true }, ctx, row) : section;
 }
