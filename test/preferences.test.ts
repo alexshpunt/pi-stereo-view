@@ -13,6 +13,58 @@ const arrangement = {
   turnBackgroundMix: 3, turnHoverMix: 40, turnHoverColor: "#3b82f6", turnHover: false, goTo: "button", piWindows: "maximize",
 } as const;
 
+test("a stale TUI save preserves another writer's display setting", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  try {
+    await savePreferences(file, defaults);
+    const old = await loadPreferences(file);
+    await savePreferences(file, { ...old, openedWorkView: "strip" });
+    // The TUI has not yet observed the other writer's update.
+    await savePreferences(file, { ...old, chatWidth: 77 }, old);
+    expect(await loadPreferences(file)).toMatchObject({ openedWorkView: "strip", chatWidth: 77 });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("partial TUI saves reset defaults and preserve unrelated and unknown fields", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  try {
+    await writeFile(file, JSON.stringify({ side: "left", chatWidth: 42, openedWorkView: "strip", sharedBroker: true, futureSetting: 9 }));
+    const old = await loadPreferences(file);
+    await savePreferences(file, { ...old, openedWorkView: "window" }, old);
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    expect(saved).toMatchObject({ side: "left", chatWidth: 42, sharedBroker: true, futureSetting: 9 });
+    expect(saved).not.toHaveProperty("openedWorkView");
+    expect((await loadPreferences(file)).openedWorkView).toBe("window");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("successive partial saves retain changes from another writer", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  try {
+    await savePreferences(file, defaults);
+    const old = await loadPreferences(file);
+    const first = { ...old, chatWidth: 77 };
+    await savePreferences(file, { ...old, openedWorkView: "strip" });
+    await savePreferences(file, first, old);
+    await savePreferences(file, { ...first, showToolbar: false }, first);
+    expect(await loadPreferences(file)).toMatchObject({ chatWidth: 77, showToolbar: false, openedWorkView: "strip" });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("changing compact tools preserves inherited grouping in an old file", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  try {
+    await writeFile(file, JSON.stringify({ side: "left", chatWidth: null, compactTools: false }));
+    const old = await loadPreferences(file);
+    await savePreferences(file, { ...old, compactTools: true }, old);
+    expect(await loadPreferences(file)).toMatchObject({ compactTools: true, groupTools: false });
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("opened work view defaults for old files, round-trips each choice, and rejects invalid values", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");

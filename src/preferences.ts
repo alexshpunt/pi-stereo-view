@@ -240,7 +240,7 @@ export async function setOpenedWorkView(file: string, value: unknown): Promise<P
   }
 }
 /** Atomically save only the display settings, never session messages. */
-export async function savePreferences(file: string, preferences: Preferences): Promise<void> {
+export async function savePreferences(file: string, preferences: Preferences, previous?: Preferences): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = file + "." + randomUUID() + ".tmp";
   try {
@@ -252,16 +252,39 @@ export async function savePreferences(file: string, preferences: Preferences): P
     // the terminal alone stays what it was before the GUI existed and an older release still reads it unchanged.
     const written: Record<string, unknown> = { ...saved };
     for (const key of ["activitySideGap", "advancedRendering", "turnStripeWidth", "userBubbleColor", "agentBubbleColor", "guiTurnStripe", "liveWorkGroup", "openedWorkView"] as const) if (saved[key] === defaults[key]) delete written[key];
-    // Only Herdr Settings owns sharedBroker. Read it while holding the same lock, so a stale
-    // pane saving its display preferences cannot undo a concurrent change to the launch setting.
     await withFileLock(file, async () => {
+      let current: Record<string, unknown>;
       try {
-        const current = JSON.parse(await readFile(file, "utf8"));
-        if (Object.hasOwn(current, "sharedBroker")) written.sharedBroker = current.sharedBroker;
+        const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid pi-stereo-view preferences");
+        current = parsed as Record<string, unknown>;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        current = {};
       }
-      await writeFile(temporary, JSON.stringify(written, null, 2) + "\n", { mode: 0o600 });
+      if (previous) {
+        // Compare with the pane's last snapshot, but apply only its edits to the locked current file.
+        // Older files inherit grouping from compactTools. Keep that independent value when Compact changes.
+        if (saved.compactTools !== previous.compactTools && saved.groupTools === previous.groupTools &&
+            !("groupTools" in current)) {
+          current.groupTools = typeof current.compactTools === "boolean" ? current.compactTools : defaults.compactTools;
+        }
+        for (const key of Object.keys(saved) as (keyof typeof saved)[]) {
+          if (saved[key] === previous[key]) continue;
+          if (Object.hasOwn(written, key)) current[key] = written[key];
+          else delete current[key];
+        }
+        if (!("side" in current)) current.side = defaults.side;
+        if (!("chatWidth" in current)) current.chatWidth = defaults.chatWidth;
+      } else {
+        // Legacy full saves still preserve the setting owned only by Herdr Settings.
+        if (Object.hasOwn(current, "sharedBroker")) written.sharedBroker = current.sharedBroker;
+        current = written;
+      }
+      // Legacy session-only values are never saved or restored.
+      delete current.mode;
+      delete current.zoom;
+      await writeFile(temporary, JSON.stringify(current, null, 2) + "\n", { mode: 0o600 });
       await rename(temporary, file);
     });
   } finally {

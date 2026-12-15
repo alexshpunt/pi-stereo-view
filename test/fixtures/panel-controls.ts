@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -78,6 +79,17 @@ export default function panelControls(pi: ExtensionAPI): void {
       Object.defineProperty(process.stdout, "columns", { configurable: true, value: 500 });
       process.stdout.emit("resize");
       await writeFile(path.join(ctx.cwd, "default-layouts.json"), JSON.stringify({ columns, wider, rows, manual, resized: await capture() }));
+    }
+    if (process.env.TRANSCRIPT_STALE_PREFERENCES === "1") {
+      const { x, y } = await target("[ ▤ ]");
+      const file = path.join(process.env.PI_CODING_AGENT_DIR!, "transcript.json");
+      const external = JSON.parse(readFileSync(file, "utf8"));
+      external.openedWorkView = "strip";
+      external.futureSetting = "kept";
+      // Do not yield between the external edit and the click: the pane must still have its stale snapshot.
+      writeFileSync(file, JSON.stringify(external));
+      tui.handleTerminalInput(`\x1b[<0;${x + 1};${y + 1}M`);
+      tui.handleTerminalInput(`\x1b[<0;${x + 1};${y + 1}m`);
     }
     if (process.env.TRANSCRIPT_BUTTON_CONTROLS !== "1") return;
     const frames: Record<string, string[]> = { initial: await capture() };
