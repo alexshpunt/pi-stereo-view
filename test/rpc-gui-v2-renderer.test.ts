@@ -656,6 +656,7 @@ test.each(["chat", "activity"])("%s releases a pending tail request on the first
     offset = 799;
     list.fire("on_user_scroll", { x: 0, y: offset });
     expect(cancelled).toBe(1);
+    expect(column.scrollbarGestureActive).toBe(true);
     expect(column.pendingScroll).toBe(false);
     expect(column.follow).toBe(false);
     view.syncColumnScroll(column);

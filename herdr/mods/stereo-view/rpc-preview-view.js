@@ -1687,6 +1687,7 @@ export class RpcPreviewView {
   }
 
   userScrolledColumn(column, offset) {
+    scrollbarGesture(this, column);
     column.scroll.cancel_pending_scroll();
     column.pendingScroll = false;
     column.scrollTarget = undefined;
