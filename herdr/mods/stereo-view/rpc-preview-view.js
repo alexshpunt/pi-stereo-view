@@ -3359,7 +3359,8 @@ export class RpcPreviewView {
     const compactToolCard = activityRow && this.activityTextWidth(width, false, column) < NARROW_ACTIVITY_BODY_MIN;
     const copyEnd = detailActionEnd(compactToolCard);
     const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
-    const actionInset = bodyEndInset + copyEnd;
+    // Header actions belong to the row, not the indented detail-body copy column.
+    const actionInset = 0;
     // Only a control in the actual header may keep that header lit.
     const headerActionHot = typedHeader && (this.turnHover.owns("action", `rpc-jump-${row.id}`) ||
       this.turnHover.owns("action", `rpc-copy-${row.id}`));
