@@ -82,6 +82,16 @@ function toggle(folds, key, open, ctx) {
 }
 
 function codeViewport(gpui, id, row, source, state, ctx) {
+  if (ctx.chatWrap) {
+    const role = ctx.type && ctx.codeRole;
+    const view = gpui.TextView.markdown(id + "/chat-code", sourceFence(source)).raw_html(false).static_code(true)
+      .selectable(true).scrollable(false).cursor_text().w_full().min_w(0).text_color(ctx.theme.foreground);
+    if (role) textTypography(view, { ...markdownTypography(ctx.type, "activity"), body: role });
+    else view.font_family(ctx.monoFamily ?? ctx.fontFamily).text_size(ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize);
+    const content = gpui.div().w_full().min_w(0).child(view);
+    return ctx.chatBlock ? ctx.chatBlock({ id: id + "/source", title: "Script source", text: source,
+      copyField: ctx.requestTool?.nested ? undefined : "source", content }) : content;
+  }
   const role = ctx.type && ctx.codeRole;
   const lineHeight = role?.lineHeightDip ?? Math.ceil((ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize) * LINE_RATIO);
   const mono = role?.sizeDip ?? lineHeight / FENCE_LINE_RATIO;
@@ -177,7 +187,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
     div().min_w(0).pt(DETAIL_DISCLOSURE_GAP).pb(after)
       .when(inset < 0, el => el.self_stretch().ml(inset))
       .when(inset >= 0, el => el.w_full().pl(inset)).child(rendered);
-  const sectionCopy = (field, label, available) => available ? paintToolCopy(gpui, row, {
+  const sectionCopy = (field, label, available) => available && !ctx.chatWrap ? paintToolCopy(gpui, row, {
     ...ctx, copyField: field, copyLabel: label,
   }) : null;
 
@@ -241,7 +251,7 @@ function scriptPanel(gpui, row, data, ctx, renderChild) {
       }
       const childData = slot?.data;
       const generic = childData && !childData.terminal && !childData.codemode;
-      const copy = generic && childData.originalCopy ? paintToolCopy(gpui, childRow, {
+      const copy = !ctx.chatWrap && generic && childData.originalCopy ? paintToolCopy(gpui, childRow, {
         ...childCtx, copyAppearance: { hoverSurface: toolHoverSurface(ctx.theme, ctx.toolSurface) },
       }) : null;
       const line = header(key, child.name, open, child.depth, { call: childRow, click, copy });

@@ -1,3 +1,5 @@
+import { plainAnsi } from "../ansi.js";
+import { paintChatToolText } from "./chat-tool-block.js";
 import { markdownTypography, paintRole, textTypography } from "../rpc-typography.js";
 import { replyMarkdown } from "../rich-replies.js";
 import { collectToolCopy } from "./copy.js";
@@ -326,6 +328,25 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, { argument
   }
 
   const caption = block.label && argument ? block.label + ":" : block.label;
+  if (ctx.chatWrap && block.kind !== "image") {
+    const title = caption || (argument ? "Argument" : "Tool output");
+    const text = block.kind === "diff" ? block.rows.map(line => line.text).join("\n")
+      : block.kind === "terminal" ? terminalRows(block, value, Infinity).map(plainAnsi).join("\n") : value;
+    if (caption) parts.child(label(caption));
+    if (block.kind === "markdown" || block.kind === "code") {
+      const markdown = block.kind === "markdown" && TextView.markdown(document, inertMarkdown(text)).raw_html(false);
+      const view = markdown
+        ? selected((roles ? textTypography(markdown, roles) : markdown.font_family(fontFamily).text_size(fontSize)).static_code("panel"))
+        : codeView(document, fenced(text, block.command ? "" : block.language).source);
+      if (block.kind === "markdown") view.on_link_click((_url, click) => click.stop_propagation());
+      const content = div().w_full().min_w(0).child(view);
+      return parts.child(ctx.chatBlock ? ctx.chatBlock({ id: name, title, text, content }) : content);
+    }
+    return parts.child(paintChatToolText(gpui, ctx, {
+      id: name, title, text, surface: colors.panel, role: codeRole,
+    }));
+  }
+
   if (caption && argument && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
     const free = panelWidth - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
     const cells = Math.floor(free / advance);
@@ -388,7 +409,7 @@ export function paintResultDetailsSection(gpui, row, ctx, block, plainHtml = ctx
   return paintDetailSection(gpui, row, ctx, "details", "Result details", false,
     () => paintToolBlock(gpui, row, block, "metadata", ctx, plainHtml), {
       copy: (open, copyAppearance) => {
-        if (!open) return null;
+        if (!open || ctx.chatWrap) return null;
         const button = paintToolCopy(gpui, row, { ...ctx, copyAppearance, copyField: "details", copyLabel: "Copy result details" });
         return ctx.copyAction ? button : button?.tab_stop(true);
       },

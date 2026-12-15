@@ -401,7 +401,7 @@ foreach ($node in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $co
         result = subprocess.run([str(POWERSHELL), "-NoProfile", "-NonInteractive", "-Command", command], check=True, capture_output=True,
                                 text=True, encoding="utf-8", timeout=40, creationflags=subprocess.CREATE_NO_WINDOW)
         found = []
-        for line in result.stdout.splitlines():
+        for line in (result.stdout or "").splitlines():
             left, top, right, bottom, name = line.split(" ", 4)
             low, high = wintypes.POINT(int(left), int(top)), wintypes.POINT(int(right), int(bottom))
             window.user.ScreenToClient(window.hwnd, ctypes.byref(low))
