@@ -506,6 +506,7 @@ test("queued preview layout settles while the image loads and becomes ready", ()
 test("a failed row paint is isolated and reported once while other rows render", () => {
   const { view, draw, diagnostics, close } = renderSession("Paper", 520, []);
   try {
+    diagnostics.length = 0; // Ignore the relay-ready lifecycle diagnostic.
     const queued = { id: "bad-row", kind: "user", text: "Queued", pendingSend: { mode: "steer", state: "queued" },
       queuedPreviews: [{ name: "fixture.png", source: "/fixture.png" }] };
     view.composer = { preview: () => ({ state: "loading" }), input: { value: () => "" },
@@ -523,6 +524,7 @@ test("a failed row paint is isolated and reported once while other rows render",
 test("a failed send is reported without clearing the draft", async () => {
   const { view, diagnostics, close } = renderSession("Paper", 520, []);
   try {
+    diagnostics.length = 0; // Ignore the relay-ready lifecycle diagnostic.
     const draft = "private fixture draft";
     const setValue = vi.fn();
     view.composer = { rpcDraftRevision: 1, input: { value: () => draft, set_value: setValue }, closeRpc() {} };
@@ -538,6 +540,7 @@ test("a failed send is reported without clearing the draft", async () => {
 test("a synchronous composer send failure leaves the draft and reports the error", () => {
   const { view, diagnostics, close } = renderSession("Paper", 520, []);
   try {
+    diagnostics.length = 0; // Ignore the relay-ready lifecycle diagnostic.
     const composer = { busySend: true, rpcSendError: "", draft: "private fixture draft",
       sendRpc() { throw new Error("fixture synchronous send failure"); } };
     const notify = vi.fn();

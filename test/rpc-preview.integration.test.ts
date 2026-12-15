@@ -741,8 +741,9 @@ it("rejects an oversized pasted draft without sending it or disconnecting the wr
     const pasted = ("line \"quoted\"\n").repeat(8_500);
     expect(pasted.length).toBeLessThan(128 * 1024);
     expect(JSON.stringify(pasted).length).toBeGreaterThan(128 * 1024);
+    const writesBeforePrompt = [...writes];
     expect(await client.request("prompt", { message: pasted })).toMatchObject({ error: expect.any(String) });
-    expect(writes).toHaveLength(1);
+    expect(writes).toEqual(writesBeforePrompt);
 
     // Copy must fail explicitly, never use the projected large-history placeholder as source.
     const copy = await client.request("copy", { id: "e:seed0" });
