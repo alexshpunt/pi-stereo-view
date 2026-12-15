@@ -1,7 +1,7 @@
 // An overflow preview is another copy of this mod, with its source retained in
 // the opening view. The snapshot is refreshed by that view as its stream changes.
 import { div, svg } from "gpui-kit";
-import { AnsiRows, Button, Scrollbar, TextView, h_flex, v_flex } from "gpui-base";
+import { AnsiRows, Button, Popover, Scrollbar, TextView, h_flex, v_flex } from "gpui-base";
 import { stringWidth } from "./wrap.js";
 import { closeOverlay, openOverlay, settings, theme, typography } from "herdr";
 import { chatToolTextHtml } from "./tool-renderers/chat-tool-block.js";
@@ -25,19 +25,18 @@ export const chatZoomHost = overlay => hosts.get(overlay);
  * The caller supplies `read`, returning { title, text, formats: [{ id, label, text }] }.
  * Call refresh whenever the source view renders. It pushes changed streaming text
  * into the overlay; read must resolve the current source, not a captured snapshot.
- * Optional bounds are Chat's { x, y, width, height } in DIP within the mod window.
  */
-export function createChatZoomHost() {
+export function createChatZoomHost(reportCopyError) {
   let overlay;
   let entry;
   return {
-    open(read, bounds) {
+    open(read) {
       if (overlay !== undefined) return overlay;
       const snapshot = read();
       const id = openOverlay({ mod: "stereo-view", kind: "dialog", frame: "none", width: 1, height: 1,
         props: { chatOverflowZoom: true } });
       overlay = id;
-      entry = { read, snapshot, serial: JSON.stringify(snapshot), bounds, notify: undefined, closed() {
+      entry = { read, snapshot, reportCopyError, serial: JSON.stringify(snapshot), notify: undefined, closed() {
         if (overlay !== id) return;
         hosts.delete(id);
         overlay = undefined;
@@ -97,18 +96,22 @@ export class ChatOverflowZoom {
         const source = format.load ? await format.load() : format.text;
         if (!this.active) return;
         next.write_to_clipboard(source);
-        this.feedback = format.label;
+        this.feedback = "copied";
         this.menuOpen = false;
         next.notify();
         const expected = this.feedback;
         next.timer.after(COPY_FEEDBACK_MS, timer => {
           if (this.active && this.feedback === expected) { this.feedback = ""; timer.notify(); }
         });
-      } catch {
+      } catch (error) {
         if (!this.active) return;
         this.feedback = "Copy failed";
         this.menuOpen = false;
+        this.host.reportCopyError(error, next);
         next.notify();
+        next.timer.after(COPY_FEEDBACK_MS, timer => {
+          if (this.active && this.feedback === "Copy failed") { this.feedback = ""; timer.notify(); }
+        });
       }
     });
   }
@@ -119,11 +122,12 @@ export class ChatOverflowZoom {
     const { title, text, ansi, formats } = this.host.snapshot;
     const viewport = window.viewport_size();
     const scale = settings().zoom || 1;
-    const area = this.host.bounds ?? { x: 0, y: 0, width: viewport.width / scale, height: viewport.height / scale };
-    const width = Math.max(1, area.width - 2 * HORIZONTAL_MARGIN);
-    const height = Math.max(1, area.height - 2 * VERTICAL_MARGIN);
-    const left = area.x + (area.width - width) / 2;
-    const top = area.y + (area.height - height) / 2;
+    const windowWidth = viewport.width / scale;
+    const windowHeight = viewport.height / scale;
+    const width = Math.max(1, windowWidth - 2 * HORIZONTAL_MARGIN);
+    const height = Math.max(1, windowHeight - 2 * VERTICAL_MARGIN);
+    const left = (windowWidth - width) / 2;
+    const top = (windowHeight - height) / 2;
     const meta = type.roles["settings.control"];
     const code = type.roles["code.block"];
     const button = (id, label, action) => paintRole(Button.new(id).h(CONTROL_HEIGHT).px(8).rounded(6).cursor_pointer(), meta)
@@ -132,10 +136,26 @@ export class ChatOverflowZoom {
     const close = button("chat-zoom-close", "Close preview", () => closeOverlay(this.overlay))
       .w(CONTROL_HEIGHT).px(0).justify_center()
       .child(svg("mods/stereo-view/icons/rpc-close.svg").size(ICON).text_color(t.muted));
-    const copy = button("chat-zoom-copy", this.feedback ? `Copied: ${this.feedback}` : "Copy", (_event, cx) => {
-      if (formats.length === 1) this.copy(formats[0], cx);
-      else { this.menuOpen = !this.menuOpen; cx.notify(); }
-    }).child(this.feedback ? `Copied: ${this.feedback}` : formats.length > 1 ? "Copy ▾" : "Copy");
+    const label = formats.length > 1 ? `Copy ${formats[0].label.toLowerCase()} · right-click for more` : "Copy";
+    const trigger = button("chat-zoom-copy", this.feedback === "Copy failed" ? this.feedback : label,
+      (_event, cx) => { cx.stop_propagation(); this.copy(formats[0], cx); })
+      .size(22).px(0).justify_center().tooltip(label)
+      .on_key_down((event, cx) => {
+        const key = event.key?.toLowerCase();
+        if (key === "enter" || key === "space" || key === " ") {
+          cx.stop_propagation(); this.copy(formats[0], cx);
+        } else if (formats.length > 1 && (key === "contextmenu" || key === "menu" || key === "f10" && event.modifiers?.shift)) {
+          cx.stop_propagation(); this.menuOpen = true; cx.notify();
+        }
+      }).child(svg(`mods/stereo-view/icons/${this.feedback && this.feedback !== "Copy failed" ? "check" : "copy"}.svg`)
+        .size(ICON).text_color(this.feedback === "copied" ? t.accent : this.feedback ? t.danger ?? t.muted : t.muted));
+    const menu = v_flex().p(4).rounded(6).border_1().border_color(t.border)
+      .bg(t.popover ?? t.surface ?? t.background).shadow_lg().role("menu");
+    for (const format of formats) menu.child(button(`chat-zoom-copy-${format.id}`, format.label,
+      (_event, cx) => { cx.stop_propagation(); this.copy(format, cx); }).justify_start().child(format.label));
+    const copy = formats.length > 1 ? Popover.new("chat-zoom-copy-menu").mouse_button("right").anchor("top_right")
+      .open(this.menuOpen).overlay_closable(true).on_open_change(open => { this.menuOpen = open; this.cx.notify(); })
+      .trigger(trigger).content(menu) : trigger;
     const bar = h_flex().h(HEADER_HEIGHT).flex_none().items_center().gap(6).pl(PAD).pr(6)
       .child(paintRole(div().flex_1().min_w(0).truncate(), meta).text_color(t.foreground).child(title))
       .when(formats.length > 0, el => el.child(copy)).child(close);
@@ -158,13 +178,6 @@ export class ChatOverflowZoom {
       .rounded(RADIUS).border_1().border_color(t.border).bg(t.surface ?? t.background).text_color(t.foreground)
       .shadow_lg().overflow_hidden().track_focus(this.focus).tab_stop(true).role("dialog").accessibility_label(title)
       .child(bar).child(body);
-    if (this.menuOpen && formats.length > 1) {
-      const menu = v_flex().absolute().top(HEADER_HEIGHT).right(HEADER_HEIGHT).p(4).rounded(6)
-        .border_1().border_color(t.border).bg(t.surface ?? t.background).shadow_lg();
-      for (const format of formats) menu.child(button(`chat-zoom-copy-${format.id}`, format.label,
-        (_event, cx) => this.copy(format, cx)).justify_start().child(format.label));
-      panel.child(menu);
-    }
     return div().relative().size_full()
       .child(div().absolute().inset_0().on_click(() => closeOverlay(this.overlay)))
       .child(panel);

@@ -34,7 +34,7 @@ import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { createChatZoomHost, chatBlockNeedsZoom, chatToolNeedsZoom } from "./chat-overflow-zoom.js";
 import { ChatWorkCopy } from "./chat-work-copy.js";
-import { formatToolCopy, toolCopyParts } from "./chat-work-copy-model.js";
+import { formatToolCopy, toolCopyFormats, toolCopyParts } from "./chat-work-copy-model.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { collapseErrorRows, errorTitle, isErrorRow } from "./rpc-error-bubble.js";
 import { FOLD_MAJOR as TOOL_FOLD_MAJOR, rpcFold } from "./rpc-fold.js";
@@ -277,9 +277,14 @@ export class RpcPreviewView {
     this.errorDetails = new Map();
     this.closedReasoning = new Set();
     this.workStates = new Map();
-    this.chatZoom = createChatZoomHost();
+    const reportCopyError = (error, cx) => {
+      this.copyError = error?.message ?? "Could not copy this item.";
+      this.wake();
+      cx.timer.after(COPY_FEEDBACK_MS, () => { this.copyError = null; this.wake(); });
+    };
+    this.chatZoom = createChatZoomHost(reportCopyError);
     this.chatControlsRevision = 0;
-    this.workCopy = new ChatWorkCopy(() => this.client, () => { this.chatControlsRevision++; this.wake(); });
+    this.workCopy = new ChatWorkCopy(() => this.client, () => { this.chatControlsRevision++; this.wake(); }, reportCopyError);
     this.chatBlockHeights = new Map();
     this.chatBlockSnapshots = new Map();
     this.chatBlockHover = undefined;
@@ -1123,13 +1128,13 @@ export class RpcPreviewView {
           { muted: t.muted, width: this.activityTextWidth(width, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
-        body.child(h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
+        body.child(this.workCopy.item(member, h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
           .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading))
-          .child(v_flex().flex_1().min_w(0).child(reasoning)));
+          .child(v_flex().flex_1().min_w(0).child(reasoning)), t));
       } else if (member.kind === "tool") {
         body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true }));
       } else if (member.kind === "delivery") {
-        body.child(this.deliveryRow(column, member, t, fill, undefined));
+        body.child(this.workCopy.item(member, this.deliveryRow(column, member, t, fill, undefined), t));
       }
     }
     return body;
@@ -1145,7 +1150,7 @@ export class RpcPreviewView {
       onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workRevision++; this.wake(); },
       onToggle: () => { this.workStates.get(work.id).manual = !open; this.workRevision++; this.syncVisible(); this.wake(); },
       body: open ? this.workBody(column, work, t, width, fill, ctx, mono) : undefined });
-    return this.workCopy.group(work, line, t, this.bodyRole(column));
+    return line;
   }
 
   communicationOpen(part) {
@@ -3224,20 +3229,12 @@ export class RpcPreviewView {
     return card;
   }
 
-  chatZoomBounds() {
-    const viewport = window.viewport_size();
-    const scale = this.type.zoom || 1;
-    const split = this.activity ? this.splitLayout() : null;
-    return { x: 0, y: 0, width: split ? split.chatWidth - (split.canOpen ? TOGGLE_LANE_WIDTH : 0) : viewport.width / scale,
-      height: viewport.height / scale };
-  }
-
   chatToolActions(row, t, column) {
-    const visible = this.activityControlsVisible(row);
+    const copyId = `chat-tool-copy-${row.id}`;
+    const visible = this.activityControlsVisible(row) || this.workCopy.open === copyId || this.workCopy.feedback.has(copyId);
     const size = this.chatToolWidths.get(row.id);
     const overflow = size && chatToolNeedsZoom(size.natural, size.available);
     const controls = h_flex().flex_none().items_center();
-    controls.child(this.workCopy.tool(row, t, this.bodyRole(column), visible));
     if (overflow) controls.child(Button.new(`rpc-chat-tool-zoom-${row.id}`).size(ACTION_HEIGHT).flex_none()
       .rounded(TOOL_RADIUS).cursor_pointer().opacity(visible ? 1 : 0).accessibility_label(`Zoom ${row.name}`)
       .hover(el => el.bg(t.hover)).on_click((_event, cx) => {
@@ -3246,10 +3243,7 @@ export class RpcPreviewView {
         const read = () => {
           const current = this.receivedTools.get(row.id) ?? row;
           const text = ["generating", "queued", "running"].includes(current.status) ? current.hint ?? "" : fullCommand ?? current.hint ?? "";
-          const formats = [
-            { id: "command", label: "Command" }, { id: "output", label: "Output" },
-            { id: "markdown", label: "Command and output as Markdown" },
-          ].map(format => ({ ...format, load: async () => {
+          const formats = toolCopyFormats(current.name).map(format => ({ ...format, load: async () => {
             const client = this.client;
             if (!client) throw new Error("This session is disconnected.");
             const parts = toolCopyParts(current.name, await this.workCopy.read(client, current));
@@ -3257,7 +3251,7 @@ export class RpcPreviewView {
           } }));
           return { title: current.name, text, formats };
         };
-        this.chatZoom.open(read, this.chatZoomBounds());
+        this.chatZoom.open(read);
         cx.spawn(async () => {
           try {
             const client = this.client;
@@ -3267,19 +3261,20 @@ export class RpcPreviewView {
           } catch { /* The visible header remains available if the original cannot be read. */ }
         });
       }).child(svg("mods/stereo-view/icons/find.svg").size(12).text_color(t.muted)));
+    controls.child(this.workCopy.tool(row, t, this.bodyRole(column), visible));
     return controls;
   }
 
   chatToolBlock(row, block, t, column) {
-    const { id, title, text, content, copyField, ansi } = block;
+    const { id, title, text, content, ansi } = block;
     const key = `${row.id}/${id}`;
-    const load = copyField ? async () => {
+    const formats = toolCopyFormats(row.name).map(format => ({ ...format, load: async () => {
       const client = this.client;
       if (!client) throw new Error("This session is disconnected.");
       const parts = toolCopyParts(row.name, await this.workCopy.read(client, row));
-      return copyField === "result" ? parts.output : parts.command;
-    } : undefined;
-    const snapshot = { title, text, ansi, formats: [{ id: "text", label: "Text", text, load }] };
+      return formatToolCopy(parts, format.id);
+    } }));
+    const snapshot = { title, text, ansi, formats };
     this.chatBlockSnapshots.set(key, snapshot);
     const height = this.chatBlockHeights.get(key) ?? 0;
     const showZoom = chatBlockNeedsZoom(height, this.viewportHeight(column));
@@ -3300,9 +3295,9 @@ export class RpcPreviewView {
       .size(ACTION_HEIGHT).flex_none().rounded(TOOL_RADIUS).cursor_pointer().accessibility_label(`Zoom ${title}`)
       .hover(el => el.bg(t.hover)).on_click((_event, cx) => {
         cx.stop_propagation();
-        this.chatZoom.open(() => this.chatBlockSnapshots.get(key) ?? snapshot, this.chatZoomBounds());
+        this.chatZoom.open(() => this.chatBlockSnapshots.get(key) ?? snapshot);
       }).child(svg("mods/stereo-view/icons/find.svg").size(12).text_color(t.muted)));
-    return this.workCopy.block({ ...block, content: measured }, row, t, this.bodyRole(column));
+    return measured;
   }
 
   // Paint a tool in its owning column; presentation can be selected independently.
@@ -3355,7 +3350,6 @@ export class RpcPreviewView {
         row.id, style => style.border_2().border_color(t.accent)))
       .when(!activity && !chatAsk, button => button.focus(style => style.border_2().border_color(t.accent)))
       .accessibility_label(label)
-      .tooltip(label)
       .on_click(() => {
         if (activityRow && this.panelFolded && this.shownAskRow(row) && this.askForm.flow()?.toolCallId === row.callId) {
           this.unfoldPanel();

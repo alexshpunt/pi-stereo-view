@@ -95,6 +95,11 @@ def run_case():
         # In this synthetic fixture the tool follows one reasoning line; click its
         # visible row relative to the accessible group header, not the Activity row.
         group, _ = first_in_chat(case, "Worked for*, expanded")
+        # Observe the changed controls without touching the shared clipboard.
+        case.app.do("ui.pointer", action="move", x=group["left"] + 240, y=group["bottom"] + 35, settle_ms=500)
+        case.shot("reasoning-hover", full=True)
+        case.app.do("ui.pointer", action="move", x=group["right"] - 30, y=group["bottom"] + 85, settle_ms=500)
+        case.shot("tool-hover", full=True)
         x = group["left"] + 230  # Past the timestamp and into the bash disclosure.
         y = group["bottom"] + 85  # Past the reasoning row.
         case.app.window.click((x, y))
@@ -113,6 +118,12 @@ def run_case():
         zoom = case.uia_retry("Close preview", lambda nodes: len(nodes) == 1, 15)
         check("Tall terminal output opens its preview", len(zoom) == 1, zoom)
         case.shot("terminal-zoom", full=True)
+        # Inspect the row's copy menu in the zoom header without using the clipboard.
+        close = zoom[0]
+        case.app.do("ui.pointer", action="click", button="right", x=close["left"] - 15,
+                    y=(close["top"] + close["bottom"]) // 2, settle_ms=500)
+        case.shot("terminal-zoom-copy-menu", full=True)
+        case.key("escape")
         # WM_MOUSEHWHEEL moves the unwrapped preview horizontally, without
         # depending on a particular scrollbar thumb width.
         win = case.app.window
