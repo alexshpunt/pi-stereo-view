@@ -108,7 +108,8 @@ test("generic calls show every supplied argument with useful per-value formattin
     { label: "Filters", kind: "json", text: '{\n  "mode": "all"\n}' },
     { label: "Command", kind: "code", text: "pwsh --version" },
   ]);
-  expect(view.output).toEqual([{ kind: "plain", text: "Unknown value\nwith a long continuation" }]);
+  // The field identifies the original content part for field-level Copy and Zoom.
+  expect(view.output).toEqual([{ kind: "plain", text: "Unknown value\nwith a long continuation", field: "content:0" }]);
   expect(describeToolDetails("example", { args: {} }).arguments).toEqual([]);
 });
 
