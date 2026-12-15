@@ -3333,7 +3333,9 @@ export class RpcPreviewView {
             } catch { /* The visible preview remains available when the original cannot be read. */ }
           });
         }).child(svg("mods/stereo-view/icons/find.svg").size(12));
-      box.child(h_flex().absolute().right(PANEL_INSET).top(PANEL_INSET).pl(PANEL_INSET)
+      // Chat fields already sit inside the padded detail body; Activity fields
+      // include their own panel padding within the field box.
+      box.child(h_flex().absolute().right(ctx.chatWrap ? 0 : PANEL_INSET).top(PANEL_INSET).pl(PANEL_INSET)
         .bg(block.surface ?? detailColors(t, ctx.toolSurface ?? t.surface).panel)
         .child(h_flex().rounded(6).bg(t.hover).child(zoom).child(copy)));
     }
@@ -3359,7 +3361,9 @@ export class RpcPreviewView {
     const compactToolCard = activityRow && this.activityTextWidth(width, false, column) < NARROW_ACTIVITY_BODY_MIN;
     const copyEnd = detailActionEnd(compactToolCard);
     const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
-    const actionInset = bodyEndInset + copyEnd;
+    // The band bleeds beyond the row; align the visible action ink with the
+    // clock's left padding rather than the indented detail-body copy column.
+    const actionInset = -NESTED_HOVER_INSET;
     // Only a control in the actual header may keep that header lit.
     const headerActionHot = typedHeader && (this.turnHover.owns("action", `rpc-jump-${row.id}`) ||
       this.turnHover.owns("action", `rpc-copy-${row.id}`));
