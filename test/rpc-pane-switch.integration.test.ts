@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { errorMonitor, EventEmitter, once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -154,11 +154,19 @@ exec "$@"`);
     await listening;
   }
   const stage = `
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { stageRpcPane } from ${JSON.stringify(runtime)};
 const { CASE_FILE, CASE_FAILURE, HC_TERMINAL_ID } = process.env;
-writeFileSync(CASE_FILE, JSON.stringify({ pid: process.pid, terminal: HC_TERMINAL_ID,
+const initialFile = CASE_FILE + ".initial";
+if (CASE_FAILURE === "return-timeout") {
+  // Hold a partial write open long enough for the reader to observe the publication boundary.
+  writeFileSync(initialFile, "{");
+  writeFileSync(CASE_FILE + ".writing", "");
+  while (!existsSync(CASE_FILE + ".continue")) await new Promise(resolve => setTimeout(resolve, 10));
+}
+writeFileSync(initialFile, JSON.stringify({ pid: process.pid, terminal: HC_TERMINAL_ID,
   keep: true, state: "live", labels: {} }));
+renameSync(initialFile, CASE_FILE);
 const staged = stageRpcPane(${JSON.stringify({ entry: fixture, args, sessionFile, sessionId: "session-1",
     leafId: null, model: "offline/fixture", thinking: "off" })}, process.cwd(), ${JSON.stringify(hc)}, ${JSON.stringify(view)}, "test-input-fence");
 const broker = ${JSON.stringify(join(dir, "scripts/serve-herdr-rpc-preview.ts"))};
@@ -203,7 +211,8 @@ process.once("exit", () => {
     // App adds the prefix on the original Core's fence commit; the holder launches that command in a fresh environment.
     launchArgv = [...prefix, ...record.command];
     pane = spawnPane(launchArgv, record.folder, { ...env, ...record.env, CASE_COLD: "yes", HC_SCOPE: recoveredScope });
-    writeFileSync(file, JSON.stringify({ ...readCore(), pid: pane.pid }));
+    writeFileSync(file + ".recovery", JSON.stringify({ ...readCore(), pid: pane.pid }));
+    renameSync(file + ".recovery", file);
   }
   const originalPid = pane.pid;
   async function until<T>(check: () => T | undefined, timeout = 38_000): Promise<T> {
@@ -215,6 +224,14 @@ process.once("exit", () => {
       await sleep(50);
     } while (performance.now() < deadline);
     throw new Error(`The pane did not switch: ${JSON.stringify(readCore())}\n${stderr}`);
+  }
+  if (failure === "return-timeout") {
+    await until(() => existsSync(file + ".writing") ? true : undefined);
+    try {
+      expect(readCore()).toBeUndefined();
+    } finally {
+      writeFileSync(file + ".continue", "");
+    }
   }
   async function assertTui(expectedArgs = args, mode = "tui", fence: string | null = "test-input-fence") {
     const result = await until(() => existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : undefined);
