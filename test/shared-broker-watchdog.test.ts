@@ -181,6 +181,46 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
     expect(alive(watchdogs[3].pid)).toBe(true);
   });
 
+  it("keeps bounded private diagnostics from a crashing broker", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "broker-stderr-"));
+    directories.push(directory);
+    const key = "9".repeat(64);
+    const brokerModule = join(directory, "broker.mjs");
+    const marker = "fixture-broker-crash-unique";
+    writeFileSync(brokerModule, `throw new Error(${JSON.stringify(marker)});\n`);
+    const watchdog = startWatchdog({ directory, key, brokerModule, heartbeatMs: 50, timeoutMs: 500, restartMs: 50 });
+    track(watchdog.pid);
+    const diagnostic = join(directory, `${key}.diagnostic.log`);
+    const output = await until(() => {
+      try { const text = readFileSync(diagnostic, "utf8"); return text.includes(marker) ? text : undefined; }
+      catch { return undefined; }
+    });
+    expect(output).toContain(marker);
+    expect((await import("node:fs")).statSync(diagnostic).mode & 0o777).toBe(0o600);
+    expect(alive(watchdog.pid)).toBe(true);
+  });
+
+  it("bounds diagnostic files when a broker floods stderr", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "broker-stderr-cap-"));
+    directories.push(directory);
+    const key = "8".repeat(64);
+    const brokerModule = join(directory, "broker.mjs");
+    const marker = "fixture-flood-complete";
+    writeFileSync(brokerModule, `process.stderr.write("x".repeat(3 * 1024 * 1024) + ${JSON.stringify(marker)}); setInterval(()=>{},1000);\n`);
+    const watchdog = startWatchdog({ directory, key, brokerModule, heartbeatMs: 50, timeoutMs: 10000, restartMs: 50 });
+    track(watchdog.pid);
+    const diagnostic = join(directory, `${key}.diagnostic.log`);
+    await until(() => {
+      try { return readFileSync(diagnostic, "utf8").includes(marker); }
+      catch { return false; }
+    }, 12000);
+    const fs = await import("node:fs");
+    const limit = 1024 * 1024 + 16 * 1024;
+    expect(fs.statSync(diagnostic).size).toBeLessThanOrEqual(limit);
+    expect(fs.statSync(`${diagnostic}.1`).size).toBeLessThanOrEqual(limit);
+    expect(fs.statSync(`${diagnostic}.1`).mode & 0o777).toBe(0o600);
+  }, 15000);
+
   it("kills an unresponsive watchdog after the grace period", async () => {
     const directory = mkdtempSync(join(tmpdir(), "broker-restart-hung-"));
     directories.push(directory);
