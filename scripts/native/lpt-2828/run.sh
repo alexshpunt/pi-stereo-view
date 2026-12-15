@@ -13,7 +13,9 @@ stand="$PI_NATIVE_WSL_TMP/stand"
 mkdir -p "$stand/bin" "$stand/pi-dist" "$stand/pi-agent/extensions" "$PI_NATIVE_RESULT_DIR"
 ln -s "$core" "$stand/bin/herdr-core"
 ln -s "$paste" "$stand/paste"
-ln -s "$orchestration" "$stand/pi-agent/extensions/herdr-orchestration"
+# The downstream harness copies this directory with cp -a; a symlink would be
+# preserved and rejected by the App installer as an unmanaged extension.
+cp -a "$orchestration" "$stand/pi-agent/extensions/herdr-orchestration"
 npm ci
 ln -s "$repo/node_modules" "$stand/pi-dist/node_modules"
 latest=$(npm view @earendil-works/pi-coding-agent dist-tags.latest)
