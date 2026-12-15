@@ -90,11 +90,9 @@ def run_case():
         case.shot("activity-row", full=True)
         case.app.window.click((x, y))
         time.sleep(2)
-        case.app.do("ui.pointer", action="move", x=group["right"] - 80, y=y + 260, settle_ms=600)
+        case.app.do("ui.pointer", action="move", x=750, y=740, settle_ms=600)
         case.shot("chat-field", full=True)
-        case.app.window.click((1450, 247))
-        time.sleep(2)
-        case.app.do("ui.pointer", action="move", x=1750, y=430, settle_ms=600)
+        case.app.do("ui.pointer", action="move", x=1700, y=600, settle_ms=600)
         case.shot("activity-field", full=True)
         capture.json_file(case.dir / "final-probe.json", case.probe())
     except Exception as error:
