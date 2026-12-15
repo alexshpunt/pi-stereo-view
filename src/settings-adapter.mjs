@@ -25,6 +25,9 @@ const percent = (id, label, description, def) => ({ id, label, description, type
 const option = (id, label, description, def, choices, store = identity) => ({ id, label, description, type: "enum", choices, default: def, ...store, isValid: saved => store.fromStored(saved) !== undefined });
 
 const GROUPS = [
+  { id: "broker", title: "GUI v2 broker", advanced: true, rows: [
+    bool("sharedBroker", "Shared broker", "Use one broker for newly started GUI v2 panes. Existing panes keep their current broker.", false),
+  ] },
   { id: "blocks", title: "Blocks", rows: [
     bool("advancedRendering", "Advanced rendering", "Render rich Markdown blocks and supported live pages.", false),
     bool("showTimestamps", "Block clocks", "Show a clock alongside each entry.", true),

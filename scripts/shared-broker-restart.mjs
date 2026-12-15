@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -72,9 +72,19 @@ function signalOwner(path, lock, owner, signal) {
   return true;
 }
 
-async function retireOwner(path) {
+async function retireOwner(path, packageRoot) {
   const owner = readOwner(path);
   if (!owner) return;
+  if (packageRoot !== undefined) {
+    if (typeof owner.packageRoot !== "string") {
+      console.error(`Skipping legacy broker owner without package root: ${path}`);
+      return;
+    }
+    let actual;
+    try { actual = realpathSync(owner.packageRoot); }
+    catch (error) { if (error.code === "ENOENT") return; throw error; }
+    if (actual !== packageRoot) return;
+  }
   const lock = path.slice(0, -".owner".length);
   if (!signalOwner(path, lock, owner, "SIGTERM")) return;
   const deadline = Date.now() + GRACE_MS;
@@ -87,16 +97,29 @@ async function retireOwner(path) {
 }
 
 /** Retire elected watchdogs in a private runtime directory without starting replacements. */
-export async function restartSharedBrokers(directory) {
+export async function restartSharedBrokers(directory, packageRoot) {
   try { lstatSync(directory); }
   catch (error) { if (error.code === "ENOENT") return; throw error; }
   privateDirectory(directory);
   const owners = readdirSync(directory).filter(name => /^[a-f0-9]{64}\.lock\.owner$/.test(name));
-  await Promise.all(owners.map(name => retireOwner(join(directory, name))));
+  await Promise.all(owners.map(name => retireOwner(join(directory, name), packageRoot)));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const endpoint = process.argv[2] ?? process.env.HC_TERMINAL_SOCKET;
-  if (!endpoint || process.argv.length > 3) throw new Error("Usage: shared-broker-restart.mjs <Core endpoint> (or set HC_TERMINAL_SOCKET)");
-  await restartSharedBrokers(brokerDirectory(endpoint));
+  const args = process.argv.slice(2);
+  let packageRoot;
+  let endpoint;
+  while (args.length) {
+    const flag = args.shift();
+    const value = args.shift();
+    if (!value || (flag !== "--package-root" && flag !== "--endpoint")) throw new Error("Usage: shared-broker-restart.mjs --package-root <dir> [--endpoint <Core endpoint>]");
+    if (flag === "--package-root" && packageRoot === undefined) packageRoot = realpathSync(value);
+    else if (flag === "--endpoint" && endpoint === undefined) endpoint = value;
+    else throw new Error(`Duplicate option: ${flag}`);
+  }
+  if (!packageRoot) throw new Error("--package-root is required");
+  const directories = endpoint ? [brokerDirectory(endpoint)] : readdirSync("/tmp")
+    .filter(name => new RegExp(`^pi-stereo-${process.getuid()}-[a-f0-9]{12}$`).test(name))
+    .map(name => join("/tmp", name));
+  await Promise.all(directories.map(directory => restartSharedBrokers(directory, packageRoot)));
 }

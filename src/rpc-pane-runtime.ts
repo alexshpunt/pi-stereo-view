@@ -74,6 +74,26 @@ function recoveryDirectory(agentDir: string): string {
   return top;
 }
 
+/** Resolve once when a pane is created; its saved plan keeps the choice across recovery and updates. */
+export function selectSharedBroker(agentDir: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.PI_STEREO_SHARED_BROKER !== undefined) return env.PI_STEREO_SHARED_BROKER === "1";
+  let value: unknown;
+  try { value = JSON.parse(readFileSync(join(agentDir, "transcript.json"), "utf8")); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid pi-stereo-view preferences");
+  const shared = (value as Record<string, unknown>).sharedBroker;
+  if (shared !== undefined && typeof shared !== "boolean") throw new Error("Invalid pi-stereo-view preferences");
+  return shared === true;
+}
+
+/** Old plans did not save a mode; retain their environment-based behavior. */
+export function sharedBrokerForPlan(plan: Pick<Plan, "sharedBroker">): boolean {
+  return plan.sharedBroker ?? (process.env.PI_STEREO_SHARED_BROKER === "1");
+}
+
 export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd" | "terminal" | "hc" | "fence" | "sessionBoundary">, agentDir: string, hc: string, currentView: string, fence: string) {
   historyMetric({ diagnostic: "stereo-history-handoff", point: "stage-requested" });
   const installed = installedRuntime(import.meta.url, agentDir);
@@ -91,7 +111,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
   const file = join(top, `${terminal}-${randomUUID()}.json`);
   const env = launchEnvironment(process.env, input.args);
   const plan: Plan = { ...input, version: PLAN_VERSION, env, lock, cwd: process.cwd(), terminal, hc, fence, agentDir,
-    sessionBoundary: sessionBoundary(sessionFile) };
+    sessionBoundary: sessionBoundary(sessionFile), sharedBroker: selectSharedBroker(agentDir) };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const fallback: Fallback = { hc, cwd: plan.cwd, entry: input.entry, args: input.args, env };
   const command = recoverCommand(file, currentView, JSON.stringify(fallback), fileURLToPath(installed.runtime));
@@ -116,7 +136,7 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   const diagnostics = supervisor.includes("createPaneDiagnosticLog(") ? readFileSync(diagnosticPath, "utf8") : "";
   const source = [readFileSync(WAIT_LIMIT, "utf8"), readFileSync(installed.watchdog, "utf8"), diagnostics, supervisor].join("\n");
   const launch = JSON.stringify({ runtime: installed.runtime, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
-    recovery, attempt: recovery ? undefined : plan.attempt, headless: plan.headless });
+    recovery, attempt: recovery ? undefined : plan.attempt, headless: plan.headless, sharedBroker: sharedBrokerForPlan(plan) });
   return () => {
     historyMetric({ diagnostic: "stereo-history-handoff", point: "supervisor-exec" });
     return exec(process.execPath, ["--input-type=module", "--eval", source, "--", launch]);
@@ -631,7 +651,7 @@ const realHost: Host = {
   waitForWriter,
   keep: keepPaneRecovery,
   serve: async (plan, file, view, recovery) => stageSupervisor(plan, file, view,
-    process.env.PI_STEREO_SHARED_BROKER === "1" ? await prepareSharedRecovery(plan, recovery) : recovery)(),
+    sharedBrokerForPlan(plan) ? await prepareSharedRecovery(plan, recovery) : recovery)(),
   reopen,
   checkEntry: entry => accessSync(entry, constants.R_OK),
 };
@@ -744,7 +764,8 @@ export async function launchHeadlessPane(argv: string[]): Promise<never> {
   const env = launchEnvironment(process.env, args);
   // No terminal Pi acknowledges a fence, and the model and reasoning level are whatever Pi resolves for this session.
   const plan: Plan = { version: PLAN_VERSION, sessionId: session.id, sessionFile: session.file, leafId: position.leafId, model: "", thinking: "",
-    entry, args, resumeArgs, cwd: process.cwd(), terminal, hc, env, lock, fence: "", sessionBoundary: position.sessionBoundary, headless: true, agentDir };
+    entry, args, resumeArgs, cwd: process.cwd(), terminal, hc, env, lock, fence: "", sessionBoundary: position.sessionBoundary, headless: true, agentDir,
+    sharedBroker: selectSharedBroker(agentDir) };
   writeFileSync(file, JSON.stringify(plan), { flag: "wx", mode: 0o600 });
   const command = recoverCommand(file, HEADLESS_VIEW, "", fileURLToPath(installed.runtime));
   const start = stageSupervisor(plan, file, HEADLESS_VIEW, undefined, installed);
@@ -779,7 +800,7 @@ async function main([action, ...rest]: string[]): Promise<void> {
       await keepPaneRecovery(next.terminal, { command: recoverCommand(file, option, extra ?? ""), folder: next.cwd,
         env: storedLaunchEnvironment(next.env) ?? {} });
       const recovery = continuation === "--continue" ? { position, note: "" } : undefined;
-      stageSupervisor(next, file, option, recovery && process.env.PI_STEREO_SHARED_BROKER === "1"
+      stageSupervisor(next, file, option, recovery && sharedBrokerForPlan(next)
         ? await prepareSharedRecovery(next, recovery) : recovery)();
     } catch { reopen(plan, "GUI v2 could not restart after an update. Reopening the saved Pi session in the terminal."); }
   } else if (action === "broker") {

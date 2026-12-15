@@ -220,9 +220,18 @@ export async function savePreferences(file: string, preferences: Preferences): P
     // the terminal alone stays what it was before the GUI existed and an older release still reads it unchanged.
     const written: Record<string, unknown> = { ...saved };
     for (const key of ["activitySideGap", "advancedRendering", "turnStripeWidth", "userBubbleColor", "agentBubbleColor", "guiTurnStripe", "liveWorkGroup"] as const) if (saved[key] === defaults[key]) delete written[key];
-    await writeFile(temporary, JSON.stringify(written, null, 2) + "\n", { mode: 0o600 });
-    // Herdr Settings writes this file under the same lock.
-    await withFileLock(file, () => rename(temporary, file));
+    // Only Herdr Settings owns sharedBroker. Read it while holding the same lock, so a stale
+    // pane saving its display preferences cannot undo a concurrent change to the launch setting.
+    await withFileLock(file, async () => {
+      try {
+        const current = JSON.parse(await readFile(file, "utf8"));
+        if (Object.hasOwn(current, "sharedBroker")) written.sharedBroker = current.sharedBroker;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      await writeFile(temporary, JSON.stringify(written, null, 2) + "\n", { mode: 0o600 });
+      await rename(temporary, file);
+    });
   } finally {
     await rm(temporary, { force: true });
   }

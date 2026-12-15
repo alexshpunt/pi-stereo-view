@@ -48,7 +48,7 @@ let attempt = launch.attempt;
 let worker;
 let sharedStarted = false;
 let workerExited = false;
-let sharedMode = process.env.PI_STEREO_SHARED_BROKER === "1";
+let sharedMode = launch.sharedBroker ?? (process.env.PI_STEREO_SHARED_BROKER === "1");
 let spoolDirectory;
 let child;
 let childId;

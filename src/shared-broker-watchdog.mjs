@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fstatSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { dirname, basename } from "node:path";
 import { performance } from "node:perf_hooks";
 import { processIncarnation } from "./shared-broker-election.mjs";
 
@@ -25,7 +26,11 @@ function registerOwner(lock, brokerModule) {
   const ownerFile = `${lock}.owner`;
   const modulePath = fileURLToPath(brokerModule);
   const revision = /\/revisions\/([^/]+)\//.exec(modulePath)?.[1] ?? modulePath;
-  const owner = JSON.stringify({ pid: process.pid, starttime: processIncarnation(process.pid).split(":")[1], revision });
+  const revisionRoot = dirname(dirname(modulePath));
+  const revisions = dirname(revisionRoot);
+  const packageRoot = basename(revisions) === "revisions" && /^[a-f0-9]{40}$/.test(basename(revisionRoot))
+    ? dirname(revisions) : revisionRoot;
+  const owner = JSON.stringify({ pid: process.pid, starttime: processIncarnation(process.pid).split(":")[1], revision, packageRoot });
   const temporary = `${ownerFile}.${randomUUID()}.tmp`;
   writeFileSync(temporary, owner, { mode: 0o600, flag: "wx" });
   try { renameSync(temporary, ownerFile); }
