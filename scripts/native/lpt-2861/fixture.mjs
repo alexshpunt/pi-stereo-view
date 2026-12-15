@@ -23,4 +23,6 @@ message({ role: "user", content: "Plannotator: 7 files: SKILL.md, typescript.md,
 assistant("The review was approved. I will apply it now.");
 message({ role: "user", content: "Plannotator: throughput-monitoring.md (pn-abcd12) — Feedback · 2 comments.\nTarget: /project/docs/throughput-monitoring.md\n\n## Comments\n\n- Please explain **how throughput is measured**.\n- Add an example for the reporting interval." });
 assistant("I will address the comments.");
+message({ role: "user", content: "Plannotator: Pull request #42 (pn-abc123) — Approved with notes.\nTarget: https://github.com/example/project/pull/42\n\nThe user approved with notes.\n\n- Please keep the migration note." });
+assistant("I will include the migration note.");
 writeFileSync(output, entries.map(entry => JSON.stringify(entry)).join("\n") + "\n");

@@ -1306,7 +1306,7 @@ export class RpcPreviewView {
 
   reviewBody(column, row, t, fill) {
     const decision = row.delivery.plannotator;
-    const code = this.type.roles["code.inline"];
+    const code = this.codeRole();
     const meta = this.metaRole(column);
     const header = h_flex().w_full().min_w(0).items_center();
     const title = h_flex().min_w(0).flex_1().items_center();
@@ -1323,23 +1323,26 @@ export class RpcPreviewView {
     if (paths.length) {
       const target = v_flex().w_full().min_w(0);
       const add = (value, color, indent = 0) => target.child(paintRole(div().min_w(0).pl(indent).text_color(color), code).child(value));
+      const addFolder = (label, folder) => target.child(h_flex().min_w(0)
+        .child(paintRole(div().text_color(t.muted), meta).child(label))
+        .child(paintRole(div().min_w(0).text_color(t.muted), code).child(folder)));
       if (paths.length === 1) {
         const path = paths[0];
         const cut = path.lastIndexOf("/");
         if (/^https?:\/\//i.test(path)) {
-          add(/\/(?:pull|merge_requests)\//.test(path) ? "Pull request" : "Web page", t.muted);
+          target.child(paintRole(div().text_color(t.muted), meta).child(/\/(?:pull|merge_requests)\//.test(path) ? "Pull request" : "Web page"));
           const line = h_flex().min_w(0);
           line.child(paintRole(div().text_color(t.muted), code).child(path.slice(0, cut + 1)));
           line.child(paintRole(div().text_color(t.foreground), code).child(path.slice(cut + 1)));
           target.child(line);
         } else {
-          add(`File in ${path.slice(0, cut + 1)}`, t.muted);
-          add(path.slice(cut + 1), t.foreground);
+          addFolder("File in ", path.slice(0, cut + 1));
+          add(path.slice(cut + 1), t.foreground, REVIEW_FILE_INDENT);
         }
       } else {
         let base = paths[0].slice(0, paths[0].lastIndexOf("/") + 1);
         while (base && !paths.every(path => path.startsWith(base))) base = base.slice(0, base.slice(0, -1).lastIndexOf("/") + 1);
-        add(`${paths.length} files in ${base}`, t.muted);
+        addFolder(`${paths.length} files in `, base);
         const showAll = this.expanded.has(`plannotator-more:${row.id}`);
         const groups = new Map();
         for (const path of (showAll ? paths : paths.slice(0, REVIEW_FILE_LIMIT))) {
@@ -1350,7 +1353,7 @@ export class RpcPreviewView {
         }
         for (const [dir, names] of groups) {
           if (dir) add(dir, t.muted);
-          for (const name of names) add(name, t.foreground, dir ? REVIEW_FILE_INDENT : 0);
+          for (const name of names) add(name, t.foreground, REVIEW_FILE_INDENT);
         }
         if (!showAll && paths.length > REVIEW_FILE_LIMIT) {
           const id = `rpc-review-more-${row.id}`;
@@ -1359,7 +1362,7 @@ export class RpcPreviewView {
             .on_click((_event, cx) => { cx.stop_propagation(); this.expanded.add(`plannotator-more:${row.id}`); this.workRevision++; this.syncVisible(); this.wake(); })
             .child(paintRole(div().border_b_1().border_dashed().border_color(t.muted), code).child(`+${paths.length - REVIEW_FILE_LIMIT} more`));
           this.keyboardFocus(button, id, el => el.border_2().border_color(t.accent));
-          target.child(button);
+          target.child(h_flex().pl(REVIEW_FILE_INDENT).child(button));
         }
       }
       content.child(target);

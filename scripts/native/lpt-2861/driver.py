@@ -8,6 +8,8 @@ import time
 import traceback
 
 _spec = importlib.util.spec_from_file_location("lpt2828_driver", Path(__file__).resolve().parent.parent / "lpt-2828" / "driver.py")
+if _spec is None or _spec.loader is None:
+    raise RuntimeError("Cannot load the native driver helpers")
 helpers = importlib.util.module_from_spec(_spec)
 sys.modules["lpt2828_driver"] = helpers
 _spec.loader.exec_module(helpers)
@@ -37,14 +39,44 @@ def run_case(theme):
             helpers.first_in_chat(case, approval + ", collapsed")
         except RuntimeError:
             # Diagnostic fallback only: fixed fixture and wide frame. The approval
-            # line is 200 DIP right and 497 DIP below the Chat viewport's top-left
+            # line is approximately 200 DIP right and 446 DIP below the Chat viewport's top-left
             # in the saved folded frame. A later visual review must confirm the click.
             case.shot("coordinate-folded", full=True)
             box = chat[0]
-            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(497 * case.scale)))
+            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(446 * case.scale)))
             time.sleep(1)
             case.shot("coordinate-open", full=True)
-            raise RuntimeError("Approval UIA control not found; coordinate attempt captured for visual review")
+            # With left-aligned +2 the expected point is near 105,598 DIP
+            # from the viewport origin. These are fixture-specific diagnostics,
+            # not assertions about arbitrary chat geometry.
+            case.app.window.click((box["left"] + round(105 * case.scale), box["top"] + round(598 * case.scale)))
+            time.sleep(1)
+            case.shot("coordinate-more", full=True)
+            # Reopen the private view so approval's expanded height cannot move
+            # the feedback line away from its folded-fixture position.
+            case.app.close()
+            case.start_app_gui_v2(restart=True)
+            case.geometry()
+            chat = case.uia_retry("Chat history", lambda nodes: len(nodes) == 1, 15)
+            if len(chat) != 1:
+                raise RuntimeError(f"Expected a Chat history viewport after restart, got {chat}")
+            box = chat[0]
+            case.shot("coordinate-feedback-folded", full=True)
+            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(497 * case.scale)))
+            time.sleep(1)
+            case.shot("coordinate-feedback-open", full=True)
+            case.app.close()
+            case.start_app_gui_v2(restart=True)
+            case.geometry()
+            chat = case.uia_retry("Chat history", lambda nodes: len(nodes) == 1, 15)
+            if len(chat) != 1:
+                raise RuntimeError(f"Expected a Chat history viewport after restart, got {chat}")
+            box = chat[0]
+            case.shot("coordinate-pr-folded", full=True)
+            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(547 * case.scale)))
+            time.sleep(1)
+            case.shot("coordinate-pr-open", full=True)
+            raise RuntimeError("UIA disclosure unavailable; coordinate frames require visual review")
         case.click_named("Hide History")
         helpers.first_in_chat(case, approval + ", collapsed")
         check(f"[{theme}] approval is a collapsed communication line", True)
