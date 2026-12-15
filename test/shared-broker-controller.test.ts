@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { createConnection } from "node:net";
 import { once } from "node:events";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SHARED_PANE_PROTOCOL_VERSION, type SharedPaneBrokerMessage, type SharedPaneRegister, type SharedPaneStubMessage } from "../src/rpc-pane-broker-contract.ts";
 import { RpcHistoryIndexPool } from "../src/rpc-history-index.ts";
 import { SharedBrokerController } from "../src/shared-broker-controller.ts";
@@ -46,6 +46,10 @@ function setup(options: { badSession?: boolean; concurrentMetadata?: boolean; re
   const errors: Error[] = [];
   let sequence = options.reattach ? 1 : 0;
   let heldMetadata: (() => void) | undefined;
+  let ackGate: Promise<void> | undefined;
+  let releaseAck: (() => void) | undefined;
+  const holdAcks = () => { ackGate = new Promise<void>(resolve => { releaseAck = resolve; }); };
+  const unblockAcks = () => { releaseAck?.(); ackGate = undefined; };
   let queue = Promise.resolve();
   let adapter!: SharedBrokerController;
   const deliver = (incoming: Incoming) => {
@@ -64,6 +68,7 @@ function setup(options: { badSession?: boolean; concurrentMetadata?: boolean; re
     onError: error => errors.push(error),
     send: async (message, raw) => {
       sent.push({ message, raw });
+      if (message.type === "ack" && ackGate) await ackGate;
       if (message.type === "controller-start" || message.type === "controller-ready" || message.type === "controller-stop") {
         deliver({ message: { type: "controller-result", ...fence, requestId: message.requestId, outcome: "ok" } });
       }
@@ -113,10 +118,37 @@ function setup(options: { badSession?: boolean; concurrentMetadata?: boolean; re
     },
   });
   controllers.push(adapter);
-  return { adapter, fence, sent, errors, deliver, record, registration, get queue() { return queue; } };
+  return { adapter, fence, sent, errors, deliver, record, registration, holdAcks, unblockAcks,
+    get queue() { return queue; }, get sequence() { return sequence; } };
 }
 
 describe("shared broker controller", () => {
+  it("keeps processing Pi output while an acknowledgement is backpressured", async () => {
+    const h = setup();
+    h.deliver({ message: { type: "pending-ui-barrier", ...h.fence, revision: 0, position: { epoch: "epoch-1", sequence: 0 } } });
+    await h.adapter.start();
+    await h.queue;
+    h.holdAcks();
+    const firstNewSequence = h.sequence + 1;
+    try {
+      h.record({ type: "message_update", value: 1 });
+      h.record({ type: "message_update", value: 2 });
+      h.record({ type: "message_update", value: 3 });
+      const completed = await Promise.race([h.queue.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 1000))]);
+      expect(completed).toBe(true);
+      const acks = h.sent.flatMap(entry => entry.message.type === "ack" && entry.message.sequence >= firstNewSequence ? [entry.message.sequence] : []);
+      expect(acks).toEqual([firstNewSequence]);
+    } finally {
+      h.unblockAcks();
+      await h.queue;
+    }
+    await vi.waitFor(() => {
+      const acks = h.sent.filter(entry => entry.message.type === "ack");
+      expect(acks.at(-1)?.message).toMatchObject({ sequence: h.sequence });
+    });
+    expect(h.errors).toEqual([]);
+  }, 20_000);
+
   it("routes an initially attached controller after identity verification, preserving stream order and IDs", async () => {
     const h = setup({ concurrentMetadata: true });
     h.deliver({ message: { type: "pending-ui-barrier", ...h.fence, revision: 0, position: { epoch: "epoch-1", sequence: 0 } } });
