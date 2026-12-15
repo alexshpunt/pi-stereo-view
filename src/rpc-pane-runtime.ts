@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { dirname, join, isAbsolute, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import type { MessagePort } from "node:worker_threads";
 import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import { savedSessionPosition, sessionBoundary } from "./rpc-pane-checkpoint.ts";
@@ -13,6 +12,7 @@ import { RpcPaneStartupError } from "./rpc-pane-startup.ts";
 import { historyMetric } from "./rpc-history-telemetry.ts";
 import { installedRuntime, runtimeFingerprint } from "./rpc-installed.ts";
 import { WAIT_LIMIT_MS } from "./rpc-wait-limit.mjs";
+import { registerPiPeerHooks } from "./rpc-peer-hooks.ts";
 import { HeadlessLaunchError, checkHeadlessArgs, findHc, findPiEntry, headlessChildArgs, headlessResumeArgs, loadPiPackage, openSession, splitAgentDir } from "./rpc-headless-launch.ts";
 import { listenTeleportChannel } from "./rpc-pane-teleport-channel.ts";
 import { readTeleportRecord, writeTeleportRecord, type TeleportLocation, type TeleportRecord } from "./rpc-pane-teleport-record.ts";
@@ -263,17 +263,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, fil
 
   // The standalone broker has no Pi extension loader. Resolve its peers as if the exact CLI
   // used by the RPC child imported them, even if a checkout has its own copies.
-  const cli = pathToFileURL(realpathSync(plan.entry)).href;
-  const sourceRoots = ["./", "../scripts/"].map(path => new URL(path, import.meta.url).href);
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const isPeer = specifier === "@earendil-works/pi-tui" || specifier === "@earendil-works/pi-coding-agent";
-      if (isPeer && sourceRoots.some(root => context.parentURL?.startsWith(root))) {
-        return nextResolve(specifier, { ...context, parentURL: cli });
-      }
-      return nextResolve(specifier, context);
-    },
-  });
+  registerPiPeerHooks(plan.entry);
   const { VERSION: piVersion, parseArgs, SessionManager } = await import("@earendil-works/pi-coding-agent");
   // Once Teleport's own continuation is persisted, a later loss is an ordinary
   // workflow recovery. Before that point Teleport alone must resume the turn.
