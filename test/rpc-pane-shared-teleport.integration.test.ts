@@ -28,7 +28,10 @@ async function until<T>(probe: () => Promise<T | undefined>, what: string, timeo
   let last: unknown;
   while (Date.now() < deadline) {
     try { const result = await probe(); if (result !== undefined) return result; }
-    catch (error) { last = error; }
+    catch (error) {
+      if (error instanceof Error && "fatal" in error) throw error;
+      last = error;
+    }
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw new Error(`Timed out waiting for ${what}`, { cause: last });
@@ -40,19 +43,34 @@ async function composer(path: string) {
   const lines = createInterface({ input: socket });
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let nextId = 1;
-  let writable = false;
+  let resolveReady!: () => void;
+  let rejectReady!: (error: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+  // Readline forwards input errors independently of the socket's error event.
+  lines.on("error", error => rejectReady(error));
   lines.on("line", line => {
     const value = JSON.parse(line) as { type?: string; rq?: number; result?: unknown; composer?: { writable?: boolean } };
-    if (value.type === "ready" && value.composer?.writable) writable = true;
+    if (value.type === "ready" && value.composer?.writable) resolveReady();
     if (value.type !== "response" || value.rq === undefined) return;
     pending.get(value.rq)?.resolve(value.result);
     pending.delete(value.rq);
   });
-  socket.on("error", error => { for (const item of pending.values()) item.reject(error); pending.clear(); });
-  socket.on("close", () => { for (const item of pending.values()) item.reject(new Error("Composer disconnected")); pending.clear(); });
-  await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
-  socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
-  await until(async () => writable ? true : undefined, "writable composer");
+  socket.on("error", error => { rejectReady(error); for (const item of pending.values()) item.reject(error); pending.clear(); });
+  socket.on("close", () => {
+    const error = new Error("Composer disconnected");
+    rejectReady(error);
+    for (const item of pending.values()) item.reject(error);
+    pending.clear();
+  });
+  const timer = setTimeout(() => rejectReady(new Error("Timed out waiting for writable composer")), 2_000);
+  try {
+    socket.once("connect", () => socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n"));
+    await ready;
+  } catch (error) {
+    lines.close();
+    socket.destroy();
+    throw error;
+  } finally { clearTimeout(timer); }
   return {
     async request(op: string, fields: Record<string, unknown>) {
       const rq = nextId++;
@@ -81,7 +99,7 @@ async function readPlan(agent: string, sessionId: string): Promise<Plan | undefi
   }
 }
 
-async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement") {
+async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" | "deploy-restart" | "initial-ack-lost" | "registration-rejected") {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "stereo-shared-teleport-")));
   const source = join(dir, "source"), target = join(dir, "target"), work = source;
   const agent = join(dir, "agent"), run = join(dir, "run"), config = join(dir, "config"), state = join(dir, "state"), runtime = join(dir, "runtime");
@@ -105,6 +123,24 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement") 
     await cp(join(root, "scripts"), join(runtime, "scripts"), { recursive: true });
     await cp(join(root, "package.json"), join(runtime, "package.json"));
     await symlink(join(root, "node_modules"), join(runtime, "node_modules"));
+    const faultMarker = join(dir, "registration-fault");
+    if (mode === "initial-ack-lost" || mode === "registration-rejected") {
+      const service = join(runtime, "src/shared-broker-service.ts");
+      const text = await readFile(service, "utf8");
+      const anchor = '          directory = await mkdtemp(join("/tmp", controllerPrefix));';
+      if (text.split(anchor).length !== 2) throw new Error("Registration fault-injection anchor changed");
+      const fault = mode === "initial-ack-lost"
+        ? `          if (message.attachment === "initial" && !(await import("node:fs")).existsSync(${JSON.stringify(faultMarker)})) {
+            await (await import("node:fs/promises")).writeFile(${JSON.stringify(faultMarker)}, JSON.stringify({ pid: message.childPid, session: message.sessionId, root: message.rootPid }));
+            process.exit(91);
+          }\n`
+        : `          if (message.attachment === "reattach" && (await import("node:fs")).existsSync(${JSON.stringify(faultMarker)})) {
+            await (await import("node:fs/promises")).unlink(${JSON.stringify(faultMarker)});
+            await io.send({ type: "registration-rejected", reason: "Synthetic transient rejection" });
+            break;
+          }\n`;
+      await writeFile(service, text.replace(anchor, fault + anchor));
+    }
     if (mode === "target-fails") await writeFile(join(dir, "fail-target"), "1");
     if (mode === "lost-retirement") {
       // Drop the reply after the real broker has retired the old registration.
@@ -122,11 +158,13 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement") 
     ownerPath = join(runtimeDirectory, `${key}.lock.owner`);
     await hc("run", "--bg", "--keep", "--no-parent", "--no-notify", "--name", "teleport-fixture", "--cwd", source,
       process.execPath, join(runtime, "src/rpc-pane-runtime.ts"), "launch", "-ne", "-ns", "-np",
-      "-e", join(runtime, "src/index.ts"), "-e", provider, "-e", paste!, "-e", orchestration!, "-e", teleport!,
+      "-e", join(runtime, "src/index.ts"), "-e", provider, "-e", paste!, "-e", orchestration!,
+      ...(process.env.PI_STEREO_TEST_PROCESSES ? ["-e", process.env.PI_STEREO_TEST_PROCESSES] : []),
+      ...(["deploy-restart", "initial-ack-lost", "registration-rejected"].includes(mode) ? [] : ["-e", teleport!]),
       "--provider", "teleport-fixture", "--model", "base");
     const before = await until(async () => {
       const record = await labels();
-      if (record.state === "finished") throw new Error("The isolated pane exited during startup.");
+      if (record.state === "finished") throw Object.assign(new Error(`The isolated pane exited during startup: ${record.labels["herdr.rpc.error"] ?? "no error label"}`), { fatal: true });
       if (!record.labels["herdr.pi"] || !record.labels["herdr.rpc"]) return;
       const child = JSON.parse(record.labels["herdr.pi"]) as { pid: number; session: string };
       const route = JSON.parse(record.labels["herdr.rpc"]) as { pid: number; owner: number; socket: string };
@@ -138,6 +176,52 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement") 
     const owner = JSON.parse(await readFile(ownerPath, "utf8")) as { pid: number };
     watchdogPid = owner.pid;
     client = await composer(before.route.socket);
+    if (mode === "initial-ack-lost") {
+      const injected = JSON.parse(await readFile(faultMarker, "utf8")) as { pid: number; session: string; root: number };
+      expect(before.root).toBe(injected.root);
+      expect(before.child.pid).toBe(injected.pid);
+      expect(before.child.session).toBe(injected.session);
+      const plan = await until(() => readPlan(agent, before.child.session), "original recovery plan");
+      await client.request("prompt", { message: "INITIAL_ACK_LOST_PROBE" });
+      await until(async () => {
+        const text = await readFile(plan.sessionFile, "utf8");
+        return text.includes("INITIAL_ACK_LOST_PROBE") && text.includes("Synthetic continuation completed.") ? true : undefined;
+      }, "post-recovery response in original session");
+      return;
+    }
+    if (mode === "deploy-restart" || mode === "registration-rejected") {
+      const plan = await until(() => readPlan(agent, before.child.session), "original recovery plan");
+      if (mode === "registration-rejected") await writeFile(faultMarker, "1");
+      client.close(); client = undefined;
+      // Restrict the real deploy helper to this test's socket and copied package.
+      await exec(process.execPath, [join(runtime, "scripts/shared-broker-restart.mjs"),
+        "--endpoint", env.HC_SOCKET, "--package-root", runtime], { cwd: work, env });
+      watchdogPid = undefined; // The deploy helper retired the original owner.
+      const after = await until(async () => {
+        const replacement = JSON.parse(await readFile(ownerPath!, "utf8")) as { pid: number };
+        if (replacement.pid === owner.pid) return;
+        const record = await labels();
+        if (record.state !== "live" || record.pid !== before.root || record.labels["herdr.rpc.wait"] ||
+            !record.labels["herdr.pi"] || !record.labels["herdr.rpc"]) return;
+        const child = JSON.parse(record.labels["herdr.pi"]) as { pid: number; session: string };
+        const route = JSON.parse(record.labels["herdr.rpc"]) as { pid: number; owner: number; session: string; socket: string };
+        if (child.pid !== before.child.pid || child.session !== before.child.session ||
+            route.pid !== child.pid || route.owner !== before.root || route.session !== child.session) return;
+        const connection = await composer(route.socket);
+        return { child, route, connection };
+      }, "reattached original Pi and writable composer");
+      client = after.connection;
+      if (mode === "registration-rejected") {
+        await expect(readFile(faultMarker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      expect(() => process.kill(after.child.pid, 0)).not.toThrow();
+      await client.request("prompt", { message: "DEPLOY_RESTART_PROBE" });
+      await until(async () => {
+        const text = await readFile(plan.sessionFile, "utf8");
+        return text.includes("DEPLOY_RESTART_PROBE") && text.includes("Synthetic continuation completed.") ? true : undefined;
+      }, "post-restart response in original session");
+      return;
+    }
     await client.request("control", { request: { action: "model", model: "teleport-fixture/thinking" } });
     await client.request("control", { request: { action: "thinking", level: "medium" } });
     await client.request("prompt", { message: "TELEPORT_TO_TARGET" });
@@ -259,9 +343,9 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement") 
       await hc("kill", "teleport-fixture").catch(() => {});
       await hc("server", "stop").catch(() => {});
     }
-    if (!watchdogPid && ownerPath) {
+    if (ownerPath) {
       try { watchdogPid = (JSON.parse(await readFile(ownerPath, "utf8")) as { pid: number }).pid; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; watchdogPid = undefined; }
     }
     if (watchdogPid) {
       try { process.kill(watchdogPid, "SIGTERM"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
@@ -277,6 +361,16 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement") 
 }
 
 const unavailable = !core || !paste || !orchestration || !teleport || process.platform !== "linux";
+const recoveryUnavailable = !core || !paste || !orchestration || process.platform !== "linux";
+test.skipIf(recoveryUnavailable)("real Core and Pi recover when initial registration is persisted but acknowledgement is lost", async () => {
+  await exercise("initial-ack-lost");
+}, 180_000);
+test.skipIf(recoveryUnavailable)("real Core and Pi retry a transient registration rejection without replacing Pi", async () => {
+  await exercise("registration-rejected");
+}, 180_000);
+test.skipIf(recoveryUnavailable)("real Core and Pi reattach the same writable session after a deploy broker restart", async () => {
+  await exercise("deploy-restart");
+}, 180_000);
 test.skipIf(unavailable)("real Core and Pi preserve selection and continue exactly once across shared-broker local round trip", async () => {
   await exercise("roundtrip");
 }, 180_000);

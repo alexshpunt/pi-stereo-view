@@ -130,7 +130,12 @@ describe("shared broker registration persistence", () => {
     await expect(replacement.verify({ ...registration, registrationCapability: "wrong", attachment: "reattach" })).rejects.toThrow();
     await expect(replacement.verify({ ...registration, childPid: 22, attachment: "reattach" })).rejects.toThrow();
     await expect(replacement.verify({ ...registration, core: { ...registration.core, generation: "1:11" }, attachment: "reattach" })).rejects.toThrow();
-    await expect(replacement.create(registration)).rejects.toThrow();
+    // A lost initial acknowledgement may cause the same live stub to retry.
+    await expect(replacement.create(registration)).resolves.toBeUndefined();
+    await expect(replacement.create({ ...registration, registrationCapability: "wrong" })).rejects.toThrow();
+    await expect(replacement.create({ ...registration, childPid: 22 })).rejects.toThrow();
+    await expect(replacement.create({ ...registration, core: { ...registration.core, generation: "1:11" } })).rejects.toThrow();
+    await expect(replacement.verify(registration)).resolves.toBeUndefined();
     await replacement.remove(registration);
     await expect(replacement.verify({ ...registration, attachment: "reattach" })).rejects.toThrow();
   });

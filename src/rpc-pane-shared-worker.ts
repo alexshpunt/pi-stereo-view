@@ -3,6 +3,7 @@ import * as net from "node:net";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { MessagePort } from "node:worker_threads";
 import { RpcPaneProcess } from "./rpc-pane-process.ts";
 import { prepareSharedPane, sharedPaneLifecycle } from "./rpc-pane-shared-runtime.ts";
@@ -42,6 +43,8 @@ const DEFAULT_SPOOL_BYTES = 256 * 1024 * 1024;
 const ENVELOPE_LIMIT = 64 * 1024;
 const RECOVERY_MS = 60_000;
 const MUTATIONS_LIMIT = 64;
+const REGISTRATION_RETRY_MIN_MS = 250;
+const REGISTRATION_RETRY_MAX_MS = 5_000;
 
 type Recovery = Parameters<typeof prepareSharedPane>[2];
 type Notice = Parameters<typeof sharedPaneLifecycle>[2];
@@ -239,6 +242,8 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
     const discovery = await import(discoveryName) as { connectOrStartSharedBroker: Connector };
     let initial = true;
     let deadline: AbortSignal | undefined;
+    let rejectionDelay = REGISTRATION_RETRY_MIN_MS;
+    let lastRejection: string | undefined;
     while (true) {
       // A damaged or incomplete journal cannot safely be replayed. Keep the child
       // fenced and paused until it exits or the pane is explicitly closed.
@@ -278,8 +283,18 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
           port.postMessage({ type: "shared-registration-retired" });
           throw Object.assign(new Error("Shared broker protocol is incompatible"), { code: "PANE_INCOMPATIBLE" });
         }
-        if (registration.type === "registration-rejected") throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_UNRECOVERABLE" });
+        if (registration.type === "registration-rejected") {
+          const reason = registration.reason.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 512);
+          if (reason !== lastRejection) {
+            notify({ type: "diagnostic", source: "shared-registration", message: `Broker rejected registration: ${reason}` });
+            lastRejection = reason;
+          }
+          throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_REGISTRATION_REJECTED" });
+        }
         if (registration.type !== "registered") throw new Error("Invalid shared broker registration");
+        if (lastRejection !== undefined) notify({ type: "diagnostic", source: "shared-registration", message: "Broker registration recovered." });
+        lastRejection = undefined;
+        rejectionDelay = REGISTRATION_RETRY_MIN_MS;
         const fence = registration.fence;
         const select = async () => {
           const requestId = crypto.randomUUID();
@@ -385,7 +400,9 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
           continue;
         }
         if (controller.signal.aborted || deadline?.aborted || code === "PANE_INCOMPATIBLE" || unrecoverable) throw error;
-        await Promise.race([new Promise(resolve => setTimeout(resolve, 250)), fatal]);
+        const retryDelay = code === "PANE_REGISTRATION_REJECTED" ? rejectionDelay : REGISTRATION_RETRY_MIN_MS;
+        if (code === "PANE_REGISTRATION_REJECTED") rejectionDelay = Math.min(rejectionDelay * 2, REGISTRATION_RETRY_MAX_MS);
+        await Promise.race([sleep(retryDelay, undefined, { signal }), fatal]);
       }
     }
   } catch (error) {
