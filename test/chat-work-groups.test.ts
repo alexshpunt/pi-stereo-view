@@ -19,6 +19,16 @@ describe('rolling chat bursts', () => {
     expect(agent(result[2])).toMatchObject({ startedAt: 301000, parts: [{ kind: 'communication', memberIds: ['m3'] }] });
   });
 
+  it('splits consecutive assistant messages only after the rolling pause', () => {
+    const result = project([row('u', 'user'),
+      row('a', 'assistant', { timestamp: 1000, stopReason: 'stop' }),
+      row('b', 'assistant', { timestamp: 120999, stopReason: 'stop' }),
+      row('c', 'assistant', { timestamp: 241000, stopReason: 'stop' })]);
+    expect(result).toHaveLength(3);
+    expect(agent(result[1])).toMatchObject({ startedAt: 1000, parts: [{ id: 'a' }, { id: 'b' }] });
+    expect(agent(result[2])).toMatchObject({ startedAt: 241000, parts: [{ id: 'c' }] });
+  });
+
   it('cuts active work at communications and repeats only tools still running', () => {
     const rows = [row('u', 'user'), row('t', 'tool', { callId: 'wait', startedAt: 1000, durationMs: 900000, resultTimestamp: 901000 }),
       message('m1', 181000), message('m2', 421000), row('a', 'assistant', { timestamp: 901000, stopReason: 'stop' })];
