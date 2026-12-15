@@ -288,6 +288,40 @@ test("keeps consecutive replies in one bubble until the next visible user messag
   } finally { close(); }
 });
 
+test("field controls stay local to the hovered field and copy its complete original", async () => {
+  const { view, close } = renderSession("Paper", 520, []);
+  try {
+    const source = "complete field content";
+    const request = vi.fn(async (_op: string, { offset }: { offset: number }) =>
+      ({ text: source.slice(offset, offset + 5), total: source.length }));
+    view.client.request = request;
+    const ctx = { chatWrap: true, wake: () => {} };
+    const row = { id: "call", kind: "tool", name: "bash" };
+    const block = (id: string) => ({ id, title: id, field: id, text: "preview", content: new Element("content") });
+    const render = (id: string): Element => view.toolFieldBlock(row, block(id), ctx, themes.Paper, view.chat);
+    expect([...render("command").walk()].some(node => node.identifier === "rpc-tool-field-copy-chat/call/command")).toBe(false);
+    render("command").fire("on_hover", true);
+    const hovered = render("command");
+    expect(hovered.byId("rpc-tool-field-copy-chat/call/command").styles.get("size")).toEqual([22]);
+    expect(hovered.byId("rpc-tool-field-zoom-chat/call/command").styles.get("size")).toEqual([22]);
+    expect([...render("output").walk()].some(node => String(node.identifier).startsWith("rpc-tool-field-copy-"))).toBe(false);
+    const writes: string[] = [];
+    const pending: Promise<void>[] = [];
+    const cx = {
+      stop_propagation: vi.fn(), write_to_clipboard: (text: string) => writes.push(text),
+      timer: { after: () => {} }, spawn(fn: (cx: unknown) => Promise<void>) { pending.push(fn(this)); },
+    };
+    hovered.byId("rpc-tool-field-copy-chat/call/command").fire("on_click", {}, cx);
+    await Promise.all(pending);
+    expect(cx.stop_propagation).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenNthCalledWith(1, "copy-tool", { id: "call", field: "command", offset: 0 });
+    expect(request.mock.calls.length).toBeGreaterThan(1);
+    expect(writes).toEqual([source]);
+    render("command").fire("on_hover", false);
+    expect([...render("command").walk()].some(node => node.identifier === "rpc-tool-field-copy-chat/call/command")).toBe(false);
+  } finally { close(); }
+});
+
 test("keeps Chat rows unchanged when History is hidden and shown", () => {
   const answeredAsk = { id: "ask", kind: "tool", name: "ask_user", status: "completed", askStatus: "answered", args: { title: "Choose" }, turn: 1 } as const;
   const rows: HistoryRow[] = [
