@@ -150,7 +150,9 @@ export async function loadPreferences(file: string): Promise<Preferences> {
   // Grouping used to be part of Compact; files saved before the split keep that combination.
   const groupTools = record.groupTools === undefined ? compactTools : record.groupTools;
   const nestedTree = record.nestedTree === undefined ? defaults.nestedTree : record.nestedTree;
-  const liveWorkGroup = record.liveWorkGroup === undefined ? defaults.liveWorkGroup : record.liveWorkGroup;
+  // Kept only for old files and old GUI clients; GUI v2 derives live visibility from openedWorkView.
+  const liveWorkGroup = record.liveWorkGroup === "shown" || record.liveWorkGroup === "shown-then-hides"
+    ? record.liveWorkGroup : defaults.liveWorkGroup;
   const openedWorkView = record.openedWorkView === undefined ? defaults.openedWorkView : record.openedWorkView;
   const streamTools = record.streamTools === undefined ? defaults.streamTools : record.streamTools;
   const streamDelay = record.streamDelay === undefined ? defaults.streamDelay : record.streamDelay;
@@ -180,7 +182,6 @@ export async function loadPreferences(file: string): Promise<Preferences> {
       !validBubbleColor(userBubbleColor) || !validBubbleColor(agentBubbleColor) || typeof guiTurnStripe !== "boolean" ||
       typeof showToolbar !== "boolean" || (typeof showPaneHeaders !== "boolean" && showPaneHeaders !== "auto") ||
       !validAutoPaneHeaderRows(autoPaneHeaderRows) || typeof groupTools !== "boolean" || typeof nestedTree !== "boolean" ||
-      (liveWorkGroup !== "hidden" && liveWorkGroup !== "shown" && liveWorkGroup !== "shown-then-hides") ||
       (openedWorkView !== "window" && openedWorkView !== "whole" && openedWorkView !== "strip") ||
       typeof streamTools !== "boolean" || typeof streamDelay !== "number" || !Number.isInteger(streamDelay) || streamDelay < 1 || streamDelay > 300 ||
       (buttonStyle !== "icons" && buttonStyle !== "text") || typeof turns !== "boolean" || typeof turnClock !== "boolean" ||
@@ -211,6 +212,33 @@ export function watchPreferences(file: string, change: (preferences: Preferences
   return () => { closed = true; unwatchFile(file, refresh); };
 }
 
+/** Update one GUI preference without replacing settings owned by other writers. */
+export async function setOpenedWorkView(file: string, value: unknown): Promise<Preferences["openedWorkView"]> {
+  if (value !== "window" && value !== "whole" && value !== "strip") throw new Error("Invalid opened work view.");
+  await mkdir(path.dirname(file), { recursive: true });
+  const temporary = file + "." + randomUUID() + ".tmp";
+  try {
+    await withFileLock(file, async () => {
+      let object: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid pi-stereo-view preferences");
+        object = parsed as Record<string, unknown>;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        object = {};
+      }
+      if (!("side" in object)) object.side = defaults.side;
+      if (!("chatWidth" in object)) object.chatWidth = defaults.chatWidth;
+      object.openedWorkView = value;
+      await writeFile(temporary, JSON.stringify(object, null, 2) + "\n", { mode: 0o600 });
+      await rename(temporary, file);
+    });
+    return value;
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
 /** Atomically save only the display settings, never session messages. */
 export async function savePreferences(file: string, preferences: Preferences): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });

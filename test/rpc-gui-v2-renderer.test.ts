@@ -363,15 +363,15 @@ test("keeps Chat rows unchanged when History is hidden and shown", () => {
 });
 
 test.each([
-  ["hidden", false, false],
-  ["shown", true, true],
-  ["shown-then-hides", true, false],
-])("live work follows the %s visibility setting through completion", (policy, liveOpen, doneOpen) => {
+  ["window", true],
+  ["strip", true],
+  ["whole", false],
+])("live work follows the %s view through completion", (openedWorkView, liveOpen) => {
   const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
   const user = { id: "human", kind: "user", text: "Start work", turn: 1 };
   const thought = { id: "thought", kind: "reasoning", text: "Consider the result", streaming: false, timestamp: 1000, turn: 1 };
   const publish = (rows: object[], busy: boolean) => {
-    view.updateRows(rows, busy, undefined, view.composerState, undefined, { ...display, liveWorkGroup: policy }, undefined, undefined);
+    view.updateRows(rows, busy, undefined, view.composerState, undefined, { ...display, openedWorkView }, undefined, undefined);
     syncVisible();
   };
   const expanded = () => String(draw().byId("chat-work-work:human").styles.get("accessibility_label")?.[0]).endsWith("expanded");
@@ -379,10 +379,23 @@ test.each([
     publish([user, thought], true);
     expect(expanded()).toBe(liveOpen);
     publish([user, thought, { id: "reply", kind: "assistant", text: "Done", timestamp: 3000, turn: 1 }], false);
-    expect(expanded()).toBe(doneOpen);
+    expect(expanded()).toBe(false);
   } finally { close(); }
 });
 
+test("a manually collapsed live group stays collapsed as work arrives", () => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
+  const user = { id: "human", kind: "user", text: "Start", turn: 1 };
+  const thought = { id: "thought", kind: "reasoning", text: "Working", streaming: true, turn: 1 };
+  try {
+    view.updateRows([user, thought], true, undefined, view.composerState, undefined, display, undefined, undefined);
+    syncVisible();
+    open(draw(), "chat-work-work:human");
+    view.updateRows([user, { ...thought, text: "Still working" }], true, undefined, view.composerState, undefined, display, undefined, undefined);
+    syncVisible();
+    expect(view.workOpen(view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts[0])).toBe(false);
+  } finally { close(); }
+});
 test("opening one work group survives re-projection without opening another", () => {
   const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
   const user = { id: "human", kind: "user", text: "Start work", turn: 1 };

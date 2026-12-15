@@ -34,6 +34,14 @@ test("opened work view defaults for old files, round-trips each choice, and reje
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("obsolete live work policy cannot invalidate a saved preferences file", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
+  const file = path.join(directory, "transcript.json");
+  try {
+    await writeFile(file, JSON.stringify({ ...arrangement, liveWorkGroup: { obsolete: true } }));
+    expect((await loadPreferences(file)).openedWorkView).toBe("strip");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 test("watches an atomic edit to shared turn and gap preferences", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");

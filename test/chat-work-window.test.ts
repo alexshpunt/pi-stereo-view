@@ -51,6 +51,18 @@ describe("work Window", () => {
     expect(window.follow).toBe(true);
   });
 
+  test("opening an item from Strip waits for layout and scrolls to its measured position", () => {
+    const scroll = handle();
+    const window = new WorkWindow(scroll, () => {});
+    window.update(["one", "two", "three"], true);
+    window.select("three");
+    window.measure("one", 30, 3);
+    window.measure("two", 40, 3);
+    expect(scroll.writes).toEqual([]);
+    window.observe(geometry(0, 400));
+    expect(scroll.writes).toEqual([76]);
+    expect(window.follow).toBe(false);
+  });
   test("renders an intrinsic clipped scroller, scrollbar and new-items button", () => {
     setScrollChange(true);
     const scroll = handle();

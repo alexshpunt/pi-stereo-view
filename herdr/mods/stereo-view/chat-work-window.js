@@ -15,6 +15,8 @@ export class WorkWindow {
     this.unseen = 0;
     this.ids = undefined;
     this.geometry = undefined;
+    this.heights = new Map();
+    this.selected = undefined;
   }
 
   /** Update item identities without counting the initial contents as new. */
@@ -24,6 +26,29 @@ export class WorkWindow {
       this.unseen += ids.filter(id => !previous.has(id)).length;
     }
     this.ids = [...ids];
+  }
+
+  /** Select a row once its preceding items have been measured by the layout. */
+  select(id) {
+    this.selected = id;
+    this.follow = false;
+    this.unseen = 0;
+    this.revealSelection();
+  }
+
+  measure(id, height, gap) {
+    if (!(height > 0)) return;
+    this.heights.set(id, height + gap);
+    this.revealSelection();
+  }
+
+  revealSelection() {
+    if (!this.selected || !this.ids || !this.geometry) return;
+    const index = this.ids.indexOf(this.selected);
+    if (index < 0 || !this.ids.slice(0, index).every(id => this.heights.has(id))) return;
+    const top = this.ids.slice(0, index).reduce((sum, id) => sum + this.heights.get(id), 0);
+    this.handle.set_offset({ x: 0, y: top });
+    this.selected = undefined;
   }
 
   /** Observe native scroll geometry; user movement takes priority over growth. */
@@ -37,6 +62,7 @@ export class WorkWindow {
     const wasFollowing = this.follow;
     const oldUnseen = this.unseen;
     this.geometry = geometry;
+    if (this.selected) { this.revealSelection(); return; }
 
     if (movedUp && !clamped) this.follow = false;
     else if (!this.follow && offset >= end - END_SLOP && previous && offset > previous.offset.y + END_SLOP) {

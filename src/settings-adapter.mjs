@@ -43,9 +43,6 @@ const GROUPS = [
     option("compactTools", "Finished tool calls", "Choose how much a completed call shows.", "compact", [choice("compact", "One line"), choice("full", "Full")], flag("compact", "full")),
     option("groupTools", "Repeated tool calls", "Combine adjacent calls to the same tool.", "group", [choice("group", "Merge"), choice("separate", "Separate")], flag("group", "separate")),
     option("nestedTree", "Codemode calls", "Show the calls a tool made, such as Codemode's, as a tree or display the raw output.", "tree", [choice("tree", "Tree"), choice("raw", "Raw output")], flag("tree", "raw")),
-    option("liveWorkGroup", "Live work group (GUI v2)", "Choose whether live work is shown in Conversation.", "hidden", [choice("hidden", "Hidden"), choice("shown", "Shown"), choice("shown-then-hides", "Shown then hides")], {
-      ...identity, fromStored: saved => ["hidden", "shown", "shown-then-hides"].includes(saved) ? saved : undefined,
-    }),
     option("openedWorkView", "Opened work view (GUI v2)", "Choose how an opened work group is displayed.", "window", [choice("window", "Window"), choice("whole", "Whole"), choice("strip", "Strip")], {
       ...identity, fromStored: saved => ["window", "whole", "strip"].includes(saved) ? saved : undefined,
     }),
