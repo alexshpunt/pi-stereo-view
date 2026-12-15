@@ -226,6 +226,55 @@ test.each(["Paper", "Ink"] as const)("worked reasoning has a shared hover band i
   } finally { close(); }
 });
 
+test.each(["Paper", "Ink"] as const)("nested Worked rows share the hover action column and have transparent resting clocks in %s", theme => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", timestamp: time, turn: 1 },
+    { id: "thought", kind: "reasoning", text: "Consider", streaming: false, timestamp: time, turn: 1 },
+    { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, startedAt: time, turn: 1 },
+    { id: "reply", kind: "assistant", text: "Done", timestamp: time, turn: 1 },
+  ];
+  const { view, draw, syncVisible, close } = renderSession(theme, 520, []);
+  try {
+    view.updateRows(rows, true, undefined, view.composerState, undefined, { ...display, showTimestamps: true, openedWorkView: "whole" }, undefined, undefined);
+    syncVisible();
+    open(draw(), "chat-work-work:human");
+    const path = (node: Element, id: string): Element[] | undefined => {
+      if (node.identifier === id) return [node];
+      for (const child of node.nodes) if (child instanceof Element) {
+        const found = path(child, id);
+        if (found) return [node, ...found];
+      }
+      return undefined;
+    };
+    const row = (tree: Element, id: string, copyId: string) => {
+      const lane = [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
+      const ancestors = path(lane, copyId)!;
+      const header = [...ancestors].reverse().find(node => [...node.walk()].some(child => child.identifier === `rpc-clock-${id}`))!;
+      const clock = header.byId(`rpc-clock-${id}`);
+      const copy = header.byId(copyId);
+      const bands = header.nodes.filter((node): node is Element => node instanceof Element && node.styles.has("absolute") && node.styles.has("bg") && node.styles.has("left") && node.styles.has("right"));
+      return { header, clock, copy, bands, ancestors };
+    };
+    const ids = [["thought", "chat-item-copy-thought"], ["tool", "chat-tool-copy-tool"]] as const;
+    for (const [id, copyId] of ids) {
+      const rest = row(draw(), id, copyId);
+      expect((rest.clock.nodes[0] as Element).styles.has("bg")).toBe(false);
+      expect(rest.bands).toHaveLength(0);
+      expect(rest.copy.styles.get("opacity")).toEqual([0]);
+      for (const target of rest.ancestors.slice(0, rest.ancestors.indexOf(rest.header) + 1).filter(node => node.handlers.has("on_hover")).slice(-2)) target.fire("on_hover", true);
+      const hot = row(draw(), id, copyId);
+      expect(hot.bands).toHaveLength(1);
+      expect(hot.bands[0].styles.get("left")).toEqual([-9]);
+      expect(hot.bands[0].styles.get("right")).toEqual([-9]);
+      expect(hot.copy.styles.get("opacity")).toEqual([1]);
+      expect(hot.ancestors.slice(hot.ancestors.indexOf(hot.header)).some(node => node.styles.get("right")?.[0] === -4)).toBe(true);
+      for (const target of hot.ancestors.slice(0, hot.ancestors.indexOf(hot.header) + 1).filter(node => node.handlers.has("on_hover")).slice(-2).reverse()) target.fire("on_hover", false);
+      expect(row(draw(), id, copyId).bands).toHaveLength(0);
+    }
+  } finally { close(); }
+});
+
 test("renders a stopped agent's message before its next thought", () => {
   const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
   const rows: HistoryRow[] = [
