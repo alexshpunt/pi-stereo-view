@@ -210,7 +210,7 @@ function shellResult(row: ToolRow) {
 }
 
 export type ToolCallHeader = { status: ToolStatus; hint: string; durationMs?: number; exitCode?: number;
-  askStatus?: "answered" | "cancelled" };
+  herdrTerminal?: string; askStatus?: "answered" | "cancelled" };
 
 /** A bounded, single-line projection of the retained arguments. Put supplied
  * options first so a long primary value cannot hide all of them. */
@@ -237,8 +237,10 @@ export function toolCallHeader(row: ToolRow): ToolCallHeader {
     }
     if (primary) parts.push(preview(args[primary] as string, HEADER_BUDGET));
   }
+  const address = row.name === "bash" ? record(row.result?.details).herdrTerminal : undefined;
+  const herdrTerminal = typeof address === "string" && address.length > 0 && address.length <= 1024 ? address : undefined;
   return { status: terminal?.status ?? row.status, hint: parts.filter(Boolean).join(" · ").slice(0, HEADER_BUDGET),
-    durationMs: terminal?.durationMs ?? row.durationMs, exitCode: terminal?.exitCode };
+    durationMs: terminal?.durationMs ?? row.durationMs, exitCode: terminal?.exitCode, ...(herdrTerminal ? { herdrTerminal } : {}) };
 }
 export type TerminalPayload = {
   shell: string; prompt: string; status: string; command?: string; output?: string;

@@ -18,7 +18,7 @@ import { Button, Scrollbar, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
 import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
 import { choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
 import { reviewBody } from "./rpc-ask-form-review.js";

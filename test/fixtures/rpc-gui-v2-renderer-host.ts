@@ -281,7 +281,11 @@ export function setRpcMountHost(options: typeof rpcMountHost = {}) {
   rpcMountCommands.length = 0;
 }
 
+let appTerminals: { address: string; state: string }[] = [];
+export function setAppTerminals(value: typeof appTerminals = []) { appTerminals = value; }
+
 export const host = {
+  terminals: () => appTerminals,
   props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s", rpcViewResults: rpcMountHost.version }),
   checking: () => rpcMountHost.checking === true,
   run: (name: string, args: unknown) => { rpcMountCommands.push({ name, args }); },

@@ -9,13 +9,11 @@ import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import * as gpuiBase from "gpui-base";
-import { agents, checking, focused, layoutOptions, props, run, setShared, shared, theme, typography, window as appWindow } from "herdr";
+import { agents, checking, focused, layoutOptions, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { isRpcPeek } from "./view-placement.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
-import { TerminalDock } from "./rpc-terminal-dock.js";
-import { createTerminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { AskStore } from "./rpc-ask-store.js";
 import { AskFormController } from "./rpc-ask-form-model.js";
 import { AskImages } from "./rpc-ask-image-transport.js";
@@ -32,6 +30,7 @@ import { createWindowKit, FormBox } from "./rpc-window-kit.js";
 import { OVERLAY_CHAT_MAX_WIDTH, OVERLAY_INSET } from "./rpc-ask-page.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
+import { bashTerminalAddress } from "./bash-terminal-link.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { createChatZoomHost, chatBlockNeedsZoom, chatToolNeedsZoom } from "./chat-overflow-zoom.js";
 import { ChatWorkCopy, WORK_COPY_CONTROL_HEIGHT, WORK_COPY_TEXT_RESERVE } from "./chat-work-copy.js";
@@ -395,19 +394,8 @@ export class RpcPreviewView {
       },
     });
     this.dockHost = new DockHost();
-    /** One focus handle per dock item, and the opener that the keyboard returns to when the popup closes. */
-    this.dockItemFocus = new Map();
     /** Focus handles of the dock's occupants by key (the ask form's options, so arrow keys can move focus between them). */
     this.dockFocus = new Map();
-    this.popupRestore = undefined;
-    this.terminalDock = new TerminalDock({
-      store: this.terminals,
-      onOpen: item => this.openTerminal(item.id, { kind: "dock", id: item.id }),
-      focusHandle: id => this.dockItemFocus.get(id),
-    });
-    const terminalPreference = this.terminalDock.preferredMode.bind(this.terminalDock);
-    this.terminalDock.preferredMode = () => this.panelAvailable() && this.panelKey && !this.panelFolded ? "strip" : terminalPreference();
-    this.dockHost.register(this.terminalDock);
     // Floating windows (window kit v1): this view is the host that places them; the occupant that owns a kind defines it.
     this.formBox = new FormBox();
     this.windowKit = createWindowKit({
@@ -441,17 +429,9 @@ export class RpcPreviewView {
     const resumeVisible = resumeStrip.visible.bind(resumeStrip);
     resumeStrip.visible = () => (!this.panelAvailable() || !this.askForm.flow()) && resumeVisible();
     this.dockHost.register(resumeStrip);
-    this.terminalPopupHost = createTerminalPopupHost({
-      store: this.terminals,
-      // The popup outlives a reconnect of the hub socket: it asks the current client every time.
-      client: () => ({ terminal: (call, fields) => this.client?.terminal(call, fields) ?? Promise.resolve(null) }),
-      typography,
-      restoreFocus: opener => { this.popupRestore = opener ?? {}; },
-    });
     this.dockMeasured = 0;
     this.dockMeasuredChat = 0;
     this.dockWasShown = false;
-    this.dockSecond = 0;
     this.restoreReloadPicture();
     this.connect();
     if (!this.historyOnly) cx.spawn(async next => {
@@ -760,8 +740,7 @@ export class RpcPreviewView {
       this.chatZoom.dispose();
       this.replyBlockActions.dispose();
       this.workCopy.dispose();
-      try { this.terminalPopupHost.dispose(); }
-      finally { this.windowKit.dispose(); }
+      this.windowKit.dispose();
     }
     for (const state of this.workWindows.values()) state.dispose();
     for (const state of this.workStrips.values()) state.dispose();
@@ -774,8 +753,6 @@ export class RpcPreviewView {
     this.activityControlFocus.clear();
     for (const handle of this.workFocus.values()) handle.release();
     this.workFocus.clear();
-    for (const handle of this.dockItemFocus.values()) handle.release();
-    this.dockItemFocus.clear();
     for (const handle of this.dockFocus.values()) handle.release();
     this.dockFocus.clear();
     this.splitToggleFocus?.release();
@@ -1912,8 +1889,6 @@ export class RpcPreviewView {
       this.reportComposerState();
       this.askAnswer?.sync();
       this.syncDock();
-      if (this.activity) this.syncDockFocus();
-      if (this.popupRestore) this.restoreTerminalFocus();
       for (const column of this.visibleColumns()) this.syncColumnScroll(column);
       if (this.activity && this.splitLayout().open && this.showActivityLabels(this.activity) !== this.activityLabels) this.wake();
       this.syncVisible();
@@ -1923,63 +1898,6 @@ export class RpcPreviewView {
       if (this.livePages?.hide()) this.wakeRich();
     }
     this.cx.timer.after(TICK_MS, () => this.tick());
-  }
-
-  /** Open the terminal popup of `id`. The opener says where the keyboard returns to when the popup closes. */
-  openTerminal(id, opener) {
-    if (this.closed) return;
-    this.popupRestore = undefined;
-    this.terminalPopupHost.open(id, opener);
-  }
-
-  /**
-   * The terminal this tool row opens (`{ id }`), when the row is a tool call of Activity that started a terminal we know of:
-   * the running one, else the last one that ended. An ended terminal the manager no longer keeps still opens, as "expired".
-   */
-  terminalLink(row) {
-    if (!this.activity || row.kind !== "tool" || !row.callId) return undefined;
-    const openId = shownRow(row, this.terminals).terminal?.openId;
-    return openId ? { id: openId } : undefined;
-  }
-
-  /** One focus handle per item of the dock, so the popup can hand the keyboard back to the item that opened it. */
-  syncDockFocus() {
-    const ids = new Set(this.terminals.dock().map(item => item.id));
-    let changed = false;
-    for (const id of ids) {
-      if (this.dockItemFocus.has(id)) continue;
-      this.dockItemFocus.set(id, this.cx.focus_handle());
-      changed = true;
-    }
-    for (const [id, handle] of this.dockItemFocus) {
-      if (ids.has(id) || this.popupRestore?.id === id) continue;
-      handle.release();
-      this.dockItemFocus.delete(id);
-      changed = true;
-    }
-    if (changed) this.wake(false);
-  }
-
-  /**
-   * The popup closed: give the keyboard back to its opener (the dock item, or the tool row's terminal action), else to the
-   * other one, else to the Activity toggle. The App does not restore the focus itself.
-   */
-  restoreTerminalFocus() {
-    const opener = this.popupRestore;
-    this.popupRestore = undefined;
-    if (!opener) return;
-    const dock = () => this.terminalDock.open && this.dockHost.shown ? this.dockItemFocus.get(opener.id) : undefined;
-    const tool = () => {
-      const row = opener.rowId ?? this.activity?.rows.find(candidate => this.terminalLink(candidate)?.id === opener.id)?.id;
-      return row === undefined ? undefined : this.activityControlFocus.get(`rpc-terminal-${row}`);
-    };
-    const order = opener.kind === "tool" ? [tool, dock] : [dock, tool];
-    for (const find of order) {
-      const handle = find();
-      if (handle) { handle.focus(); return; }
-    }
-    if (this.splitLayout().canOpen) this.splitToggleFocus.focus();
-    else this.composer?.input.focus();
   }
 
   /** Height of the dock below Activity, in logical pixels; 0 when it is not shown or sits above the composer. */
@@ -1997,7 +1915,7 @@ export class RpcPreviewView {
         : Math.max(0, this.height - (this.splitFooterHeight ?? 0) - (this.floatingComposer ? HISTORY_COMPOSER_GAP : 0));
   }
 
-  /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
+  /** Keep the dock's measurements in sync when it appears or disappears. */
   syncDock() {
     this.askOccupant?.syncBodyScroll();
     if (!this.activity) return;
@@ -2008,11 +1926,6 @@ export class RpcPreviewView {
       this.wake();
       return;
     }
-    if (!shown) return;
-    const second = Math.floor(Date.now() / 1000);
-    if (second === this.dockSecond) return;
-    this.dockSecond = second;
-    this.wake(false);
   }
 
   dockViewportHeight() {
@@ -2692,13 +2605,19 @@ export class RpcPreviewView {
         ...["jump", "copy", "terminal", "disclosure"].map(action => this.activityControlFocus.get(`rpc-${action}-${row.id}`))]);
   }
 
+  terminalLink(row) {
+    const current = this.receivedTools.get(row.id) ?? row;
+    return current.kind === "tool" && current.name === "bash" && current.herdrTerminal
+      ? bashTerminalAddress(current, terminals()) : undefined;
+  }
+
   activityActionWidth(row) {
     const go = this.canGoTo(row, "button");
     const copySlot = this.display?.showCopyButtons !== false || (row.kind === "tool" && go);
     return ACTION_HEIGHT * (Number(copySlot) + Number(go) + Number(!!this.terminalLink(row)));
   }
 
-  /** Opens the popup of the terminal this tool call started (mockup preset 2). */
+  /** Open the live terminal in the App's native peek. */
   terminalButton(row, t, parent, visible = true) {
     const id = `rpc-terminal-${row.id}`;
     const button = Button.new(id).flex_none().size(ACTION_HEIGHT)
@@ -2707,7 +2626,7 @@ export class RpcPreviewView {
       .on_click((_event, cx) => {
         cx.stop_propagation();
         const current = this.terminalLink(row);
-        if (current) this.openTerminal(current.id, { kind: "tool", id: current.id, rowId: row.id });
+        if (current) run("terminal.peek", { terminal: current });
       })
       .child(this.actionWell("terminal", t, id, parent, undefined, false, visible));
     this.keyboardFocus(button, id, el => el.border_2().border_color(t.accent));
@@ -3406,7 +3325,7 @@ export class RpcPreviewView {
     const reserved = actionWidth ? actionWidth + endInset : 0;
     // Keep metric wrapping stable. At rest only the argument can use the
     // action lane; on hover or focus it is measured with the lane removed.
-    const firstLineEndInset = column === this.chat || inWork ? 2 * ACTION_HEIGHT + endInset : showActions ? reserved : 0;
+    const firstLineEndInset = column === this.chat || inWork ? (2 + Number(!!this.terminalLink(row))) * ACTION_HEIGHT + endInset : showActions ? reserved : 0;
     const firstLineActionOverlay = column === this.chat || inWork ? 0 : showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false, column);
     const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay,
@@ -3481,6 +3400,14 @@ export class RpcPreviewView {
     const size = this.chatToolWidths.get(row.id);
     const overflow = size && chatToolNeedsZoom(size.natural, size.available);
     const controls = h_flex().flex_none().items_center();
+    if (this.terminalLink(row)) controls.child(Button.new(`chat-terminal-${row.id}`).size(ACTION_HEIGHT).flex_none()
+      .rounded(TOOL_RADIUS).cursor_pointer().opacity(visible ? 1 : 0).accessibility_label("Open terminal").tooltip("Open terminal")
+      .hover(el => el.bg(actionTheme.hover)).focus_visible(el => el.opacity(1).border_2().border_color(t.accent))
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        const address = this.terminalLink(row);
+        if (address) run("terminal.peek", { terminal: address });
+      }).child(svg("mods/stereo-view/icons/terminal.svg").size(ICON).text_color(t.muted)));
     if (overflow) controls.child(Button.new(`rpc-chat-tool-zoom-${row.id}`).size(ACTION_HEIGHT).flex_none()
       .rounded(TOOL_RADIUS).cursor_pointer().opacity(visible ? 1 : 0).accessibility_label(`Zoom ${row.name}`)
       .hover(el => el.bg(actionTheme.hover)).on_click((_event, cx) => {
@@ -4332,7 +4259,7 @@ export class RpcPreviewView {
         this.activityControlFocus.has(`rpc-disclosure-${id}`),
         this.activityControlFocus.has(`rpc-copy-${id}`),
         this.activityControlFocus.has(`rpc-jump-${id}`),
-        this.activityControlFocus.has(`rpc-terminal-${id}`), this.terminalLink(row)?.id ?? null,
+        this.activityControlFocus.has(`rpc-terminal-${id}`), this.terminalLink(row) ?? null,
         rowMetric ? metricBudget : null, !!rowMetric && (row.kind === "tool" || open) && this.activityLabels,
         activity ? shownRowKey(row, this.terminals) : null,
         askRow?.askStatus, askRow?.hint,
@@ -4343,7 +4270,7 @@ export class RpcPreviewView {
         row.chatParts ? [this.chatControlsRevision, this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
           this.workFocus.has(part.id), this.workOpen(part) || part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
           part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.expanded.has(`plannotator-more:${member.id}`),
-            this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
+            this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member), this.terminalLink(member) ?? null])]
           : part.kind === "communication" ? [part.id, this.communicationOpen(part), this.workHover === part.id, this.workFocus.has(part.id),
             part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.expanded.has(`plannotator-more:${member.id}`), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
           : [part.id, this.rowVersion(part), this.expanded.has(part.id), this.turnHover.highlightsRow(part), this.activityControlsVisible(part)])] : null,

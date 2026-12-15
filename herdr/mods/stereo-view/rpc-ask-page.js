@@ -11,7 +11,7 @@ import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep } from "./rpc-ask-form-model.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { editorBox } from "./rpc-ask-form-question.js";

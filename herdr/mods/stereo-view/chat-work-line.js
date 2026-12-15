@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { rpcFold } from "./rpc-fold.js";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { paintRole } from "./rpc-typography.js";
 import { formatWorkDuration, workDotFrame, workDurationCells } from "./chat-work-line-model.js";
 

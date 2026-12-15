@@ -6,8 +6,6 @@ import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 // @ts-expect-error The Herdr mod ships as JavaScript.
 import { windowKitCopy } from "../herdr/mods/stereo-view/rpc-window-kit.js";
 // @ts-expect-error The Herdr mod ships as JavaScript.
-import { terminalPopupHost } from "../herdr/mods/stereo-view/rpc-terminal-popup-host.js";
-// @ts-expect-error The Herdr mod ships as JavaScript.
 import { stereoViewShown } from "../herdr/mods/stereo-view/view-placement.js";
 
 const app = vi.hoisted(() => ({
@@ -226,11 +224,7 @@ test("a closed relay cannot strand the peek's child windows or change the tab's 
   try {
     expect(old.sent[0]).toEqual({ op: "subscribe", writable: true });
     const tabWindow = windowFor(tab, "Tab answer");
-    tab.view.openTerminal("tab-term");
-    const tabPopup = [...app.opened.keys()].at(-1)!;
     const peekWindow = windowFor(old, "Peek answer");
-    old.view.openTerminal("peek-term");
-    const peekPopup = [...app.opened.keys()].at(-1)!;
     const kit = old.view.windowKit;
     kit.place("answer", { x: 25, y: 30, w: 600, h: 500 });
     const lastPeekWindow = [...app.opened.keys()].at(-1)!;
@@ -238,8 +232,6 @@ test("a closed relay cannot strand the peek's child windows or change the tab's 
     const copy = (overlay: string) => windowKitCopy(tab.cx, { ...app.opened.get(overlay)?.props, overlay });
     expect(copy(tabWindow).def.title).toBe("Tab answer");
     expect(copy(lastPeekWindow).def.title).toBe("Peek answer");
-    expect(terminalPopupHost(tabPopup).store).toBe(tab.view.terminals);
-    expect(terminalPopupHost(peekPopup).store).toBe(old.view.terminals);
 
     const disposeLivePage = vi.fn();
     const disposeHistorySearch = vi.fn();
@@ -250,11 +242,9 @@ test("a closed relay cannot strand the peek's child windows or change the tab's 
     expect(disposeHistorySearch).toHaveBeenCalledOnce();
     expect(old.view.historySearch).toBeUndefined();
     expect(disposeLivePage).toHaveBeenCalledWith(true);
-    expect([...app.opened.keys()]).toEqual([tabWindow, tabPopup]);
+    expect([...app.opened.keys()]).toEqual([tabWindow]);
     expect(copy(lastPeekWindow)).toBeUndefined();
-    expect(terminalPopupHost(peekPopup)).toBeUndefined();
     expect(copy(tabWindow).def.title).toBe("Tab answer");
-    expect(terminalPopupHost(tabPopup)?.store).toBe(tab.view.terminals);
     expect(tab.kill).not.toHaveBeenCalled();
   } finally {
     try { old.view.close(); } finally { tab.view.close(); }
