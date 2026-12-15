@@ -79,6 +79,8 @@ const PREVIOUS_CONTROL = "stereo_preview_focus_previous";
 const SPLIT_TOGGLE = "rpc-activity-toggle";
 const DIVIDER_RULE = 1;
 const HISTORY_COMPOSER_GAP = 14;
+const COMPOSER_FADE_HEIGHT = 18;
+const COMPOSER_FADE_SIDE = 20;
 const SHARED_HISTORY_FADE_HEIGHT = 56;
 const TOP_HISTORY_FADE_HEIGHT = 14; // Soften the first partially visible line.
 const DIVIDER_DOUBLE_GAP = 1.5; // About two native pixels at 150% display scale.
@@ -1417,10 +1419,16 @@ export class RpcPreviewView {
   rowGap(column, index, activity = column === this.activity) {
     const row = column.rows[index];
     const next = column.rows[index + 1];
-    if (!next) return this.activity
-      ? Math.max(0, Math.ceil(this.bodyRole(this.chat).lineHeightDip) - this.turnBlockPadding(column, index).bottom
-        - (activity ? ACTIVITY_TAIL_INK_CLEARANCE : CHAT_TAIL_INK_CLEARANCE))
-      : TAIL_SPACE;
+    if (!next) {
+      if (this.activity && !activity && this.floatingComposer) {
+        return Math.max(0, (this.splitFooterHeight ?? 0) + COMPOSER_FADE_HEIGHT
+          - this.turnBlockPadding(column, index).bottom);
+      }
+      return this.activity
+        ? Math.max(0, Math.ceil(this.bodyRole(this.chat).lineHeightDip) - this.turnBlockPadding(column, index).bottom
+          - (activity ? ACTIVITY_TAIL_INK_CLEARANCE : CHAT_TAIL_INK_CLEARANCE))
+        : TAIL_SPACE;
+    }
     if (this.turnGap(column, index + 1)) return 0;
     if (this.activity) {
       if (!activity) return CHAT_INSIDE_TURN;
@@ -1749,7 +1757,7 @@ export class RpcPreviewView {
   /** The visible height of one history list. The dock takes its share from Activity only. */
   viewportHeight(column) {
     return column === this.activity ? Math.max(0, this.height - this.dockHeight())
-      : Math.max(0, this.height - (this.splitFooterHeight ?? 0));
+      : Math.max(0, this.height - (this.floatingComposer ? 0 : this.splitFooterHeight ?? 0));
   }
 
   /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
@@ -3835,6 +3843,19 @@ export class RpcPreviewView {
     return fade.h(height);
   }
 
+  /** The scrollable Chat continues behind the editor, fading into the pane at its edges. */
+  composerFade(t, width) {
+    const footerHeight = this.splitFooterHeight ?? 0;
+    const transparent = `${t.background.slice(0, 7)}00`;
+    const veil = `${t.background.slice(0, 7)}cc`;
+    const gradient = (angle, from, to) => window.paint_path(RECT_SHAPE, Background.linear_gradient(angle, from, to)).absolute();
+    return div().absolute().bottom_0().left_0().w(width).h(footerHeight + COMPOSER_FADE_HEIGHT)
+      .child(gradient(HISTORY_FADE_ANGLE, transparent, veil).top_0().left_0().w_full().h(COMPOSER_FADE_HEIGHT))
+      .child(gradient(HISTORY_FADE_ANGLE, veil, veil).bottom_0().left_0().w_full().h(footerHeight))
+      .child(gradient(GRADIENT_RIGHT, t.background, transparent).bottom_0().left_0().w(COMPOSER_FADE_SIDE).h(footerHeight))
+      .child(gradient(GRADIENT_LEFT, t.background, transparent).bottom_0().right_0().w(COMPOSER_FADE_SIDE).h(footerHeight));
+  }
+
   topHistoryFade(t) {
     return paintTopScrollFade(t.background, this.height);
   }
@@ -4129,7 +4150,14 @@ export class RpcPreviewView {
       const chatContentWidth = chatWidth - laneWidth;
       // The ordinary draft and the send menu belong to Chat. Keep global Pi
       // dialogs and the Ask answer editor in their existing full-width lane.
-      embeddedFooter = !!(split.open && footer && (!this.dialog.dialog || panelDialog) && (this.historyOnly || (this.composer && !this.composer.answering?.())));
+      const floatingComposer = !!(footer && this.composer && !this.historyOnly && !this.composer.answering?.()
+        && (!this.dialog.dialog || panelDialog) && (split.open || !this.dockHost.shown));
+      if (this.floatingComposer !== floatingComposer) {
+        this.floatingComposer = floatingComposer;
+        this.splitFooterHeight = 0;
+        this.rebuildPositions(this.chat);
+      }
+      embeddedFooter = floatingComposer || !!(split.open && footer && (!this.dialog.dialog || panelDialog) && this.historyOnly);
       if (embeddedFooter) footerRow = null;
       if (!embeddedFooter) this.splitFooterHeight = 0;
       const chatJump = this.jumpState(this.chat);
@@ -4139,7 +4167,7 @@ export class RpcPreviewView {
       chatDock = split.open ? null : this.renderDock("chat", t);
       const chatColumn = v_flex().w(chatContentWidth).h_full().flex_none().min_h(0)
         .child(div().flex_1().min_h(0).w_full().child(this.renderColumn(this.chat, t, chatJump)));
-      if (embeddedFooter) chatColumn.child(div().flex_none().w_full().on_size_change(({ height }) => {
+      if (embeddedFooter && !floatingComposer) chatColumn.child(div().flex_none().w_full().on_size_change(({ height }) => {
         const next = height / this.type.zoom;
         if (this.splitFooterHeight === next) return;
         this.splitFooterHeight = next;
@@ -4168,10 +4196,9 @@ export class RpcPreviewView {
       }
       area.child(history);
       if (footer !== null && this.height > 0) {
-        if (split.open) {
-          if (chatJump) area.child(this.historyFade(t, 0, chatContentWidth, embeddedFooter ? this.splitFooterHeight : 0));
-          if (activityJump) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
-        } else if (chatJump) area.child(this.historyFade(t, 0, chatContentWidth));
+        if (floatingComposer) area.child(this.composerFade(t, chatContentWidth));
+        else if (chatJump) area.child(this.historyFade(t, 0, chatContentWidth, embeddedFooter ? this.splitFooterHeight : 0));
+        if (split.open && activityJump) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
       }
       if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatContentWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
@@ -4183,6 +4210,14 @@ export class RpcPreviewView {
       if (split.open && (!this.panelKey || this.panelFolded) && this.activity.rows.length && this.viewportHeight(this.activity) > 0) area.child(div().absolute().top_0().left(chatWidth + DIVIDER_WIDTH)
         .right_0().h(this.viewportHeight(this.activity))
         .child(paintLogicalScrollbar(this, this.activity, t, this.viewportHeight(this.activity))));
+      if (floatingComposer) area.child(div().absolute().bottom_0().left_0().w(chatContentWidth)
+        .on_size_change(({ height }) => {
+          const next = height / this.type.zoom;
+          if (this.splitFooterHeight === next) return;
+          this.splitFooterHeight = next;
+          this.rebuildPositions(this.chat);
+          this.wake();
+        }).child(footer.bg(`${t.background.slice(0, 7)}00`)));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
       // and its jump control, and moves nothing under it: it takes no room in the dock and the history keeps its size.
       if (this.dockHost.overlayShown) {
