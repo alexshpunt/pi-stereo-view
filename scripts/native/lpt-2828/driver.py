@@ -118,6 +118,12 @@ def run_case():
         zoom = case.uia_retry("Close preview", lambda nodes: len(nodes) == 1, 15)
         check("Tall terminal output opens its preview", len(zoom) == 1, zoom)
         case.shot("terminal-zoom", full=True)
+        # Inspect the row's copy menu in the zoom header without using the clipboard.
+        close = zoom[0]
+        case.app.do("ui.pointer", action="click", button="right", x=close["left"] - 15,
+                    y=(close["top"] + close["bottom"]) // 2, settle_ms=500)
+        case.shot("terminal-zoom-copy-menu", full=True)
+        case.key("escape")
         # WM_MOUSEHWHEEL moves the unwrapped preview horizontally, without
         # depending on a particular scrollbar thumb width.
         win = case.app.window
