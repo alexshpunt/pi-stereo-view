@@ -142,6 +142,45 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
     expect(alive(watchdogs[0].pid)).toBe(true);
   });
 
+  it("retires only stale revisions of the requested package, including missing revision metadata", async () => {
+    const root = mkdtempSync(join(tmpdir(), "broker-revision-scope-"));
+    directories.push(root);
+    const packageRoot = join(root, "package");
+    const revisions = ["a".repeat(40), "b".repeat(40), "b".repeat(40), "b".repeat(40), "b".repeat(40)];
+    const log = join(root, "started.jsonl");
+    const modules = revisions.map(revision => {
+      const source = join(packageRoot, "revisions", revision, "src");
+      mkdirSync(source, { recursive: true });
+      const module = join(source, "broker.mjs");
+      writeFileSync(module, `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid,parent:process.ppid})+"\\n");\nsetInterval(()=>{},1000);\n`);
+      return module;
+    });
+    const endpoints = revisions.map((_, i) => join(root, `core-${i}`));
+    endpoints.forEach(endpoint => writeFileSync(endpoint, ""));
+    const runtimeDirectories = endpoints.map(brokerDirectory);
+    directories.push(...runtimeDirectories);
+    const watchdogs = runtimeDirectories.map((directory, i) => {
+      const watchdog = startWatchdog({ directory, key: "c".repeat(64), brokerModule: modules[i], heartbeatMs: 50, timeoutMs: 500, restartMs: 50 });
+      track(watchdog.pid);
+      return watchdog;
+    });
+    const ownerFiles = runtimeDirectories.map(directory => join(directory, `${"c".repeat(64)}.lock.owner`));
+    const owners = await Promise.all(ownerFiles.map(path => until(() => {
+      try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; }
+    })));
+    await until(() => rows(log).length === 5);
+    for (const row of rows(log)) owned.add(row.pid);
+    delete owners[2].revision;
+    delete owners[3].packageRoot;
+    owners[4].revision = 42;
+    for (const index of [2, 3, 4]) writeFileSync(ownerFiles[index], JSON.stringify(owners[index]));
+    const script = fileURLToPath(new URL("../scripts/shared-broker-restart.mjs", import.meta.url));
+    await exec(process.execPath, [script, "--package-root", packageRoot, "--except-revision", revisions[0]]);
+    await until(() => !alive(watchdogs[1].pid) && !alive(watchdogs[2].pid) && !alive(watchdogs[4].pid));
+    expect(alive(watchdogs[0].pid)).toBe(true);
+    expect(alive(watchdogs[3].pid)).toBe(true);
+  });
+
   it("kills an unresponsive watchdog after the grace period", async () => {
     const directory = mkdtempSync(join(tmpdir(), "broker-restart-hung-"));
     directories.push(directory);
