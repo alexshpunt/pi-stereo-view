@@ -93,6 +93,7 @@ export class WorkWindow {
 export function renderWorkWindow({ div, Button, Scrollbar }, state, { id, body, maxHeight, theme, role }) {
   const scrollId = `chat-work-window-${id}`;
   const viewport = div().id(scrollId).relative().w_full().min_w(0).max_h(maxHeight)
+    .role("group").accessibility_label("Work window")
     .overflow_y_scroll().track_scroll(state.handle).child(body);
   if (typeof viewport.on_scroll_change === "function") viewport.on_scroll_change(geometry => state.observe(geometry));
 

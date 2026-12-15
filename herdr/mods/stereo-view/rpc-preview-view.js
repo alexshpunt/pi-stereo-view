@@ -98,8 +98,7 @@ const GRADIENT_LEFT = 270;
 const SKELETON_HEIGHT = 8, SKELETON_RADIUS = 3, SKELETON_OPACITY = 0.35;
 const SKELETON_CLOCK_WIDTH = 56, SKELETON_USAGE_WIDTH = 96, SKELETON_BODY_WIDTH = 180, SKELETON_TOOL_WIDTH = 64;
 const GAP = 20; // Space between messages; adjacent tool rows have their own compact rhythm.
-const WORK_FRAME_MAX_HEIGHT = 220; // Maximum height of an opened Window, including its frame and header.
-const WORK_FRAME_CHROME = 24; // Frame borders, body insets and header vertical padding.
+const WORK_WINDOW_BODY_MAX_HEIGHT = 220; // Maximum height of the scrollable body, excluding the header.
 const STICKY_WORK_CONTROL_HEIGHT = 24; // Segmented controls include their border.
 const STICKY_WORK_HEADER_PADDING = 12; // Header's two vertical insets.
 const PART_GAP = 6;
@@ -1251,7 +1250,7 @@ export class RpcPreviewView {
         }
         if (state.selected) { windowState.select(state.selected); state.selected = undefined; }
         body = renderWorkWindow({ div, Button, Scrollbar }, windowState, { id: work.id, body: content,
-          maxHeight: Math.max(0, WORK_FRAME_MAX_HEIGHT - Math.max(role.lineHeightDip, STICKY_WORK_CONTROL_HEIGHT) - WORK_FRAME_CHROME),
+          maxHeight: WORK_WINDOW_BODY_MAX_HEIGHT,
           theme: t, role });
       } else body = this.workBody(column, work, t, innerWidth, fill, ctx, mono);
     }

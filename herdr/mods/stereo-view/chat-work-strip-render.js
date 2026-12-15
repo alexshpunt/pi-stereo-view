@@ -109,7 +109,8 @@ export function renderWorkStrip({ div, v_flex }, state, { id, items, activity, l
     content.child(row);
   }
   const viewport = div().id(`chat-work-strip-${id}`).relative().w_full().min_w(0)
-    .h(frame.height).overflow_hidden().on_hover(hovered => state.hover(hovered)).child(content);
+    .h(frame.height).role("group").accessibility_label("Work strip")
+    .overflow_hidden().on_hover(hovered => state.hover(hovered)).child(content);
   if (frame.offset > 0 && topFade) viewport.child(topFade);
   return viewport;
 }
