@@ -9,6 +9,7 @@ const DIGITS = "0123456789";
 const DOT_SIZE = 3;
 const DOT_GAP = 2.5;
 const DOT_BASELINE_RISE = 3; // Align shape bottoms with the text baseline, not the flex box bottom.
+const FOLD_BASELINE_RISE = 2; // The shared fold box's own one-DIP offset would otherwise drop it below the text.
 const BODY_RADIUS = 6;
 const BODY_RAIL = 2;
 
@@ -108,8 +109,9 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
     heading.child(ink.child(segment.text + trailingSpace));
   }
   if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, weight));
-  if (open) heading.child(h_flex().ml(6).items_center().child(rpcFold({ h_flex, svg }, true, t.foreground)));
   if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).child(dots(t, frame, hovered)));
+  if (open) heading.child(h_flex().ml(role.sizeDip * 0.3).relative().top(-FOLD_BASELINE_RISE)
+    .child(rpcFold({ h_flex, svg }, true, t.foreground)));
 
   const root = v_flex().w_full().min_w(0).items_start().child(heading);
   if (open) {
