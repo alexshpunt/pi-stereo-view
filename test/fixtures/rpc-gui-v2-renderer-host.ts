@@ -11,7 +11,11 @@ let nativeSummaryFit = false;
 let textViewTypography = true;
 let scrollChange = false;
 let userScroll = false;
-export function setUserScroll(supported: boolean) { userScroll = supported; }
+let cancelPendingScroll = false;
+export function setUserScroll(supported: boolean, cancelSupported = supported) {
+  userScroll = supported;
+  cancelPendingScroll = cancelSupported;
+}
 let nativeTextViewMaxLines = false;
 let oldTextViewBridge = false;
 export function setTextViewTypography(supported: boolean) { textViewTypography = supported; }
@@ -208,7 +212,7 @@ function scrollHandle() {
     scroll_to_offset: () => {},
     scroll_to_item: () => {},
     scroll_to_bottom: () => {},
-    ...(userScroll ? { cancel_pending_scroll: () => {} } : {}),
+    ...(cancelPendingScroll ? { cancel_pending_scroll: () => {} } : {}),
     release: () => {},
   };
 }
