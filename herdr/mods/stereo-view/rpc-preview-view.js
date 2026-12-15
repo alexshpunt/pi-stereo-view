@@ -2680,6 +2680,7 @@ export class RpcPreviewView {
       .items_center().child(this.activityClock(clock, t, row, true, surface, column)));
     const actions = inWork
       ? this.workCopy.itemButton(row, { ...t, hover: rpcActionLayers(t, surface ?? base).hot }, this.chatToolHover === row.id)
+        .relative().right(-NESTED_HOVER_INSET)
       : this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr, column);
     if (actions) header.child(actions);
     this.watchTurnPointer(header, row, "header", row.id, false, inWork);
