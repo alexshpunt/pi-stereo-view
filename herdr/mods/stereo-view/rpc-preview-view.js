@@ -3852,6 +3852,7 @@ export class RpcPreviewView {
     return div().absolute().bottom_0().left_0().w(width).h(footerHeight + COMPOSER_FADE_HEIGHT)
       .child(gradient(HISTORY_FADE_ANGLE, transparent, veil).top_0().left_0().w_full().h(COMPOSER_FADE_HEIGHT))
       .child(gradient(HISTORY_FADE_ANGLE, veil, veil).bottom_0().left_0().w_full().h(footerHeight))
+      .child(gradient(HISTORY_FADE_ANGLE, veil, t.background).bottom_0().left_0().w_full().h(Math.min(footerHeight, COMPOSER_FADE_HEIGHT)))
       .child(gradient(GRADIENT_RIGHT, t.background, transparent).bottom_0().left_0().w(COMPOSER_FADE_SIDE).h(footerHeight))
       .child(gradient(GRADIENT_LEFT, t.background, transparent).bottom_0().right_0().w(COMPOSER_FADE_SIDE).h(footerHeight));
   }
@@ -4216,6 +4217,7 @@ export class RpcPreviewView {
           if (this.splitFooterHeight === next) return;
           this.splitFooterHeight = next;
           this.rebuildPositions(this.chat);
+          if (this.chat.follow && this.historyLoadComplete && !this.chat.reflowAnchor) this.glideToEnd(this.chat);
           this.wake();
         }).child(footer.bg(`${t.background.slice(0, 7)}00`)));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade
