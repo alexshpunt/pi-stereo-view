@@ -183,10 +183,10 @@ function sectionBlockField(row, block, key, argument = false) {
 export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, options = {}) {
   const scoped = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
   const text = block.kind === "diff" ? block.rows.map(line => line.text).join("\n") : block.text ?? "";
-  const wrapField = (content, surface, header) => !ctx.fieldBlock || options.sectionField || block.kind === "image" || !block.field
+  const wrapField = (content, surface, header, inline = false) => !ctx.fieldBlock || options.sectionField || block.kind === "image" || !block.field
     ? header ? gpui.v_flex().w_full().min_w(0).child(header).child(content) : content
     : ctx.fieldBlock({ id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (options.argument ? "Argument" : "Tool output"),
-      text, content, header, field: block.field,
+      text, content, header, inline, field: block.field,
       ...(surface ? { surface } : {}) }, ctx, row);
   return paintToolBlockContent(gpui, row, block, key, scoped, plainHtml, { ...options, wrapField });
 }
@@ -367,14 +367,14 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
   }
 
   if (caption && argument && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
-    const free = panelWidth - (ctx.fieldBlock && !sectionField ? 2 * 22 + PANEL_INSET : 0) - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
+    const free = panelWidth - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
     const cells = Math.floor(free / advance);
     if (cells > 0 && (block.path || stringWidth(value || "(empty)") <= cells)) {
       const inline = inlineArgument(gpui, name, ctx, {
         caption, value: (block.path ? fitPath(value, cells) : value) || "(empty)",
         tooltip: block.path ? value : undefined, color: colors.metadata, monoSize, monoFamily,
       });
-      return ctx.fieldBlock ? wrapField(div(), ctx.toolSurface ?? t.surface, inline) : inline;
+      return ctx.fieldBlock ? wrapField(inline, ctx.toolSurface ?? t.surface, undefined, true) : inline;
     }
   }
 

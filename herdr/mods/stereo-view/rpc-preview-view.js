@@ -1,6 +1,6 @@
 import { callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
 import { DETAIL_DISCLOSURE_GAP, detailActionEnd } from "./tool-renderers/detail-group.js";
-import { fitImage, toolCardSurface } from "./tool-renderers/presentation.js";
+import { fitImage, toolCardSurface, toolHoverSurface } from "./tool-renderers/presentation.js";
 import { openAskImage, openToolImage } from "./tool-renderers/image-dialog.js";
 import { PANEL_INSET } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
@@ -3438,7 +3438,7 @@ export class RpcPreviewView {
   }
 
   toolFieldBlock(row, block, ctx, t, column) {
-    const { id, title, text, content, header, field, section } = block;
+    const { id, title, text, content, header, field, section, inline } = block;
     const key = `${column === this.chat ? "chat" : "activity"}/${row.id}/${id}`;
     const copyId = `rpc-tool-field-copy-${key}`;
     const load = async () => {
@@ -3454,7 +3454,7 @@ export class RpcPreviewView {
       .on_hover(active => {
         const next = active ? key : this.chatBlockHover === key ? undefined : this.chatBlockHover;
         if (next !== this.chatBlockHover) { this.chatBlockHover = next; this.chatControlsRevision++; ctx.wake(); }
-      }).when(!section, el => el.child(div().w_full().min_w(0).h(24).flex().items_center().pr(2 * 22 + PANEL_INSET)
+      }).when(!section && !inline, el => el.child(div().w_full().min_w(0).h(24).flex().items_center().pr(2 * 22 + PANEL_INSET)
         .when(!!header, el => el.child(header))))
       .child(content);
     if (hovered) {
@@ -3476,8 +3476,11 @@ export class RpcPreviewView {
           });
         }).child(svg("mods/stereo-view/icons/find.svg").size(12));
       // The field box is attached to the panel, not its label or section spacing.
-      box.child(h_flex().absolute().right(PANEL_INSET).top(1)
-        .rounded(6).bg(t.hover).child(zoom).child(copy));
+      const plate = toolHoverSurface(t, block.surface ?? ctx.toolSurface ?? t.surface);
+      box.child(h_flex().absolute().right(PANEL_INSET)
+        .when(inline, el => el.top_0().bottom_0().items_center())
+        .when(!inline, el => el.top(1))
+        .child(h_flex().rounded(6).bg(plate).child(zoom).child(copy)));
     }
     return box;
   }
