@@ -277,9 +277,14 @@ export class RpcPreviewView {
     this.errorDetails = new Map();
     this.closedReasoning = new Set();
     this.workStates = new Map();
-    this.chatZoom = createChatZoomHost();
+    const reportCopyError = (error, cx) => {
+      this.copyError = error?.message ?? "Could not copy this item.";
+      this.wake();
+      cx.timer.after(COPY_FEEDBACK_MS, () => { this.copyError = null; this.wake(); });
+    };
+    this.chatZoom = createChatZoomHost(reportCopyError);
     this.chatControlsRevision = 0;
-    this.workCopy = new ChatWorkCopy(() => this.client, () => { this.chatControlsRevision++; this.wake(); });
+    this.workCopy = new ChatWorkCopy(() => this.client, () => { this.chatControlsRevision++; this.wake(); }, reportCopyError);
     this.chatBlockHeights = new Map();
     this.chatBlockSnapshots = new Map();
     this.chatBlockHover = undefined;

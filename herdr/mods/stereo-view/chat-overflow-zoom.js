@@ -26,7 +26,7 @@ export const chatZoomHost = overlay => hosts.get(overlay);
  * Call refresh whenever the source view renders. It pushes changed streaming text
  * into the overlay; read must resolve the current source, not a captured snapshot.
  */
-export function createChatZoomHost() {
+export function createChatZoomHost(reportCopyError) {
   let overlay;
   let entry;
   return {
@@ -36,7 +36,7 @@ export function createChatZoomHost() {
       const id = openOverlay({ mod: "stereo-view", kind: "dialog", frame: "none", width: 1, height: 1,
         props: { chatOverflowZoom: true } });
       overlay = id;
-      entry = { read, snapshot, serial: JSON.stringify(snapshot), notify: undefined, closed() {
+      entry = { read, snapshot, reportCopyError, serial: JSON.stringify(snapshot), notify: undefined, closed() {
         if (overlay !== id) return;
         hosts.delete(id);
         overlay = undefined;
@@ -103,11 +103,15 @@ export class ChatOverflowZoom {
         next.timer.after(COPY_FEEDBACK_MS, timer => {
           if (this.active && this.feedback === expected) { this.feedback = ""; timer.notify(); }
         });
-      } catch {
+      } catch (error) {
         if (!this.active) return;
         this.feedback = "Copy failed";
         this.menuOpen = false;
+        this.host.reportCopyError(error, next);
         next.notify();
+        next.timer.after(COPY_FEEDBACK_MS, timer => {
+          if (this.active && this.feedback === "Copy failed") { this.feedback = ""; timer.notify(); }
+        });
       }
     });
   }
