@@ -51,6 +51,10 @@ def run_case(theme):
     except Exception as error:
         check(f"[{theme}] native scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})
         try:
+            capture.json_file(case.dir / "uia-failure.json", case.uia("*"))
+        except Exception:
+            pass
+        try:
             case.shot("failure", full=True)
             capture.json_file(case.dir / "final-probe.json", case.probe())
         except Exception:

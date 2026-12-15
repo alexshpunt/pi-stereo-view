@@ -29,7 +29,7 @@ out="$PI_NATIVE_WINDOWS_TMP/chat-layout"
 save() {
   status=$?
   if [[ -d $out ]]; then
-    for name in native crops asserts.json asserts.log driver.log driver.stdout.txt driver.stderr.txt paper-wide/final-probe.json; do
+    for name in native crops asserts.json asserts.log driver.log driver.stdout.txt driver.stderr.txt paper-wide/final-probe.json paper-wide/uia-failure.json ink-wide/uia-failure.json; do
       if [[ -e "$out/$name" ]]; then mkdir -p "$PI_NATIVE_RESULT_DIR/$(dirname "$name")"; cp -a "$out/$name" "$PI_NATIVE_RESULT_DIR/$name"; fi
     done
   fi
