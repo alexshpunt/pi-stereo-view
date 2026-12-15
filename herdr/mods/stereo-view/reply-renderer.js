@@ -95,6 +95,7 @@ export function createReplyRenderer({ div, h_flex, v_flex, TextView }, deps) {
       let element;
       if (typeof part === "string") {
         element = renderMarkdown(TextView, `stereo-rich-reply-${item.id}-${i}${textKey ? `-${textKey}` : ""}`, part, ctx);
+        if (ctx.replyBlockActions) element = ctx.replyBlockActions(element, `${item.id}/${i}`);
       } else if (part.diagram) {
         element = renderDiagram(entry, item, part, width, ctx);
       } else if (part.livePage) {

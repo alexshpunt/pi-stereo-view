@@ -8,6 +8,7 @@ import { ToolDetailState } from "./tool-renderers/detail-state.js";
 import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import * as gpuiBase from "gpui-base";
 import { agents, checking, focused, layoutOptions, props, run, setShared, shared, theme, typography, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { isRpcPeek } from "./view-placement.js";
@@ -42,6 +43,8 @@ import { RpcStartupView } from "./rpc-startup-view.js";
 import { estimateNotice, renderNotice } from "./rpc-f-notice.js";
 import { ToolDetailsCache } from "./tool-renderers/cache.js";
 import { createReplyRenderer, renderInertMarkdown } from "./reply-renderer.js";
+import { replyParts } from "./rich-replies.js";
+import { ChatReplyBlockActions } from "./chat-reply-block-actions.js";
 import { ReplyDiagrams, diagramFonts } from "./reply-diagrams.js";
 import { ReplyLivePages } from "./reply-live-pages.js";
 import { collectImage, publishImage } from "./publish-image.js";
@@ -284,6 +287,8 @@ export class RpcPreviewView {
     this.chatZoom = createChatZoomHost(reportCopyError);
     this.chatControlsRevision = 0;
     this.workCopy = new ChatWorkCopy(() => this.client, () => { this.chatControlsRevision++; this.wake(); }, reportCopyError);
+    this.replyBlockActions = new ChatReplyBlockActions(gpuiBase.TextViewBlockActionsHandle, this.workCopy, this.chatZoom,
+      callback => this.cx.timer.after(0, callback));
     this.chatBlockHeights = new Map();
     this.chatBlockSnapshots = new Map();
     this.chatBlockHover = undefined;
@@ -740,6 +745,7 @@ export class RpcPreviewView {
     } finally {
       this.workClock.dispose();
       this.chatZoom.dispose();
+      this.replyBlockActions.dispose();
       this.workCopy.dispose();
       try { this.terminalPopupHost.dispose(); }
       finally { this.windowKit.dispose(); }
@@ -1965,6 +1971,14 @@ export class RpcPreviewView {
             if (this.canGoTo(member, "button", column)) controlIds.add(`rpc-jump-${member.id}`);
             if (this.display?.showCopyButtons !== false) controlIds.add(`rpc-copy-${member.id}`);
             if (member.kind === "tool" && this.expanded.has(member.id)) this.fetch(this.tools, member, "tool");
+          }
+        }
+        if (column === this.chat && this.activity && row.kind === "assistant") for (const part of row.chatParts ?? row.mergedParts ?? [row]) {
+          if (part.kind !== "assistant") continue;
+          const data = this.replies.get(part.id)?.data;
+          const reply = typeof data?.markdown === "string" && (data.markdown === part.text || !part.streaming) ? data : { markdown: part.text };
+          for (const [index, piece] of replyParts(reply).entries()) {
+            if (typeof piece === "string" && this.replyBlockActions.prepare(`${part.id}/${index}`, this.viewportHeight(column))) this.wakeRich();
           }
         }
         if (row.kind === "assistant") for (const part of row.mergedParts ?? [row]) {
@@ -3515,6 +3529,8 @@ export class RpcPreviewView {
       ...(unifiedTypography ? { type: this.type, markdownCategory: column === this.activity ? "activity" : "chat" } : {}),
       unifiedTypography, inlineCode: unifiedTypography, codeRole: code, monoSize, codeSize: monoSize, markdownParent: bubbleColor ?? fill ?? t.background,
       width, gap: GAP, toolGap: unifiedTypography ? TOOL_SECTION_GAP : GAP, partGap: PART_GAP, richPartGap: RICH_PART_GAP,
+      ...(column === this.chat && this.activity ? { replyBlockActions: (view, key) =>
+        this.replyBlockActions.attach(view, key, t, this.bodyRole(column)) } : {}),
       replyImage: (bitmap, w, h, alt, tooltip) => this.image(bitmap, w, h, alt, t, tooltip),
       drawDiagram: (path, w, h, label) => div().w(w).h(h).flex_none().role("image").accessibility_label(label).child(image(path).size_full()) };
     const actions = onMessage ? this.messageActions(row, t, fill) : null;

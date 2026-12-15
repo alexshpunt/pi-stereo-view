@@ -223,6 +223,8 @@ export const base = {
     return plain;
   } },
   TextView: { html: element("TextView.html"), markdown: element("TextView.markdown") },
+  // This fixture represents a host without native block-action support.
+  TextViewBlockActionsHandle: undefined,
   AnsiRows(lines: unknown, options: { fontFamily?: string; fontSize?: number; lineHeight?: number }) {
     if (!textViewTypography && (typeof options.fontFamily !== "string" ||
       typeof options.fontSize !== "number" || typeof options.lineHeight !== "number")) {
