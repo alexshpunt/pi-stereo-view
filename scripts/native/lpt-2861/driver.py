@@ -27,7 +27,9 @@ def run_case(theme):
     try:
         case.start_fresh()
         case.geometry()
-        case.wait_probe(lambda p: (p.get("chatLayout") or {}).get("columnWidth", 0) > 0, "Chat layout", 60)
+        # The dock probe does not include Chat layout metrics. Wait for the
+        # fixture's real accessible disclosure in the Chat viewport instead.
+        helpers.first_in_chat(case, approval + ", collapsed")
         case.click_named("Hide History")
         helpers.first_in_chat(case, approval + ", collapsed")
         check(f"[{theme}] approval is a collapsed communication line", True)
