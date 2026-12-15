@@ -110,9 +110,9 @@ export function rpcChildArgs(plan: { args: string[] }, recovered: boolean): stri
 }
 
 /** Prepare local child launch data and the explicit, environment-free controller fields. */
-export async function prepareSharedPane(file: string, directory: string, recovery?: RecoveredLaunch) {
+export async function prepareSharedPane(file: string, directory: string, recovery?: RecoveredLaunch, teleport?: { env: NodeJS.ProcessEnv; holdWritesUntilReady: boolean; resumeWorkflow: boolean }) {
   const saved = loadPlan(file);
-  if (saved.teleport) throw new PaneError("Shared broker startup cannot yet recover a Teleport operation.");
+  if (saved.teleport && !teleport) throw new PaneError("Shared broker startup cannot recover an unprepared Teleport operation.");
   if (recovery && saved.headless && saved.resumeArgs && !recovery.resumeArgs) {
     throw new PaneError("The headless recovery selection was not prepared.");
   }
@@ -126,7 +126,7 @@ export async function prepareSharedPane(file: string, directory: string, recover
   };
   const env: NodeJS.ProcessEnv = { ...process.env, [OWNER]: String(process.pid), PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1",
     [BRIDGE_SOCKET_ENV]: join(directory, "t"), [BRIDGE_TOKEN_ENV]: bridgeTokens.terminal,
-    [ASK_BRIDGE_SOCKET_ENV]: join(directory, "a"), [ASK_BRIDGE_TOKEN_ENV]: bridgeTokens.ask };
+    [ASK_BRIDGE_SOCKET_ENV]: join(directory, "a"), [ASK_BRIDGE_TOKEN_ENV]: bridgeTokens.ask, ...teleport?.env };
   delete env.PI_STEREO_PROCESS_SOCKET;
   delete env.PI_STEREO_PROCESS_TOKEN;
   if (bridgeTokens.process) {
@@ -147,13 +147,13 @@ export async function prepareSharedPane(file: string, directory: string, recover
       thinking: plan.thinking,
       leafId: plan.leafId,
       initialBoundary: plan.sessionBoundary,
-      bridgeTokens,
+      bridgeTokens, holdWritesUntilReady: teleport?.holdWritesUntilReady,
     },
     launch: {
       program: SETPRIV,
       args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
         "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
-        String(process.pid), process.execPath, plan.entry, ...rpcChildArgs(plan, recovery !== undefined)],
+        String(process.pid), process.execPath, plan.entry, ...rpcChildArgs(plan, teleport?.resumeWorkflow ?? recovery !== undefined)],
       env,
       cwd: plan.cwd,
     },
@@ -174,7 +174,6 @@ function verifySharedRoute(plan: Plan, socket: string, pid: number): void {
 export function sharedPaneLifecycle(file: string, recovery: RecoveredLaunch | undefined,
   notify: (message: BrokerNotice) => void) {
   const plan = loadPlan(file);
-  if (plan.teleport) throw new PaneError("Shared broker startup cannot yet recover a Teleport operation.");
   let desired = "gui";
   let resumeArgs = plan.args;
   let status: string | undefined;

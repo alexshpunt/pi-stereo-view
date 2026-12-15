@@ -250,8 +250,8 @@ export type SharedPaneControllerToStub = SharedPaneFence & (
 
 /** A disconnect before an acknowledged transition has an unknown outcome and must
  * not automatically repeat it. Start and ready fail rather than report success until
- * Core independently confirms the route and Pi/session identity. Shared mode rejects
- * relocation and runtime-update callbacks explicitly; deployment restarts the broker. */
+ * Core independently confirms the route and Pi/session identity. Runtime updates
+ * restart the shared broker rather than replacing it in place. */
 export type SharedPaneStubToController = SharedPaneFence & (
   | { type: "controller-result"; requestId: string; outcome: "ok" }
   | { type: "controller-result"; requestId: string; outcome: "error"; reason: string }
@@ -263,5 +263,15 @@ export interface SharedPaneClose extends SharedPaneFence {
   type: "pane-close";
 }
 
-export type SharedPaneStubMessage = SharedPaneRegister | SharedPaneRecord | SharedPaneHistoryHead | SharedPaneGap | SharedPanePendingUi | SharedPaneMutationResult | SharedPaneClose | SharedPaneStubToController;
-export type SharedPaneBrokerMessage = SharedPaneRegistration | SharedPaneAck | SharedPaneReplay | SharedPaneRecovery | SharedPaneMutation | SharedPaneUiResponse | SharedPaneControllerToStub;
+/** A move retires this attachment before launching its replacement. The reply is sent
+ * only after its controller closes, its capability-bound registration is removed and
+ * the pane reservation is released. Losing the reply leaves the outcome unknown. */
+export type SharedPaneRetirement = SharedPaneFence & ({ type: "pane-retire" } | { type: "pane-retired" });
+
+/** The active controller asks Pi for its validated current model and thinking mode. */
+export type SharedPaneSelection = SharedPaneFence & ({ type: "pane-selection"; requestId: string } |
+  { type: "pane-selection-result"; requestId: string; outcome: "ok"; model: string; thinking: string } |
+  { type: "pane-selection-result"; requestId: string; outcome: "error" });
+
+export type SharedPaneStubMessage = SharedPaneRegister | SharedPaneRecord | SharedPaneHistoryHead | SharedPaneGap | SharedPanePendingUi | SharedPaneMutationResult | SharedPaneClose | SharedPaneStubToController | Extract<SharedPaneRetirement, { type: "pane-retire" }> | Extract<SharedPaneSelection, { type: "pane-selection" }>;
+export type SharedPaneBrokerMessage = SharedPaneRegistration | SharedPaneAck | SharedPaneReplay | SharedPaneRecovery | SharedPaneMutation | SharedPaneUiResponse | SharedPaneControllerToStub | Extract<SharedPaneRetirement, { type: "pane-retired" }> | Extract<SharedPaneSelection, { type: "pane-selection-result" }>;

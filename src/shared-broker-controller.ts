@@ -57,6 +57,7 @@ export class SharedBrokerController {
   private readonly byPiId = new Map<string, Mutation>();
   private drain?: Deferred<void>;
   private controllerClose?: () => Promise<void>;
+  private currentSelection?: () => Promise<{ model: string; thinking: string }>;
   private closePromise?: Promise<void>;
   private started = false;
   private closed = false;
@@ -130,6 +131,7 @@ export class SharedBrokerController {
         this.controllerClose = close;
         if (this.closed) void close();
       },
+      relocation: (_stop, selection) => { this.currentSelection = selection; },
       start: async (socket, pid, signal) => {
         if (pid !== r.childPid || !this.bridgeTargets) throw new Error("Shared controller child changed");
         await waitFor(this.verifiedSession.promise, signal);
@@ -160,6 +162,14 @@ export class SharedBrokerController {
       await attachRpcPane(pane);
     }
     catch (error) { await this.close(); throw error; }
+  }
+
+  /** Read selection from the live Pi, validating its session through the controller. */
+  async selection(): Promise<{ model: string; thinking: string }> {
+    if (this.closed || !this.currentSelection) throw new Error("Shared controller is not ready to report selection");
+    const result = await this.currentSelection();
+    if (this.closed) throw new Error("Shared controller closed during selection");
+    return result;
   }
 
   /** Consumes one validated frame. At most one receive may be in flight. */

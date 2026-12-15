@@ -2,6 +2,10 @@
 
 Status: design accepted with changes on 2026-12-14. Phase 2 began after LPT-2817's App, Pi Agent IDE and Stereo changes merged; the controller seam is the first implementation step.
 
+## Teleport shared-pane marker
+
+The shared pane launcher sets `PI_STEREO_SHARED_PANE=1` in its Pi child environment. This is an internal contract with Pi Agent Teleport: while the marker is present, Teleport refuses remote `jump` and remote `back` before staging, because the remote bridge does not participate in shared-pane writer retirement. Local moves use the shared Teleport protocol. Ordinary TUI Pi processes are not marked.
+
 ## Summary
 
 - Each pane has a small stub that owns Pi, its pipes and the recovery path.
