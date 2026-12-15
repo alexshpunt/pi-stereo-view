@@ -84,5 +84,5 @@ jobs:
         env:
           HERDR_TEST_CORE: ${{ runner.temp }}/herdr-core
           PI_STEREO_TEST_PASTE: ${{ github.workspace }}/tmp/ci/paste/src/index.ts
-          PI_STEREO_TEST_ORCHESTRATION: ${{ github.workspace }}/tmp/ci/herdr-app/integrations/orchestration/orchestration.mjs
+          PI_STEREO_TEST_ORCHESTRATION: ${{ github.workspace }}/tmp/ci/herdr-app/integrations/orchestration/index.ts
         run: node scripts/ci-real-core-tests.mjs
