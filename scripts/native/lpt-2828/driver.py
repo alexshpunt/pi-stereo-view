@@ -50,6 +50,25 @@ def hover_in_chat(case, pattern):
     case.app.do("ui.pointer", action="move", x=x, y=y, settle_ms=500)
 
 
+def reveal_block_top(case, pattern):
+    # Expansion can keep the bottom of a very tall result in view. Scroll until
+    # its actual top edge, where the zoom control lives, is inside Chat.
+    window = case.app.window
+    for _ in range(40):
+        block, viewport = first_in_chat(case, pattern)
+        if block["top"] >= viewport["top"]:
+            return block
+        point = base.wintypes.POINT((viewport["left"] + viewport["right"]) // 2,
+                                    (viewport["top"] + viewport["bottom"]) // 2)
+        window.post(0x0200, 0, point.x, point.y)
+        window.user.ClientToScreen(window.hwnd, base.ctypes.byref(point))
+        if not window.user.PostMessageW(window.hwnd, 0x020A, (120 * 3) << 16,
+                                        (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16)):
+            raise base.ctypes.WinError(base.ctypes.get_last_error())
+        time.sleep(0.15)
+    raise RuntimeError("The terminal block top could not be brought into view")
+
+
 def work(p):
     return (p.get("chatLayout") or {}).get("work") or []
 
@@ -88,6 +107,7 @@ def run_case():
         viewport = (p.get("chatLayout") or {}).get("viewportHeight") or 0
         check("At least one terminal block exceeds the visible Chat height", bool(viewport and any(v > viewport for _, v in heights)),
               {"viewportHeight": viewport, "blockHeights": heights})
+        reveal_block_top(case, "Native fixture block Terminal output")
         hover_in_chat(case, "Native fixture block Terminal output")
         click_in_chat(case, "Zoom Terminal output")
         zoom = case.uia_retry("Close preview", lambda nodes: len(nodes) == 1, 15)
