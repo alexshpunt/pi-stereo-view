@@ -32,6 +32,9 @@ import { OVERLAY_CHAT_MAX_WIDTH, OVERLAY_INSET } from "./rpc-ask-page.js";
 import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
+import { createChatZoomHost, chatBlockNeedsZoom, chatToolNeedsZoom } from "./chat-overflow-zoom.js";
+import { ChatWorkCopy } from "./chat-work-copy.js";
+import { formatToolCopy, toolCopyParts } from "./chat-work-copy-model.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { collapseErrorRows, errorTitle, isErrorRow } from "./rpc-error-bubble.js";
 import { FOLD_MAJOR as TOOL_FOLD_MAJOR, rpcFold } from "./rpc-fold.js";
@@ -109,9 +112,11 @@ const CARD_INSET = 12;
 const TOOL_HEADER_RING_GUTTER = 4; // Two-DIP stroke and two-DIP clearance before the time pill.
 const NARROW_ACTIVITY_BODY_MIN = 160; // Use the full card when alignment with its label would crowd the body.
 const TOOL_HEADER_FOCUS_INSET = 2; // Leave room between the focus stroke and header paint.
-const MAX_TRANSCRIPT_WIDTH = 760; // One reading column on wide windows.
+const MAX_TRANSCRIPT_WIDTH = 760; // Startup and dialog fallback before the pane is measured.
 const BUBBLE_RADIUS = 8; // Shared radius for user and assistant chat bubbles, in DIP.
-const BUBBLE_MAX_FRACTION = 0.78;
+const BUBBLE_MAX_FRACTION = 0.8;
+const CHAT_COLUMN_FRACTION = 0.8;
+const CHAT_COLUMN_MIN_WIDTH = 600;
 const BUBBLE_MIN_WIDTH = 48;
 const USER_IMAGE_WIDTH = 200; // Maximum thumbnail extent inside a message bubble.
 const USER_IMAGE_HEIGHT = 140;
@@ -272,6 +277,14 @@ export class RpcPreviewView {
     this.errorDetails = new Map();
     this.closedReasoning = new Set();
     this.workStates = new Map();
+    this.chatZoom = createChatZoomHost();
+    this.chatControlsRevision = 0;
+    this.workCopy = new ChatWorkCopy(() => this.client, () => { this.chatControlsRevision++; this.wake(); });
+    this.chatBlockHeights = new Map();
+    this.chatBlockSnapshots = new Map();
+    this.chatBlockHover = undefined;
+    this.chatToolWidths = new Map();
+    this.chatTerminalWidths = new Map();
     this.workHover = undefined;
     this.workFocus = new Map();
     this.reasoningGlides = new Map();
@@ -722,6 +735,8 @@ export class RpcPreviewView {
       finally { this.livePages?.hide(true); }
     } finally {
       this.workClock.dispose();
+      this.chatZoom.dispose();
+      this.workCopy.dispose();
       try { this.terminalPopupHost.dispose(); }
       finally { this.windowKit.dispose(); }
     }
@@ -1127,13 +1142,14 @@ export class RpcPreviewView {
     const milliseconds = elapsed >= 1000 ? elapsed : undefined;
     const labels = { thinking: "Thinking for", working: "Working for", thought: "Thought for", worked: "Worked for" };
     const label = Number.isFinite(milliseconds) ? labels[work.label] : labels[work.label].replace(/ for$/, "");
-    return renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,
+    const line = renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,
       frame: this.workClock.frame(), t, role: this.bodyRole(column),
       metrics: this.workMetrics, inBubble,
       focus: this.workFocus.get(work.id),
       onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workRevision++; this.wake(); },
       onToggle: () => { this.workStates.get(work.id).manual = !open; this.workRevision++; this.syncVisible(); this.wake(); },
       body: open ? this.workBody(column, work, t, width, fill, ctx, mono) : undefined });
+    return this.workCopy.group(work, line, t, this.bodyRole(column));
   }
 
   communicationOpen(part) {
@@ -1364,9 +1380,15 @@ export class RpcPreviewView {
         fileCount * (USER_FILE_HEIGHT + USER_IMAGE_GAP) : this.activity && row.kind === "assistant" ? 2 * CARD_INSET : 0);
   }
 
-  bodyWidth(column) {
+  chatColumnWidth(column) {
     const split = this.activity && column === this.chat ? this.splitLayout() : null;
     const width = split ? split.chatWidth - (split.canOpen ? TOGGLE_LANE_WIDTH : 0) : column?.width || this.width;
+    if (width <= 0) return MAX_TRANSCRIPT_WIDTH;
+    const available = Math.max(1, width - 2 * (this.activity ? CHAT_SIDE_INSET : INSET));
+    return Math.min(available, Math.max(CHAT_COLUMN_MIN_WIDTH, available * CHAT_COLUMN_FRACTION));
+  }
+
+  bodyWidth(column) {
     if (column && column === this.activity) {
       // The divider and Activity use the same extent; a cached native column
       // measurement can still describe the previous width during a drag.
@@ -1374,9 +1396,7 @@ export class RpcPreviewView {
       return Math.max(1, current - 2 * this.activityGap() -
         this.turnInset() - ACTIVITY_SCROLL_GUTTER - 2 * BLOCK_INSET);
     }
-    if (this.activity && column) return width > 0
-      ? Math.max(1, width - 2 * (CHAT_SIDE_INSET + BLOCK_INSET)) : MAX_TRANSCRIPT_WIDTH;
-    return width > 0 ? Math.max(1, Math.min(MAX_TRANSCRIPT_WIDTH, width - 2 * INSET)) : MAX_TRANSCRIPT_WIDTH;
+    return Math.max(1, this.chatColumnWidth(column) - (this.activity ? 2 * BLOCK_INSET : 0));
   }
 
   bubbleWidth(row, width) {
@@ -2730,14 +2750,30 @@ export class RpcPreviewView {
   }
 
   /** @param {{id: string, hint: string}} row @param {object} role @param {string} tint @param {number} width @param {boolean} inlineUsage */
-  activitySummary(row, role, tint, width, inlineUsage) {
+  activitySummary(row, role, tint, width, inlineUsage, chat = false) {
     const zoom = this.type.zoom;
+    const measureChat = element => {
+      if (!chat) return element;
+      const key = `${row.hint}/${this.type.revision}`;
+      let slot = this.chatToolWidths.get(row.id);
+      if (!slot || slot.key !== key) this.chatToolWidths.set(row.id, slot = { key, natural: 0, available: 0 });
+      const update = (field, value) => {
+        if (this.chatToolWidths.get(row.id) !== slot || slot[field] === value) return;
+        slot[field] = value;
+        this.chatControlsRevision++;
+        this.wakeRow(row);
+      };
+      return element.on_size_change(({ width }) => update("available", width))
+        .child(h_flex().absolute().left_0().top_0().w(8192).opacity(0)
+          .child(paintRole(div().id(`rpc-chat-summary-probe-${row.id}-${this.type.revision}`).flex_none().whitespace_nowrap(), role)
+            .on_size_change(({ width }) => update("natural", width)).child(row.hint)));
+    };
     const cell = (line = h_flex()) => paintRole(line.relative().min_w(0).when(!inlineUsage, el => el.flex_1()).overflow_hidden().items_center(), role).text_color(tint);
     const label = /** @type {ReturnType<typeof div> & {text_ellipsis_fit?: (reserve: number) => ReturnType<typeof div>}} */
       (div().min_w(0).flex_1());
     if ("text_ellipsis_fit" in label && typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
       // Numeric lengths are zoomed by the bridge; retain the old 2 logical px guard.
-      return cell().child(label.text_ellipsis_fit(2 / zoom).child(row.hint));
+      return measureChat(cell().child(label.text_ellipsis_fit(2 / zoom).child(row.hint)));
     }
 
     const variant = `${this.type.revision}/${width}`;
@@ -2752,7 +2788,7 @@ export class RpcPreviewView {
     const { fit } = saved;
     const { text, probe } = fit.layout({ allowBareEllipsis: false });
     const id = `rpc-summary-${row.id}/${saved.key}`;
-    return cell(h_flex().id(id))
+    return measureChat(cell(h_flex().id(id))
       .on_size_change(({ width }) => {
         if (width === fit.available) return;
         fit.available = width;
@@ -2770,7 +2806,7 @@ export class RpcPreviewView {
               if (fit.widths.has(probe)) return;
               fit.widths.set(probe, width);
               this.wakeRow(row);
-            }).child(fit.source(probe)))));
+            }).child(fit.source(probe))))));
   }
 
   clockDigits(value) {
@@ -3102,7 +3138,7 @@ export class RpcPreviewView {
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
       paintCallStatus: (color, size, active, strong) => this.activityStatusDot(strong ? rpcSignalColor(t, color) : rpcStatusColor(t, color), size, active),
-      paintCallSummary: (row, width, inlineUsage) => this.activitySummary(row, toolHint, t.muted, width, inlineUsage),
+      paintCallSummary: (row, width, inlineUsage) => this.activitySummary(row, toolHint, t.muted, width, inlineUsage, column === this.chat),
     };
   }
 
@@ -3128,8 +3164,8 @@ export class RpcPreviewView {
     const reserved = actionWidth ? actionWidth + endInset : 0;
     // Keep metric wrapping stable. At rest only the argument can use the
     // action lane; on hover or focus it is measured with the lane removed.
-    const firstLineEndInset = showActions ? reserved : 0;
-    const firstLineActionOverlay = showActions ? 0 : reserved;
+    const firstLineEndInset = column === this.chat ? 2 * ACTION_HEIGHT + endInset : showActions ? reserved : 0;
+    const firstLineActionOverlay = column === this.chat ? 0 : showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false, column);
     const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay,
       singleLine: shown.askStatus !== "Waiting for your answer", hideCallStatus: true,
@@ -3187,6 +3223,87 @@ export class RpcPreviewView {
       card.child(div().pt(PART_GAP).child(this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column)));
     }
     return card;
+  }
+
+  chatZoomBounds() {
+    const viewport = window.viewport_size();
+    const scale = this.type.zoom || 1;
+    const split = this.activity ? this.splitLayout() : null;
+    return { x: 0, y: 0, width: split ? split.chatWidth - (split.canOpen ? TOGGLE_LANE_WIDTH : 0) : viewport.width / scale,
+      height: viewport.height / scale };
+  }
+
+  chatToolActions(row, t, column) {
+    const visible = this.activityControlsVisible(row);
+    const size = this.chatToolWidths.get(row.id);
+    const overflow = size && chatToolNeedsZoom(size.natural, size.available);
+    const controls = h_flex().flex_none().items_center();
+    controls.child(this.workCopy.tool(row, t, this.bodyRole(column), visible));
+    if (overflow) controls.child(Button.new(`rpc-chat-tool-zoom-${row.id}`).size(ACTION_HEIGHT).flex_none()
+      .rounded(TOOL_RADIUS).cursor_pointer().opacity(visible ? 1 : 0).accessibility_label(`Zoom ${row.name}`)
+      .hover(el => el.bg(t.hover)).on_click((_event, cx) => {
+        cx.stop_propagation();
+        let fullCommand;
+        const read = () => {
+          const current = this.receivedTools.get(row.id) ?? row;
+          const text = ["generating", "queued", "running"].includes(current.status) ? current.hint ?? "" : fullCommand ?? current.hint ?? "";
+          const formats = [
+            { id: "command", label: "Command" }, { id: "output", label: "Output" },
+            { id: "markdown", label: "Command and output as Markdown" },
+          ].map(format => ({ ...format, load: async () => {
+            const client = this.client;
+            if (!client) throw new Error("This session is disconnected.");
+            const parts = toolCopyParts(current.name, await this.workCopy.read(client, current));
+            return formatToolCopy(parts, format.id);
+          } }));
+          return { title: current.name, text, formats };
+        };
+        this.chatZoom.open(read, this.chatZoomBounds());
+        cx.spawn(async () => {
+          try {
+            const client = this.client;
+            if (!client) return;
+            fullCommand = toolCopyParts(row.name, await this.workCopy.read(client, row)).command;
+            this.chatZoom.refresh();
+          } catch { /* The visible header remains available if the original cannot be read. */ }
+        });
+      }).child(svg("mods/stereo-view/icons/find.svg").size(12).text_color(t.muted)));
+    return controls;
+  }
+
+  chatToolBlock(row, block, t, column) {
+    const { id, title, text, content, copyField } = block;
+    const key = `${row.id}/${id}`;
+    const load = copyField ? async () => {
+      const client = this.client;
+      if (!client) throw new Error("This session is disconnected.");
+      const parts = toolCopyParts(row.name, await this.workCopy.read(client, row));
+      return copyField === "result" ? parts.output : parts.command;
+    } : undefined;
+    const snapshot = { title, text, formats: [{ id: "text", label: "Text", text, load }] };
+    this.chatBlockSnapshots.set(key, snapshot);
+    const height = this.chatBlockHeights.get(key) ?? 0;
+    const showZoom = chatBlockNeedsZoom(height, this.viewportHeight(column));
+    const hovered = this.chatBlockHover === key;
+    const measured = div().id(`rpc-chat-block-${key}`).relative().w_full().min_w(0)
+      .on_hover(active => {
+        const next = active ? key : this.chatBlockHover === key ? undefined : this.chatBlockHover;
+        if (next !== this.chatBlockHover) { this.chatBlockHover = next; this.chatControlsRevision++; this.wakeRow(row); }
+      })
+      .on_size_change(({ height }) => {
+        const next = height / (this.type.zoom || 1);
+        if (this.chatBlockHeights.get(key) === next) return;
+        this.chatBlockHeights.set(key, next);
+        this.chatControlsRevision++;
+        this.wakeRow(row);
+      }).child(content);
+    if (showZoom && hovered) measured.child(Button.new(`rpc-chat-block-zoom-${key}`).absolute().right_0().top_0()
+      .size(ACTION_HEIGHT).flex_none().rounded(TOOL_RADIUS).cursor_pointer().accessibility_label(`Zoom ${title}`)
+      .hover(el => el.bg(t.hover)).on_click((_event, cx) => {
+        cx.stop_propagation();
+        this.chatZoom.open(() => this.chatBlockSnapshots.get(key) ?? snapshot, this.chatZoomBounds());
+      }).child(svg("mods/stereo-view/icons/find.svg").size(12).text_color(t.muted)));
+    return this.workCopy.block({ ...block, content: measured }, row, t, this.bodyRole(column));
   }
 
   // Paint a tool in its owning column; presentation can be selected independently.
@@ -3259,6 +3376,18 @@ export class RpcPreviewView {
       ...ctx, ...this.callLabelContext(t, expandedSurface, width, column),
       markdownParent: activityRow || failed ? expandedSurface : ctx.markdownParent,
       hideCallStatus: true, narrowSpecialty: compactToolCard, copyEnd,
+      chatWrap: column === this.chat && activityRow,
+      chatTerminalMetrics: id => this.chatTerminalWidths.get(`${id}/${this.type.revision}`),
+      setChatTerminalMetric: (id, field, value) => {
+        const key = `${id}/${this.type.revision}`;
+        let metrics = this.chatTerminalWidths.get(key);
+        if (!metrics) this.chatTerminalWidths.set(key, metrics = {});
+        if (!(value > 0) || metrics[field] === value) return;
+        metrics[field] = value;
+        this.chatControlsRevision++;
+        this.wakeRow(row);
+      },
+      chatBlock: block => this.chatToolBlock(row, block, t, column),
       paintSpecialtyFold: (expanded, hot, surface) => rpcFold({ h_flex, svg }, expanded, rpcFoldChevronColor(t, surface, hot)),
       monoFamily: mono, toolSurface: expandedSurface, copyClient: this.client, wake: () => this.wakeRow(row),
       revealToolSection: () => {
@@ -3299,7 +3428,8 @@ export class RpcPreviewView {
         return this.pressAction(this.keyboardFocus(button, id, style => style.border_2().border_color(actionTheme.accent)), id, row);
       },
     };
-    const controls = activity ? this.activityActions(row, t, headerSurface, open, false, column)
+    const controls = activity && column === this.chat ? this.chatToolActions(row, t, column)
+      : activity ? this.activityActions(row, t, headerSurface, open, false, column)
       : chatAskCopy ? this.copyButton(row, t, headerSurface, true) : null;
     if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
     if (typedHeader) {
@@ -3521,7 +3651,7 @@ export class RpcPreviewView {
       this.watchTurnPointer(paint, row, "block");
     }
     const slot = v_flex().relative().flex_none().w_full().min_w(0).h(rowHeight)
-      .when(!activityColumn && !unifiedTypography, el => el.max_w(MAX_TRANSCRIPT_WIDTH))
+      .when(!activityColumn, el => el.w(this.chatColumnWidth(column)))
       .when(rule > 0, el => el.child(div().w_full().h(rule).relative().flex_none()
         .child(div().absolute().left(ruleLeft).right_0().top((rule - TURN_SEPARATOR_THICKNESS) / 2)
           .h(TURN_SEPARATOR_THICKNESS).bg(colors.rule || t.border))))
@@ -3909,7 +4039,7 @@ export class RpcPreviewView {
         expandedTool || row.kind === "user" && row.imageCount ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
           this.detailState.drag?.name, focusedByPointer] : null,
-        row.chatParts ? [this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
+        row.chatParts ? [this.chatControlsRevision, this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
           this.workFocus.has(part.id), part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
           part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id),
             this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
@@ -4239,6 +4369,7 @@ export class RpcPreviewView {
       if (split.canOpen) area.child(this.activityToggle(t, split));
       if (split.canOpen && !split.open && this.panelKey) area.child(this.questionsToggle(t, split));
     }
+    this.chatZoom.refresh();
     return app.when(header !== null, el => el.child(header))
       .when(!!this.historySearch, el => el.child(this.historySearch.bar.render(this.historySearch, t)))
       .child(area).when(!!chatDock, el => el.child(chatDock))
