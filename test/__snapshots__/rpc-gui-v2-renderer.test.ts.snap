@@ -25,7 +25,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -44,6 +44,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -58,7 +59,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -78,6 +79,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -267,7 +269,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -286,6 +288,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -300,7 +303,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -320,6 +323,7 @@ exports[`GUI v2 'Ink' at 280 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -805,7 +809,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -824,6 +828,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -838,7 +843,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -858,6 +863,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -1059,7 +1065,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -1078,6 +1084,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -1092,7 +1099,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#96989c" tab_stop=true focus_visible={"border_color":["#91b6ee"],"text_color":["#eeeeef"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#eeeeef"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#161c24"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#253041" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#253041" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#91b6ee"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#6e7177" size=14
@@ -1112,6 +1119,7 @@ exports[`GUI v2 'Ink' at 520 DIP Activity > renders the saved conversation with 
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -1589,7 +1597,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -1608,6 +1616,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -1622,7 +1631,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -1642,6 +1651,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -1831,7 +1841,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -1850,6 +1860,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -1864,7 +1875,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -1884,6 +1895,7 @@ exports[`GUI v2 'Paper' at 280 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -2369,7 +2381,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2388,6 +2400,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -2402,7 +2415,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2422,6 +2435,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -2623,7 +2637,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m0" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:21 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:21"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m0" "<p>Check the greenhouse inventory before opening the east bench.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m0" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2642,6 +2656,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 "Worked for "
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "8"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m0-menu"
                 div id="rpc-reply-part-m6.0"
                   v_flex id="stereo-rich-body-m6.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m6.0-0" "## Inventory check\\n\\nThe trays are ready. **One bench label is missing.**" typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false
@@ -2656,7 +2671,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
               Button "rpc-clock-m7" h=26.667 px=2 rounded_full border_color="#00000000" text_color="#69696a" tab_stop=true focus_visible={"border_color":["#1f62d0"],"text_color":["#1b1b1e"]} accessibility_label="Dec 6 10:14:31 · Go to" hover={"text_color":["#1b1b1e"]} mr=-4 on_click
                 h_flex h=18.667 px=2 rounded_full font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 bg="#fbfbfb"
                   div "Dec 6 10:14:31"
-              v_flex max_w=425.88 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
+              v_flex max_w=436.8 rounded=8 gap=6 bg="#dbe6f7" px=12 py=12
                 TextView.html "rpc-m7" "<p>Save the capacity report and show the tray chart.</p>" selectable=true scrollable=false typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667}}
               Button "rpc-jump-m7" size=24 rounded=6 accessibility_label="Go to" focus_visible={"border_2":[],"border_color":["#1f62d0"]} on_click
                 svg "mods/stereo-view/icons/go-to.svg" text_color="#b4b4b5" size=14
@@ -2676,6 +2691,7 @@ exports[`GUI v2 'Paper' at 520 DIP Activity > renders the saved conversation wit
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "1"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "0"
                   div font_family="Segoe UI" text_size=13.333 font_weight=400 line_height=1.4 tabular_numbers "s"
+                Popover "chat-work-copy-work:m7-menu"
                 div id="rpc-reply-part-m14.0"
                   v_flex id="stereo-rich-body-m14.0" px=0 gap=14 text_size=13.333
                     TextView.markdown "stereo-rich-reply-m14.0-0" "The report is saved. The **tray chart** and the full inventory are in Activity." typography={"body":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"h1":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h2":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"h3":{"category":"interface","family":"Segoe UI","sizeDip":13.333,"weight":700,"lineHeight":1.4,"lineHeightDip":18.667},"inlineCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"blockCode":{"category":"interface","family":"Cascadia Mono","sizeDip":13.333,"weight":400,"lineHeight":1.4,"lineHeightDip":18.667},"strongWeight":700,"codeEmphasisWeight":600} selectable=true scrollable=false

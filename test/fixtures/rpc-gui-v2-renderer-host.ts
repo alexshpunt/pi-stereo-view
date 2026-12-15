@@ -202,11 +202,21 @@ function scrollHandle() {
   };
 }
 
+class Popover extends Element {
+  private isOpen = false;
+
+  constructor(id: string) { super("Popover", [id]); }
+  open(value: boolean) { this.isOpen = value; return this; }
+  trigger(value: Element) { return this.child(value); }
+  content(value: Element) { if (this.isOpen) this.child(value); return this; }
+}
+
 export const base = {
   supports_nested_scroll_reveal: false,
   h_flex,
   v_flex,
   Button: { new: element("Button") },
+  Popover: { new: (id: string) => new Popover(id) },
   Scrollbar: { horizontal: element("Scrollbar.horizontal"), vertical: element("Scrollbar.vertical") },
   ScrollHandle: { new: () => {
     const { scroll_to_offset: _offset, scroll_to_bottom: _bottom, ...plain } = scrollHandle();
