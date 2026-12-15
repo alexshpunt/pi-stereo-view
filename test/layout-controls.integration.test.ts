@@ -3,6 +3,7 @@ import path from "node:path";
 import { assistantMessage, getToolExecution, PiIntegrationTest, text, toolCall } from "pi-coding-agent-test";
 import { afterEach, beforeAll, expect, test } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { loadPreferences } from "../src/preferences.ts";
 
 const directories: string[] = [];
 const clean = (lines: string[]): string => lines.map(stripTerminalSequences).join("\n");
@@ -44,6 +45,24 @@ test("starts new settings side by side at 20/80 and retains that ratio on resize
   }
   expect(JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"))).toMatchObject({
     chatWidth: 83, layout: "columns", chatHeight: null,
+  });
+});
+
+test("a stale pane preserves a concurrent external preference when changing the layout", async () => {
+  const cwd = await mkdtemp(path.resolve("tmp/stale-layout-"));
+  const agent = await mkdtemp(path.resolve("tmp/stale-agent-"));
+  directories.push(cwd, agent);
+  await writeFile(path.join(agent, "transcript.json"), JSON.stringify({ side: "left", chatWidth: 36, layout: "columns" }));
+  await new PiIntegrationTest({
+    testName: "stale-layout-preferences", artifactsDir: path.resolve("tmp/test-runs"), cwd,
+    piCommand: path.resolve("test/fixtures/pi-host.sh"), isolateUserResources: false,
+    environment: { PI_CODING_AGENT_DIR: agent, TRANSCRIPT_STALE_PREFERENCES: "1" },
+    rawMode: false, tuiSize: { cols: 120, rows: 35 },
+    extensions: [path.resolve("src/index.ts"), path.resolve("test/fixtures/panel-controls.ts")],
+    tools: [], conversation: [assistantMessage([text("ANSWER MARKER")])],
+  }).run("USER MARKER");
+  expect(JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"))).toMatchObject({
+    layout: "rows", openedWorkView: "strip", futureSetting: "kept",
   });
 });
 
@@ -126,10 +145,13 @@ test.each(["chat", "activity"])("uses mouse buttons and both dividers without re
     expect(dockBorders[1] - dockBorders[0]).toBe(2);
     expect(lines.slice(dockBorders[0]).some(line => line.includes("║"))).toBe(false);
   }
-  expect(JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"))).toEqual({
+  expect(await loadPreferences(path.join(agent, "transcript.json"))).toMatchObject({
     side: "right", chatWidth: 44, layout: "rows", chatHeight: 4, showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false, compactTools: false, groupTools: false, nestedTree: true, streamTools: false, streamDelay: 5, buttonStyle: "icons",
     turns: false, turnClock: false, turnStripe: "off", turnBackground: false, turnSeparator: false, turnClockMix: 10, turnStripeMix: 8, turnBackgroundMix: 5, turnHoverMix: 5, turnHoverColor: "turn", turnHover: false, goTo: "off", piWindows: "inline",
   });
+  const disk = JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"));
+  expect(disk).not.toHaveProperty("mode");
+  expect(disk).not.toHaveProperty("zoom");
   await run("expanded-panel-restart-" + zoom, false);
   const restored: string[] = JSON.parse(await readFile(path.join(cwd, "native-snapshot.json"), "utf8"));
   expect(headerRow(restored, "Activity")).toBe(2);
@@ -156,7 +178,7 @@ test("starts both panels in the saved arrangement after disabling split in anoth
     tools: [], conversation: [assistantMessage([text("ANSWER MARKER")])],
   }).run("USER MARKER");
   await run("save-combined-buttons");
-  expect(JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"))).toEqual({ ...saved, showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, showToolDurations: false, showModelUsage: false, compactTools: false, groupTools: false, nestedTree: true, streamTools: false, streamDelay: 5, buttonStyle: "icons",
+  expect(await loadPreferences(path.join(agent, "transcript.json"))).toMatchObject({ ...saved, showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, showToolDurations: false, showModelUsage: false, compactTools: false, groupTools: false, nestedTree: true, streamTools: false, streamDelay: 5, buttonStyle: "icons",
     turns: false, turnClock: false, turnStripe: "off", turnBackground: false, turnSeparator: false, turnClockMix: 10, turnStripeMix: 8, turnBackgroundMix: 5, turnHoverMix: 5, turnHoverColor: "turn", turnHover: false, goTo: "off", piWindows: "inline" });
   await run("restore-combined-buttons");
   const frames: { before: string[]; after: string[] } = JSON.parse(await readFile(path.join(cwd, "button-toggle.json"), "utf8"));
@@ -170,7 +192,7 @@ test("starts both panels in the saved arrangement after disabling split in anoth
   expect(clean(frames.after)).toContain("[ ◫ ]");
   expect(clean(frames.after)).toContain("USER MARKER");
   expect(clean(frames.after)).toContain("ANSWER MARKER");
-  expect(JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"))).toEqual({ ...saved, showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, showToolDurations: false, showModelUsage: false, compactTools: false, groupTools: false, nestedTree: true, streamTools: false, streamDelay: 5, buttonStyle: "icons",
+  expect(await loadPreferences(path.join(agent, "transcript.json"))).toMatchObject({ ...saved, showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, showToolDurations: false, showModelUsage: false, compactTools: false, groupTools: false, nestedTree: true, streamTools: false, streamDelay: 5, buttonStyle: "icons",
     turns: false, turnClock: false, turnStripe: "off", turnBackground: false, turnSeparator: false, turnClockMix: 10, turnStripeMix: 8, turnBackgroundMix: 5, turnHoverMix: 5, turnHoverColor: "turn", turnHover: false, goTo: "off", piWindows: "inline" });
 });
 

@@ -76,6 +76,9 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   let guiReply: GuiReplyInstruction | undefined;
   let writes = Promise.resolve();
   let preferences: Preferences = { ...defaults };
+  let preferenceBaseline: Preferences = { ...preferences };
+  let pendingWrites = 0;
+  let preferenceGeneration = 0;
   const file = path.join(getAgentDir(), "transcript.json");
   let preferenceWarning: string | undefined;
   let stopWatchingPreferences: (() => void) | undefined;
@@ -85,6 +88,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       preferences = { ...defaults };
       preferenceWarning = "Could not read pi-stereo-view preferences; using defaults: " + String(error);
     }
+    preferenceBaseline = { ...preferences };
   };
   await readPreferences();
 
@@ -334,10 +338,29 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   const ensureLayout = (): void => {
     if (host) layout?.attach(host);
   };
+  const applySharedPreferences = (next: Preferences): void => {
+    preferenceBaseline = { ...next };
+    if (layout) layout.applyPreferences(next);
+    else preferences = next;
+  };
+  const refreshSharedPreferences = (): void => {
+    const generation = ++preferenceGeneration;
+    if (pendingWrites) return;
+    void loadPreferences(file).then(next => {
+      if (!pendingWrites && generation === preferenceGeneration) applySharedPreferences(next);
+    }, () => { /* Keep the last valid options if the file cannot be read. */ });
+  };
   const persist = (ui: ExtensionContext["ui"]): void => {
     const snapshot = { ...preferences };
-    writes = writes.then(() => savePreferences(file, snapshot)).catch(error => {
+    const previous = preferenceBaseline;
+    preferenceBaseline = snapshot;
+    pendingWrites++;
+    ++preferenceGeneration;
+    writes = writes.then(() => savePreferences(file, snapshot, previous)).catch(error => {
       ui.notify("Could not save pi-stereo-view preferences: " + String(error), "error");
+    }).then(() => {
+      pendingWrites--;
+      if (!pendingWrites) refreshSharedPreferences();
     });
   };
 
@@ -453,10 +476,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       } catch (error) { ctx.ui.notify("Native Stereo View is unavailable: " + String(error), "warning"); }
     }
     // Only the Herdr Settings surface writes transcript.json from outside this process.
-    if (terminal) stopWatchingPreferences ??= watchPreferences(file, next => {
-      if (layout) layout.applyPreferences(next);
-      else preferences = next;
-    });
+    if (terminal) stopWatchingPreferences ??= watchPreferences(file, () => refreshSharedPreferences());
     unsubscribeInput = ctx.ui.onTerminalInput(data => {
       ensureLayout();
       const pane = layout?.searchPane();
