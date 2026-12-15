@@ -98,7 +98,8 @@ function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false)
       .on_size_change(({ width }) => ctx.setChatTerminalMetric?.(name, "width", width))
       .child(probe).child(v_flex().w_full().min_w(0).children(batches.map(lines => AnsiRows(lines, opts))));
     return ctx.chatBlock ? ctx.chatBlock({ id: name, title: command ? "Command" : "Terminal output", text,
-      copyField: ctx.requestTool?.nested ? undefined : command ? "command" : "result", content }) : content;
+      copyField: ctx.requestTool?.nested ? undefined : command ? "command" : "result",
+      ansi: { batches: group.batches, opts, columns: group.columns, cell }, content }) : content;
   }
   if (ctx.chatWrap) {
     const text = group.batches.flat().map(plainAnsi).join("\n");

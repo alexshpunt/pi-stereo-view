@@ -22,7 +22,7 @@ function assistant(content, stopReason) {
 }
 const command = "printf '%s\\n' '" + "long-command-".repeat(16) + "'";
 const outputText = Array.from({ length: 68 }, (_, i) =>
-  `\x1b[${i % 2 ? 31 : 32}m${String(i + 1).padStart(3, "0")}\x1b[0m wide 界 and combining e\u0301: ${"terminal-output-".repeat(11)}`,
+  `\x1b[${i % 2 ? 31 : 32}m${String(i + 1).padStart(3, "0")}\x1b[0m wide 界 and combining e\u0301: ${"terminal-output-".repeat(11)}END-OF-LINE`,
 ).join("\n") + "\n";
 message({ role: "user", content: "Check the synthetic terminal output and summarize the result." });
 assistant([{ type: "thinking", thinking: "Inspect the terminal output before reporting the result." },

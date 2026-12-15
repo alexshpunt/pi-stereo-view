@@ -113,6 +113,16 @@ def run_case():
         zoom = case.uia_retry("Close preview", lambda nodes: len(nodes) == 1, 15)
         check("Tall terminal output opens its preview", len(zoom) == 1, zoom)
         case.shot("terminal-zoom", full=True)
+        # WM_MOUSEHWHEEL moves the unwrapped preview horizontally, without
+        # depending on a particular scrollbar thumb width.
+        win = case.app.window
+        point = base.wintypes.POINT(400, 250)
+        win.post(0x0200, 0, point.x, point.y)
+        win.user.ClientToScreen(win.hwnd, base.ctypes.byref(point))
+        win.user.PostMessageW(win.hwnd, 0x020E, (120 * 20) << 16,
+                              (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16))
+        time.sleep(0.5)
+        case.shot("terminal-zoom-scrolled", full=True)
         case.key("escape")
         closed = case.uia_retry("Close preview", lambda nodes: not nodes, 10)
         check("Escape closes the preview", not closed, closed)

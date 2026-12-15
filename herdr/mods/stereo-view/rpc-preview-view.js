@@ -3272,7 +3272,7 @@ export class RpcPreviewView {
   }
 
   chatToolBlock(row, block, t, column) {
-    const { id, title, text, content, copyField } = block;
+    const { id, title, text, content, copyField, ansi } = block;
     const key = `${row.id}/${id}`;
     const load = copyField ? async () => {
       const client = this.client;
@@ -3280,7 +3280,7 @@ export class RpcPreviewView {
       const parts = toolCopyParts(row.name, await this.workCopy.read(client, row));
       return copyField === "result" ? parts.output : parts.command;
     } : undefined;
-    const snapshot = { title, text, formats: [{ id: "text", label: "Text", text, load }] };
+    const snapshot = { title, text, ansi, formats: [{ id: "text", label: "Text", text, load }] };
     this.chatBlockSnapshots.set(key, snapshot);
     const height = this.chatBlockHeights.get(key) ?? 0;
     const showZoom = chatBlockNeedsZoom(height, this.viewportHeight(column));

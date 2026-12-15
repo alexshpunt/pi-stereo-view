@@ -1,7 +1,8 @@
 // An overflow preview is another copy of this mod, with its source retained in
 // the opening view. The snapshot is refreshed by that view as its stream changes.
 import { div, svg } from "gpui-kit";
-import { Button, Scrollbar, TextView, h_flex, v_flex } from "gpui-base";
+import { AnsiRows, Button, Scrollbar, TextView, h_flex, v_flex } from "gpui-base";
+import { stringWidth } from "./wrap.js";
 import { closeOverlay, openOverlay, settings, theme, typography } from "herdr";
 import { chatToolTextHtml } from "./tool-renderers/chat-tool-block.js";
 import { paintRole, textTypography } from "./rpc-typography.js";
@@ -115,7 +116,7 @@ export class ChatOverflowZoom {
   render() {
     const t = theme();
     const type = typography();
-    const { title, text, formats } = this.host.snapshot;
+    const { title, text, ansi, formats } = this.host.snapshot;
     const viewport = window.viewport_size();
     const scale = settings().zoom || 1;
     const area = this.host.bounds ?? { x: 0, y: 0, width: viewport.width / scale, height: viewport.height / scale };
@@ -138,11 +139,18 @@ export class ChatOverflowZoom {
     const bar = h_flex().h(HEADER_HEIGHT).flex_none().items_center().gap(6).pl(PAD).pr(6)
       .child(paintRole(div().flex_1().min_w(0).truncate(), meta).text_color(t.foreground).child(title))
       .when(formats.length > 0, el => el.child(copy)).child(close);
-    const view = textTypography(TextView.html("chat-zoom-content", chatToolTextHtml(text))
-      .selectable(true).scrollable(false).cursor_text().w_auto().whitespace_nowrap(), { body: code });
+    const columns = ansi?.columns ?? Math.max(1, ...text.split("\n").map(line => stringWidth(line)));
+    const cell = ansi?.cell ?? code.sizeDip * 0.65;
+    // Give the scroll container a real intrinsic extent: auto-width text views
+    // otherwise shrink to the viewport and clip instead of scrolling sideways.
+    const contentWidth = Math.max(width - 2 * PAD, Math.ceil(columns * cell + 2 * PAD));
+    const view = ansi && AnsiRows
+      ? v_flex().children(ansi.batches.map(lines => AnsiRows(lines, ansi.opts)))
+      : textTypography(TextView.html("chat-zoom-content", chatToolTextHtml(text))
+        .selectable(true).scrollable(false).cursor_text().w_full().whitespace_nowrap(), { body: code });
     const scrollId = "chat-zoom-scroll";
     const scroll = div().id(scrollId).relative().size_full().overflow_scroll()
-      .child(div().w_auto().min_w_full().flex_none().p(PAD).child(view));
+      .child(div().w(contentWidth).flex_none().p(PAD).child(view));
     const body = div().relative().flex_1().min_h(0).w_full().overflow_hidden().child(scroll)
       .child(Scrollbar.vertical(scrollId).absolute().top_0().bottom_0().right_0().w(14).viewport_from_layout().mode("hover"))
       .child(Scrollbar.horizontal(scrollId).absolute().left_0().right_0().bottom_0().h(14).viewport_from_layout().mode("hover"));
