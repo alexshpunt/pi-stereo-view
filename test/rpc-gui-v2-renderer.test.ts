@@ -9,7 +9,7 @@ import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-previ
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { defaultTypography, Element, renderInHost, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, renderInHost, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, setUserScroll, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
 
@@ -626,6 +626,59 @@ test("usage and the GUI stripe default off, including absent settings", () => {
     }
     view.display = { showModelUsage: true };
     expect(view.visibleUsage(row)).toEqual(row.usage);
+  } finally { close(); }
+});
+
+test.each(["chat", "activity"])("%s releases a pending tail request on the first native user scroll", (lane) => {
+  setUserScroll(true);
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    let offset = 800;
+    let cancelled = 0;
+    const requests: number[] = [];
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    column.scroll.content_size = () => ({ width: 800, height: 1200 });
+    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    column.scroll.cancel_pending_scroll = () => { cancelled++; };
+    column.follow = true;
+    column.pendingScroll = false;
+    view.syncColumnScroll(column);
+    view.scrollColumnTo(column, 1250, "follow-end");
+    const tree = draw();
+    const list = [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === column.id)!;
+    // A wheel consumed inside a nested work window must not move this list.
+    tree.byId(`${column.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
+    expect(column.follow).toBe(true);
+    expect(cancelled).toBe(0);
+    offset = 799;
+    list.fire("on_user_scroll", { x: 0, y: offset });
+    expect(cancelled).toBe(1);
+    expect(column.scrollbarGestureActive).toBe(true);
+    expect(column.pendingScroll).toBe(false);
+    expect(column.follow).toBe(false);
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(false);
+    offset = 800;
+    list.fire("on_user_scroll", { x: 0, y: offset });
+    expect(column.follow).toBe(true);
+    expect(requests).toHaveLength(1);
+  } finally { close(); setUserScroll(false); }
+});
+
+test.each(["chat", "activity"])("%s keeps wheel fallback on older hosts", (lane) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    column.follow = true;
+    column.pendingScroll = true;
+    const tree = draw();
+    tree.byId(`${column.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
+    expect(column.follow).toBe(false);
+    expect(column.pendingScroll).toBe(false);
   } finally { close(); }
 });
 
