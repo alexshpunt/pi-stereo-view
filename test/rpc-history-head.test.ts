@@ -50,10 +50,10 @@ it("accepts the model, reasoning level and name Pi saves at start only for a hea
   } as const;
   expect(head.proof?.count).toBe(3);
   expect(await verifyStartupHistory(file, base, root.id, head)).toBe(true);
-  // A terminal switch staged its model, so it still refuses these entries, and a message is never startup bookkeeping.
+  // A terminal switch staged its model, so it still refuses these entries and startup messages.
   expect(startupHistoryProof(root.id, name.id, lookup)).toBeNull();
   expect(startupHistoryProof(root.id, root.id, lookup, true)?.count).toBe(0);
-  expect(startupHistoryProof(null, root.id, () => ({ ...root, id: "root" }), true)).toBeNull();
+  expect(startupHistoryProof(null, root.id, () => root)).toBeNull();
 });
 
 it("proves a headless pane's new session, whose first entries are Pi's own setup", async () => {
@@ -69,6 +69,28 @@ it("proves a headless pane's new session, whose first entries are Pi's own setup
   } as const;
   expect(head.proof?.count).toBe(2);
   expect(await verifyStartupHistory(file, base, null, head)).toBe(true);
+});
+
+it("proves a headless startup turn without accepting a different saved position", async () => {
+  await writeFile(file, jsonl(header));
+  const base = sessionBoundary(file);
+  const model = { type: "model_change", id: "model", parentId: null };
+  const system = { type: "message", id: "system", parentId: model.id, message: { role: "system", content: "x".repeat(200_000) } };
+  const notice = { type: "custom_message", id: "notice", parentId: system.id, customType: "startup-notice" };
+  const answer = { type: "message", id: "answer", parentId: notice.id, message: { role: "assistant", content: [] } };
+  const entries = { model, system, notice, answer };
+  const lookup = (id: string) => entries[id as keyof typeof entries];
+  await writeFile(file, jsonl(header, model, system, notice, answer));
+  const head = { version: 1, sequence: 1, phase: "requested", sessionId: "session", leafId: answer.id,
+    boundary: sessionBoundary(file), proof: startupHistoryProof(null, answer.id, lookup, true) } as const;
+  expect(head.proof?.count).toBe(4);
+  expect(await verifyStartupHistory(file, base, null, head, true)).toBe(true);
+  expect(await verifyStartupHistory(file, base, null, head)).toBe(false);
+  expect(startupHistoryProof(null, answer.id, lookup)).toBeNull();
+  await writeFile(file, jsonl(header, model, { ...system, message: { ...system.message, content: "y".repeat(200_000) } }, notice, answer));
+  expect(await verifyStartupHistory(file, base, null, head, true)).toBe(false);
+  await writeFile(file, jsonl(header, model, system, { ...notice, parentId: model.id }, answer));
+  expect(await verifyStartupHistory(file, base, null, head, true)).toBe(false);
 });
 
 it("rejects an unpublished head, noncustom append, trailing bytes, unknown ancestor and a cycle", async () => {

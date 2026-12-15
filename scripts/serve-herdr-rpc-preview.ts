@@ -1795,7 +1795,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
           await snapshot.verify();
         } finally { await snapshot.close(); }
       }
-      if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head))) {
+      if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head, live.headless))) {
         throw new RpcPaneStartupError("position");
       }
       report(2);
