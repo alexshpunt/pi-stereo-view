@@ -3,17 +3,38 @@ import { MAX_RPC_PREVIEW_REQUEST } from "./rpc-preview-limits.js";
 const SOCKET = /^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/;
 const ASSET_TIMEOUT_MS = 15_000;
 
-// The relay has no filesystem or command API. Its only argument is the private socket.
+// The relay accepts only a private socket. Its bounded event log contains no RPC data.
 const RELAY = `const net=require('node:net');
+const fs=require('node:fs');
 const path=process.argv[1];
 if(!/^\\/tmp\\/pi-rpc-preview-[A-Za-z0-9]{6}\\/s$/.test(path))process.exit(2);
+const dir=path.slice(0,-2), file=dir+'/relay.diagnostic.log', limit=64*1024;
+function diagnostic(event){
+  let fd;
+  try{
+    const directory=fs.lstatSync(dir);
+    if(!directory.isDirectory()||(directory.mode&0o077)||directory.uid!==process.getuid())return;
+    fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW,0o600);
+    const info=fs.fstatSync(fd);
+    if(!info.isFile()||(info.mode&0o077)||info.uid!==process.getuid()||info.nlink!==1)return;
+    const record=Buffer.from(JSON.stringify({at:new Date().toISOString(),pid:process.pid,event})+'\\n');
+    let offset=info.size;
+    if(offset+record.length>limit){fs.ftruncateSync(fd,0);offset=0;}
+    fs.writeSync(fd,record,0,record.length,offset);
+  }catch{}finally{if(fd!==undefined)fs.closeSync(fd);}
+}
+diagnostic('start');
 const socket=net.createConnection(path);
 process.stdin.pipe(socket);
 socket.pipe(process.stdout);
-socket.on('close',()=>process.stdin.pause());
-socket.on('error',error=>{console.error(error.message);process.exitCode=1;});
+socket.on('connect',()=>diagnostic('connect'));
+socket.on('end',()=>diagnostic('end'));
+socket.on('close',()=>{diagnostic('close');process.stdin.pause();});
+socket.on('error',error=>{diagnostic('socket-error');console.error(error.message);process.exitCode=1;});
+process.stdin.on('end',()=>diagnostic('stdin-end'));
+process.on('exit',()=>diagnostic('exit'));
 for(const [name,stream] of [['stdin',process.stdin],['stdout',process.stdout]])stream.on('error',error=>{
-  console.error('RPC relay '+name+' failed: '+error.message);
+  diagnostic(name+'-error');console.error('RPC relay '+name+' failed: '+error.message);
   process.exitCode=1;process.stdin.pause();socket.destroy();
 });`;
 
@@ -99,6 +120,11 @@ export class RpcPreviewClient {
       this.staged = undefined;
       this.changed(rows, packet.busy === true, packet.failure, packet.composer, packet.dialog, packet.display, packet.history,
         typeof packet.refreshFailure === "string" ? packet.refreshFailure : undefined);
+      if (!this.reportedReady) {
+        this.reportedReady = true;
+        try { this.stream.write(JSON.stringify({ op: "diagnostic", context: "relay-ready", message: "ready received" })); }
+        catch { /* Diagnostic delivery must not change the view's connection. */ }
+      }
     } else if (typeof packet.type === "string" && packet.type.startsWith("terminal.")) {
       // The terminal picture must never take the history connection down with it.
       try { this.onTerminal?.(packet); } catch { /* A bad terminal record is dropped. */ }

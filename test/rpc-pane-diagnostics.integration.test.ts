@@ -61,6 +61,7 @@ test("the live broker accepts bounded diagnostic events without recording unrela
       await once(client, "connect");
       const requests = [
         { op: "diagnostic", context: "invalid", message: "not logged" },
+        { op: "diagnostic", context: "relay-ready", message: "private-content", rowId: "private-content" },
         ...Array.from({ length: 12 }, () => ({ op: "diagnostic", context: "row-paint", message: "fixture-error",
           rowId: "p:fixture", text: "prompt-must-not-be-logged" })),
       ];
@@ -71,7 +72,9 @@ test("the live broker accepts bounded diagnostic events without recording unrela
   try {
     await expect(serveRpcPane([], live)).rejects.toThrow();
     expect(events).toHaveLength(10);
-    expect(events.every(event => event.context === "row-paint" && event.message === "fixture-error" && event.rowId === "p:fixture")).toBe(true);
+    expect(events.filter(event => event.context === "row-paint")).toHaveLength(9);
+    expect(events).toContainEqual({ context: "relay-ready", message: "ready received", rowId: undefined });
+    expect(JSON.stringify(events)).not.toContain("private-content");
     expect(JSON.stringify(events)).not.toContain("prompt-must-not-be-logged");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

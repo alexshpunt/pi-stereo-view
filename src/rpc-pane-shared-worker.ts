@@ -89,6 +89,12 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
   let blockedReason: string | undefined;
   let storageRetry: NodeJS.Timeout | undefined;
   let connection: net.Socket | undefined;
+  let generation: string | undefined;
+  const attachmentEvent = (event: string) => {
+    // Only the broker's random UUID and fixed event names leave the worker.
+    const id = generation && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(generation) ? generation : "unknown";
+    notify({ type: "diagnostic", source: "shared-attachment", message: `${event} generation=${id}` });
+  };
   let storageFault: Error | undefined;
   const waitForStorage = (error: unknown) => {
     if (storageFault) return;
@@ -183,6 +189,7 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
       const signal = deadline ? AbortSignal.any([controller.signal, deadline]) : controller.signal;
       try {
         await Promise.race([mutations.waitForSettled(signal), fatal]);
+        attachmentEvent(initial ? "initial-connect" : "reattach-connect");
         const connected = await Promise.race([discovery.connectOrStartSharedBroker({ coreEndpoint: endpoint, runtime: prepared.runtime, agentDir: prepared.controller.agentDir, signal }), fatal]);
         connection = connected.socket;
         if (storageFault) throw storageFault;
@@ -212,6 +219,8 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         if (registration.type === "registration-rejected") throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_UNRECOVERABLE" });
         if (registration.type !== "registered") throw new Error("Invalid shared broker registration");
         const fence = registration.fence;
+        generation = fence.brokerGeneration;
+        attachmentEvent(initial ? "initial-registered" : "reattach-registered");
         const wasInitial = initial;
         initial = false;
         await withAbort(Promise.race([run(async () => {
@@ -226,6 +235,7 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
             }, replay: replayPaneSnapshot, send: (envelope: Record<string, unknown> & { type: string }, raw?: string) => transport.send(envelope, raw),
             resume, exit: async (reason?: string) => { await attachment?.close(); await lifecycle.exit(reason); } });
           await attachment.begin();
+          attachmentEvent(wasInitial ? "initial-begun" : "reattach-begun");
           streaming = wasInitial;
         }), fatal]), signal);
         while (true) {
@@ -234,10 +244,14 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
           const message = decodeSharedPaneMessage(next.value, "broker");
           await withAbort(Promise.race([run(async () => {
             await attachment!.dispatch(message, next.value.raw);
-            if (message.type === "replay") streaming = true;
+            if (message.type === "replay") { streaming = true; attachmentEvent("replay-complete"); }
+            else if (message.type === "reattached") attachmentEvent("reattached");
+            else if (message.type === "controller-start") attachmentEvent("controller-start-dispatched");
+            else if (message.type === "controller-ready") attachmentEvent("controller-ready-dispatched");
           }), fatal]), deadline ? signal : controller.signal);
         }
       } catch (error) {
+        attachmentEvent("disconnected");
         connection?.destroy();
         await run(() => { attachment?.disconnect(); attachment = undefined; streaming = false; proxies.clearTargets(); });
         connection = undefined;

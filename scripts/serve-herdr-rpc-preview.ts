@@ -255,7 +255,7 @@ export type LivePane = {
   verboseStartup?: boolean;
   startupPhase(phase: number, label: string, writer: boolean): void;
   startupProgress(phase: number, value: number): void;
-  diagnostic?(context: "send" | "row-paint", message: string, rowId?: string): void;
+  diagnostic?(context: "send" | "row-paint" | "relay-ready", message: string, rowId?: string): void;
   launch: { program: string; args: string[]; env: SpawnOptions["env"] };
   spawn?(program: string, args: string[], env: NodeJS.ProcessEnv): import("../src/rpc-pane-process.ts").RpcPaneProcess;
   start(socket: string, pid: number, signal?: AbortSignal): Promise<void>;
@@ -1185,12 +1185,13 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
         return;
       }
       if (op === "diagnostic") {
-        if ((message.context !== "send" && message.context !== "row-paint") || typeof message.message !== "string") return;
+        if ((message.context !== "send" && message.context !== "row-paint" && message.context !== "relay-ready") || typeof message.message !== "string") return;
         const second = Math.floor(Date.now() / 1000);
         if (diagnosticSecond !== second) { diagnosticSecond = second; diagnosticCount = 0; }
         if (++diagnosticCount > 10) return;
         const rowId = typeof message.rowId === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(message.rowId) ? message.rowId : undefined;
-        live?.diagnostic?.(message.context, message.message.slice(0, 8192), rowId);
+        live?.diagnostic?.(message.context, message.context === "relay-ready" ? "ready received" : message.message.slice(0, 8192),
+          message.context === "relay-ready" ? undefined : rowId);
         return;
       }
       if (op === "composer-state") {
