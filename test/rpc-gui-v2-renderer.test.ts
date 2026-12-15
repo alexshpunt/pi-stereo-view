@@ -555,6 +555,33 @@ test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out heigh
   } finally { close(); }
 });
 
+test.each(["chat", "activity"])("%s streaming updates do not start a timer-driven tail scroll", (lane) => {
+  const { view, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    const requests: number[] = [];
+    const timers: (() => void)[] = [];
+    view.cx.timer.after = (_ms: number, callback: () => void) => timers.push(callback);
+    column.scroll.offset = () => ({ x: 0, y: 800 });
+    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    column.scroll.content_size = () => ({ width: 800, height: 1200 });
+    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    column.follow = true;
+    column.pendingScroll = false;
+    const rows = [
+      { id: "human", kind: "user", turn: 1, text: "Start" },
+      { id: "reply", kind: "assistant", turn: 1, text: "Streaming", streaming: true },
+      { id: "tool", kind: "tool", turn: 1, name: "read", text: "Working" },
+    ];
+    view.historyWindow = undefined;
+    view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
+    expect(timers).toHaveLength(0);
+    expect(requests).toHaveLength(0);
+  } finally { close(); }
+});
+
 test.each([false, true])("feed fades follow each column's jump control without changing layout (queued: %s)", (queued) => {
   const { view, draw, syncVisible, close } = renderSession("Paper", 520);
   try {
