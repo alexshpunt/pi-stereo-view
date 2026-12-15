@@ -126,6 +126,8 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
           }
           directory = await mkdtemp(join("/tmp", controllerPrefix));
           fence = { brokerGeneration: randomUUID(), paneId: message.paneId };
+          // The wire fence is per attachment, not the broker process incarnation.
+          console.error(`shared-attachment registered brokerGeneration=${processIncarnation(process.pid)} attachmentFence=${fence.brokerGeneration}`);
           controller = new SharedBrokerController({ registration: message, fence, directory, historyIndexPool,
             send: (envelope, raw) => io.send({ ...envelope }, raw), onError: () => { socket.destroy(); } });
           await io.send({ type: "registered", protocolVersion: SHARED_PANE_PROTOCOL_VERSION, fence });
