@@ -729,10 +729,10 @@ test("plain queued rows settle after measurement", () => {
 });
 test("places a mid-turn delivery time above its user bubble", () => {
   const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
-  const rows: HistoryRow[] = [
+  const rows: (HistoryRow & { receiptClock?: string })[] = [
     { id: "normal", kind: "user", text: "Start", timestamp: time, turn: 1 },
     { id: "steer", kind: "user", text: "Change direction", timestamp: time, turn: 1,
-      sendReceipt: { mode: "steer", at: time } },
+      sendReceipt: { mode: "steer", at: time }, receiptClock: "12:34:05" },
   ];
   const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
   try {
@@ -740,14 +740,21 @@ test("places a mid-turn delivery time above its user bubble", () => {
     const tree = draw();
     const normal = [...tree.byId("rpc-turn-part-normal").walk()];
     const steer = [...tree.byId("rpc-turn-part-steer").walk()];
-    const normalClock = normal.find(node => node.identifier === "rpc-clock-normal");
-    const steerClock = steer.find(node => node.identifier === "rpc-clock-steer");
+    const normalClock = normal.findIndex(node => node.identifier === "rpc-clock-normal");
+    const steerClock = steer.findIndex(node => node.identifier === "rpc-clock-steer");
+    const normalBody = normal.findIndex(node => node.kind === "TextView.html" && node.args[0] === "rpc-normal");
+    const steerBody = steer.findIndex(node => node.kind === "TextView.html" && node.args[0] === "rpc-steer");
     const status = steer.find(node => node.identifier === "rpc-send-meta-steer");
-    expect(normalClock).toBeDefined();
-    expect(steerClock).toBeDefined();
+    expect(normalClock).toBeGreaterThanOrEqual(0);
+    expect(normalBody).toBeGreaterThan(normalClock);
+    expect(normal.some(node => node.identifier === "rpc-send-meta-normal")).toBe(false);
+    expect(steerClock).toBeGreaterThanOrEqual(0);
+    expect(steerBody).toBeGreaterThan(steerClock);
     expect(status).toBeDefined();
-    expect(steer.indexOf(steerClock!)).toBeLessThan(steer.indexOf(status!));
-    expect(status!.styles.get("accessibility_label")?.[0]).toBe("Delivered mid-turn");
+    expect(steer.indexOf(status!)).toBeGreaterThan(steerBody);
+    const statusNodes = [...status!.walk()];
+    expect(statusNodes.some(node => node.kind === "svg" && String(node.args[0]).includes("check"))).toBe(true);
+    expect(statusNodes.flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join(" ")).not.toContain("12:34:05");
   } finally { close(); }
 });
 test("agent deliveries appear in work and Activity while user sends stay in Chat", () => {
