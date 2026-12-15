@@ -727,6 +727,29 @@ test("plain queued rows settle after measurement", () => {
     expect(wake.mock.calls.length).toBeLessThanOrEqual(1);
   } finally { close(); }
 });
+test("places a mid-turn delivery time above its user bubble", () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const rows: HistoryRow[] = [
+    { id: "normal", kind: "user", text: "Start", timestamp: time, turn: 1 },
+    { id: "steer", kind: "user", text: "Change direction", timestamp: time, turn: 1,
+      sendReceipt: { mode: "steer", at: time } },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const tree = draw();
+    const normal = [...tree.byId("rpc-turn-part-normal").walk()];
+    const steer = [...tree.byId("rpc-turn-part-steer").walk()];
+    const normalClock = normal.find(node => node.identifier === "rpc-clock-normal");
+    const steerClock = steer.find(node => node.identifier === "rpc-clock-steer");
+    const status = steer.find(node => node.identifier === "rpc-send-meta-steer");
+    expect(normalClock).toBeDefined();
+    expect(steerClock).toBeDefined();
+    expect(status).toBeDefined();
+    expect(steer.indexOf(steerClock!)).toBeLessThan(steer.indexOf(status!));
+    expect(status!.styles.get("accessibility_label")?.[0]).toBe("Delivered mid-turn");
+  } finally { close(); }
+});
 test("agent deliveries appear in work and Activity while user sends stay in Chat", () => {
   const fixture = renderSession("Paper", 520, []);
   try {

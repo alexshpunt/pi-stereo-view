@@ -2120,8 +2120,8 @@ export class RpcPreviewView {
 
   visibleClock(row) {
     if (this.activity && this.display?.showTimestamps === false) return "";
-    const timestamp = row.kind === "tool" ? row.startedAt : row.timestamp;
-    const clock = row.clock ?? messageClock(timestamp);
+    const timestamp = row.sendReceipt?.mode === "steer" ? row.sendReceipt.at : row.kind === "tool" ? row.startedAt : row.timestamp;
+    const clock = row.sendReceipt?.mode === "steer" ? (row.receiptClock ?? messageClock(timestamp)) : (row.clock ?? messageClock(timestamp));
     if (!clock || !Number.isFinite(timestamp)) return clock;
     const date = new Date(timestamp);
     const today = new Date();
@@ -2614,7 +2614,7 @@ export class RpcPreviewView {
     } else {
       const clock = this.display?.showTimestamps === false ? "" : row.receiptClock;
       label = row.sendReceipt.mode === "steer" ? "Delivered mid-turn" : "Delivered";
-      if (clock) label += ` · ${clock}`;
+      if (clock && row.sendReceipt.mode !== "steer") label += ` · ${clock}`;
       icon = "check";
       ink = rpcSignalColor(t, t.ansi2 ?? t.success);
     }
@@ -2641,10 +2641,10 @@ export class RpcPreviewView {
   }
 
   messageHeaderHeight(row, height) {
-    if (row.sendReceipt || row.pendingSend) return 0;
+    if (row.pendingSend || (row.sendReceipt && row.sendReceipt.mode !== "steer")) return 0;
     const pendingClock = row.streaming && this.display?.showTimestamps !== false;
     const pendingUsage = row.usagePending && this.display?.showModelUsage === true;
-    return this.activity && (pendingClock || pendingUsage || (this.display?.showTimestamps !== false && row.timestamp !== undefined) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
+    return this.activity && (pendingClock || pendingUsage || (this.display?.showTimestamps !== false && (row.timestamp !== undefined || row.sendReceipt?.mode === "steer")) || this.visibleUsage(row)) ? (height ?? this.headerHeight()) + PART_GAP : 0;
   }
 
   skeleton(t, width) {
