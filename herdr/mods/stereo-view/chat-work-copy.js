@@ -85,10 +85,9 @@ export class ChatWorkCopy {
       .child(svg(`mods/stereo-view/icons/${status && !status.failed ? "check" : "copy"}.svg`).size(ICON));
   }
 
-  /** Reserve a stable text column and align the action with the first line. */
-  item(row, content, t, firstLineHeight) {
+  itemButton(row, t, visible) {
     const id = `chat-item-copy-${row.id}`;
-    const button = this.icon(id, t, this.hover.has(id), "Copy")
+    return this.icon(id, t, visible, "Copy")
       .on_click((_event, cx) => {
         cx.stop_propagation();
         this.copy(id, async () => {
@@ -97,12 +96,22 @@ export class ChatWorkCopy {
           return this.read(client, row);
         }, cx);
       });
-    return div().w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE).on_hover(hovered => {
-      if (hovered === this.hover.has(id)) return;
-      if (hovered) this.hover.add(id); else this.hover.delete(id);
-      this.wake();
-    }).child(content).child(div().absolute().right(-WORK_COPY_GLYPH_INSET)
-      .top((firstLineHeight - CONTROL_HEIGHT) / 2).child(button));
+  }
+
+  itemHover(row, hovered) {
+    const id = `chat-item-copy-${row.id}`;
+    if (hovered === this.hover.has(id)) return;
+    if (hovered) this.hover.add(id); else this.hover.delete(id);
+    this.wake();
+  }
+
+  /** Reserve a stable text column and align the action with the first line. */
+  item(row, content, t, firstLineHeight) {
+    const id = `chat-item-copy-${row.id}`;
+    return div().w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE)
+      .on_hover(hovered => this.itemHover(row, hovered))
+      .child(content).child(div().absolute().right(-WORK_COPY_GLYPH_INSET)
+        .top((firstLineHeight - CONTROL_HEIGHT) / 2).child(this.itemButton(row, t, this.hover.has(id))));
   }
 
   /** Left click copies the main part; the context menu exposes the rest. */
