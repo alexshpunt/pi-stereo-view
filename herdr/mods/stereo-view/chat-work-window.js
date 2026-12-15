@@ -98,7 +98,7 @@ export function renderWorkWindow({ div, Button, Scrollbar }, state, { id, body, 
 
   const root = div().relative().w_full().min_w(0).child(viewport)
     .child(Scrollbar.vertical(scrollId).absolute().top_0().bottom_0().right_0()
-      .w(SCROLLBAR_WIDTH).viewport_from_layout().mode("hover"));
+      .w(SCROLLBAR_WIDTH).viewport_from_layout().mode("always"));
   if (!state.follow) {
     const pill = Button.new(`chat-work-new-${id}`).h(PILL_HEIGHT).px(PILL_INSET).rounded_full()
       .bg(theme.foreground).text_color(theme.background).cursor_pointer().tab_stop(true)

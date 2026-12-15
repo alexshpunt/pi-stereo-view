@@ -1163,7 +1163,7 @@ export class RpcPreviewView {
     this.workChanged();
   }
 
-  workBody(column, work, t, width, fill, ctx, mono) {
+  workBody(column, work, t, width, fill, ctx, mono, onSelect) {
     const body = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
     for (const member of work.members) {
       if (member.kind === "reasoning") {
@@ -1187,24 +1187,27 @@ export class RpcPreviewView {
           { muted: t.muted, width: this.activityTextWidth(width - WORK_COPY_TEXT_RESERVE, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
-        const expanded = this.expanded.has(member.id);
+        const expanded = !onSelect && this.expanded.has(member.id);
         const thought = v_flex().flex_1().min_w(0)
           .when(!expanded, node => node.max_h(2 * this.bodyRole(column).lineHeightDip).overflow_hidden())
           .child(reasoning);
         const row = h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
-          .cursor_pointer().tab_stop(true).role("button").accessibility_label(expanded ? "Collapse reasoning" : "Expand reasoning")
+          .cursor_pointer().tab_stop(true).role("button").accessibility_label(onSelect ? "Open reasoning in work window" : expanded ? "Collapse reasoning" : "Expand reasoning")
           .on_click((_event, cx) => { cx.stop_propagation();
+            if (onSelect) { onSelect(member.id); return; }
             if (expanded) this.expanded.delete(member.id); else this.expanded.add(member.id);
             this.workChanged(); })
           .on_key_down((event, cx) => {
             if (event.key !== "enter" && event.key !== "space" && event.key !== " ") return;
-            cx.stop_propagation(); if (expanded) this.expanded.delete(member.id); else this.expanded.add(member.id);
+            cx.stop_propagation();
+            if (onSelect) { onSelect(member.id); return; }
+            if (expanded) this.expanded.delete(member.id); else this.expanded.add(member.id);
             this.workChanged();
           })
           .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading)).child(thought);
         body.child(this.workCopy.item(member, row, t, this.bodyRole(column).lineHeightDip));
       } else if (member.kind === "tool") {
-        body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true, inWork: true }));
+        body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true, inWork: true, onSelect }));
       } else if (member.kind === "delivery") {
         body.child(this.workCopy.item(member, this.deliveryRow(column, member, t, fill, undefined, width - WORK_COPY_TEXT_RESERVE, true), t, this.toolHeight()));
       }
@@ -1223,21 +1226,17 @@ export class RpcPreviewView {
     let body;
     if (!headerOnly && open && effectiveView === "strip") {
       const strip = this.workStrip(work.id);
-      const items = work.members.map(member => {
-        const summary = member.kind === "tool" ? [member.name, member.hint].filter(Boolean).join(" ")
-          : member.text ?? member.delivery?.title ?? "";
-        const element = paintRole(div().w_full().min_w(0).max_h(2 * role.lineHeightDip).overflow_hidden()
-          .text_color(t.muted), role).child(summary);
-        return { id: member.id, element };
-      });
+      const select = id => {
+        state.override = "window"; state.backToStrip = true; state.selected = id;
+        this.expanded.add(id); this.workChanged();
+      };
+      const items = work.members.map(member => ({ id: member.id,
+        element: this.workBody(column, { ...work, members: [member] }, t, innerWidth, fill, ctx, mono, select) }));
       body = renderWorkStrip({ div, v_flex }, strip, { id: work.id, items, live,
         lineHeight: role.lineHeightDip, gap: ACTIVITY_INSIDE_TURN,
         topFade: paintTopScrollFade(inBubble ? t.surface ?? t.background : t.raised ?? t.surface),
         activity: work.members.map(member => `${member.id}:${member.text ?? member.hint ?? ""}`).join("\n"),
-        onSelect: id => {
-          state.override = "window"; state.backToStrip = true; state.selected = id;
-          this.expanded.add(id); this.workChanged();
-        } });
+        onSelect: select });
     } else if (!headerOnly && open) {
       if (effectiveView === "window") {
         const windowState = this.workWindows.get(work.id);
@@ -3462,8 +3461,8 @@ export class RpcPreviewView {
   }
 
   // Paint a tool in its owning column; presentation can be selected independently.
-  toolRow(column, row, t, { width, fill, ctx, mono, activityRow, inWork = false }) {
-    const open = this.expanded.has(row.id);
+  toolRow(column, row, t, { width, fill, ctx, mono, activityRow, inWork = false, onSelect }) {
+    const open = !onSelect && this.expanded.has(row.id);
     const chatAsk = this.activity && !activityRow && !!row.askStatus;
     const chatAskCopy = chatAsk && this.display?.showCopyButtons !== false;
     const toolSlot = open ? this.tools.get(row.id) : undefined;
@@ -3515,7 +3514,8 @@ export class RpcPreviewView {
         row.id, style => style.border_2().border_color(t.accent)))
       .when(!activity && !chatAsk, button => button.focus(style => style.border_2().border_color(t.accent)))
       .accessibility_label(label)
-      .on_click(() => {
+      .on_click((_event, cx) => {
+        if (onSelect) { cx.stop_propagation(); onSelect(row.id); return; }
         if (activityRow && this.panelFolded && this.shownAskRow(row) && this.askForm.flow()?.toolCallId === row.callId) {
           this.unfoldPanel();
           return;
