@@ -70,12 +70,12 @@ export class ChatWorkCopy {
     });
   }
 
-  icon(id, t, visible, label) {
+  icon(id, t, visible, label, { sharedPlate = false } = {}) {
     const status = this.feedback.get(id);
     return Button.new(id).size(CONTROL_HEIGHT).flex_none().rounded(RADIUS).cursor_pointer()
       .opacity(visible || this.open === id || status ? 1 : 0)
       .text_color(status ? status.failed ? t.danger ?? t.muted : t.accent : t.muted)
-      .hover(el => el.bg(t.hover).text_color(t.foreground)).focus(el => el.opacity(1).border_2().border_color(t.accent))
+      .hover(el => sharedPlate ? el.text_color(t.foreground) : el.bg(t.hover).text_color(t.foreground)).focus(el => el.opacity(1).border_2().border_color(t.accent))
       .accessibility_label(status?.failed ? "Copy failed" : label).tooltip(status?.failed ? "Copy failed" : label)
       .child(svg(`mods/stereo-view/icons/${status && !status.failed ? "check" : "copy"}.svg`).size(ICON));
   }

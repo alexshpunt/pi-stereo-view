@@ -3230,7 +3230,7 @@ export class RpcPreviewView {
 
   chatToolActions(row, t, column) {
     const copyId = `chat-tool-copy-${row.id}`;
-    const visible = this.activityControlsVisible(row) || this.workCopy.open === copyId || this.workCopy.feedback.has(copyId);
+    const visible = this.chatToolHover === row.id || this.workCopy.open === copyId || this.workCopy.feedback.has(copyId);
     const size = this.chatToolWidths.get(row.id);
     const overflow = size && chatToolNeedsZoom(size.natural, size.available);
     const controls = h_flex().flex_none().items_center();
@@ -3318,10 +3318,10 @@ export class RpcPreviewView {
         if (next !== this.chatBlockHover) { this.chatBlockHover = next; this.chatControlsRevision++; ctx.wake(); }
       }).child(content);
     if (hovered) {
-      const copy = this.workCopy.icon(copyId, t, true, `Copy ${title}`)
+      const copy = this.workCopy.icon(copyId, t, true, `Copy ${title}`, { sharedPlate: true })
         .on_click((_event, cx) => { cx.stop_propagation(); this.workCopy.copy(copyId, load, cx); });
       const zoom = Button.new(`rpc-tool-field-zoom-${key}`).size(22).flex_none().rounded(6).cursor_pointer()
-        .accessibility_label(`Zoom ${title}`).text_color(t.muted).hover(el => el.bg(t.hover).text_color(t.foreground))
+        .accessibility_label(`Zoom ${title}`).text_color(t.muted).hover(el => el.text_color(t.foreground))
         .focus(el => el.border_2().border_color(t.accent)).on_click((_event, cx) => {
           cx.stop_propagation();
           this.chatZoom.open(() => this.chatBlockSnapshots.get(key) ?? snapshot);
@@ -3333,8 +3333,9 @@ export class RpcPreviewView {
             } catch { /* The visible preview remains available when the original cannot be read. */ }
           });
         }).child(svg("mods/stereo-view/icons/find.svg").size(12));
-      box.child(h_flex().absolute().right_0().top_0().rounded(6)
-        .bg(block.surface ?? detailColors(t, ctx.toolSurface ?? t.surface).panel).child(zoom).child(copy));
+      box.child(h_flex().absolute().right(PANEL_INSET).top(PANEL_INSET).pl(PANEL_INSET)
+        .bg(block.surface ?? detailColors(t, ctx.toolSurface ?? t.surface).panel)
+        .child(h_flex().rounded(6).bg(t.hover).child(zoom).child(copy)));
     }
     return box;
   }
@@ -3465,15 +3466,20 @@ export class RpcPreviewView {
       : activity ? this.activityActions(row, t, headerSurface, open, false, column)
       : chatAskCopy ? this.copyButton(row, t, headerSurface, true) : null;
     if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
+    const chatHeaderHover = content => activity && column === this.chat
+      ? div().w_full().min_w(0).on_hover(active => {
+        const next = active ? row.id : this.chatToolHover === row.id ? undefined : this.chatToolHover;
+        if (next !== this.chatToolHover) { this.chatToolHover = next; this.chatControlsRevision++; this.wakeRow(row); }
+      }).child(content) : content;
     if (typedHeader) {
       const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
       if (headerHot) strips.child(div().absolute()
         .left(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET).right(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
         .top_0().bottom_0().rounded(TOOL_RADIUS).bg(headerSurface));
       strips.child(header);
-      card.child(this.watchTurnPointer(strips, row, "header", row.id, false, column === this.chat));
+      card.child(chatHeaderHover(this.watchTurnPointer(strips, row, "header", row.id, false, column === this.chat)));
     } else {
-      card.child(activity ? this.watchTurnPointer(header, row, "header", row.id, !open, column === this.chat) : header);
+      card.child(chatHeaderHover(activity ? this.watchTurnPointer(header, row, "header", row.id, !open, column === this.chat) : header));
     }
     if (activity && this.visibleUsage(row)) {
       card.child(this.activityContinuation(this.activityMetric(row, t), t));
