@@ -72,7 +72,13 @@ def run_case():
         click_in_chat(case, "Worked for*, collapsed")
         case.wait_probe(lambda v: len(work(v)) == 1 and work(v)[0].get("open"), "the work group to expand", 15)
         case.shot("work-expanded", full=True)
-        click_in_chat(case, "Expand bash*")
+        # The nested tool button is painted but absent from this App's UIA tree.
+        # In this synthetic fixture the tool follows one reasoning line; click its
+        # visible row relative to the accessible group header, not the Activity row.
+        group, _ = first_in_chat(case, "Worked for*, expanded")
+        x = group["left"] + min(200, (group["right"] - group["left"]) // 2)
+        y = group["bottom"] + 65
+        case.app.window.click((x, y))
         # The result body is lazily loaded from the real broker and measured on the App.
         p = case.wait_probe(lambda v: any(h > (v.get("chatLayout") or {}).get("viewportHeight", float("inf"))
                                           for _, h in (v.get("chatLayout") or {}).get("blockHeights") or []),
