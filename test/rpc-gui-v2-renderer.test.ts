@@ -196,6 +196,23 @@ test.each([
   } finally { close(); }
 });
 
+test.each(["Paper", "Ink"] as const)("worked reasoning displays all paragraphs without a fold control in %s", theme => {
+  const { view, close } = renderSession(theme, 520, []);
+  const text = "First paragraph with several words.\n\nSecond paragraph with more words.\n\nFinal paragraph remains visible.";
+  const row = { id: "long-thought", kind: "reasoning", text, thoughtHtml: inertThoughtHtml(text), streaming: false, turn: 1 };
+  try {
+    const body = view.workBody(view.chat, { members: [row] }, themes[theme], 500, themes[theme].surface, {}, {}, undefined) as Element;
+    const nodes = [...body.walk()];
+    const reasoning = nodes.find(node => node.kind.startsWith("TextView.") && node.args[0] === "chat-reasoning-long-thought")!;
+    expect(reasoning).toBeDefined();
+    expect(String(reasoning.args[1])).toContain("First paragraph");
+    expect(String(reasoning.args[1])).toContain("Final paragraph");
+    expect(nodes.some(node => node.styles.has("max_h") || node.styles.has("overflow_hidden"))).toBe(false);
+    expect(nodes.some(node => node.handlers.has("on_click") && node.styles.get("role")?.[0] === "button")).toBe(false);
+    expect(body.byId("chat-item-copy-long-thought")).toBeDefined();
+  } finally { close(); }
+});
+
 test.each(["Paper", "Ink"] as const)("worked reasoning has a shared hover band in %s without changing its text width", theme => {
   const { view, close } = renderSession(theme, 520, []);
   const row = { id: "thought", kind: "reasoning", text: "A thought that can wrap over multiple lines", streaming: false, turn: 1 };
