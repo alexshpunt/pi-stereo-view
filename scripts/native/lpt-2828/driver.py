@@ -103,24 +103,40 @@ def run_case():
         x = group["left"] + 230  # Past the timestamp and into the bash disclosure.
         y = group["bottom"] + 85  # Past the reasoning row.
         case.app.window.click((x, y))
-        # Check the two expanded field plates in Activity on this fixed synthetic stand.
-        # Do not touch the Windows clipboard; the private desktop shares it with the user.
-        time.sleep(3)
-        case.app.do("ui.pointer", action="move", x=1500, y=355, settle_ms=500)
-        case.shot("arguments-hover", full=True)
-        command = case.uia_retry("Zoom Command", lambda nodes: len(nodes) == 1, 10)
-        check("Command field exposes zoom on hover", len(command) == 1, command)
-        case.app.do("ui.pointer", action="move", x=1500, y=480, settle_ms=500)
-        case.shot("result-hover", full=True)
-        output = case.uia_retry("Zoom Terminal output", lambda nodes: len(nodes) == 1, 10)
-        check("Result field exposes zoom on hover", len(output) == 1, output)
-        if output:
-            node = output[0]
-            case.app.window.click(((node["left"] + node["right"]) // 2, (node["top"] + node["bottom"]) // 2))
-            zoom = case.uia_retry("Close preview", lambda nodes: len(nodes) == 1, 15)
-            check("Result field opens its preview", len(zoom) == 1, zoom)
-            case.shot("result-zoom", full=True)
-            case.key("escape")
+        # The result body is lazily loaded from the real broker and measured on the App.
+        p = case.wait_probe(lambda v: any(h > (v.get("chatLayout") or {}).get("viewportHeight", float("inf"))
+                                          for _, h in (v.get("chatLayout") or {}).get("blockHeights") or []),
+                            "the tall terminal output to measure", 30)
+        case.shot("terminal-expanded", full=True)
+        heights = (p.get("chatLayout") or {}).get("blockHeights") or []
+        viewport = (p.get("chatLayout") or {}).get("viewportHeight") or 0
+        check("At least one terminal block exceeds the visible Chat height", bool(viewport and any(v > viewport for _, v in heights)),
+              {"viewportHeight": viewport, "blockHeights": heights})
+        reveal_block_top(case, "Native fixture block Terminal output")
+        hover_in_chat(case, "Native fixture block Terminal output")
+        click_in_chat(case, "Zoom Terminal output")
+        zoom = case.uia_retry("Close preview", lambda nodes: len(nodes) == 1, 15)
+        check("Tall terminal output opens its preview", len(zoom) == 1, zoom)
+        case.shot("terminal-zoom", full=True)
+        # Inspect the row's copy menu in the zoom header without using the clipboard.
+        close = zoom[0]
+        case.app.do("ui.pointer", action="click", button="right", x=close["left"] - 15,
+                    y=(close["top"] + close["bottom"]) // 2, settle_ms=500)
+        case.shot("terminal-zoom-copy-menu", full=True)
+        case.key("escape")
+        # WM_MOUSEHWHEEL moves the unwrapped preview horizontally, without
+        # depending on a particular scrollbar thumb width.
+        win = case.app.window
+        point = base.wintypes.POINT(400, 250)
+        win.post(0x0200, 0, point.x, point.y)
+        win.user.ClientToScreen(win.hwnd, base.ctypes.byref(point))
+        win.user.PostMessageW(win.hwnd, 0x020E, (120 * 20) << 16,
+                              (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16))
+        time.sleep(0.5)
+        case.shot("terminal-zoom-scrolled", full=True)
+        case.key("escape")
+        closed = case.uia_retry("Close preview", lambda nodes: not nodes, 10)
+        check("Escape closes the preview", not closed, closed)
         capture.json_file(case.dir / "final-probe.json", case.probe())
     except Exception as error:
         check("Native Chat scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})
