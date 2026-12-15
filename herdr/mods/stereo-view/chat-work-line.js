@@ -12,6 +12,16 @@ const DOT_BASELINE_RISE = 3; // Align shape bottoms with the text baseline, not 
 const BODY_RADIUS = 6;
 const BODY_RAIL = 2;
 
+/** Derive one work part's label and timer from its own boundaries, including cuts. */
+export function workLinePresentation(work, now) {
+  const live = work.state !== "done";
+  const elapsed = live && Number.isFinite(work.startedAt) ? Math.max(0, now - work.startedAt) : work.duration;
+  const milliseconds = elapsed >= 1000 ? elapsed : undefined;
+  const labels = { thinking: "Thinking for", working: "Working for", thought: "Thought for", worked: "Worked for" };
+  const label = Number.isFinite(milliseconds) ? labels[work.label] : labels[work.label].replace(/ for$/, "");
+  return { live, milliseconds, label };
+}
+
 /** A shared, font-specific measurement; create one per chat view and keep it across renders. */
 export class WorkDigitMetrics {
   constructor(wake) {

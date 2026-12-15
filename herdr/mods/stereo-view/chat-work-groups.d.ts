@@ -6,6 +6,10 @@ export type ChatSourceRow = (RpcPreviewRow | RpcDeliveryRow | RpcSendActivityRow
   usageOnly?: boolean;
   startedAt?: number;
   durationMs?: number;
+  entryTimestamp?: number;
+  messageStartTimestamp?: number;
+  messageEndTimestamp?: number;
+  resultTimestamp?: number;
   stopReason?: string;
   callId?: string;
   customType?: string;
@@ -34,8 +38,8 @@ export type ChatWorkRow = {
 export type ChatCommunicationRow = { id: string; kind: 'communication'; memberIds: string[];
   communicationKind: 'message' | 'replica' | 'sub-agent' | 'agents-stopped' | 'answer';
   sender?: { name?: string; address?: string }; startedAt?: number; endedAt?: number; duration?: number };
-export type ChatAgentTurn = { id: string; kind: 'agent'; parts: (ChatSourceRow | ChatWorkRow | ChatCommunicationRow)[] };
+export type ChatAgentTurn = { id: string; kind: 'agent'; startedAt?: number; parts: (ChatSourceRow | ChatWorkRow | ChatCommunicationRow)[] };
 export type ChatSequenceRow = ChatSourceRow | ChatAgentTurn;
 
 /** Derive one agent bubble per user/steer turn and inline work groups. */
-export function chatWorkGroups(rows: readonly ChatSourceRow[], live?: ChatLiveContext): ChatSequenceRow[];
+export function chatWorkGroups(rows: readonly ChatSourceRow[], live?: ChatLiveContext, options?: { splitAfterPause?: boolean }): ChatSequenceRow[];
