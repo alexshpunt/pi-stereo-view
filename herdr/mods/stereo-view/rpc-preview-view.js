@@ -2679,11 +2679,11 @@ export class RpcPreviewView {
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface, column)));
     const actions = inWork
-      ? this.workCopy.itemButton(row, { ...t, hover: rpcActionLayers(t, surface ?? base).hot }, this.turnHover.highlightsRow(row))
+      ? this.workCopy.itemButton(row, { ...t, hover: rpcActionLayers(t, surface ?? base).hot }, this.chatToolHover === row.id)
       : this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr, column);
     if (actions) header.child(actions);
-    this.watchTurnPointer(header, row, "header");
-    card.child(header);
+    this.watchTurnPointer(header, row, "header", row.id, false, inWork);
+    card.child(inWork ? this.watchChatHeaderHover(header, row) : header);
     if (open) {
       const body = renderInertMarkdown(TextView, `rpc-delivery-${row.id}`, delivery.body, {
         theme: t, type: this.type, markdownCategory: "activity", inlineCode: true,
@@ -3357,6 +3357,13 @@ export class RpcPreviewView {
     return card;
   }
 
+  watchChatHeaderHover(content, row) {
+    return div().w_full().min_w(0).on_hover(active => {
+      const next = active ? row.id : this.chatToolHover === row.id ? undefined : this.chatToolHover;
+      if (next !== this.chatToolHover) { this.chatToolHover = next; this.chatControlsRevision++; this.wakeRow(row); }
+    }).child(content);
+  }
+
   chatToolActions(row, t, column, surface) {
     const actionTheme = { ...t, hover: rpcActionLayers(t, surface).hot };
     const copyId = `chat-tool-copy-${row.id}`;
@@ -3599,12 +3606,9 @@ export class RpcPreviewView {
     const controls = activity && (column === this.chat || inWork) ? this.chatToolActions(row, t, column, headerSurface)
       : activity ? this.activityActions(row, t, headerSurface, open, false, column)
       : chatAskCopy ? this.copyButton(row, t, headerSurface, true) : null;
-    if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
+    if (controls) header.child(h_flex().absolute().top_0().right(actionInset).h(this.toolHeight()).items_center().child(controls));
     const chatHeaderHover = content => activity && (column === this.chat || inWork)
-      ? div().w_full().min_w(0).on_hover(active => {
-        const next = active ? row.id : this.chatToolHover === row.id ? undefined : this.chatToolHover;
-        if (next !== this.chatToolHover) { this.chatToolHover = next; this.chatControlsRevision++; this.wakeRow(row); }
-      }).child(content) : content;
+      ? this.watchChatHeaderHover(content, row) : content;
     if (typedHeader) {
       const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
       strips.child(header);
