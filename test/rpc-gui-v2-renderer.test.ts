@@ -134,6 +134,68 @@ function open(tree: Element, id: string) {
   tree.byId(id).fire("on_click");
 }
 
+test.each([
+  ["Worked tool", "rpc-preview-history", "rpc-tool-tool", "chat-tool-copy-tool"],
+  ["Worked message", "rpc-preview-history", "rpc-delivery-delivery", "chat-item-copy-delivery"],
+  ["History tool", "rpc-preview-activity", "rpc-tool-tool", "rpc-copy-tool"],
+  ["History message", "rpc-preview-activity", "rpc-delivery-delivery", "rpc-copy-delivery"],
+  ["History reasoning", "rpc-preview-activity", "rpc-fold-reasoning-thought", "rpc-copy-thought"],
+])("%s has one shared hover band and a vertically centred action group", (_label, laneId, rowId, copyId) => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start work", turn: 1 },
+    { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, turn: 1 },
+    { id: "thought", kind: "reasoning", text: "A thought", streaming: false, turn: 1 },
+    { id: "delivery", kind: "user", text: '<hc from="t1">Background update</hc>', turn: 2 },
+    { id: "reply", kind: "assistant", text: "Done", turn: 2 },
+  ];
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
+  try {
+    view.updateRows(rows, true, undefined, view.composerState, undefined, { ...display, openedWorkView: "whole" }, undefined, undefined);
+    syncVisible();
+    open(draw(), "chat-work-work:human");
+    const lane = (tree: Element) => [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === laneId)!;
+    function path(node: Element, id: string): Element[] | undefined {
+      if (node.identifier === id) return [node];
+      for (const child of node.nodes) if (child instanceof Element) {
+        const found = path(child, id);
+        if (found) return [node, ...found];
+      }
+      return undefined;
+    }
+    const headerPath = (tree: Element) => {
+      const ancestors = path(lane(tree), copyId)!;
+      const header = [...ancestors].reverse().find(node => [...node.walk()].some(child => child.identifier === rowId))!;
+      return { ancestors, header };
+    };
+    const bands = (header: Element) => header.nodes.filter((node): node is Element => node instanceof Element &&
+      node.styles.has("absolute") && node.styles.has("bg") && node.styles.has("left") && node.styles.has("right"));
+    const rest = headerPath(draw());
+    expect(bands(rest.header)).toHaveLength(0);
+    const headerIndex = rest.ancestors.indexOf(rest.header);
+    const hoverTargets = rest.ancestors.slice(0, headerIndex + 1).filter(node => node.handlers.has("on_hover"));
+    for (const node of hoverTargets.slice(-2)) node.fire("on_hover", true);
+    const hovered = headerPath(draw());
+    const [band] = bands(hovered.header);
+    expect(bands(hovered.header)).toHaveLength(1);
+    expect(band.styles.get("left")).toEqual(band.styles.get("right"));
+    expect(band.styles.get("left")).toEqual([-9]);
+    const actionAncestors = hovered.ancestors.slice(hovered.ancestors.indexOf(hovered.header));
+    expect(actionAncestors.some(node => node.styles.has("items_center") &&
+      (node === hovered.header || node.styles.get("h")?.[0] === view.toolHeight()))).toBe(true);
+    const headerButton = hovered.header.byId(rowId);
+    const copy = hovered.header.byId(copyId);
+    expect(headerButton.styles.get("h")).toEqual([view.toolHeight()]);
+    expect(copy.styles.get("size")?.[0]).toBeLessThanOrEqual(view.toolHeight());
+    if (laneId === "rpc-preview-history") expect(copy.styles.get("opacity")).toEqual([1]);
+    if (rowId === "rpc-tool-tool" || laneId === "rpc-preview-history") {
+      expect(actionAncestors.some(node => node.styles.get("right")?.[0] === -4)).toBe(true);
+    } else {
+      const group = actionAncestors.find(node => node.styles.get("h")?.[0] === view.toolHeight() && node.styles.has("items_center"));
+      expect(group?.styles.has("flex_none")).toBe(true);
+    }
+  } finally { close(); }
+});
+
 test("renders a stopped agent's message before its next thought", () => {
   const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
   const rows: HistoryRow[] = [
@@ -288,14 +350,14 @@ test("keeps consecutive replies in one bubble until the next visible user messag
   } finally { close(); }
 });
 
-test("field content keeps a stable clear lane for hover controls", () => {
+test.each(["chat", "activity"])("%s block fields keep their controls on a caption above the full-width content", columnName => {
   const { view, close } = renderSession("Paper", 520, []);
   try {
-    const ctx = { chatWrap: true, wake: () => {} };
+    const ctx = { chatWrap: columnName === "chat", wake: () => {} };
     const row = { id: "call", kind: "tool", name: "read" };
     const header = new Element("caption");
     const block = { id: "output", title: "Output", field: "result", text: "a long first line", content: new Element("content"), header };
-    const render = (): Element => view.toolFieldBlock(row, block, ctx, themes.Paper, view.chat);
+    const render = (): Element => view.toolFieldBlock(row, block, ctx, themes.Paper, view[columnName]);
     const rest = render();
     const rowAtRest = rest.nodes[0] as Element;
     rest.fire("on_hover", true);
@@ -308,10 +370,43 @@ test("field content keeps a stable clear lane for hover controls", () => {
     expect(actionSizes).toEqual([22, 22]);
     expect(reserved).toBeGreaterThanOrEqual(right + actionSizes.reduce((a, b) => a + b, 0));
     expect(rowAtRest.styles.get("h")).toEqual([24]);
+    expect((plate.styles.get("top")?.[0] as number) + Math.max(...actionSizes)).toBeLessThanOrEqual(24);
+    expect(block.content.styles.has("pr")).toBe(false);
     expect(rowAtRest.nodes).toEqual([header]);
     expect(rowHovered.styles).toEqual(rowAtRest.styles);
     expect(rest.nodes[1]).toBe(block.content);
     expect(hovered.nodes[1]).toBe(block.content);
+  } finally { close(); }
+});
+test.each(["chat", "activity"])("inline %s fields keep the full content width and reveal a fading action plate only on hover", columnName => {
+  const { view, close } = renderSession("Paper", 520, []);
+  try {
+    const ctx = { chatWrap: columnName === "chat", wake: () => {} };
+    const row = { id: "call", kind: "tool", name: "read" };
+    const content = new Element("inline-value");
+    const block = { id: "path", title: "Path", field: "path", text: "a long path", content, inline: true };
+    const render = (): Element => view.toolFieldBlock(row, block, ctx, themes.Paper, view[columnName]);
+    const rest = render();
+    expect(rest.nodes).toEqual([content]);
+    expect(rest.styles.has("pr")).toBe(false);
+    expect(content.styles.has("pr")).toBe(false);
+
+    rest.fire("on_hover", true);
+    const hovered = render();
+    expect(hovered.nodes[0]).toBe(content);
+    expect(hovered.styles).toEqual(rest.styles);
+    const overlay = hovered.nodes[1] as Element;
+    expect(overlay.styles.has("absolute")).toBe(true);
+    expect(overlay.styles.has("items_center")).toBe(true);
+    const [fade, plate] = overlay.nodes as Element[];
+    expect(fade.kind).toBe("paint_path");
+    const gradient = fade.args[0] as { linear_gradient: [number, string, string] };
+    expect(gradient.linear_gradient[1]).toBe(`${gradient.linear_gradient[2]}00`);
+    expect(plate.styles.get("bg")).toEqual([gradient.linear_gradient[2]]);
+    expect([...plate.walk()].filter(node => node.kind === "Button").map(node => node.styles.get("size")?.[0])).toEqual([22, 22]);
+
+    hovered.fire("on_hover", false);
+    expect(render().nodes).toEqual([content]);
   } finally { close(); }
 });
 test("field controls stay local to the hovered field and copy its complete original", async () => {
