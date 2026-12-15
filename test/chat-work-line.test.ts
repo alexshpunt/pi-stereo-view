@@ -174,5 +174,5 @@ test("the open disclosure follows the live dots without moving them", () => {
   expect(dots.snapshot()).toBe(closedChildren.at(-1)!.snapshot());
   expect(fold.styles.get("ml")).toEqual(dots.styles.get("ml"));
   expect(expanded.styles.has("items_baseline")).toBe(true);
-  expect(fold.styles.get("top")).toEqual([-2]);
+  expect(fold.styles.get("top")).toEqual([-5]);
 });

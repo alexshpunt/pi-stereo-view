@@ -9,7 +9,7 @@ const DIGITS = "0123456789";
 const DOT_SIZE = 3;
 const DOT_GAP = 2.5;
 const DOT_BASELINE_RISE = 3; // Align shape bottoms with the text baseline, not the flex box bottom.
-const FOLD_BASELINE_RISE = 2; // The shared fold box's own one-DIP offset would otherwise drop it below the text.
+const FOLD_BASELINE_RISE = 5; // Baseline-aligned fold box needs lifting to the text's x-height.
 const BODY_RADIUS = 6;
 const BODY_RAIL = 2;
 
