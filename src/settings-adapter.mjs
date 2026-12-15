@@ -26,7 +26,7 @@ const option = (id, label, description, def, choices, store = identity) => ({ id
 
 const GROUPS = [
   { id: "broker", title: "GUI v2 broker", advanced: true, rows: [
-    bool("sharedBroker", "Shared broker", "Use one broker for newly started GUI v2 panes. Existing panes keep their current broker.", false),
+    bool("sharedBroker", "Shared broker", "Use one broker for newly started GUI v2 panes. Existing panes keep their current broker.", true),
   ] },
   { id: "blocks", title: "Blocks", rows: [
     bool("advancedRendering", "Advanced rendering", "Render rich Markdown blocks and supported live pages.", false),

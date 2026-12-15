@@ -81,13 +81,13 @@ export function selectSharedBroker(agentDir: string, env: NodeJS.ProcessEnv = pr
   let value: unknown;
   try { value = JSON.parse(readFileSync(join(agentDir, "transcript.json"), "utf8")); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
     throw error;
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid pi-stereo-view preferences");
   const shared = (value as Record<string, unknown>).sharedBroker;
   if (shared !== undefined && typeof shared !== "boolean") throw new Error("Invalid pi-stereo-view preferences");
-  return shared === true;
+  return shared !== false;
 }
 
 /** Old plans did not save a mode; retain their environment-based behavior. */
