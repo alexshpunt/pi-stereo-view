@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { HistorySnapshot, type SessionBoundary } from "./rpc-history-jsonl.ts";
+import { SHARED_PANE_MAX_PI_LINE_BYTES } from "./rpc-pane-broker-contract.ts";
 
 export const HISTORY_STATUS = "stereo-history-head";
 export const HISTORY_COMMAND = "herdr-stereo-history-checkpoint";
@@ -8,10 +9,12 @@ const STARTUP_RECORD_BYTES = 64 * 1024;
 /** What Pi may append to a saved session while it starts, without changing its history: Herdr extensions' plain custom entries. */
 const STARTUP_ENTRY_TYPES: readonly string[] = ["custom"];
 /**
- * A headless pane (LPT-2655) has no staged model or reasoning level, so the ones Pi saves when it starts, and the name
- * `--name` gives, do not contradict anything. A terminal switch stages them and still refuses these entries.
+ * Headless startup can also run extension-triggered turns before the checkpoint. A terminal switch
+ * must retain the staged selection and continues to reject these entries.
  */
-const HEADLESS_SETUP_ENTRY_TYPES: readonly string[] = [...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info"];
+const HEADLESS_STARTUP_ENTRY_TYPES: readonly string[] = [
+  ...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info", "message", "custom_message",
+];
 const PHASES = ["startup", "requested", "turn", "settled", "compaction", "tree"] as const;
 
 type StartupProof = { baseLeaf: string | null; count: number; digest: string };
@@ -48,7 +51,8 @@ export function parseHistoryHead(text: string): HistoryHead | null {
 /** Digest the bytes Pi would persist, newest first. Startup-only custom data never enters the wire packet. */
 export function startupHistoryProof(baseLeaf: string | null, leafId: string | null, lookup: (id: string) => LinkedEntry | undefined,
   headless = false): StartupProof | null {
-  const allowed = headless ? HEADLESS_SETUP_ENTRY_TYPES : STARTUP_ENTRY_TYPES;
+  const allowed = headless ? HEADLESS_STARTUP_ENTRY_TYPES : STARTUP_ENTRY_TYPES;
+  const maxRecordBytes = headless ? SHARED_PANE_MAX_PI_LINE_BYTES : STARTUP_RECORD_BYTES;
   const hash = createHash("sha256");
   let count = 0;
   let id = leafId;
@@ -62,14 +66,14 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
     const entry = lookup(id);
     if (!entry || entry.id !== id || !allowed.includes(entry.type)) return null;
     try {
-      let budget = STARTUP_RECORD_BYTES;
+      let budget = maxRecordBytes;
       const line = JSON.stringify(entry, (key, value: unknown) => {
         // Bound stringify's allocation even if an extension appends a large custom value at startup.
         budget -= 8 + Buffer.byteLength(key) + (typeof value === "string" ? Buffer.byteLength(value) : 0);
         if (budget < 0) throw new RangeError("Custom startup record is too large to verify.");
         return value;
       }) + "\n";
-      if (Buffer.byteLength(line) > STARTUP_RECORD_BYTES) return null;
+      if (Buffer.byteLength(line) > maxRecordBytes) return null;
       hash.update(line);
     } catch { return null; }
     count++;
@@ -85,9 +89,11 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
   return { baseLeaf, count, digest: hash.digest("hex") };
 }
 
-/** Keep the staged writer boundary and allow only byte-for-byte, in-memory-and-persisted custom suffixes. */
-export async function verifyStartupHistory(file: string, staged: SessionBoundary, leaf: string | null, head: HistoryHead) {
+/** Keep the staged writer boundary and accept only the exact suffix proven from Pi's in-memory ancestry. */
+export async function verifyStartupHistory(file: string, staged: SessionBoundary, leaf: string | null, head: HistoryHead,
+  headless = false) {
   const { boundary, proof } = head;
+  const maxRecordBytes = headless ? SHARED_PANE_MAX_PI_LINE_BYTES : STARTUP_RECORD_BYTES;
   if (!boundary || !proof || proof.baseLeaf !== leaf || (proof.count === 0) !== (leaf === head.leafId) ||
       boundary.dev !== staged.dev || boundary.ino !== staged.ino || boundary.size < staged.size ||
       proof.count > boundary.size - staged.size) return false;
@@ -101,7 +107,7 @@ export async function verifyStartupHistory(file: string, staged: SessionBoundary
     if (bytes > 0) {
       for await (const span of snapshot.scan({ direction: "reverse", maxBytes: bytes + 1 })) {
         if (span.start < staged.size || span.end + 1 !== start || ++count > proof.count) return false;
-        const line = await snapshot.read({ start: span.start, end: span.end + 1 }, STARTUP_RECORD_BYTES);
+        const line = await snapshot.read({ start: span.start, end: span.end + 1 }, maxRecordBytes);
         if (!line || line.at(-1) !== 0x0a) return false;
         hash.update(line);
         start = span.start;
