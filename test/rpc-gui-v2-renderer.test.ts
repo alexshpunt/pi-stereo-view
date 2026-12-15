@@ -196,6 +196,36 @@ test.each([
   } finally { close(); }
 });
 
+test.each(["Paper", "Ink"] as const)("worked reasoning has a shared hover band in %s without changing its text width", theme => {
+  const { view, close } = renderSession(theme, 520, []);
+  const row = { id: "thought", kind: "reasoning", text: "A thought that can wrap over multiple lines", streaming: false, turn: 1 };
+  try {
+    const render = () => view.workBody(view.chat, { members: [row] }, themes[theme], 500, themes[theme].surface, {}, {}, undefined) as Element;
+    const parts = (body: Element) => {
+      const wrapper = body.nodes[0] as Element;
+      const header = wrapper.nodes[0] as Element;
+      const bands = header.nodes.filter((node): node is Element => node instanceof Element && node.styles.has("absolute") && node.styles.has("bg"));
+      return { wrapper, header, bands, copy: body.byId("chat-item-copy-thought") };
+    };
+    const rest = parts(render());
+    expect(rest.bands).toHaveLength(0);
+    expect(rest.copy.styles.get("opacity")).toEqual([0]);
+    rest.wrapper.fire("on_hover", true);
+    rest.header.fire("on_hover", true);
+    const hot = parts(render());
+    expect(hot.bands).toHaveLength(1);
+    expect(hot.bands[0].styles.get("left")).toEqual([-9]);
+    expect(hot.bands[0].styles.get("right")).toEqual([-9]);
+    expect(hot.copy.styles.get("opacity")).toEqual([1]);
+    const action = hot.header.nodes.find(node => node instanceof Element && node.styles.get("right")?.[0] === -4) as Element;
+    expect(action.styles.get("top")).toEqual([(view.toolHeight() - Number(hot.copy.styles.get("size")![0])) / 2]);
+    expect(hot.header.styles.get("pr")).toEqual(rest.header.styles.get("pr"));
+    hot.wrapper.fire("on_hover", false);
+    hot.header.fire("on_hover", false);
+    expect(parts(render()).bands).toHaveLength(0);
+  } finally { close(); }
+});
+
 test("renders a stopped agent's message before its next thought", () => {
   const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
   const rows: HistoryRow[] = [
