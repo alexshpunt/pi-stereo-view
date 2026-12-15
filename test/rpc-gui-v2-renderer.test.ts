@@ -256,6 +256,35 @@ test("renders a stopped agent's message before its next thought", () => {
   } finally { close(); }
 });
 
+test.each(["Paper", "Ink"] as const)("shows and expands a reviewed file bundle in %s", theme => {
+  const paths = Array.from({ length: 7 }, (_, i) => `/docs/sub/file-${i}.md`);
+  const text = `Plannotator: 7 files: file-0.md +6 more (pn-abc) — Approved.\nTargets:\n${paths.map(path => `- ${path}`).join("\n")}\n\nThe user approved.`;
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "done", kind: "assistant", text: "Finished", stopReason: "stop", turn: 1 },
+    { id: "review", kind: "user", text, turn: 2 },
+    { id: "reply", kind: "assistant", text: "Acknowledged", turn: 2 },
+  ];
+  const { view, draw, syncVisible, close } = renderSession(theme, 520, rows);
+  try {
+    syncVisible();
+    const tree = draw();
+    expect(view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts)).toHaveLength(1);
+    open(tree, "chat-work-communication:review");
+    let expanded = draw();
+    const strings = () => [...expanded.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
+    expect(strings()).toContain("file-4.md");
+    expect(strings()).not.toContain("file-5.md");
+    expect(strings()).not.toContain("The user approved.");
+    expanded.byId("rpc-review-more-review").fire("on_click", {}, { stop_propagation() {} });
+    expanded = draw();
+    expect(strings()).toContain("file-6.md");
+    expect(view.expanded.has("plannotator-more:review")).toBe(true);
+    open(expanded, "chat-work-communication:review");
+    expect(view.expanded.has("communication:review")).toBe(false);
+  } finally { close(); }
+});
+
 test("a pause gives each burst its own header, copy and navigation", async () => {
   const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
   const rows: HistoryRow[] = [

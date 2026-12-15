@@ -1,3 +1,5 @@
+import { plannotatorSubject } from "./chat-work-groups.js";
+export { plannotatorSubject } from "./chat-work-groups.js";
 import { renderWorkLine } from "./chat-work-line.js";
 
 const plain = text => ({ text });
@@ -10,6 +12,14 @@ function singleLabel(part, lookup, clock, labelWeight) {
   const name = sender?.name || sender?.address;
   let segments;
   switch (part.communicationKind) {
+    case "plannotator": {
+      const decision = row?.plannotator;
+      if (!decision) { segments = [plain("Review from you")]; break; }
+      segments = [plain("Review from you: "), { text: decision.outcome, weight: labelWeight, truncate: false },
+        ...(decision.comments ? [plain(`, ${decision.comments} ${decision.comments === 1 ? "comment" : "comments"}`)] : []),
+        plain(" · "), { text: plannotatorSubject(decision), truncate: true }];
+      break;
+    }
     case "message":
       segments = name ? [plain("Message from "), person(name)] : [plain("Message")];
       break;

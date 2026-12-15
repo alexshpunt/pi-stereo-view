@@ -1,11 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { chatWorkGroups, type ChatSourceRow, type ChatAgentTurn, type ChatWorkRow } from '../herdr/mods/stereo-view/chat-work-groups.js';
+import { chatWorkGroups, plannotatorSubject, type ChatSourceRow, type ChatAgentTurn, type ChatWorkRow } from '../herdr/mods/stereo-view/chat-work-groups.js';
 
 const row = (id: string, kind: ChatSourceRow['kind'], fields: Record<string, unknown> = {}) =>
   ({ id, kind, ...fields }) as ChatSourceRow;
 const agent = (value: ReturnType<typeof chatWorkGroups>[number]) => value as ChatAgentTurn;
 const work = (value: ChatAgentTurn['parts'][number]) => value as ChatWorkRow;
 
+describe('Plannotator communication', () => {
+  const decision = { id: 'pn-12ab', subject: 'notes.md', outcome: 'Feedback', comments: 2, targets: ['/docs/notes.md'], body: 'Please revise.', switchedSession: null };
+  const review = row('p', 'delivery', { delivery: { body: decision.body, plannotator: decision } });
+
+  it('joins live work and folds with neighbouring stopped communications', () => {
+    const live = chatWorkGroups([row('u', 'user'), row('t', 'tool'), review], { active: true, startedAt: 0 });
+    expect(work(agent(live[1]).parts[0]).memberIds).toEqual(['t', 'p']);
+    const stopped = chatWorkGroups([row('u', 'user'), row('a', 'assistant', { stopReason: 'stop' }), review,
+      row('m', 'delivery', { delivery: { body: 'hi', name: 'agent' } }), row('reply', 'assistant')]);
+    expect(agent(stopped[1]).parts).toMatchObject([{ id: 'a' }, { kind: 'communication', communicationKind: 'plannotator', memberIds: ['p', 'm'] }, { id: 'reply' }]);
+  });
+
+  it('formats bundles, paths, pull requests, web pages and last-message reviews', () => {
+    const subject = (heading: string, ...targets: string[]) => plannotatorSubject({ subject: heading, targets });
+    expect(subject('7 files: a, b +5 more', '/a', '/b')).toBe('7 files');
+    expect(subject('ignored', '/docs/note.md')).toBe('note.md');
+    expect(subject('ignored', '/docs/folder/')).toBe('folder');
+    expect(subject('ignored', 'https://github.com/x/y/pull/318')).toBe('PR #318');
+    expect(subject('ignored', 'https://gitlab.com/x/y/-/merge_requests/12')).toBe('MR !12');
+    expect(subject('ignored', 'https://example.com/a/b')).toBe('example.com/a/b');
+    expect(subject('last message')).toBe('last message');
+  });
+});
 describe('rolling chat bursts', () => {
   const project = (rows: ChatSourceRow[], active = false) =>
     chatWorkGroups(rows, active ? { active: true, startedAt: 0 } : { active: false }, { splitAfterPause: true });

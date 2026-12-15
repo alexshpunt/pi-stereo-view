@@ -1,0 +1,74 @@
+"""Capture Plannotator communication in a private native App using synthetic history."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+
+_spec = importlib.util.spec_from_file_location("lpt2828_driver", Path(__file__).resolve().parent.parent / "lpt-2828" / "driver.py")
+helpers = importlib.util.module_from_spec(_spec)
+sys.modules["lpt2828_driver"] = helpers
+_spec.loader.exec_module(helpers)
+base = helpers.base
+args, Case, check, capture, assert_log = base.args, base.Case, base.check, base.capture, base.assert_log
+
+
+def click_in_chat(case, name):
+    node, _ = helpers.first_in_chat(case, name)
+    case.app.window.click(((node["left"] + node["right"]) // 2, (node["top"] + node["bottom"]) // 2))
+
+
+def run_case(theme):
+    case = Case(theme, "wide")
+    approval = "Review from you: Approved*7 files*"
+    feedback = "Review from you: Feedback, 2 comments*throughput-monitoring.md*"
+    try:
+        case.start_fresh()
+        case.geometry()
+        case.wait_probe(lambda p: (p.get("chatLayout") or {}).get("columnWidth", 0) > 0, "Chat layout", 60)
+        case.click_named("Hide History")
+        helpers.first_in_chat(case, approval + ", collapsed")
+        check(f"[{theme}] approval is a collapsed communication line", True)
+        case.shot("folded", full=True)
+        click_in_chat(case, approval + ", collapsed")
+        helpers.first_in_chat(case, approval + ", expanded")
+        helpers.first_in_chat(case, "Show 2 more files")
+        case.shot("approval-open", full=True)
+        click_in_chat(case, "Show 2 more files")
+        time.sleep(0.7)
+        check(f"[{theme}] remaining files expand in place", not case.uia("Show 2 more files"))
+        case.shot("approval-more", full=True)
+        click_in_chat(case, approval + ", expanded")
+        helpers.first_in_chat(case, approval + ", collapsed")
+        click_in_chat(case, feedback + ", collapsed")
+        helpers.first_in_chat(case, feedback + ", expanded")
+        case.shot("feedback-open", full=True)
+        capture.json_file(case.dir / "final-probe.json", case.probe())
+    except Exception as error:
+        check(f"[{theme}] native scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})
+        try:
+            case.shot("failure", full=True)
+            capture.json_file(case.dir / "final-probe.json", case.probe())
+        except Exception:
+            pass
+    finally:
+        case.close()
+
+
+def main():
+    for kind, body in (("app", {"version": "0.0.1"}), ("core", {"version": "0.0.1", "generation": 0})):
+        feed = args.output / "releases" / kind
+        feed.mkdir(parents=True, exist_ok=True)
+        (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
+    os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
+    for theme in ("paper", "ink"):
+        run_case(theme)
+    (args.output / "asserts.json").write_text(json.dumps(assert_log, indent=2), encoding="utf-8")
+    (args.output / "asserts.log").write_text("\n".join(f"{a['result']} {a['check']}" for a in assert_log) + "\n", encoding="utf-8")
+    sys.exit(1 if any(a["result"] == "FAIL" for a in assert_log) else 0)
+
+
+if __name__ == "__main__":
+    main()
