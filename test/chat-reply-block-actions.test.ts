@@ -46,3 +46,47 @@ test("copies the current native table snapshot and updates zoom after streaming"
   actions.dispose();
   expect(released).toBe(1);
 });
+
+test.each([
+  { kind: "code", id: "code:1", source: "const x = 1;\n", updated: "const x = 1;\nconsole.log(x);\n" },
+  { kind: "table", id: "table:1", source: table.markdown, updated: table.markdown + "\n| z | w |" },
+])("shows a hover-only copy action for $kind and copies its latest streamed content", async ({ kind, id, source, updated }) => {
+  const writes: string[] = [];
+  const pending: Promise<void>[] = [];
+  const cx = { stop_propagation() {}, write_to_clipboard(value: string) { writes.push(value); },
+    timer: { after() {} }, spawn(run: (cx: object) => Promise<void>) { pending.push(run(this)); } };
+  const copy = new ChatWorkCopy(() => null, () => {}, () => {});
+  const options: object[] = [];
+  const handle = { setOverflowHeight() {}, release() {} };
+  const Handle = { new: (value: object) => { options.push(value); return handle; } };
+  const actions = new ChatReplyBlockActions(Handle, copy, { refresh() {} }, () => {});
+  const view = base.TextView.markdown("answer", "source");
+
+  // Rendering before preparation must not create retained native handles.
+  expect(actions.attach(view, "answer/0", theme, role)).toBe(view);
+  expect(options).toEqual([]);
+  expect(actions.prepare("answer/0", 300)).toBe(true);
+  expect(options).toEqual([{ rowHeight: 0, overflowHeight: 300, visibility: "hover" }]);
+  actions.attach(view, "answer/0", theme, role);
+  const [attachedHandle, callbacks] = view.styles.get("block_actions") as [object, {
+    onLayout: (value: object) => void; render: (value: object) => Element | null;
+  }];
+  expect(attachedHandle).toBe(handle);
+  const block = kind === "code"
+    ? { id, kind, source, language: "js" }
+    : { ...table, id, markdown: source };
+  const controls = callbacks.render({ ...block, slot: "topRight", measurement: { overflow: false } })!;
+  expect(options).toHaveLength(1);
+  expect(controls.styles.get("pr")).toEqual([4]);
+  const button = controls.byId(`chat-reply-block-copy-answer/0/${id}`);
+  expect([...button.walk()].some(node => node.kind === "svg" && node.args[0] === "mods/stereo-view/icons/copy.svg")).toBe(true);
+  button.fire("on_click", {}, cx);
+  await Promise.all(pending);
+  expect(writes).toEqual([source]);
+
+  callbacks.onLayout(kind === "code" ? { ...block, source: updated } : { ...block, markdown: updated });
+  button.fire("on_click", {}, cx);
+  await Promise.all(pending);
+  expect(writes).toEqual([source, updated]);
+  actions.dispose();
+});
