@@ -4,6 +4,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { assistantMessage, PiIntegrationTest, text } from "pi-coding-agent-test";
 import { expect, test } from "vitest";
+import { loadPreferences } from "../src/preferences.js";
 
 const artifactsDir = path.resolve("tmp/test-runs");
 const transcript = (pane: string): string => [
@@ -129,7 +130,8 @@ test("Auto survives restart and hides and restores pane headers as Columns and R
     const selected = await run("auto-select");
     expectHeaders(selected.autoSelected, true, "Auto selected in Settings");
     const saved = JSON.parse(await readFile(file, "utf8"));
-    expect(saved).toMatchObject({ layout: "columns", showToolbar: true, showPaneHeaders: "auto", autoPaneHeaderRows: 32 });
+    expect(saved).toMatchObject({ layout: "columns", showToolbar: true, showPaneHeaders: "auto" });
+    expect((await loadPreferences(file)).autoPaneHeaderRows).toBe(32);
 
     for (const layout of ["columns", "rows"] as const) {
       if (layout === "rows") await writeFile(file, JSON.stringify({ ...saved, layout }));

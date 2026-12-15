@@ -6,6 +6,7 @@ import {
 import { afterEach, beforeAll, expect, test } from "vitest";
 import { sliceByColumn, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { loadPreferences } from "../src/preferences.js";
 
 beforeAll(async () => {
   await mkdir(path.resolve("tmp"), { recursive: true });
@@ -114,6 +115,10 @@ test("drags, swaps, restores native combined history, and remembers settings on 
   const cwd = await mkdtemp(path.resolve("tmp/controls-"));
   const agent = await columnAgent();
   directories.push(cwd);
+  const preferenceFile = path.join(agent, "transcript.json");
+  const initial = JSON.parse(await readFile(preferenceFile, "utf8"));
+  // Preserve even a pre-existing GUI-only default rather than rewriting the whole file.
+  await writeFile(preferenceFile, JSON.stringify({ ...initial, turnStripeWidth: 7 }));
   const run = (name: string, controls: boolean) => new PiIntegrationTest({
     testName: name,
     artifactsDir: path.resolve("tmp/test-runs"),
@@ -138,8 +143,11 @@ test("drags, swaps, restores native combined history, and remembers settings on 
   expect(clean(frames[6])).toContain("ANSWER MARKER");
 
   const preferences = JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"));
-  expect(preferences).toEqual({ side: "left", chatWidth: 36, layout: "columns", chatHeight: 12, showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false, compactTools: false, groupTools: false, nestedTree: true, streamTools: false, streamDelay: 5, buttonStyle: "icons",
-    turns: false, turnClock: false, turnStripe: "off", turnBackground: false, turnSeparator: false, turnClockMix: 10, turnStripeMix: 8, turnBackgroundMix: 5, turnHoverMix: 5, turnHoverColor: "turn", turnHover: false, goTo: "off", piWindows: "inline" });
+  expect(preferences).toEqual({ side: "left", chatWidth: 36, layout: "columns", chatHeight: 12, showToolbar: true, showPaneHeaders: true, showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false, compactTools: false, streamTools: false, streamDelay: 5, buttonStyle: "icons",
+    turns: false, turnClock: false, turnStripe: "off", turnStripeWidth: 7, turnBackground: false, turnSeparator: false, turnClockMix: 10, turnStripeMix: 8, turnBackgroundMix: 5, turnHoverMix: 5, turnHoverColor: "turn", turnHover: false, goTo: "off", piWindows: "inline" });
+  expect(await loadPreferences(path.join(agent, "transcript.json"))).toMatchObject({
+    autoPaneHeaderRows: 32, groupTools: false, nestedTree: true,
+  });
   expect(frames.map(frame => clean(frame).includes("Conversation")))
     .toEqual([true, true, true, true, true, true, false, true, true, true, true]);
   await run("layout-restart", false);
