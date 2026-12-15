@@ -3430,7 +3430,7 @@ export class RpcPreviewView {
   }
 
   toolFieldBlock(row, block, ctx, t, column) {
-    const { id, title, text, content, header, field } = block;
+    const { id, title, text, content, header, field, section } = block;
     const key = `${column === this.chat ? "chat" : "activity"}/${row.id}/${id}`;
     const copyId = `rpc-tool-field-copy-${key}`;
     const load = async () => {
@@ -3446,8 +3446,8 @@ export class RpcPreviewView {
       .on_hover(active => {
         const next = active ? key : this.chatBlockHover === key ? undefined : this.chatBlockHover;
         if (next !== this.chatBlockHover) { this.chatBlockHover = next; this.chatControlsRevision++; ctx.wake(); }
-      }).child(div().w_full().min_w(0).h(24).flex().items_center().pr(2 * 22 + PANEL_INSET)
-        .when(!!header, el => el.child(header)))
+      }).when(!section, el => el.child(div().w_full().min_w(0).h(24).flex().items_center().pr(2 * 22 + PANEL_INSET)
+        .when(!!header, el => el.child(header))))
       .child(content);
     if (hovered) {
       const actionTheme = { ...t, hover: rpcActionLayers(t, t.hover).hot };

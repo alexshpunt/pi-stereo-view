@@ -161,28 +161,33 @@ export function shellPanel(gpui, row, data, ctx) {
     return ctx.copyAction ? button : button?.tab_stop(true).tooltip(label);
   };
   const body = v_flex().w_full().min_w(0).gap(SECTION_GAP);
-  const field = (name, title, text, content) => ctx.fieldBlock
+  const extra = data.args && describeToolDetails(row.name, { args: data.args }).arguments;
+  const singleArgument = Number(!!term.cwd) + Number(!!slot.prompt) + (extra?.length ?? 0) === 1;
+  const argumentField = ctx.fieldBlock && singleArgument && (term.cwd
+    ? { id: `${id}/cwd`, title: "Working directory", text: term.cwd, field: "cwd" }
+    : slot.prompt ? { id: `${id}/command`, title: "Command", text: term.command ?? "", field: "command" } : undefined);
+  const hasOutput = slot.output && !(slot.output.plain.length === 1 && slot.output.plain[0] === "");
+  const resultField = ctx.fieldBlock && hasOutput && { id: `${id}/result`, title: "Terminal output", text: term.output ?? "", field: "result" };
+  const field = (name, title, text, content, sectionField) => ctx.fieldBlock && !sectionField
     ? ctx.fieldBlock({ id: `${id}/${name}`, title, text: text ?? "", content, field: name,
       surface: name === "cwd" ? ctx.toolSurface ?? ctx.theme.surface : plate }, ctx, row) : content;
   const fieldCtx = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
   if (term.cwd || slot.prompt || data.args) body.child(paintDetailSection(gpui, row, ctx, "arguments", "Arguments", true, () => {
     const args = v_flex().w_full().min_w(0).gap(DETAIL_DISCLOSURE_GAP);
     if (term.cwd) args.child(field("cwd", "Working directory", term.cwd,
-      cwdRow(gpui, id, term, ctx.fieldBlock ? null : copy("cwd", "Copy working directory"), ctx, mono)));
+      cwdRow(gpui, id, term, ctx.fieldBlock ? null : copy("cwd", "Copy working directory"), ctx, mono), argumentField));
     if (slot.prompt) args.child(field("command", "Command", term.command,
       terminalBlock(gpui, id + "/command", row, fieldCtx, slot.prompt, opts,
-        ctx.fieldBlock ? null : copy("command", "Copy command", terminalCopy), true)));
-    const extra = data.args && describeToolDetails(row.name, { args: data.args }).arguments;
+        ctx.fieldBlock ? null : copy("command", "Copy command", terminalCopy), true), argumentField));
     if (extra?.length) args.child(paintToolArguments(gpui, row, extra, ctx, ctx.plainHtml));
     return args;
-  }));
+  }, { field: argumentField }));
   if (slot.output || data.hasResult) body.child(paintDetailSection(gpui, row, ctx, "result", "Result", true, () => {
-    const hasOutput = slot.output && !(slot.output.plain.length === 1 && slot.output.plain[0] === "");
     if (!hasOutput) return paintEmptyToolResult(gpui, ctx);
     return field("result", "Terminal output", term.output,
       terminalBlock(gpui, id + "/output", row, fieldCtx, slot.output, opts,
-        ctx.fieldBlock || term.output === undefined ? null : copy("result", "Copy terminal output", terminalCopy)));
-  }));
+        ctx.fieldBlock || term.output === undefined ? null : copy("result", "Copy terminal output", terminalCopy)), resultField);
+  }, { field: resultField }));
   if (data.details != null) body.child(paintResultDetailsSection(gpui, row, ctx,
     { kind: "json", text: JSON.stringify(data.details, null, 2) }));
   if (term.truncated) body.child(div().w_full().min_w(0).whitespace_normal().when(true, el => ctx.metaRole

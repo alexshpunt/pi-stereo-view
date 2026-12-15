@@ -173,11 +173,17 @@ function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoS
       .text_color(theme.foreground).child(value)));
 }
 
+function sectionBlockField(row, block, key, argument = false) {
+  if (!block || block.kind === "image" || !block.field) return undefined;
+  return { id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (argument ? "Argument" : "Tool output"),
+    text: block.kind === "diff" ? block.rows.map(line => line.text).join("\n") : block.text ?? "", field: block.field };
+}
+
 /** Draw a field and overlay its actions without changing the document layout. */
 export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, options = {}) {
   const scoped = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
   const text = block.kind === "diff" ? block.rows.map(line => line.text).join("\n") : block.text ?? "";
-  const wrapField = (content, surface, header) => !ctx.fieldBlock || block.kind === "image" || !block.field
+  const wrapField = (content, surface, header) => !ctx.fieldBlock || options.sectionField || block.kind === "image" || !block.field
     ? header ? gpui.v_flex().w_full().min_w(0).child(header).child(content) : content
     : ctx.fieldBlock({ id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (options.argument ? "Argument" : "Tool output"),
       text, content, header, field: block.field,
@@ -186,7 +192,7 @@ export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, options = 
 }
 
 /** Draw a single bounded document without imposing a fold on its caller. */
-function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument = false, wrapField = content => content } = {}) {
+function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument = false, sectionField = false, wrapField = content => content } = {}) {
   const { div, v_flex, Button, TextView, AnsiRows } = gpui;
   const { theme: t, width, fontFamily, fontSize, monoFamily = fontFamily, monoSize = ctx.codeSize ?? fontSize } = ctx;
   const colors = detailColors(t, ctx.toolSurface ?? t.surface);
@@ -361,7 +367,7 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
   }
 
   if (caption && argument && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
-    const free = panelWidth - (ctx.fieldBlock ? 2 * 22 + PANEL_INSET : 0) - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
+    const free = panelWidth - (ctx.fieldBlock && !sectionField ? 2 * 22 + PANEL_INSET : 0) - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
     const cells = Math.floor(free / advance);
     if (cells > 0 && (block.path || stringWidth(value || "(empty)") <= cells)) {
       const inline = inlineArgument(gpui, name, ctx, {
@@ -410,19 +416,22 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
   }
 }
 
-function paintBlocks(gpui, row, items, prefix, ctx, plainHtml) {
+function paintBlocks(gpui, row, items, prefix, ctx, plainHtml, sectionField = false) {
   return gpui.v_flex().w_full().min_w(0).gap(ITEM_GAP)
-    .children(items.map((block, i) => paintToolBlock(gpui, row, block, prefix + i, ctx, plainHtml)));
+    .children(items.map((block, i) => paintToolBlock(gpui, row, block, prefix + i, ctx, plainHtml, { sectionField })));
 }
 
-export function paintToolArguments(gpui, row, blocks, ctx, plainHtml) {
+export function paintToolArguments(gpui, row, blocks, ctx, plainHtml, sectionField = false) {
   return gpui.v_flex().w_full().min_w(0).gap(ARGUMENT_ROW_GAP)
-    .children(blocks.map((block, i) => paintToolBlock(gpui, row, block, "argument-" + i, ctx, plainHtml, { argument: true })));
+    .children(blocks.map((block, i) => paintToolBlock(gpui, row, block, "argument-" + i, ctx, plainHtml, { argument: true, sectionField })));
 }
 
 export function paintResultDetailsSection(gpui, row, ctx, block, plainHtml = ctx.plainHtml) {
+  const detail = { ...block, field: "details", fieldTitle: "Result details" };
+  const field = ctx.fieldBlock && sectionBlockField(row, detail, "metadata");
   return paintDetailSection(gpui, row, ctx, "details", "Result details", false,
-    () => paintToolBlock(gpui, row, { ...block, field: "details", fieldTitle: "Result details" }, "metadata", ctx, plainHtml), {
+    () => paintToolBlock(gpui, row, detail, "metadata", ctx, plainHtml, { sectionField: !!field }), {
+      field,
       copy: (open, copyAppearance) => {
         if (!open || ctx.chatWrap || ctx.fieldBlock) return null;
         const button = paintToolCopy(gpui, row, { ...ctx, copyAppearance, copyField: "details", copyLabel: "Copy result details" });
@@ -441,11 +450,13 @@ export function paintToolDetails(gpui, row, { model }, ctx, plainHtml) {
   const colors = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   const body = v_flex().w_full().min_w(0).gap(SECTION_GAP);
   const note = value => (ctx.metaRole ? paintRole(div(), ctx.metaRole) : div().text_size(ctx.fontSize)).px(PANEL_INSET).text_color(colors.metadata).child(value);
+  const argumentField = ctx.fieldBlock && model.arguments.length === 1 && sectionBlockField(row, model.arguments[0], "argument-0", true);
+  const resultField = ctx.fieldBlock && model.output.length === 1 && sectionBlockField(row, model.output[0], "output-0");
   if (model.arguments.length) body.child(paintDetailSection(gpui, row, ctx, "arguments", "Arguments", true,
-    () => paintToolArguments(gpui, row, model.arguments, ctx, plainHtml)));
+    () => paintToolArguments(gpui, row, model.arguments, ctx, plainHtml, !!argumentField), { field: argumentField }));
   if (model.hasResult || model.output.length) body.child(paintDetailSection(gpui, row, ctx, "result", "Result", true,
-    () => model.output.length ? paintBlocks(gpui, row, model.output, "output-", ctx, plainHtml)
-      : paintEmptyToolResult(gpui, ctx)));
+    () => model.output.length ? paintBlocks(gpui, row, model.output, "output-", ctx, plainHtml, !!resultField)
+      : paintEmptyToolResult(gpui, ctx), { field: resultField }));
   if (model.details) body.child(paintResultDetailsSection(gpui, row, ctx, model.details, plainHtml));
   if (model.truncated) body.child(note(ctx.copyClient
     ? "Preview shortened. Copy includes the full call." : "Preview shortened. Pi keeps the full call."));
