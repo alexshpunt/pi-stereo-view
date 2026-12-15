@@ -3333,7 +3333,9 @@ export class RpcPreviewView {
             } catch { /* The visible preview remains available when the original cannot be read. */ }
           });
         }).child(svg("mods/stereo-view/icons/find.svg").size(12));
-      box.child(h_flex().absolute().right(PANEL_INSET).top(PANEL_INSET).pl(PANEL_INSET)
+      // Chat fields already sit inside the padded detail body; Activity fields
+      // include their own panel padding within the field box.
+      box.child(h_flex().absolute().right(ctx.chatWrap ? 0 : PANEL_INSET).top(PANEL_INSET).pl(PANEL_INSET)
         .bg(block.surface ?? detailColors(t, ctx.toolSurface ?? t.surface).panel)
         .child(h_flex().rounded(6).bg(t.hover).child(zoom).child(copy)));
     }

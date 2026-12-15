@@ -86,7 +86,7 @@ def run_case():
         y = group["bottom"] + 85
         case.app.do("ui.pointer", action="move", x=group["right"] - 30, y=y, settle_ms=600)
         case.shot("chat-row", full=True)
-        case.app.do("ui.pointer", action="move", x=1750, y=247, settle_ms=600)
+        case.app.do("ui.pointer", action="move", x=1400, y=247, settle_ms=600)
         case.shot("activity-row", full=True)
         case.app.window.click((x, y))
         time.sleep(2)
