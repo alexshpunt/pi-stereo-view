@@ -59,6 +59,25 @@ test("drops stale responses and exposes the current excerpt on an actual request
   h.close();
 });
 
+test("keeps the previous streaming snapshot when the broker has already advanced", async () => {
+  const h = harness();
+  const first = h.row(1, "prefix…");
+  h.loader.rows([first]);
+  await h.finish(1, "prefix old full text");
+
+  const second = h.row(2, "prefix…");
+  expect(h.loader.rows([second])[0].text).toBe("prefix old full text");
+  h.requests.shift()!.resolve({ error: "changed", code: "changed" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(h.loader.rows([second])[0].text).toBe("prefix old full text");
+  expect(h.errors).toHaveLength(0);
+
+  const third = h.row(3, "prefix…");
+  expect(h.loader.rows([third])[0].text).toBe("prefix old full text");
+  await h.finish(3, "prefix latest full text");
+  expect(h.loader.rows([third])[0].text).toBe("prefix latest full text");
+});
+
 test("does not reuse a snapshot for a different row or after it leaves the history", async () => {
   const h = harness();
   const first = h.row(1, "prefix…");

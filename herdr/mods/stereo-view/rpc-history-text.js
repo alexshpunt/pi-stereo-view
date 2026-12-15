@@ -1,7 +1,12 @@
 /** Fetches complete text snapshots one at a time; the broker holds one transfer per socket. */
 export class HistoryText {
   constructor({ request, serialize, isCurrent, changed, failed, key }) {
-    Object.assign(this, { request, serialize, isCurrent, changed, failed, key });
+    this.request = request;
+    this.serialize = serialize;
+    this.isCurrent = isCurrent;
+    this.changed = changed;
+    this.failed = failed;
+    this.key = key;
     this.cache = new Map();
     this.previous = new Map();
     this.attempted = new Set();
@@ -64,10 +69,14 @@ export class HistoryText {
       this.changed();
     }).catch(error => {
       if (this.isCurrent() && this.current.some(item => this.identity(item) === identity)) {
-        // Never leave an old snapshot on screen indefinitely after a failed fetch.
-        this.previous.delete(this.rowIdentity(row));
-        if (error?.code !== "changed") this.failed(error instanceof Error ? error.message : "Could not load complete message text.");
-        this.changed();
+        if (error?.code !== "changed") {
+          // On a real failure, expose the current excerpt rather than stale text.
+          this.previous.delete(this.rowIdentity(row));
+          this.failed(error instanceof Error ? error.message : "Could not load complete message text.");
+          this.changed();
+        }
+        // A changed response means the broker has published a newer version;
+        // retain the complete snapshot until that version can be loaded.
       }
     }).finally(() => {
       this.running = false;
