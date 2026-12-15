@@ -26,7 +26,8 @@ readonly python=${HERDR_NATIVE_PYTHON:-/mnt/c/Users/user/AppData/Local/Programs/
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-out= app= stand= ide= ask= paste= extra_extension= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner=laptop-wsl/t37f scenarios=chain
+extra_extension=
+out= app= stand= ide= ask= paste= themes=paper,ink sizes=wide,280 desktop= pd_tool= owner=laptop-wsl/t37f scenarios=chain
 driver_file=$here/driver.py   # --driver FILE: a later harness that imports this one's Case and helpers (scripts/native/lpt-2300)
 while (($#)); do
   case $1 in
