@@ -190,6 +190,13 @@ export const kit = {
   },
 };
 
+let rendering = false;
+
+export function renderInHost<T>(render: () => T): T {
+  rendering = true;
+  try { return render(); } finally { rendering = false; }
+}
+
 function scrollHandle() {
   return {
     offset: () => ({ x: 0, y: 0 }),
@@ -219,6 +226,7 @@ export const base = {
   Popover: { new: (id: string) => new Popover(id) },
   Scrollbar: { horizontal: element("Scrollbar.horizontal"), vertical: element("Scrollbar.vertical") },
   ScrollHandle: { new: () => {
+    if (rendering) throw new Error("Native scroll handles cannot be created during render");
     const { scroll_to_offset: _offset, scroll_to_bottom: _bottom, ...plain } = scrollHandle();
     return plain;
   } },

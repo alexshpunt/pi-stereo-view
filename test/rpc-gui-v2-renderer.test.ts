@@ -9,7 +9,7 @@ import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-previ
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { defaultTypography, Element, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, renderInHost, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
 
@@ -111,7 +111,7 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   const broker = brokerFor(rows, completeHistory);
   const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
   const view = new RpcPreviewView(viewContext(), () => broker.stream, cachedImages, () => true);
-  const draw = (): Element => view.render();
+  const draw = (): Element => renderInHost(() => view.render());
   const tree = draw();
   const zoom = view.type.zoom;
   tree.byId("rpc-history-area").fire("on_size_change", { width: (paneWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });

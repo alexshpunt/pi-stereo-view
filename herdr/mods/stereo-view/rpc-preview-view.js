@@ -1240,7 +1240,9 @@ export class RpcPreviewView {
         } });
     } else if (!headerOnly && open) {
       if (effectiveView === "window") {
-        const windowState = this.workWindow(work.id);
+        const windowState = this.workWindows.get(work.id);
+        // Scroll handles are native entities and must be created outside render.
+        if (!windowState) return div().w_full();
         windowState.update(work.members.map(member => member.id), live);
         const content = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
         for (const member of work.members) {
@@ -2072,6 +2074,13 @@ export class RpcPreviewView {
           workIds.add(work.id);
           if (work.state !== "done") animateWork = true;
           if (!this.workOpen(work)) continue;
+          const preference = this.display?.openedWorkView ?? "window";
+          const effectiveView = this.workStates.get(work.id)?.override ??
+            (preference === "strip" && work.state === "done" ? "window" : preference);
+          if (effectiveView === "window" && !this.workWindows.has(work.id)) {
+            this.workWindow(work.id);
+            this.wake();
+          }
           for (const member of work.members) {
             if (member.kind === "reasoning") { activeReasoning.add(member.id); animateWork ||= !!this.reasoningGlides.get(member.id)?.pending; }
             if (member.kind !== "tool" && member.kind !== "delivery") continue;
@@ -4268,7 +4277,8 @@ export class RpcPreviewView {
     const revision = this.type.revision;
     const bubble = rpcBubbleSurface(t, row.turn ?? 0, row.kind, this.display ?? {});
     let top = starts[index] + this.turnGap(column, index) + this.turnBlockPadding(column, index).top +
-      (index === 0 ? GAP : 0) + this.messageHeaderHeight(row) + (bubble ? CARD_INSET : 0);
+      (index === 0 ? GAP : 0) + this.messageHeaderHeight(row) +
+      (this.messageHeaderHeight(row) ? PART_GAP : 0) + (bubble ? CARD_INSET : 0);
     for (const part of row.chatParts) {
       const measured = this.workPartHeights.get(`${row.id}/${part.id}`);
       if (!measured || measured.width !== width || measured.revision !== revision) return null;
