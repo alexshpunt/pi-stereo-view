@@ -461,6 +461,92 @@ test("usage and the GUI stripe default off, including absent settings", () => {
   } finally { close(); }
 });
 
+test.each(["chat", "activity"])("%s stops following detected reader movement during streaming and resumes only at the end", (lane) => {
+  const { view, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    let offset = 800, extent = 1200;
+    const requests: number[] = [];
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    column.scroll.content_size = () => ({ width: 800, height: extent });
+    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    column.follow = true;
+    column.pendingScroll = false;
+    view.syncColumnScroll(column);
+    view.scrollColumnTo(column, 1250, "follow-end");
+    offset = 700;
+    extent = 1250;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(false);
+    offset = 847; // Three pixels before the end is not a return to the bottom.
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(false);
+    offset = 850;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(true);
+  } finally { close(); }
+});
+
+test.each(["chat", "activity"])("%s keeps following a layout clamp but releases for a single-pixel movement", (lane) => {
+  const { view, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    let offset = 800, extent = 1200;
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    column.scroll.content_size = () => ({ width: 800, height: extent });
+    column.follow = true;
+    column.pendingScroll = false;
+    view.syncColumnScroll(column);
+    extent = 1150;
+    offset = 750;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(true);
+    offset = 749;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(false);
+  } finally { close(); }
+});
+
+test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out height while following", (lane) => {
+  const { view, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    let offset = 800, extent = 1200;
+    const requests: number[] = [];
+    const timers: (() => void)[] = [];
+    view.historyWindow = { sessionId: "fixture" };
+    view.cx.timer.after = (_ms: number, callback: () => void) => timers.push(callback);
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    column.scroll.content_size = () => ({ width: 800, height: extent });
+    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    column.follow = true;
+    column.pendingScroll = false;
+    const layout = () => { view.afterHistoryLayout(column); while (timers.length) timers.shift()!(); };
+    layout();
+    requests.length = 0;
+    extent = 1250;
+    layout();
+    expect(requests).toHaveLength(1);
+    layout();
+    expect(requests).toHaveLength(1);
+    offset = 700;
+    layout();
+    expect(column.follow).toBe(false);
+    extent = 1300;
+    layout();
+    expect(requests).toHaveLength(1);
+    view.followTail(column);
+    expect(column.follow).toBe(true);
+    expect(requests).toHaveLength(2);
+  } finally { close(); }
+});
+
 test.each([false, true])("feed fades follow each column's jump control without changing layout (queued: %s)", (queued) => {
   const { view, draw, syncVisible, close } = renderSession("Paper", 520);
   try {
