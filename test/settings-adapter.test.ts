@@ -76,6 +76,10 @@ describe("Stereo View settings adapter", () => {
     for (const key of Object.keys(await saved()).filter(key => key !== "sharedBroker")) expect(loaded[key as keyof Preferences], key).toEqual(defaults[key as keyof Preferences]);
   });
 
+  it("enables the shared broker by default for new panes", async () => {
+    expect((await read()).values.sharedBroker).toEqual({ value: true, origin: "default", overridden: false });
+  });
+
   it("shows only keys Stereo View saves and never session-only values", () => {
     const ids = rows.map(row => row.id);
     for (const key of ["mode", "zoom", "side", "chatWidth", "layout", "activitySideGap"]) expect(ids).not.toContain(key);

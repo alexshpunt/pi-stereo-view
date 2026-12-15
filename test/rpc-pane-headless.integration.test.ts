@@ -106,7 +106,8 @@ console.log(JSON.stringify(record));
   const listening = once(core, "listening");
   core.listen(socket);
   await listening;
-  const env: NodeJS.ProcessEnv = { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, CASE_FILE: file, CASE_FAILURE: failure, HC_BIN: hc,
+  // This legacy fixture implements only the per-pane Core contract.
+  const env: NodeJS.ProcessEnv = { PI_STEREO_SHARED_BROKER: "0", PATH: `${bin}:/usr/bin:/bin`, HOME: dir, CASE_FILE: file, CASE_FAILURE: failure, HC_BIN: hc,
     HC_TERMINAL_ID: "t9", HC_TERMINAL_SOCKET: socket, HC_SCOPE: "scope", PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1",
     HERDR_HEADLESS: "1" };
   const readCore = () => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as CoreRecord : undefined;
