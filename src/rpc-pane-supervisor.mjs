@@ -47,6 +47,7 @@ let args = launch.args;
 let attempt = launch.attempt;
 let worker;
 let sharedStarted = false;
+let sharedRegistrationRetired = false;
 let workerExited = false;
 let sharedMode = launch.sharedBroker ?? (process.env.PI_STEREO_SHARED_BROKER === "1");
 let spoolDirectory;
@@ -194,7 +195,7 @@ function spawnPi(message) {
 }
 
 async function closeSharedRegistration(force = false) {
-  if (!worker || !sharedStarted || workerExited) return;
+  if (!worker || !sharedStarted || sharedRegistrationRetired || workerExited) return;
   await new Promise(resolve => {
     const timer = setTimeout(done, force ? 1_000 : WAIT_LIMIT_MS);
     function done() {
@@ -413,6 +414,10 @@ function handle(message) {
   switch (message.type) {
     case "shared-started":
       sharedStarted = true;
+      sharedRegistrationRetired = false;
+      break;
+    case "shared-registration-retired":
+      sharedRegistrationRetired = true;
       break;
     case "startup-phase":
       if (!ready && !returning && Number.isSafeInteger(message.phase) && message.phase > startPhase) {
