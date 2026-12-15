@@ -1315,9 +1315,7 @@ export class RpcPreviewView {
     if (column.anchor) column.anchor.id = this.savedRowId(column.anchor.id);
     this.restoreColumnScroll(column);
     const nextAnchor = stable && index.get(this.savedRowId(stable.id));
-    if (column.follow && this.applyingLiveRows && column.initialLanding && this.historyWindow) this.scrollEnd(column);
-    else if (column.follow && this.applyingLiveRows) this.glideToEnd(column);
-    else if (column.follow && this.applyingHistoryPage && nextAnchor === undefined) this.scrollEnd(column);
+    if (column.follow && this.applyingHistoryPage && nextAnchor === undefined) this.scrollEnd(column);
     if (nextAnchor !== undefined && preserveVisible) {
       const target = Math.max(0, starts[nextAnchor] + stable.within);
       if (column.reflowAnchor || Math.abs(target - offset) >= 1) {
@@ -1523,38 +1521,9 @@ export class RpcPreviewView {
     column.scrollRequestExtent = extent;
     column.scrollWaitForExtent = reason === "history anchor" && Math.abs(column.starts.at(-1) - extent) >= 1;
     column.scrollTarget = offset;
+    column.scrollReason = reason;
     column.pendingScroll = true;
     column.scroll.scroll_to_offset(offset);
-  }
-
-  glideToEnd(column) {
-    if (column.gliding || !column.follow) return;
-    column.gliding = true;
-    const token = column.glideToken = (column.glideToken ?? 0) + 1;
-    let lastOffset;
-    let stalled = 0;
-    const step = () => {
-      if (token !== column.glideToken) return;
-      if (this.closed || !column.gliding || !column.follow) {
-        column.gliding = false;
-        return;
-      }
-      const current = column.scroll.offset().y;
-      const end = Math.max(0, column.scroll.content_size().height - column.scroll.viewport_size().height);
-      const distance = end - current;
-      stalled = lastOffset === current ? stalled + 1 : 0;
-      lastOffset = current;
-      if (Math.abs(distance) < 1 || stalled >= 5) {
-        column.gliding = false;
-        column.pendingScroll = false;
-        column.scrollTarget = undefined;
-        return;
-      }
-      this.scrollColumnTo(column, Math.abs(distance) <= 2 ? end : current + distance * 0.25, "follow-end");
-      this.wake();
-      this.cx.timer.after(16, step);
-    };
-    this.cx.timer.after(16, step);
   }
 
   followTail(column) {
@@ -1563,8 +1532,6 @@ export class RpcPreviewView {
     this.scrollEnd(column);
   }
   scrollEnd(column) {
-    column.glideToken = (column.glideToken ?? 0) + 1;
-    column.gliding = false;
     column.anchor = undefined;
     this.scrollColumnTo(column, column.starts.at(-1), "follow-end");
   }
@@ -1595,7 +1562,6 @@ export class RpcPreviewView {
         this.wake();
       });
     } else if (shift && (!column.follow || column.reflowAnchor) && !column.anchor) this.scrollColumnTo(column, offset + shift, "re-measure");
-    if (column.follow && this.historyLoadComplete && !column.reflowAnchor) this.glideToEnd(column);
     this.wake();
   }
 
@@ -1604,7 +1570,7 @@ export class RpcPreviewView {
     const offset = column.scroll.offset().y;
     const sample = { offset, height: column.scroll.viewport_size().height, extent: column.scroll.content_size().height };
     const previous = column.scrollSample;
-    if (!column.follow && column.pendingScroll && !column.gliding && previous &&
+    if (!column.follow && column.pendingScroll && previous &&
         previous.extent === sample.extent && previous.height === sample.height &&
         offset < previous.offset && (column.scrollTarget ?? offset) >= previous.offset) {
       column.pendingScroll = false;
@@ -1614,8 +1580,17 @@ export class RpcPreviewView {
     const target = Math.max(0, Math.min(column.scrollTarget ?? offset, sample.extent - sample.height));
     const extentReady = !column.scrollWaitForExtent || Math.abs(sample.extent - column.scrollRequestExtent) >= 1;
     const settling = column.pendingScroll && extentReady && Math.abs(offset - target) < 1;
-    const mayBeGesture = column.wheelIntent || (!column.pendingScroll && !column.gliding);
-    const direction = mayBeGesture ? historyScrollDirection(column.scrollSample, sample, settling) : null;
+    const mayBeGesture = column.wheelIntent || !column.pendingScroll;
+    let direction = mayBeGesture ? historyScrollDirection(previous, sample, settling) : null;
+    // A follow request only moves toward the end. Allow for the native list
+    // clamping its offset when the scrollable range shrinks, but not for a
+    // reader moving away while a follow request or content growth is pending.
+    if (column.follow && previous && (!column.pendingScroll || column.scrollReason === "follow-end")) {
+      const oldEnd = Math.max(0, previous.extent - previous.height);
+      const newEnd = Math.max(0, sample.extent - sample.height);
+      const clamp = Math.max(0, oldEnd - newEnd);
+      if (offset < previous.offset - clamp) direction = "earlier";
+    }
     if (direction) column.wheelIntent = false;
     const debugChanged = !column.scrollSample || Math.round(column.scrollSample.offset) !== Math.round(offset) ||
       Math.round(column.scrollSample.height) !== Math.round(sample.height);
@@ -1657,14 +1632,13 @@ export class RpcPreviewView {
       // Moving away from the tail is intent even within the end tolerance.
       // A page or measurement reflow must not switch following back on.
       this.setColumnFollow(column, false);
-    } else if (atEnd && (direction === "newer" || column.anchor)) {
+    } else if (offset >= Math.max(0, sample.extent - sample.height) && (direction === "newer" || column.anchor)) {
       column.anchor = undefined;
       this.setColumnFollow(column, true);
     }
   }
 
   afterHistoryLayout(column) {
-    if (!this.historyWindow) return;
     // The native list also lays out on a scrollbar drag with no mod render.
     // Read the resolved position outside layout rather than relying solely
     // on the global pane visibility snapshot.
@@ -1679,6 +1653,18 @@ export class RpcPreviewView {
       try {
         this.observeHistory("scroll-start", column);
         this.syncColumnScroll(column);
+        const sample = column.scrollSample;
+        if (sample && (sample.extent !== column.followExtent || sample.height !== column.followHeight)) {
+          column.followExtent = sample.extent;
+          column.followHeight = sample.height;
+          const pendingAtExtent = column.pendingScroll && column.scrollReason === "follow-end" &&
+            column.scrollRequestExtent === sample.extent;
+          if (column.follow && !column.reflowAnchor && !pendingAtExtent &&
+              sample.offset < Math.max(0, sample.extent - sample.height)) {
+            this.scrollColumnTo(column, sample.extent, "follow-end");
+            this.wake();
+          }
+        }
         this.observeHistory("scroll-finish", column);
       } catch (error) {
         this.observeHistory("scroll-failed", column);
@@ -4132,8 +4118,6 @@ export class RpcPreviewView {
         this.logScroll(column, "wheel", event.delta?.y ?? 0);
         scrollbarGesture(this, column);
         column.scrollGesture = (column.scrollGesture ?? 0) + 1;
-        column.glideToken = (column.glideToken ?? 0) + 1;
-        column.gliding = false;
         column.wheelIntent = true;
         const gesture = column.scrollGesture;
         this.cx.timer.after(250, () => { if (column.scrollGesture === gesture) column.wheelIntent = false; });
@@ -4143,7 +4127,6 @@ export class RpcPreviewView {
         column.pendingScroll = false;
         column.scrollTarget = undefined;
         if (event.delta?.y > 0) this.setColumnFollow(column, false);
-        else if (column.follow) this.glideToEnd(column);
         this.wake();
       })
       .on_size_change(size => {
@@ -4390,7 +4373,6 @@ export class RpcPreviewView {
           if (this.splitFooterHeight === next) return;
           this.splitFooterHeight = next;
           this.rebuildPositions(this.chat);
-          if (this.chat.follow && this.historyLoadComplete && !this.chat.reflowAnchor) this.glideToEnd(this.chat);
           this.wake();
         }).child(footer.bg(`${t.background.slice(0, 7)}00`)));
       // The maximized ask form (an overlay occupant) covers the pane it belongs to, Activity or Chat, above the history, its fade

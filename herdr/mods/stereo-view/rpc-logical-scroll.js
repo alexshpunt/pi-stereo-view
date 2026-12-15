@@ -39,8 +39,6 @@ export function paintLogicalScrollbar(view, column, theme, viewport) {
     else view.setColumnFollow(column, true);
     column.reflowAnchor = undefined;
     column.anchor = undefined;
-    column.glideToken = (column.glideToken ?? 0) + 1;
-    column.gliding = false;
     view.scrollColumnTo(column, fraction >= 1 ? column.starts.at(-1) : offset, "adjust");
     view.wake();
   };
@@ -71,8 +69,6 @@ export function paintLogicalScrollbar(view, column, theme, viewport) {
       const delta = event.delta?.y ?? 0;
       scrollbarGesture(view, column);
       view.logScroll(column, "wheel", delta);
-      column.glideToken = (column.glideToken ?? 0) + 1;
-      column.gliding = false;
       column.reflowAnchor = undefined;
       column.anchor = undefined;
       const maximum = Math.max(0, column.scroll.content_size().height - column.scroll.viewport_size().height);

@@ -56,6 +56,8 @@ test.each([true, false])("communication disclosure preserves scroll intent (foll
     // A native layout reports the taller row after the disclosure opens.
     extent = 1400;
     view.measure(column, row, 1400);
+    // The host fixture has no virtual-list layout engine; deliver its layout callback.
+    view.afterHistoryLayout(column);
     for (let i = 0; timers.length && i < 100; i++) timers.shift()!();
     expect(offset).toBeCloseTo(following ? 1000 : 250, 0);
     expect(column.follow).toBe(following);
