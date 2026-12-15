@@ -412,6 +412,59 @@ test.each([false, true])("feed fades follow each column's jump control without c
   } finally { close(); }
 });
 
+test.each(["Paper", "Ink"] as const)("the floating composer clears the last reply and keeps its fade in %s", (theme) => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Question", turn: 1 },
+    { id: "reply", kind: "assistant", text: "Answer", turn: 1, streaming: true },
+  ];
+  const { view, draw, syncVisible, close } = renderSession(theme, 520, rows);
+  try {
+    // Native layout is outside this recorder: drive the actual size callback with
+    // measured single- and multiline editor heights, as the host would.
+    view.composer = { render: () => new Element("test-composer"),
+      input: { value: () => "" }, syncRpcDraft() {}, closeRpc() {} };
+    const measureComposer = (height: number) => {
+      const area = draw().byId("rpc-history-area");
+      const wrapper = [...area.walk()].find(node => node.handlers.has("on_size_change") &&
+        node.nodes.some(child => child instanceof Element && child.kind === "test-composer"))!;
+      expect(wrapper).toBeDefined();
+      wrapper.fire("on_size_change", { height: height * view.type.zoom });
+    };
+    const inspect = () => {
+      syncVisible();
+      const tree = draw();
+      const area = tree.byId("rpc-history-area");
+      const fades = area.nodes.filter((node): node is Element => node instanceof Element &&
+        node.nodes.filter(child => child instanceof Element && child.kind === "paint_path").length === 5);
+      expect(fades).toHaveLength(1);
+      const fade = fades[0];
+      const paths = fade.nodes as Element[];
+      expect(paths.every(path => path.args[0] && typeof path.args[0] === "object" && "linear_gradient" in path.args[0])).toBe(true);
+      const index = view.chat.rows.length - 1;
+      const last = view.chat.rows[index];
+      const paint = tree.byId(`rpc-turn-part-${last.id}`);
+      const topInset = index === 0 ? Number((paint as Element).styles.get("pt")?.[0] ?? 0) : 0;
+      // The turn plate includes bottom padding outside the message itself.
+      const bottomInset = view.turnBlockPadding(view.chat, index).bottom;
+      const trailing = view.chat.sizes[index] - topInset - Number(paint.styles.get("h")?.[0]) + bottomInset;
+      const fadeHeight = Number(paths[0].styles.get("h")?.[0]);
+      expect(trailing - view.splitFooterHeight).toBeGreaterThan(0);
+      expect(trailing - view.splitFooterHeight).toBeGreaterThanOrEqual(fadeHeight);
+      expect(Number(fade.styles.get("h")?.[0])).toBe(view.splitFooterHeight + fadeHeight);
+      expect(Number(paths[1].styles.get("h")?.[0])).toBe(view.splitFooterHeight);
+      return { clearance: trailing - view.splitFooterHeight, fadeHeight };
+    };
+    measureComposer(72);
+    const streaming = inspect();
+    view.updateRows(rows.map(row => row.id === "reply" ? { ...row, streaming: false } : row),
+      true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    const settled = inspect();
+    expect(settled.clearance).toBe(streaming.clearance);
+    measureComposer(152);
+    const multiline = inspect();
+    expect(multiline).toEqual(settled);
+  } finally { close(); }
+});
 test("queued preview layout settles while the image loads and becomes ready", () => {
   const { view, draw, close } = renderSession("Paper", 520, []);
   try {
