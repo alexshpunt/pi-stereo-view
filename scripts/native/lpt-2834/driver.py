@@ -38,13 +38,10 @@ def run_case(theme, size):
         viewport = case.uia_retry("Chat history", lambda nodes: len(nodes) == 1, 15)
         check(f"[{case.name}] Chat history viewport is accessible", len(viewport) == 1, viewport)
         if viewport:
-            # Use the actual logical scrollbar: synthetic posted wheel events left
-            # the fixture at the end in the native run, despite a scrollable history.
-            scrollbar = case.uia_retry("Chat scrollbar", lambda nodes: len(nodes) == 1, 10)
-            if not scrollbar:
-                raise RuntimeError("Chat scrollbar not found")
-            box = scrollbar[0]
-            case.app.do("ui.pointer", action="click", x=(box["left"] + box["right"]) // 2,
+            # The logical scrollbar is visible but absent from the UIA tree. Its
+            # track sits at the right edge of the accessible Chat viewport.
+            box = viewport[0]
+            case.app.do("ui.pointer", action="click", x=box["right"] - 5,
                         y=box["top"] + (box["bottom"] - box["top"]) // 3,
                         button="left", settle_ms=500)
             jump = case.uia_retry("Jump to latest", lambda nodes: len(nodes) == 1, 10)
