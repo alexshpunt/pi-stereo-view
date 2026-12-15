@@ -8,6 +8,14 @@ process.on("message", message => {
     process.send({ type: "watchdog-pong", sequence: message.sequence }, error => { if (error) process.exit(1); });
   }
 });
+// The service starts outside Pi's loader and may come from a peer-free installed
+// snapshot. Anchor only Stereo's Pi SDK peers to this broker's canonical runtime.
+if (process.argv[3] === new URL("./shared-broker-service.ts", import.meta.url).href) {
+  const identity = JSON.parse(process.argv[4] ?? "null");
+  if (!identity || typeof identity.runtime !== "string") throw new Error("Shared broker runtime is missing");
+  const { registerPiPeerHooks } = await import("./rpc-peer-hooks.ts");
+  registerPiPeerHooks(identity.runtime);
+}
 // Import only after the parent fence is checked. A broker module owns its own
 // lifecycle; it must not disconnect the watchdog IPC channel.
 await import(process.argv[3]);
