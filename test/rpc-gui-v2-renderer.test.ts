@@ -667,17 +667,19 @@ test.each(["chat", "activity"])("%s releases a pending tail request on the first
     const column = view[lane];
     let offset = 800;
     let cancelled = 0;
+    let nativePending: number | undefined;
     const requests: number[] = [];
     column.scroll.offset = () => ({ x: 0, y: offset });
     column.scroll.viewport_size = () => ({ width: 800, height: 400 });
     column.scroll.content_size = () => ({ width: 800, height: 1200 });
-    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
-    column.scroll.cancel_pending_scroll = () => { cancelled++; };
+    column.scroll.scroll_to_offset = (value: number) => { requests.push(value); nativePending = value; };
+    column.scroll.cancel_pending_scroll = () => { cancelled++; nativePending = undefined; };
     column.follow = true;
     column.pendingScroll = false;
     view.syncColumnScroll(column);
     view.scrollColumnTo(column, 1250, "follow-end");
     const tree = draw();
+    expect(nativePending).toBe(1250);
     const list = [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === column.id)!;
     // A wheel consumed inside a nested work window must not move this list.
     tree.byId(`${column.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
@@ -686,6 +688,7 @@ test.each(["chat", "activity"])("%s releases a pending tail request on the first
     offset = 799;
     list.fire("on_user_scroll", { x: 0, y: offset });
     expect(cancelled).toBe(1);
+    expect(nativePending).toBeUndefined();
     expect(column.scrollbarGestureActive).toBe(true);
     expect(column.pendingScroll).toBe(false);
     expect(column.follow).toBe(false);
@@ -698,18 +701,33 @@ test.each(["chat", "activity"])("%s releases a pending tail request on the first
   } finally { close(); setUserScroll(false); }
 });
 
-test.each(["chat", "activity"])("%s keeps wheel fallback on older hosts", (lane) => {
+test.each([
+  ["chat", false, false], ["activity", false, false],
+  ["chat", true, false], ["activity", true, false],
+  ["chat", false, true], ["activity", false, true],
+] as const)("%s keeps wheel fallback when host movement=%s, cancellation=%s", (lane, movement, cancellation) => {
+  setUserScroll(movement, cancellation);
   const { view, draw, syncVisible, close } = renderSession("Paper", 520);
   try {
     syncVisible();
-    const column = view[lane];
+    const column = view[lane as string];
+    let offset = 800;
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    column.scroll.content_size = () => ({ width: 800, height: 1200 });
     column.follow = true;
     column.pendingScroll = true;
     const tree = draw();
     tree.byId(`${column.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
     expect(column.follow).toBe(false);
     expect(column.pendingScroll).toBe(false);
-  } finally { close(); }
+    offset = 740;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(false);
+    offset = 800;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(true);
+  } finally { close(); setUserScroll(false); }
 });
 
 test.each(["chat", "activity"])("%s stops following detected reader movement during streaming and resumes only at the end", (lane) => {
