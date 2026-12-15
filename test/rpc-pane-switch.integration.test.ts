@@ -65,7 +65,8 @@ async function launch(failure: string, view = "tui", login?: "live" | "cold", re
   const readyRequests: ReadyRequest[] = [];
   const launchScope = "original-launch-scope";
   const recoveredScope = "recovered-launch-scope";
-  const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", CASE_FILE: file, CASE_FAILURE: failure,
+  // This legacy fixture implements only the per-pane Core contract.
+  const env: NodeJS.ProcessEnv = { PI_STEREO_SHARED_BROKER: "0", PATH: "/usr/bin:/bin", CASE_FILE: file, CASE_FAILURE: failure,
     HC_TERMINAL_ID: "t9", HC_SCOPE: launchScope, HOME: dir, PI_OFFLINE: "1" };
   const args = ["--session", sessionFile, "--no-tools", "--model", "offline/fixture", "--thinking", "off"];
   cpSync(join(root, "src"), join(dir, "src"), { recursive: true });

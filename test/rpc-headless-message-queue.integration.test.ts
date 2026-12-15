@@ -121,7 +121,8 @@ console.log(JSON.stringify(record));
   });
   core.listen(coreSocket);
   await once(core, "listening");
-  const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: directory, CASE_FILE: stateFile, HC_BIN: hc,
+  // This legacy fixture implements only the per-pane Core contract.
+  const env = { PI_STEREO_SHARED_BROKER: "0", PATH: `${bin}:/usr/bin:/bin`, HOME: directory, CASE_FILE: stateFile, HC_BIN: hc,
     HC_TERMINAL_ID: "t9", HC_TERMINAL_SOCKET: coreSocket, HC_SCOPE: "scope", PI_CODING_AGENT_DIR: agentDir,
     PI_OFFLINE: "1", HERDR_HEADLESS: "1" };
   function start(command: string[], cwd: string, childEnv: NodeJS.ProcessEnv) {
