@@ -29,7 +29,22 @@ def run_case(theme):
         case.geometry()
         # The dock probe does not include Chat layout metrics. Wait for the
         # fixture's real accessible disclosure in the Chat viewport instead.
-        helpers.first_in_chat(case, approval + ", collapsed")
+        chat = case.uia_retry("Chat history", lambda nodes: len(nodes) == 1, 15)
+        if len(chat) != 1:
+            raise RuntimeError(f"Expected a Chat history viewport, got {chat}")
+        capture.json_file(case.dir / "uia-ready.json", case.uia_retry("*", bool, 15))
+        try:
+            helpers.first_in_chat(case, approval + ", collapsed")
+        except RuntimeError:
+            # Diagnostic fallback only: fixed fixture and wide frame. The approval
+            # line is 200 DIP right and 497 DIP below the Chat viewport's top-left
+            # in the saved folded frame. A later visual review must confirm the click.
+            case.shot("coordinate-folded", full=True)
+            box = chat[0]
+            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(497 * case.scale)))
+            time.sleep(1)
+            case.shot("coordinate-open", full=True)
+            raise RuntimeError("Approval UIA control not found; coordinate attempt captured for visual review")
         case.click_named("Hide History")
         helpers.first_in_chat(case, approval + ", collapsed")
         check(f"[{theme}] approval is a collapsed communication line", True)
