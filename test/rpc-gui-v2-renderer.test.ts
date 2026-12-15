@@ -439,12 +439,14 @@ test.each(["Paper", "Ink"] as const)("the floating composer clears the last repl
       expect(fades).toHaveLength(1);
       const fade = fades[0];
       const paths = fade.nodes as Element[];
-      expect(paths.every(path => path.args[1] && typeof path.args[1] === "object" && "linear_gradient" in path.args[1])).toBe(true);
+      expect(paths.every(path => path.args[0] && typeof path.args[0] === "object" && "linear_gradient" in path.args[0])).toBe(true);
       const index = view.chat.rows.length - 1;
       const last = view.chat.rows[index];
       const paint = tree.byId(`rpc-turn-part-${last.id}`);
       const topInset = index === 0 ? Number((paint as Element).styles.get("pt")?.[0] ?? 0) : 0;
-      const trailing = view.chat.sizes[index] - topInset - Number(paint.styles.get("h")?.[0]);
+      // The turn plate includes bottom padding outside the message itself.
+      const bottomInset = view.turnBlockPadding(view.chat, index).bottom;
+      const trailing = view.chat.sizes[index] - topInset - Number(paint.styles.get("h")?.[0]) + bottomInset;
       const fadeHeight = Number(paths[0].styles.get("h")?.[0]);
       expect(trailing - view.splitFooterHeight).toBeGreaterThan(0);
       expect(trailing - view.splitFooterHeight).toBeGreaterThanOrEqual(fadeHeight);
