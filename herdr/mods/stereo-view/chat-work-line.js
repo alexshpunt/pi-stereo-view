@@ -12,6 +12,7 @@ const DOT_BASELINE_RISE = 3; // Align shape bottoms with the text baseline, not 
 const FOLD_BASELINE_RISE = 5; // Baseline-aligned fold box needs lifting to the text's x-height.
 const BODY_RADIUS = 6;
 const BODY_RAIL = 2;
+export const WORK_BODY_INSET = 12; // Symmetric content and copy-glyph inset.
 
 /** Derive one work part's label and timer from its own boundaries, including cuts. */
 export function workLinePresentation(work, now) {
@@ -116,7 +117,7 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
   const root = v_flex().w_full().min_w(0).items_start().child(heading);
   if (open) {
     const box = v_flex().relative().w_full().min_w(0).mt(5).rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
-      .px(12).pt(6).pb(7);
+      .px(WORK_BODY_INSET).pt(6).pb(7);
     // Use the surface token over the bubble; a separate layer leaves the rows opaque.
     box.child(div().absolute().inset_0().rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
       .bg(inBubble ? t.background : (t.raised ?? t.surface)).opacity(inBubble ? 0.65 : 0.5));

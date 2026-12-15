@@ -33,7 +33,7 @@ import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { createChatZoomHost, chatBlockNeedsZoom, chatToolNeedsZoom } from "./chat-overflow-zoom.js";
-import { ChatWorkCopy } from "./chat-work-copy.js";
+import { ChatWorkCopy, WORK_COPY_GLYPH_INSET, WORK_COPY_INK_INSET, WORK_COPY_TEXT_RESERVE } from "./chat-work-copy.js";
 import { formatToolCopy, toolCopyFormats, toolCopyParts } from "./chat-work-copy-model.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { collapseErrorRows, errorTitle, isErrorRow } from "./rpc-error-bubble.js";
@@ -59,7 +59,7 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { chatWorkGroups } from "./chat-work-groups.js";
-import { renderWorkLine, workLinePresentation, WorkDigitMetrics } from "./chat-work-line.js";
+import { renderWorkLine, workLinePresentation, WorkDigitMetrics, WORK_BODY_INSET } from "./chat-work-line.js";
 import { renderCommunicationLine } from "./chat-communication-line.js";
 import { WorkLineClock } from "./chat-work-line-model.js";
 import { ReasoningGlide, renderChatReasoning } from "./chat-reasoning.js";
@@ -1124,16 +1124,16 @@ export class RpcPreviewView {
             .child(paintRole(div().text_color(t.muted), this.bodyRole(column)).child("·")));
         const reasoning = renderChatReasoning(TextView, { id: member.id, clock: "", text: result.text,
           source: member.text, html: member.thoughtHtml },
-          { muted: t.muted, width: this.activityTextWidth(width, false, column), size: this.bodyRole(column).sizeDip,
+          { muted: t.muted, width: this.activityTextWidth(width - WORK_COPY_TEXT_RESERVE, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
         body.child(this.workCopy.item(member, h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
           .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading))
-          .child(v_flex().flex_1().min_w(0).child(reasoning)), t));
+          .child(v_flex().flex_1().min_w(0).child(reasoning)), t, this.bodyRole(column).lineHeightDip));
       } else if (member.kind === "tool") {
-        body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true }));
+        body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true, inWork: true }));
       } else if (member.kind === "delivery") {
-        body.child(this.workCopy.item(member, this.deliveryRow(column, member, t, fill, undefined), t));
+        body.child(this.workCopy.item(member, this.deliveryRow(column, member, t, fill, undefined, width - WORK_COPY_TEXT_RESERVE, true), t, this.toolHeight()));
       }
     }
     return body;
@@ -1148,7 +1148,7 @@ export class RpcPreviewView {
       focus: this.workFocus.get(work.id),
       onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workRevision++; this.wake(); },
       onToggle: () => { this.workStates.get(work.id).manual = !open; this.workRevision++; this.syncVisible(); this.wake(); },
-      body: open ? this.workBody(column, work, t, width, fill, ctx, mono) : undefined });
+      body: open ? this.workBody(column, work, t, Math.max(0, width - 2 * WORK_BODY_INSET), fill, ctx, mono) : undefined });
     return line;
   }
 
@@ -2515,7 +2515,7 @@ export class RpcPreviewView {
     return paintRole(el.h(Math.ceil(role.lineHeightDip)), role).child(text);
   }
 
-  deliveryRow(column, row, t, fill, restingTint, width = this.bodyWidth(column)) {
+  deliveryRow(column, row, t, fill, restingTint, width = this.bodyWidth(column), inWork = false) {
     const { delivery } = row;
     const clock = this.visibleClock(row);
     const open = this.expanded.has(row.id);
@@ -2556,7 +2556,7 @@ export class RpcPreviewView {
         .when(!!status, el => el.child(this.deliveryLabel(status, div().flex_none().text_color(t.muted))))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface, column)));
-    const actions = this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr, column);
+    const actions = inWork ? null : this.activityActions(row, t, surface, open, compact && !!delivery.title && !delivery.herdr, column);
     if (actions) header.child(actions);
     this.watchTurnPointer(header, row, "header");
     card.child(header);
@@ -3157,7 +3157,7 @@ export class RpcPreviewView {
   }
 
   /** `shown` is the row as the label reads it: the same call, with the state of the terminals it started (rpc-terminal-rows.js). */
-  activityHeader(row, open, width, t, surface, endInset = 0, shown = row, column = this.activity) {
+  activityHeader(row, open, width, t, surface, endInset = 0, shown = row, column = this.activity, inWork = false) {
     const clock = this.visibleClock(row);
     const jump = this.canGoTo(row, "clock", column);
     const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id, column);
@@ -3167,8 +3167,8 @@ export class RpcPreviewView {
     const reserved = actionWidth ? actionWidth + endInset : 0;
     // Keep metric wrapping stable. At rest only the argument can use the
     // action lane; on hover or focus it is measured with the lane removed.
-    const firstLineEndInset = column === this.chat ? 2 * ACTION_HEIGHT + endInset : showActions ? reserved : 0;
-    const firstLineActionOverlay = column === this.chat ? 0 : showActions ? 0 : reserved;
+    const firstLineEndInset = column === this.chat || inWork ? 2 * ACTION_HEIGHT + endInset : showActions ? reserved : 0;
+    const firstLineActionOverlay = column === this.chat || inWork ? 0 : showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false, column);
     const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay,
       singleLine: shown.askStatus !== "Waiting for your answer", hideCallStatus: true,
@@ -3343,7 +3343,7 @@ export class RpcPreviewView {
   }
 
   // Paint a tool in its owning column; presentation can be selected independently.
-  toolRow(column, row, t, { width, fill, ctx, mono, activityRow }) {
+  toolRow(column, row, t, { width, fill, ctx, mono, activityRow, inWork = false }) {
     const open = this.expanded.has(row.id);
     const chatAsk = this.activity && !activityRow && !!row.askStatus;
     const chatAskCopy = chatAsk && this.display?.showCopyButtons !== false;
@@ -3363,26 +3363,28 @@ export class RpcPreviewView {
     const bodyEndInset = compactToolCard ? PANEL_INSET - BLOCK_INSET : CARD_INSET;
     // The band bleeds beyond the row; align the visible action ink with the
     // clock's left padding rather than the indented detail-body copy column.
-    const actionInset = -NESTED_HOVER_INSET;
+    const actionInset = inWork ? -WORK_COPY_GLYPH_INSET : -NESTED_HOVER_INSET;
     // Only a control in the actual header may keep that header lit.
     const headerActionHot = typedHeader && (this.turnHover.owns("action", `rpc-jump-${row.id}`) ||
       this.turnHover.owns("action", `rpc-copy-${row.id}`));
     const headerSurface = activityRow ? this.headerSurface(row, t, headerBase,
       this.turnHover.highlightsRow(row) || headerActionHot) : headerBase;
     const headerHot = headerSurface !== headerBase;
-    const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown, column) : undefined;
+    const activity = activityRow ? this.activityHeader(row, open, width, t, headerSurface, actionInset, shown, column, inWork) : undefined;
     const legacyLabel = activity ? undefined : { ...this.callLabelContext(t, headerSurface,
       width - ICON - TOOL_LABEL_GAP - (chatAskCopy ? ACTION_HEIGHT : 0), column), hideCallStatus: true };
     const label = activity?.label ?? callDisclosureLabel(row, open, legacyLabel.showDuration);
-    const card = v_flex().w_full().min_w(0).relative().overflow_x_hidden()
+    const card = v_flex().w_full().min_w(0).relative().when(!inWork, el => el.overflow_x_hidden())
       .when(open || failed || shown.askStatus === "Waiting for your answer", el => el.rounded(TOOL_RADIUS))
       .when(shown.askStatus === "Waiting for your answer", el => el.bg(t.hover))
       .when(failed || (open && !activityRow), el => el.bg(expandedSurface));
     const header = h_flex().w_full().min_w(0).items_start().relative();
     if (!typedHeader && headerHot) {
-      header.child(open
-        ? this.activityBand(headerSurface, -ACTIVITY_BAND_RISE, ACTIVITY_BAND_RISE)
-        : this.activityBand(headerSurface));
+      header.child(inWork
+        ? div().absolute().left(CLOCK_INK_PAD - WORK_COPY_INK_INSET).right(-WORK_COPY_GLYPH_INSET)
+          .top(open ? -ACTIVITY_BAND_RISE : 0).bottom(open ? ACTIVITY_BAND_RISE : 0).rounded(TOOL_RADIUS).bg(headerSurface)
+        : open ? this.activityBand(headerSurface, -ACTIVITY_BAND_RISE, ACTIVITY_BAND_RISE)
+          : this.activityBand(headerSurface));
     }
     header.child(Button.new(`rpc-tool-${row.id}`).flex_1().min_w(0).h(activity?.height ?? callLabelHeight(row, legacyLabel)).justify_start()
       .when(typedHeader, el => el.ml(-TOOL_HEADER_RING_GUTTER).pl(TOOL_HEADER_RING_GUTTER))
@@ -3466,11 +3468,11 @@ export class RpcPreviewView {
         return this.pressAction(this.keyboardFocus(button, id, style => style.border_2().border_color(actionTheme.accent)), id, row);
       },
     };
-    const controls = activity && column === this.chat ? this.chatToolActions(row, t, column)
+    const controls = activity && (column === this.chat || inWork) ? this.chatToolActions(row, t, column)
       : activity ? this.activityActions(row, t, headerSurface, open, false, column)
       : chatAskCopy ? this.copyButton(row, t, headerSurface, true) : null;
     if (controls) header.child(div().absolute().top_0().right(actionInset).child(controls));
-    const chatHeaderHover = content => activity && column === this.chat
+    const chatHeaderHover = content => activity && (column === this.chat || inWork)
       ? div().w_full().min_w(0).on_hover(active => {
         const next = active ? row.id : this.chatToolHover === row.id ? undefined : this.chatToolHover;
         if (next !== this.chatToolHover) { this.chatToolHover = next; this.chatControlsRevision++; this.wakeRow(row); }
@@ -3478,7 +3480,8 @@ export class RpcPreviewView {
     if (typedHeader) {
       const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
       if (headerHot) strips.child(div().absolute()
-        .left(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET).right(TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
+        .left(inWork ? CLOCK_INK_PAD - WORK_COPY_INK_INSET : TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
+        .right(inWork ? -WORK_COPY_GLYPH_INSET : TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
         .top_0().bottom_0().rounded(TOOL_RADIUS).bg(headerSurface));
       strips.child(header);
       card.child(chatHeaderHover(this.watchTurnPointer(strips, row, "header", row.id, false, column === this.chat)));
