@@ -43,7 +43,7 @@ async function connect(path: string, signal?: AbortSignal): Promise<Socket> {
  * The caller owns the returned socket and should supply a signal for its recovery deadline. */
 export async function connectOrStartSharedBroker(options: {
   coreEndpoint: string; corePid?: number; runtime: string; agentDir: string; signal?: AbortSignal;
-}): Promise<{ socket: Socket; core: SharedBrokerIdentity["core"] }> {
+}): Promise<{ socket: Socket; core: SharedBrokerIdentity["core"]; registrationDirectory: string }> {
   const { signal } = options;
   signal?.throwIfAborted();
   if (typeof process.getuid !== "function") throw new Error("Unix uid is required");
@@ -79,7 +79,7 @@ export async function connectOrStartSharedBroker(options: {
         await verifyCore(endpoint, corePid, generation, signal);
         if (socket.destroyed) throw new Error("Shared broker connection closed during discovery");
         socket.off("error", guard);
-        return { socket, core: identity.core };
+        return { socket, core: identity.core, registrationDirectory: join(directory, key) };
       } catch (error) { socket.destroy(); throw error; }
     }
     if (Date.now() >= nextElection) {

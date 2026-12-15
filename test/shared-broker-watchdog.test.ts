@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { brokerDirectory, processIncarnation, serviceKey, startWatchdog } from "../src/shared-broker-election.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -41,11 +41,17 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
   it("keys a service by the Core incarnation and canonical runtime", () => {
     const directory = mkdtempSync(join(tmpdir(), "broker-key-"));
     directories.push(directory);
-    const options = { coreEndpoint: directory, corePid: process.pid, runtime: process.execPath };
-    expect(serviceKey(options)).toBe(serviceKey(options));
+    const runtime = join(directory, "pi-v1.js");
+    const otherRuntime = join(directory, "pi-v2.js");
+    const runtimeAlias = join(directory, "pi-alias.js");
+    writeFileSync(runtime, "");
+    writeFileSync(otherRuntime, "");
+    symlinkSync(runtime, runtimeAlias);
+    const options = { coreEndpoint: directory, corePid: process.pid, runtime };
+    expect(serviceKey({ ...options, runtime: runtimeAlias })).toBe(serviceKey(options));
     expect(processIncarnation(process.pid)).toMatch(new RegExp(`^${process.pid}:\\d+$`));
     expect(() => processIncarnation(-1)).toThrow();
-    expect(serviceKey({ ...options, runtime: directory })).not.toBe(serviceKey(options));
+    expect(serviceKey({ ...options, runtime: otherRuntime })).not.toBe(serviceKey(options));
   });
 
   it("retires an elected watchdog without starting a replacement", async () => {
@@ -91,10 +97,49 @@ describe.skipIf(process.platform !== "linux")("shared broker election and watchd
     await until(() => rows(log).length === 2);
     const watchdogs = runtimeDirectories.map(directory => JSON.parse(readFileSync(join(directory, `${"a".repeat(64)}.lock.owner`), "utf8")).pid as number);
     for (const row of rows(log)) { owned.add(row.pid); owned.add(row.parent); }
-    await exec(process.execPath, [fileURLToPath(new URL("../scripts/shared-broker-restart.mjs", import.meta.url)), endpoints[1]]);
+    const script = fileURLToPath(new URL("../scripts/shared-broker-restart.mjs", import.meta.url));
+    // The test broker is directly under root, so its package root is root's parent.
+    const packageRoot = dirname(root);
+    await exec(process.execPath, [script, "--package-root", root, "--endpoint", endpoints[1]]);
+    expect(alive(watchdogs[1])).toBe(true);
+    await exec(process.execPath, [script, "--package-root", packageRoot, "--endpoint", endpoints[1]]);
     await until(() => !alive(watchdogs[1]));
     expect(alive(watchdogs[0])).toBe(true);
     expect(rows(log).filter(row => row.parent === watchdogs[0]).every(row => alive(row.pid))).toBe(true);
+  });
+
+  it("finds every Core for the installed package and leaves other packages alone", async () => {
+    const root = mkdtempSync(join(tmpdir(), "broker-package-scope-"));
+    directories.push(root);
+    const packages = [join(root, "stable"), join(root, "dev")];
+    const log = join(root, "started.jsonl");
+    const modules = packages.map((packageRoot, i) => {
+      const source = i === 1 ? join(packageRoot, "revisions", "a".repeat(40), "src") : join(packageRoot, "src");
+      mkdirSync(source, { recursive: true });
+      const module = join(source, "broker.mjs");
+      writeFileSync(module, `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid,parent:process.ppid})+"\\n");\nsetInterval(()=>{},1000);\n`);
+      return module;
+    });
+    const endpoints = [0, 1, 2].map(i => join(root, `core-${i}`));
+    endpoints.forEach(endpoint => writeFileSync(endpoint, ""));
+    const runtimeDirectories = endpoints.map(brokerDirectory);
+    directories.push(...runtimeDirectories);
+    const watchdogs = runtimeDirectories.map((directory, i) => {
+      const watchdog = startWatchdog({ directory, key: "b".repeat(64), brokerModule: modules[i === 0 ? 0 : 1], heartbeatMs: 50, timeoutMs: 500, restartMs: 50 });
+      track(watchdog.pid);
+      return watchdog;
+    });
+    const owners = await Promise.all(runtimeDirectories.map(directory => until(() => {
+      try { return JSON.parse(readFileSync(join(directory, `${"b".repeat(64)}.lock.owner`), "utf8")); }
+      catch { return undefined; }
+    })));
+    expect(owners.map(owner => owner.packageRoot)).toEqual([packages[0], packages[1], packages[1]]);
+    await until(() => rows(log).length === 3);
+    for (const row of rows(log)) owned.add(row.pid);
+    const script = fileURLToPath(new URL("../scripts/shared-broker-restart.mjs", import.meta.url));
+    await exec(process.execPath, [script, "--package-root", packages[1]]);
+    await until(() => !alive(watchdogs[1].pid) && !alive(watchdogs[2].pid));
+    expect(alive(watchdogs[0].pid)).toBe(true);
   });
 
   it("kills an unresponsive watchdog after the grace period", async () => {

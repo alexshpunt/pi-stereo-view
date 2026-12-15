@@ -37,8 +37,8 @@ export interface SharedCoreIdentity {
 }
 
 /**
- * A new broker incarnation has a unique, unpredictable generation. Every message after
- * registration is fenced by this generation; neither side accepts an earlier incarnation.
+ * Each broker attachment has a unique, unpredictable generation. Every message after
+ * registration is fenced by this generation; neither side accepts an earlier attachment.
  * These identifiers are opaque and must not contain capabilities or other secrets.
  */
 export interface SharedPaneFence {

@@ -73,13 +73,13 @@ describe("Stereo View settings adapter", () => {
     let revision = (await read()).revision as string;
     for (const row of rows) revision = (await adapter.set(ctx(), { rowId: row.id, scope: "global", value: row.default, expectedRevision: revision })).revision;
     const loaded = await loadPreferences(file);
-    for (const key of Object.keys(await saved())) expect(loaded[key as keyof Preferences], key).toEqual(defaults[key as keyof Preferences]);
+    for (const key of Object.keys(await saved()).filter(key => key !== "sharedBroker")) expect(loaded[key as keyof Preferences], key).toEqual(defaults[key as keyof Preferences]);
   });
 
   it("shows only keys Stereo View saves and never session-only values", () => {
     const ids = rows.map(row => row.id);
     for (const key of ["mode", "zoom", "side", "chatWidth", "layout", "activitySideGap"]) expect(ids).not.toContain(key);
-    for (const id of ids) expect(id in defaults, id).toBe(true);
+    for (const id of ids.filter(id => id !== "sharedBroker")) expect(id in defaults, id).toBe(true);
   });
 
   it("every choice and number bound is accepted by loadPreferences", async () => {

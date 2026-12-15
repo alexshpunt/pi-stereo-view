@@ -27,7 +27,7 @@ export type Plan = LivePane["identity"] & { version: number; entry: string; args
   /** Started straight in Pi RPC: a headless pane never reopens a terminal Pi on failure. */
   headless?: true;
   /** The launch selection is retained for a session that has no saved messages. */
-  resumeArgs?: string[]; agentDir?: string; teleport?: string };
+  resumeArgs?: string[]; agentDir?: string; teleport?: string; sharedBroker?: boolean };
 
 export type BrokerNotice =
   | { type: "ready" }
@@ -73,6 +73,7 @@ export function loadPlan(file: string): Plan {
   if (plan.terminal !== process.env.HC_TERMINAL_ID || !isAbsolute(plan.entry) ||
     !isAbsolute(plan.cwd) || !isAbsolute(plan.sessionFile) || !isAbsolute(plan.hc) ||
     (plan.teleport !== undefined && (typeof plan.teleport !== "string" || !isAbsolute(plan.teleport))) ||
+    (plan.sharedBroker !== undefined && typeof plan.sharedBroker !== "boolean") ||
     dirname(plan.lock) !== dirname(file) || !Array.isArray(plan.args) || !plan.args.every(arg => typeof arg === "string")) {
     throw new PaneError("Invalid pane recovery plan.");
   }

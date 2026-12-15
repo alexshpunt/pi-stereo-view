@@ -88,7 +88,6 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
   privateDirectory(registrationDir);
   const store = new SharedBrokerRegistrationStore(registrationDir);
   await store.sweep();
-  const generation = randomUUID();
   const active = new Set<string>();
   const historyIndexPool = new RpcHistoryIndexPool();
 
@@ -126,7 +125,7 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
             break;
           }
           directory = await mkdtemp(join("/tmp", controllerPrefix));
-          fence = { brokerGeneration: generation, paneId: message.paneId };
+          fence = { brokerGeneration: randomUUID(), paneId: message.paneId };
           controller = new SharedBrokerController({ registration: message, fence, directory, historyIndexPool,
             send: (envelope, raw) => io.send({ ...envelope }, raw), onError: () => { socket.destroy(); } });
           await io.send({ type: "registered", protocolVersion: SHARED_PANE_PROTOCOL_VERSION, fence });
