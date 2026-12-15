@@ -106,7 +106,7 @@ function brokerFor(rows: HistoryRow[], completeHistory = false) {
   };
 }
 
-function renderSession(theme: keyof typeof themes, activityWidth: number, rows = savedRows(), completeHistory = false) {
+function renderSession(theme: keyof typeof themes, activityWidth: number, rows = savedRows(), completeHistory = false, paneWidth = chatWidth) {
   setHostTheme(themes[theme], activityWidth);
   const broker = brokerFor(rows, completeHistory);
   const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
@@ -114,7 +114,7 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   const draw = (): Element => view.render();
   const tree = draw();
   const zoom = view.type.zoom;
-  tree.byId("rpc-history-area").fire("on_size_change", { width: (chatWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
+  tree.byId("rpc-history-area").fire("on_size_change", { width: (paneWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
   broker.publish();
   return { rows, view, draw, diagnostics: broker.diagnostics, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
@@ -510,8 +510,8 @@ test.each([false, true])("feed fades follow each column's jump control without c
   } finally { close(); }
 });
 
-test.each([72, 152])("Chat history viewport ends above the %s DIP composer", (height) => {
-  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+test.each([[640, 72], [640, 152], [360, 152]])("Chat history viewport ends above the composer at width %s and height %s", (width, height) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, savedRows(), false, width);
   try {
     view.composer = { render: () => new Element("test-composer"),
       input: { value: () => "" }, syncRpcDraft() {}, closeRpc() {} };
@@ -524,6 +524,56 @@ test.each([72, 152])("Chat history viewport ends above the %s DIP composer", (he
     const list = [...tree.byId("rpc-preview-history-viewport").walk()].find(node => node.kind === "v_virtual_list")!;
     const bottom = Number(list.styles.get("h")?.[0]);
     expect(bottom).toBeLessThan(viewHeight - height);
+  } finally { close(); }
+});
+
+test("Jump to latest stays above a multi-line composer", () => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    view.composer = { render: () => new Element("test-composer"),
+      input: { value: () => "" }, syncRpcDraft() {}, closeRpc() {} };
+    const area = draw().byId("rpc-history-area");
+    const composer = [...area.walk()].find(node => node.handlers.has("on_size_change") &&
+      node.nodes.some(child => child instanceof Element && child.kind === "test-composer"))!;
+    const height = 152;
+    composer.fire("on_size_change", { height: height * view.type.zoom });
+    syncVisible();
+    view.chat.follow = false;
+    view.chat.pendingScroll = false;
+    view.chat.scroll.offset = () => ({ x: 0, y: 500 });
+    view.chat.scroll.viewport_size = () => ({ width: 640, height: viewHeight - height });
+    view.chat.scroll.content_size = () => ({ width: 640, height: 2400 });
+    const scrolled = draw().byId("rpc-history-area");
+    const jump = scrolled.nodes.find((node): node is Element => node instanceof Element &&
+      [...node.walk()].some(child => child.identifier === "rpc-preview-history-latest"));
+    expect(jump).toBeDefined();
+    expect(Number(jump!.styles.get("bottom")?.[0])).toBeGreaterThan(height);
+  } finally { close(); }
+});
+
+test("composer fade is confined to the bottom edge of the Chat viewport", () => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    view.composer = { render: () => new Element("test-composer"),
+      input: { value: () => "" }, syncRpcDraft() {}, closeRpc() {} };
+    const area = draw().byId("rpc-history-area");
+    const composer = [...area.walk()].find(node => node.handlers.has("on_size_change") &&
+      node.nodes.some(child => child instanceof Element && child.kind === "test-composer"))!;
+    const height = 152;
+    composer.fire("on_size_change", { height: height * view.type.zoom });
+    syncVisible();
+    const rendered = draw().byId("rpc-history-area");
+    const overlayGradients = rendered.nodes.filter((node): node is Element => node instanceof Element && node.styles.has("absolute"))
+      .flatMap(node => [...node.walk()].filter(child => child.kind === "paint_path" &&
+        child.args[0] && typeof child.args[0] === "object" && "linear_gradient" in child.args[0]));
+    expect(overlayGradients).toHaveLength(1);
+    const fade = overlayGradients[0];
+    const bottom = Number(fade.styles.get("bottom")?.[0]);
+    const fadeHeight = Number(fade.styles.get("h")?.[0]);
+    expect(bottom).toBe(viewHeight - view.viewportHeight(view.chat));
+    expect(bottom).toBeGreaterThan(height);
+    expect(fadeHeight).toBeGreaterThan(0);
+    expect(fadeHeight).toBeLessThanOrEqual(view.viewportHeight(view.chat));
   } finally { close(); }
 });
 
