@@ -1189,23 +1189,15 @@ export class RpcPreviewView {
           { muted: t.muted, width: this.activityTextWidth(width - WORK_COPY_TEXT_RESERVE, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
-        const expanded = !onSelect && this.expanded.has(member.id);
-        const thought = v_flex().flex_1().min_w(0)
-          .when(!expanded, node => node.max_h(2 * this.bodyRole(column).lineHeightDip).overflow_hidden())
-          .child(reasoning);
+        const thought = v_flex().flex_1().min_w(0).child(reasoning);
         const row = h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
-          .cursor_pointer().tab_stop(true).role("button").accessibility_label(onSelect ? "Open reasoning in work window" : expanded ? "Collapse reasoning" : "Expand reasoning")
-          .on_click((_event, cx) => { cx.stop_propagation();
-            if (onSelect) { onSelect(member.id); return; }
-            if (expanded) this.expanded.delete(member.id); else this.expanded.add(member.id);
-            this.workChanged(); })
-          .on_key_down((event, cx) => {
-            if (event.key !== "enter" && event.key !== "space" && event.key !== " ") return;
-            cx.stop_propagation();
-            if (onSelect) { onSelect(member.id); return; }
-            if (expanded) this.expanded.delete(member.id); else this.expanded.add(member.id);
-            this.workChanged();
-          })
+          .when(!!onSelect, node => node.cursor_pointer().tab_stop(true).role("button")
+            .accessibility_label("Open reasoning in work window")
+            .on_click((_event, cx) => { cx.stop_propagation(); onSelect(member.id); })
+            .on_key_down((event, cx) => {
+              if (event.key !== "enter" && event.key !== "space" && event.key !== " ") return;
+              cx.stop_propagation(); onSelect(member.id);
+            }))
           .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading)).child(thought);
         const surface = this.headerSurface(member, t, fill);
         const header = div().w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE);
