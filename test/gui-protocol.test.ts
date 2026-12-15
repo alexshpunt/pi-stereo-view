@@ -1,6 +1,16 @@
 import { expect, test } from "vitest";
 import { parseGuiRequest } from "../src/gui-protocol.ts";
 
+test("accepts only the opened work view choices", () => {
+  for (const value of ["window", "whole", "strip"]) {
+    const request = { v: 1, op: "setting", key: "openedWorkView", value };
+    expect(parseGuiRequest(request)).toEqual(request);
+  }
+  for (const value of ["expanded", null, true]) {
+    expect(parseGuiRequest({ v: 1, op: "setting", key: "openedWorkView", value })).toBeUndefined();
+  }
+});
+
 test("accepts bounded pages for the two panes", () => {
   expect(parseGuiRequest({ v: 1, op: "page", pane: "chat", start: 20, count: 32, width: 80 })).toEqual({
     v: 1, op: "page", pane: "chat", start: 20, count: 32, width: 80,

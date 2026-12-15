@@ -62,6 +62,8 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { chatWorkGroups } from "./chat-work-groups.js";
+import { WorkWindow, renderWorkWindow } from "./chat-work-window.js";
+import { WorkStripView, renderWorkStrip } from "./chat-work-strip-render.js";
 import { renderWorkLine, workLinePresentation, WorkDigitMetrics, WORK_BODY_INSET } from "./chat-work-line.js";
 import { renderCommunicationLine } from "./chat-communication-line.js";
 import { WorkLineClock } from "./chat-work-line-model.js";
@@ -96,6 +98,9 @@ const GRADIENT_LEFT = 270;
 const SKELETON_HEIGHT = 8, SKELETON_RADIUS = 3, SKELETON_OPACITY = 0.35;
 const SKELETON_CLOCK_WIDTH = 56, SKELETON_USAGE_WIDTH = 96, SKELETON_BODY_WIDTH = 180, SKELETON_TOOL_WIDTH = 64;
 const GAP = 20; // Space between messages; adjacent tool rows have their own compact rhythm.
+const WORK_WINDOW_BODY_MAX_HEIGHT = 220; // Maximum height of the scrollable body, excluding the header.
+const STICKY_WORK_CONTROL_HEIGHT = 24; // Segmented controls include their border.
+const STICKY_WORK_HEADER_PADDING = 12; // Header's two vertical insets.
 const PART_GAP = 6;
 const TURN_SEPARATOR_THICKNESS = 2; // Guarantees a full-coverage core at fractional display scales.
 const TURN_BLOCK_PAD = 8;
@@ -279,6 +284,8 @@ export class RpcPreviewView {
     this.errorDetails = new Map();
     this.closedReasoning = new Set();
     this.workStates = new Map();
+    this.workWindows = new Map();
+    this.workStrips = new Map();
     const reportCopyError = (error, cx) => {
       this.copyError = error?.message ?? "Could not copy this item.";
       this.wake();
@@ -319,6 +326,9 @@ export class RpcPreviewView {
     this.copyPending = new Set();
     this.replies = new Map();
     this.replyPartHeights = new Map();
+    // Measured Chat part heights locate a work group inside a virtual message row.
+    this.workPartHeights = new Map();
+    this.workStickyHeaderHeight = 0;
     this.tools = new ToolDetailsCache();
     this.toolScrolls = new ToolOverflowScrolls(() => ScrollHandle.new());
     this.detailState = new ToolDetailState();
@@ -750,6 +760,10 @@ export class RpcPreviewView {
       try { this.terminalPopupHost.dispose(); }
       finally { this.windowKit.dispose(); }
     }
+    for (const state of this.workWindows.values()) state.dispose();
+    for (const state of this.workStrips.values()) state.dispose();
+    this.workWindows.clear();
+    this.workStrips.clear();
     for (const column of this.columns) column.scroll.release();
     for (const handle of this.clockFocus.values()) handle.release();
     this.clockFocus.clear();
@@ -869,6 +883,9 @@ export class RpcPreviewView {
   updateRows(rows, busy, failure, composer, dialog, display, history, refreshFailure) {
     const displayKey = JSON.stringify(display);
     const displayChanged = this.displayKey !== displayKey;
+    if (this.display && this.display.openedWorkView !== display?.openedWorkView) {
+      for (const state of this.workStates.values()) { state.override = undefined; state.backToStrip = false; }
+    }
     this.display = display;
     this.displayKey = displayKey;
     const dialogChanged = this.dialog.update(this.historyOnly ? undefined : dialog);
@@ -919,6 +936,11 @@ export class RpcPreviewView {
       if (previousHistory && history && (previousHistory.sessionId !== history.sessionId || previousHistory.branch !== history.branch)) {
         this.tools.clear();
         this.workStates.clear();
+        this.workPartHeights.clear();
+        for (const state of this.workWindows.values()) state.dispose();
+        for (const state of this.workStrips.values()) state.dispose();
+        this.workWindows.clear();
+        this.workStrips.clear();
         this.observedWorkStart = undefined;
         this.reasoningGlides.clear();
       }
@@ -1099,17 +1121,48 @@ export class RpcPreviewView {
   workOpen(work) {
     let state = this.workStates.get(work.id);
     if (!state) {
-      const policy = this.display?.liveWorkGroup ?? "hidden";
       const observed = Number.isFinite(this.observedWorkStart) && Number.isFinite(work.startedAt) && work.startedAt >= this.observedWorkStart;
-      state = { policy, manual: undefined, wasLive: work.state !== "done" || observed, startedAt: work.startedAt };
+      state = { manual: undefined, wasLive: work.state !== "done" || observed, startedAt: work.startedAt };
       this.workStates.set(work.id, state);
     }
     if (work.state !== "done") state.wasLive = true;
     if (state.manual !== undefined) return state.manual;
-    return state.wasLive && (state.policy === "shown" || state.policy === "shown-then-hides" && work.state !== "done");
+    return work.state !== "done" && (this.display?.openedWorkView ?? "window") !== "whole";
   }
 
-  workBody(column, work, t, width, fill, ctx, mono) {
+  workChanged() { this.workRevision++; this.syncVisible(); this.wake(); }
+
+  workWindow(id) {
+    let state = this.workWindows.get(id);
+    if (!state) {
+      state = new WorkWindow(ScrollHandle.new(), () => this.workChanged());
+      this.workWindows.set(id, state);
+    }
+    return state;
+  }
+
+  workStrip(id) {
+    let state = this.workStrips.get(id);
+    if (!state) {
+      state = new WorkStripView({ wake: () => this.workChanged(), after: (ms, task) => this.cx.timer.after(ms, task),
+        scale: () => this.type.zoom });
+      this.workStrips.set(id, state);
+    }
+    return state;
+  }
+
+  async changeWorkView(value) {
+    const result = await this.client?.request("set-opened-work-view", { value });
+    if (!result || result.error) {
+      this.notice = result?.error ?? "Could not save the opened work view. Check the connection and try again.";
+      this.wake();
+      return;
+    }
+    for (const state of this.workStates.values()) { state.override = undefined; state.backToStrip = false; }
+    this.workChanged();
+  }
+
+  workBody(column, work, t, width, fill, ctx, mono, onSelect) {
     const body = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
     for (const member of work.members) {
       if (member.kind === "reasoning") {
@@ -1133,11 +1186,27 @@ export class RpcPreviewView {
           { muted: t.muted, width: this.activityTextWidth(width - WORK_COPY_TEXT_RESERVE, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
-        body.child(this.workCopy.item(member, h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
-          .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading))
-          .child(v_flex().flex_1().min_w(0).child(reasoning)), t, this.bodyRole(column).lineHeightDip));
+        const expanded = !onSelect && this.expanded.has(member.id);
+        const thought = v_flex().flex_1().min_w(0)
+          .when(!expanded, node => node.max_h(2 * this.bodyRole(column).lineHeightDip).overflow_hidden())
+          .child(reasoning);
+        const row = h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
+          .cursor_pointer().tab_stop(true).role("button").accessibility_label(onSelect ? "Open reasoning in work window" : expanded ? "Collapse reasoning" : "Expand reasoning")
+          .on_click((_event, cx) => { cx.stop_propagation();
+            if (onSelect) { onSelect(member.id); return; }
+            if (expanded) this.expanded.delete(member.id); else this.expanded.add(member.id);
+            this.workChanged(); })
+          .on_key_down((event, cx) => {
+            if (event.key !== "enter" && event.key !== "space" && event.key !== " ") return;
+            cx.stop_propagation();
+            if (onSelect) { onSelect(member.id); return; }
+            if (expanded) this.expanded.delete(member.id); else this.expanded.add(member.id);
+            this.workChanged();
+          })
+          .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading)).child(thought);
+        body.child(this.workCopy.item(member, row, t, this.bodyRole(column).lineHeightDip));
       } else if (member.kind === "tool") {
-        body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true, inWork: true }));
+        body.child(this.toolRow(column, member, t, { width, fill, ctx, mono, activityRow: true, inWork: true, onSelect }));
       } else if (member.kind === "delivery") {
         body.child(this.workCopy.item(member, this.deliveryRow(column, member, t, fill, undefined, width - WORK_COPY_TEXT_RESERVE, true), t, this.toolHeight()));
       }
@@ -1145,17 +1214,63 @@ export class RpcPreviewView {
     return body;
   }
 
-  paintWork(column, work, t, width, fill, ctx, mono, inBubble) {
+  paintWork(column, work, t, width, fill, ctx, mono, inBubble, headerOnly = false) {
     const { live, milliseconds, label } = workLinePresentation(work, Date.now());
     const open = this.workOpen(work);
-    const line = renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,
-      frame: this.workClock.frame(), t, role: this.bodyRole(column),
-      metrics: this.workMetrics, inBubble,
-      focus: this.workFocus.get(work.id),
-      onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workRevision++; this.wake(); },
-      onToggle: () => { this.workStates.get(work.id).manual = !open; this.workRevision++; this.syncVisible(); this.wake(); },
-      body: open ? this.workBody(column, work, t, Math.max(0, width - 2 * WORK_BODY_INSET), fill, ctx, mono) : undefined });
-    return line;
+    const state = this.workStates.get(work.id);
+    const view = this.display?.openedWorkView ?? "window";
+    const effectiveView = state.override ?? (view === "strip" && !live ? "window" : view);
+    const role = this.bodyRole(column);
+    const innerWidth = Math.max(0, width - 2 * WORK_BODY_INSET);
+    let body;
+    if (!headerOnly && open && effectiveView === "strip") {
+      const strip = this.workStrip(work.id);
+      const select = id => {
+        state.override = "window"; state.backToStrip = true; state.selected = id;
+        this.expanded.add(id); this.workChanged();
+      };
+      const items = work.members.map(member => ({ id: member.id,
+        element: this.workBody(column, { ...work, members: [member] }, t, innerWidth, fill, ctx, mono, select) }));
+      body = renderWorkStrip({ div, v_flex }, strip, { id: work.id, items, live,
+        lineHeight: role.lineHeightDip, gap: ACTIVITY_INSIDE_TURN,
+        topFade: paintTopScrollFade(inBubble ? t.surface ?? t.background : t.raised ?? t.surface),
+        activity: work.members.map(member => `${member.id}:${member.text ?? member.hint ?? ""}`).join("\n"),
+        onSelect: select });
+    } else if (!headerOnly && open) {
+      if (effectiveView === "window") {
+        const windowState = this.workWindows.get(work.id);
+        // Scroll handles are native entities and must be created outside render.
+        if (!windowState) return div().w_full();
+        windowState.update(work.members.map(member => member.id), live);
+        // Ordinary scrolling needs no per-item measurement. Measure only when
+        // revealing an item selected in Strip; otherwise render one shared body.
+        let content;
+        if (state.selected || windowState.selected) {
+          content = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
+          for (const member of work.members) {
+            content.child(div().w_full().min_w(0).on_size_change(size => {
+              windowState.measure(member.id, size.height / this.type.zoom, ACTIVITY_INSIDE_TURN);
+            }).child(this.workBody(column, { ...work, members: [member] }, t, innerWidth, fill, ctx, mono)));
+          }
+        } else content = this.workBody(column, work, t, innerWidth, fill, ctx, mono);
+        if (state.selected) { windowState.select(state.selected); state.selected = undefined; }
+        body = renderWorkWindow({ div, Button, Scrollbar }, windowState, { id: work.id, body: content,
+          maxHeight: WORK_WINDOW_BODY_MAX_HEIGHT,
+          theme: t, role });
+      } else body = this.workBody(column, work, t, innerWidth, fill, ctx, mono);
+    }
+    if (!headerOnly && effectiveView !== "strip" && this.workStrips.has(work.id)) {
+      this.workStrips.get(work.id).dispose(); this.workStrips.delete(work.id);
+    }
+    return renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,
+      frame: this.workClock.frame(), t, role, metrics: this.workMetrics, inBubble, view, effectiveView,
+      backToStrip: state.backToStrip === true, focus: headerOnly ? undefined : this.workFocus.get(work.id),
+      headerOnly, stuck: headerOnly,
+      onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workChanged(); },
+      onToggle: () => { state.manual = !open; if (open) { state.override = undefined; state.backToStrip = false; } this.workChanged(); },
+      onViewChange: value => { void this.changeWorkView(value); },
+      onShowWhole: () => { state.override = "whole"; state.backToStrip = false; this.workChanged(); },
+      onBackToStrip: () => { state.override = undefined; state.backToStrip = false; this.workChanged(); }, body });
   }
 
   communicationOpen(part) {
@@ -1962,6 +2077,13 @@ export class RpcPreviewView {
           workIds.add(work.id);
           if (work.state !== "done") animateWork = true;
           if (!this.workOpen(work)) continue;
+          const preference = this.display?.openedWorkView ?? "window";
+          const effectiveView = this.workStates.get(work.id)?.override ??
+            (preference === "strip" && work.state === "done" ? "window" : preference);
+          if (effectiveView === "window" && !this.workWindows.has(work.id)) {
+            this.workWindow(work.id);
+            this.wake();
+          }
           for (const member of work.members) {
             if (member.kind === "reasoning") { activeReasoning.add(member.id); animateWork ||= !!this.reasoningGlides.get(member.id)?.pending; }
             if (member.kind !== "tool" && member.kind !== "delivery") continue;
@@ -3343,8 +3465,8 @@ export class RpcPreviewView {
   }
 
   // Paint a tool in its owning column; presentation can be selected independently.
-  toolRow(column, row, t, { width, fill, ctx, mono, activityRow, inWork = false }) {
-    const open = this.expanded.has(row.id);
+  toolRow(column, row, t, { width, fill, ctx, mono, activityRow, inWork = false, onSelect }) {
+    const open = !onSelect && this.expanded.has(row.id);
     const chatAsk = this.activity && !activityRow && !!row.askStatus;
     const chatAskCopy = chatAsk && this.display?.showCopyButtons !== false;
     const toolSlot = open ? this.tools.get(row.id) : undefined;
@@ -3396,7 +3518,8 @@ export class RpcPreviewView {
         row.id, style => style.border_2().border_color(t.accent)))
       .when(!activity && !chatAsk, button => button.focus(style => style.border_2().border_color(t.accent)))
       .accessibility_label(label)
-      .on_click(() => {
+      .on_click((_event, cx) => {
+        if (onSelect) { cx.stop_propagation(); onSelect(row.id); return; }
         if (activityRow && this.panelFolded && this.shownAskRow(row) && this.askForm.flow()?.toolCallId === row.callId) {
           this.unfoldPanel();
           return;
@@ -3578,17 +3701,31 @@ export class RpcPreviewView {
     } else if (row.kind === "assistant") {
       const body = v_flex().w_full().min_w(0).gap(PART_GAP)
         .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
+      const measureWorkParts = column === this.chat && row.chatParts?.some(part => part.kind === "work");
+      const addPart = (part, element) => {
+        if (!measureWorkParts) { body.child(element); return; }
+        const key = `${row.id}/${part.id}`;
+        body.child(div().id(`chat-work-part-size-${key}/${width}/${revision}`).w_full().min_w(0).flex_none()
+          .on_size_change(size => {
+            if (width !== this.bodyWidth(column) || revision !== this.type.revision) return;
+            const height = size.height / zoom;
+            const previous = this.workPartHeights.get(key);
+            if (previous?.height === height && previous?.width === width && previous?.revision === revision) return;
+            this.workPartHeights.set(key, { height, width, revision });
+            this.wake();
+          }).child(element));
+      };
       for (const [partIndex, part] of (row.chatParts ?? row.mergedParts ?? [row]).entries()) {
         if (part.kind === "work") {
-          body.child(this.paintWork(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, ctx, mono, !!bubbleColor));
+          addPart(part, this.paintWork(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, ctx, mono, !!bubbleColor));
           continue;
         }
         if (part.kind === "communication") {
-          body.child(this.paintCommunication(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, !!bubbleColor, partIndex === 0));
+          addPart(part, this.paintCommunication(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, !!bubbleColor, partIndex === 0));
           continue;
         }
         if (isErrorRow(part)) {
-          body.child(this.errorCard(column, part, t, bubbleColor ?? fill));
+          addPart(part, this.errorCard(column, part, t, bubbleColor ?? fill));
           continue;
         }
         if (part.kind === "extension-notice") {
@@ -3600,11 +3737,11 @@ export class RpcPreviewView {
           const notice = renderNotice(part, { t, firstLine, copy,
             textRole: view => textTypography(view, { body: this.bodyRole(column) }),
             clock: clock ? this.noticeClock(part, clock, t, surface, firstLine) : null });
-          body.child(this.watchTurnPointer(notice, part, "header"));
+          addPart(part, this.watchTurnPointer(notice, part, "header"));
           continue;
         }
         if (part.kind !== "assistant") {
-          body.child(paintRole(div().w_full().min_w(0), this.bodyRole(column)).text_color(t.muted).child(part.text ?? ""));
+          addPart(part, paintRole(div().w_full().min_w(0), this.bodyRole(column)).text_color(t.muted).child(part.text ?? ""));
           continue;
         }
         const data = this.replies.get(part.id)?.data;
@@ -3616,7 +3753,7 @@ export class RpcPreviewView {
             textKey: part.finishedText ? "finished" : undefined,
             onSize: () => {},
           });
-        body.child(div().id(`rpc-reply-part-${part.id}`).w_full().flex_none().on_size_change(size => {
+        addPart(part, div().id(`rpc-reply-part-${part.id}`).w_full().flex_none().on_size_change(size => {
           if (width !== this.bodyWidth(column)) return;
           const height = size.height / zoom;
           const previous = this.replyPartHeights.get(part.id);
@@ -4082,7 +4219,7 @@ export class RpcPreviewView {
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
           this.detailState.drag?.name, focusedByPointer] : null,
         row.chatParts ? [this.chatControlsRevision, this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
-          this.workFocus.has(part.id), part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
+          this.workFocus.has(part.id), this.workOpen(part) || part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
           part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id),
             this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member)])]
           : part.kind === "communication" ? [part.id, this.communicationOpen(part), this.workHover === part.id, this.workFocus.has(part.id),
@@ -4123,6 +4260,57 @@ export class RpcPreviewView {
       .text_color(t.foreground);
     for (const line of lines) panel.child(div().whitespace_nowrap().child(line));
     return panel;
+  }
+
+  // A work group is nested inside a virtual message rather than being a list
+  // item itself. Measurements let the overlay use the same coordinates as the
+  // list without guessing the height of preceding replies or tool groups.
+  stickyWork(column, t) {
+    if (!this.activity || column !== this.chat || !column.rows.length) return null;
+    const offset = column.scroll.offset().y;
+    const starts = column.starts;
+    let low = 0, high = column.rows.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (starts[middle + 1] <= offset) low = middle + 1; else high = middle;
+    }
+    const index = low;
+    const row = column.rows[index];
+    if (!row?.chatParts) return null;
+    const width = this.bodyWidth(column);
+    const revision = this.type.revision;
+    const bubble = rpcBubbleSurface(t, row.turn ?? 0, row.kind, this.display ?? {});
+    let top = starts[index] + this.turnGap(column, index) + this.turnBlockPadding(column, index).top +
+      (index === 0 ? GAP : 0) + this.messageHeaderHeight(row) +
+      (this.messageHeaderHeight(row) ? PART_GAP : 0) + (bubble ? CARD_INSET : 0);
+    for (const part of row.chatParts) {
+      const measured = this.workPartHeights.get(`${row.id}/${part.id}`);
+      if (!measured || measured.width !== width || measured.revision !== revision) return null;
+      const bottom = top + measured.height;
+      if (part.kind === "work" && this.workOpen(part) && top < offset && bottom > offset) {
+        const role = this.bodyRole(column);
+        // The actual header is measured below; the fallback matches the 22 DIP
+        // segmented controls, their borders, and the 6 DIP vertical padding.
+        const headerHeight = this.workStickyHeaderHeight || Math.max(role.lineHeightDip, STICKY_WORK_CONTROL_HEIGHT) + STICKY_WORK_HEADER_PADDING;
+        const shift = Math.min(0, bottom - offset - headerHeight);
+        const leftInset = rpcTurnStripeGeometry(this.turnStripeWidth(), false).contentLeft + BLOCK_INSET + (bubble ? CARD_INSET : 0);
+        const rightInset = BLOCK_INSET + (bubble ? CARD_INSET : 0);
+        const header = this.paintWork(column, part, t, width - (bubble ? 2 * CARD_INSET : 0), bubble,
+          undefined, undefined, !!bubble, true);
+        return div().id("chat-work-sticky-clip").absolute().top_0().left_0().right_0()
+          .h(headerHeight + BLOCK_INSET).overflow_hidden()
+          .child(h_flex().relative().top(shift).w_full().justify_center()
+            .child(div().w(this.chatColumnWidth(column)).min_w(0).pl(leftInset).pr(rightInset)
+              .child(div().id(`chat-work-sticky-measure-${part.id}/${revision}`).w_full().min_w(0)
+                .on_size_change(size => {
+                  const height = size.height / this.type.zoom;
+                  if (height <= 0 || this.workStickyHeaderHeight === height) return;
+                  this.workStickyHeaderHeight = height; this.wake();
+                }).child(header))));
+      }
+      top = bottom + PART_GAP;
+    }
+    return null;
   }
 
   renderColumn(column, t, jump = this.jumpState(column)) {
@@ -4176,6 +4364,8 @@ export class RpcPreviewView {
       const gutterProbe = activity ? this.activityMetricGutterProbe(t) : null;
       if (gutterProbe) area.child(gutterProbe);
       if (this.activity && jump && scroll.offset().y > 0) area.child(this.topHistoryFade(t));
+      const sticky = this.stickyWork(column, t);
+      if (sticky) area.child(sticky);
       if (!this.activity && jump) area.child(this.jumpControl(column, t, jump));
     } else if (!rows.length) {
       const empty = this.historyLoadError ?? (this.failure ? (props()?.view === "gui-v2" ? "The connection closed. Retry to reattach to this Pi." : "Start a preview broker and reconnect to its socket.")

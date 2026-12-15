@@ -31,6 +31,16 @@ test("offers all saved display settings with their current values", () => {
   expect(rows.find((row: any) => row.key === "turnStripeWidth")).toMatchObject({ value: 7, values: [2, 3, 4, 5, 6, 7, 8] });
 });
 
+test("opened work view offers three choices with Window as the default", () => {
+  const { settingGroups, nextSetting } = settingsModule();
+  const row = settingGroups({}).flatMap((group: any) => group.rows).find((row: any) => row.key === "openedWorkView");
+  expect(row.value).toBe("window");
+  expect(row.values).toEqual(["window", "whole", "strip"]);
+  expect(nextSetting(row.values, row.value, 1)).toBe("whole");
+  expect(settingGroups({ openedWorkView: "strip" }).flatMap((group: any) => group.rows)
+    .find((row: any) => row.key === "openedWorkView").value).toBe("strip");
+});
+
 test("keeps the legacy GUI Activity settings labels", () => {
   const labels = JSON.parse(readFileSync(new URL("./fixtures/history-labels.json", import.meta.url), "utf8")).legacyGui;
   const groups = settingsModule().settingGroups({});

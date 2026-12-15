@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { MAX_RPC_PREVIEW_REQUEST } from "../herdr/mods/stereo-view/rpc-preview-limits.js";
-import { loadPreferences, watchPreferences } from "../src/preferences.ts";
+import { loadPreferences, setOpenedWorkView, watchPreferences } from "../src/preferences.ts";
 import { receiveLines } from "../src/rpc-jsonl.ts";
 import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory, type HistoryHead } from "../src/rpc-history-head.ts";
 import { STARTUP_STATUS, parseStartupState, type StartupState } from "../src/rpc-startup-state.ts";
@@ -1275,7 +1275,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       if (op === "ask-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["set-opened-work-view", "processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
@@ -1285,7 +1285,10 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
         if (!readyForWrites && ["processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop"].includes(String(op))) {
           throw new Error("The pane is finishing its session transition.");
         }
-        if (op === "processes-kill") {
+        if (op === "set-opened-work-view") {
+          if (writer !== socket || shuttingDown || failure) throw new Error("This view cannot change preferences.");
+          result = { value: await setOpenedWorkView(preferencesFile, message.value) };
+        } else if (op === "processes-kill") {
           if (writer !== socket || !attached || shuttingDown || failure) throw new Error("This view cannot stop a process.");
           result = processHub ? await processHub.kill(socket, message.address) : { outcome: "failed", message: "Process control is unavailable." };
         } else if (op === "startup-context") {
