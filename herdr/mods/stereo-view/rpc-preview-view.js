@@ -1166,7 +1166,7 @@ export class RpcPreviewView {
   }
 
   workBody(column, work, t, width, fill, ctx, mono, onSelect) {
-    const body = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
+    const body = v_flex().id(`chat-work-${work.id}-body`).w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
     for (const member of work.members) {
       if (member.kind === "reasoning") {
         let slot = this.reasoningGlides.get(member.id);
@@ -1189,8 +1189,8 @@ export class RpcPreviewView {
           { muted: t.muted, width: this.activityTextWidth(width - WORK_COPY_TEXT_RESERVE, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
-        const thought = v_flex().flex_1().min_w(0).child(reasoning);
-        const row = h_flex().w_full().min_w(0).items_start().gap(this.activityColumnGap())
+        const thought = v_flex().id(`chat-work-thought-${member.id}`).flex_1().min_w(0).child(reasoning);
+        const row = h_flex().id(`chat-work-reasoning-row-${member.id}`).w_full().min_w(0).items_start().gap(this.activityColumnGap())
           .when(!!onSelect, node => node.cursor_pointer().tab_stop(true).role("button")
             .accessibility_label("Open reasoning in work window")
             .on_click((_event, cx) => { cx.stop_propagation(); onSelect(member.id); })
@@ -1200,7 +1200,7 @@ export class RpcPreviewView {
             }))
           .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading)).child(thought);
         const surface = this.headerSurface(member, t, fill);
-        const header = div().w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE);
+        const header = div().id(`chat-work-reasoning-header-${member.id}`).w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE);
         if (surface && surface !== fill) header.child(this.rowActionBand(surface));
         header.child(row).child(div().absolute().right(-NESTED_HOVER_INSET)
           .top((this.toolHeight() - WORK_COPY_CONTROL_HEIGHT) / 2)
@@ -1248,9 +1248,9 @@ export class RpcPreviewView {
         // revealing an item selected in Strip; otherwise render one shared body.
         let content;
         if (state.selected || windowState.selected) {
-          content = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
+          content = v_flex().id(`chat-work-${work.id}-selected-content`).w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
           for (const member of work.members) {
-            content.child(div().w_full().min_w(0).on_size_change(size => {
+            content.child(div().id(`chat-work-${work.id}-selected-${member.id}`).w_full().min_w(0).on_size_change(size => {
               windowState.measure(member.id, size.height / this.type.zoom, ACTIVITY_INSIDE_TURN);
             }).child(this.workBody(column, { ...work, members: [member] }, t, innerWidth, fill, ctx, mono)));
           }
@@ -3316,7 +3316,7 @@ export class RpcPreviewView {
         this.toggleDisclosure(column, row);
         this.wake();
       }).child(heading), row, t);
-    const card = v_flex().relative().w_full().min_w(0).overflow_x_hidden()
+    const card = v_flex().id(`rpc-reasoning-card-${row.id}`).relative().w_full().min_w(0).overflow_x_hidden()
       .when(open, el => el.bg(expanded).rounded(TOOL_RADIUS));
     const firstLine = h_flex().relative().w_full().min_w(0).items_center();
     if (surface && surface !== expanded) firstLine.child(this.activityBand(surface));
@@ -3332,7 +3332,7 @@ export class RpcPreviewView {
         type: this.type, width, color, html: row.thoughtHtml,
         codeSurface, codeColor: rpcReasoningColor(t, codeSurface),
       });
-      card.child(div().w_full().min_w(0).pl(CLOCK_INK_PAD).pr(CLOCK_INK_PAD).pb(BLOCK_INSET).overflow_x_hidden()
+      card.child(div().id(`rpc-reasoning-body-${row.id}`).w_full().min_w(0).pl(CLOCK_INK_PAD).pr(CLOCK_INK_PAD).pb(BLOCK_INSET).overflow_x_hidden()
         .child(row.placeholder ? this.skeleton(t, SKELETON_BODY_WIDTH) : body));
     }
     return open ? this.watchTurnPointer(card, row, "header") : card;
@@ -3468,7 +3468,7 @@ export class RpcPreviewView {
   }
 
   watchChatHeaderHover(content, row) {
-    return div().w_full().min_w(0).on_hover(active => {
+    return div().id(`chat-header-hover-${row.id}`).w_full().min_w(0).on_hover(active => {
       const next = active ? row.id : this.chatToolHover === row.id ? undefined : this.chatToolHover;
       if (next !== this.chatToolHover) { this.chatToolHover = next; this.chatControlsRevision++; this.wakeRow(row); }
     }).child(content);
@@ -3785,7 +3785,8 @@ export class RpcPreviewView {
       .on_size_change(size => {
         if (width === this.bodyWidth(column)) this.measure(column, row, size.height / zoom, revision);
       });
-    const content = this.paintBody(v_flex().relative().w_full().min_w(0).overflow_x_hidden().flex_none().gap(PART_GAP), column)
+    // Every ancestor of a retained TextView needs an identity independent of SpecId.
+    const content = this.paintBody(v_flex().id(`rpc-row-content-${row.id}`).relative().w_full().min_w(0).overflow_x_hidden().flex_none().gap(PART_GAP), column)
       .child(probe);
     const headerHeight = row.kind === "delivery" || row.kind === "reasoning" || row.kind === "tool" ||
       row.kind === "send-receipt" || row.kind === "extension-notice" || isErrorRow(row) ? 0 : this.messageHeaderHeight(row);
@@ -3821,7 +3822,7 @@ export class RpcPreviewView {
         clock: clock ? this.noticeClock(row, clock, t, fill, firstLine) : null });
       content.child(this.watchTurnPointer(notice, row, "header"));
     } else if (row.kind === "assistant") {
-      const body = v_flex().w_full().min_w(0).gap(PART_GAP)
+      const body = v_flex().id(`rpc-assistant-body-${row.id}`).w_full().min_w(0).gap(PART_GAP)
         .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
       const measureWorkParts = column === this.chat && row.chatParts?.some(part => part.kind === "work");
       const addPart = (part, element) => {
@@ -3952,12 +3953,12 @@ export class RpcPreviewView {
         contentLeft + BLOCK_INSET + (activityColumn ? BLOCK_INSET : 0), BLOCK_INSET + (activityColumn ? BLOCK_INSET : 0),
         topPad, bottomPad + (joined ? this.rowGap(column, index) : 0))))
       .child(unifiedTypography
-        ? v_flex().w_full().flex_none().pl(contentLeft + BLOCK_INSET).pr(BLOCK_INSET).pt(topPad).pb(bottomPad).child(content)
+        ? v_flex().id(`rpc-row-inner-${row.id}`).w_full().flex_none().pl(contentLeft + BLOCK_INSET).pr(BLOCK_INSET).pt(topPad).pb(bottomPad).child(content)
         : content);
     if (unifiedTypography && row.turn && this.display?.turns && this.display.turnHover) {
       this.watchTurnPointer(paint, row, "block");
     }
-    const slot = v_flex().relative().flex_none().w_full().min_w(0).h(rowHeight)
+    const slot = v_flex().id(`rpc-row-slot-${row.id}`).relative().flex_none().w_full().min_w(0).h(rowHeight)
       .when(!activityColumn, el => el.w(this.chatColumnWidth(column)))
       .when(rule > 0, el => el.child(div().w_full().h(rule).relative().flex_none()
         .child(div().absolute().left(ruleLeft).right_0().top((rule - TURN_SEPARATOR_THICKNESS) / 2)
@@ -3976,7 +3977,7 @@ export class RpcPreviewView {
       addStripe(beforeRule, prior && (prior.line || prior.stripe));
       addStripe(stripe, mark);
     }
-    return v_flex().w_full().h(column.sizes[index])
+    return v_flex().id(`rpc-row-root-${row.id}`).w_full().h(column.sizes[index])
       .pl(activityColumn ? this.activityGap() : unifiedTypography ? CHAT_SIDE_INSET : INSET)
       .pr(activityColumn ? this.activityGap() + ACTIVITY_SCROLL_GUTTER : unifiedTypography ? CHAT_SIDE_INSET : INSET)
       .when(index === 0, el => el.pt(GAP)).when(!activityColumn, el => el.items_center())

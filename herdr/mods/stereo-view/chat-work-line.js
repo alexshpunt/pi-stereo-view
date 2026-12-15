@@ -176,12 +176,12 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
     if (headerOnly) return header;
     return v_flex().id(`chat-work-${renderId}-frame`).w_full().min_w(0).rounded(FRAME_RADIUS)
       .border_1().border_color(t.border ?? t.muted).bg(surface).child(header)
-      .child(v_flex().w_full().min_w(0).px(WORK_BODY_INSET).pt(FRAME_BODY_TOP).pb(FRAME_BODY_BOTTOM).child(body));
+      .child(v_flex().id(`chat-work-${renderId}-frame-body`).w_full().min_w(0).px(WORK_BODY_INSET).pt(FRAME_BODY_TOP).pb(FRAME_BODY_BOTTOM).child(body));
   }
 
-  const root = v_flex().w_full().min_w(0).items_start().child(heading);
+  const root = v_flex().id(`chat-work-${renderId}-root`).w_full().min_w(0).items_start().child(heading);
   if (open) {
-    const box = v_flex().relative().w_full().min_w(0).mt(5).rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
+    const box = v_flex().id(`chat-work-${renderId}-box`).relative().w_full().min_w(0).mt(5).rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
       .px(WORK_BODY_INSET).pt(6).pb(7);
     // Use the surface token over the bubble; a separate layer leaves the rows opaque.
     box.child(div().absolute().inset_0().rounded_tr(BODY_RADIUS).rounded_br(BODY_RADIUS)
