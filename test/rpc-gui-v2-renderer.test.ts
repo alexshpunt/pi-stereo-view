@@ -527,7 +527,12 @@ test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out heigh
     column.scroll.scroll_to_offset = (value: number) => requests.push(value);
     column.follow = true;
     column.pendingScroll = false;
-    const layout = () => { view.afterHistoryLayout(column); while (timers.length) timers.shift()!(); };
+    const drainTimers = () => {
+      // A timer-driven follow loop would keep scheduling scroll requests without a new layout.
+      for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
+      expect(timers).toHaveLength(0);
+    };
+    const layout = () => { view.afterHistoryLayout(column); drainTimers(); };
     layout();
     requests.length = 0;
     extent = 1250;
@@ -538,9 +543,12 @@ test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out heigh
     offset = 700;
     layout();
     expect(column.follow).toBe(false);
-    extent = 1300;
-    layout();
-    expect(requests).toHaveLength(1);
+    for (const height of [1300, 1350, 1400]) {
+      extent = height;
+      layout();
+      expect(column.follow).toBe(false);
+      expect(requests).toHaveLength(1);
+    }
     view.followTail(column);
     expect(column.follow).toBe(true);
     expect(requests).toHaveLength(2);
