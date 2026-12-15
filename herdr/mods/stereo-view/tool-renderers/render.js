@@ -177,9 +177,10 @@ function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoS
 export function paintToolBlock(gpui, row, block, key, ctx, plainHtml, options = {}) {
   const scoped = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
   const text = block.kind === "diff" ? block.rows.map(line => line.text).join("\n") : block.text ?? "";
-  const wrapField = (content, surface) => !ctx.fieldBlock || block.kind === "image" || !block.field ? content
+  const wrapField = (content, surface, header) => !ctx.fieldBlock || block.kind === "image" || !block.field
+    ? header ? gpui.v_flex().w_full().min_w(0).child(header).child(content) : content
     : ctx.fieldBlock({ id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (options.argument ? "Argument" : "Tool output"),
-      text, content, field: block.field,
+      text, content, header, field: block.field,
       ...(surface ? { surface } : {}) }, ctx, row);
   return paintToolBlockContent(gpui, row, block, key, scoped, plainHtml, { ...options, wrapField });
 }
@@ -343,7 +344,7 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
     const title = caption || (argument ? "Argument" : "Tool output");
     const text = block.kind === "diff" ? block.rows.map(line => line.text).join("\n")
       : block.kind === "terminal" ? terminalRows(block, value, Infinity).map(plainAnsi).join("\n") : value;
-    if (caption) parts.child(label(caption));
+    const header = caption ? label(caption) : undefined;
     if (block.kind === "markdown" || block.kind === "code") {
       const markdown = block.kind === "markdown" && TextView.markdown(document, inertMarkdown(text)).raw_html(false);
       const view = markdown
@@ -352,28 +353,29 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
       if (block.kind === "markdown") view.on_link_click((_url, click) => click.stop_propagation());
       const content = div().w_full().min_w(0).child(view);
       return parts.child(wrapField(ctx.chatBlock ? ctx.chatBlock({ id: name, title, text, content }) : content,
-        ctx.toolSurface ?? t.surface));
+        ctx.toolSurface ?? t.surface, header));
     }
     return parts.child(wrapField(paintChatToolText(gpui, ctx, {
       id: name, title, text, surface: colors.panel, role: codeRole,
-    })));
+    }), undefined, header));
   }
 
   if (caption && argument && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
-    const free = panelWidth - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
+    const free = panelWidth - (ctx.fieldBlock ? 2 * 22 + PANEL_INSET : 0) - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
     const cells = Math.floor(free / advance);
     if (cells > 0 && (block.path || stringWidth(value || "(empty)") <= cells)) {
-      return wrapField(inlineArgument(gpui, name, ctx, {
+      const inline = inlineArgument(gpui, name, ctx, {
         caption, value: (block.path ? fitPath(value, cells) : value) || "(empty)",
         tooltip: block.path ? value : undefined, color: colors.metadata, monoSize, monoFamily,
-      }), ctx.toolSurface ?? t.surface);
+      });
+      return ctx.fieldBlock ? wrapField(div(), ctx.toolSurface ?? t.surface, inline) : inline;
     }
   }
 
-  if (caption) parts.child(argument
+  const header = caption ? (argument
     ? div().w_full().h(DETAIL_FOLD_TARGET).flex().items_center().px(PANEL_INSET).child(paintDetailLabel(gpui, ctx, caption))
-    : label(caption));
-  const append = content => parts.child(wrapField(content));
+    : label(caption)) : undefined;
+  const append = content => parts.child(wrapField(content, undefined, header));
   switch (block.kind) {
     case "image": return append(image(block.bitmap));
     case "diff": return append(diff(block.rows, block.language, block.numbered));

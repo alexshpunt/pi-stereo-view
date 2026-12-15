@@ -3430,7 +3430,7 @@ export class RpcPreviewView {
   }
 
   toolFieldBlock(row, block, ctx, t, column) {
-    const { id, title, text, content, field } = block;
+    const { id, title, text, content, header, field } = block;
     const key = `${column === this.chat ? "chat" : "activity"}/${row.id}/${id}`;
     const copyId = `rpc-tool-field-copy-${key}`;
     const load = async () => {
@@ -3446,7 +3446,9 @@ export class RpcPreviewView {
       .on_hover(active => {
         const next = active ? key : this.chatBlockHover === key ? undefined : this.chatBlockHover;
         if (next !== this.chatBlockHover) { this.chatBlockHover = next; this.chatControlsRevision++; ctx.wake(); }
-      }).child(content);
+      }).child(div().w_full().min_w(0).h(24).flex().items_center().pr(2 * 22 + PANEL_INSET)
+        .when(!!header, el => el.child(header)))
+      .child(content);
     if (hovered) {
       const actionTheme = { ...t, hover: rpcActionLayers(t, t.hover).hot };
       const copy = this.workCopy.icon(copyId, actionTheme, true, `Copy ${title}`)
@@ -3466,7 +3468,7 @@ export class RpcPreviewView {
           });
         }).child(svg("mods/stereo-view/icons/find.svg").size(12));
       // The field box is attached to the panel, not its label or section spacing.
-      box.child(h_flex().absolute().right(PANEL_INSET).top(PANEL_INSET)
+      box.child(h_flex().absolute().right(PANEL_INSET).top(1)
         .rounded(6).bg(t.hover).child(zoom).child(copy));
     }
     return box;

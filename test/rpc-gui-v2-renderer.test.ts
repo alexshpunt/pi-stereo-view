@@ -288,6 +288,30 @@ test("keeps consecutive replies in one bubble until the next visible user messag
   } finally { close(); }
 });
 
+test("field content keeps a stable clear lane for hover controls", () => {
+  const { view, close } = renderSession("Paper", 520, []);
+  try {
+    const ctx = { chatWrap: true, wake: () => {} };
+    const row = { id: "call", kind: "tool", name: "read" };
+    const block = { id: "output", title: "Output", field: "result", text: "a long first line", content: new Element("content") };
+    const render = (): Element => view.toolFieldBlock(row, block, ctx, themes.Paper, view.chat);
+    const rest = render();
+    const rowAtRest = rest.nodes[0] as Element;
+    rest.fire("on_hover", true);
+    const hovered = render();
+    const rowHovered = hovered.nodes[0] as Element;
+    const plate = hovered.nodes[2] as Element;
+    const reserved = rowAtRest.styles.get("pr")?.[0] as number;
+    const right = plate.styles.get("right")?.[0] as number;
+    const actionSizes = [...plate.walk()].filter(node => node.kind === "Button").map(node => node.styles.get("size")?.[0] as number);
+    expect(actionSizes).toEqual([22, 22]);
+    expect(reserved).toBeGreaterThanOrEqual(right + actionSizes.reduce((a, b) => a + b, 0));
+    expect(rowAtRest.styles.get("h")).toEqual([24]);
+    expect(rowHovered.styles).toEqual(rowAtRest.styles);
+    expect(rest.nodes[1]).toBe(block.content);
+    expect(hovered.nodes[1]).toBe(block.content);
+  } finally { close(); }
+});
 test("field controls stay local to the hovered field and copy its complete original", async () => {
   const { view, close } = renderSession("Paper", 520, []);
   try {
