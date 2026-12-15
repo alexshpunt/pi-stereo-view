@@ -1242,12 +1242,17 @@ export class RpcPreviewView {
         // Scroll handles are native entities and must be created outside render.
         if (!windowState) return div().w_full();
         windowState.update(work.members.map(member => member.id), live);
-        const content = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
-        for (const member of work.members) {
-          content.child(div().w_full().min_w(0).on_size_change(size => {
-            windowState.measure(member.id, size.height / this.type.zoom, ACTIVITY_INSIDE_TURN);
-          }).child(this.workBody(column, { ...work, members: [member] }, t, innerWidth, fill, ctx, mono)));
-        }
+        // Ordinary scrolling needs no per-item measurement. Measure only when
+        // revealing an item selected in Strip; otherwise render one shared body.
+        let content;
+        if (state.selected || windowState.selected) {
+          content = v_flex().w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
+          for (const member of work.members) {
+            content.child(div().w_full().min_w(0).on_size_change(size => {
+              windowState.measure(member.id, size.height / this.type.zoom, ACTIVITY_INSIDE_TURN);
+            }).child(this.workBody(column, { ...work, members: [member] }, t, innerWidth, fill, ctx, mono)));
+          }
+        } else content = this.workBody(column, work, t, innerWidth, fill, ctx, mono);
         if (state.selected) { windowState.select(state.selected); state.selected = undefined; }
         body = renderWorkWindow({ div, Button, Scrollbar }, windowState, { id: work.id, body: content,
           maxHeight: WORK_WINDOW_BODY_MAX_HEIGHT,
