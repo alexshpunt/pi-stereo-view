@@ -7,6 +7,11 @@ import { formatToolCopy, toolCopyFormats, toolCopyParts } from "./chat-work-copy
 
 const CONTROL_HEIGHT = 22;
 const ICON = 12;
+export const WORK_COPY_GLYPH_INSET = (CONTROL_HEIGHT - ICON) / 2;
+// The copy.svg path ends at x=13.14 with a 1.1 stroke in a 16-unit viewBox.
+export const WORK_COPY_INK_INSET = WORK_COPY_GLYPH_INSET + ICON * (16 - 13.14 - 1.1 / 2) / 16;
+const WORK_COPY_TEXT_GAP = 4;
+export const WORK_COPY_TEXT_RESERVE = CONTROL_HEIGHT - WORK_COPY_GLYPH_INSET + WORK_COPY_TEXT_GAP;
 const RADIUS = 6;
 
 /** A Chat view owns one controller; sources are fetched only on copy. */
@@ -80,8 +85,8 @@ export class ChatWorkCopy {
       .child(svg(`mods/stereo-view/icons/${status && !status.failed ? "check" : "copy"}.svg`).size(ICON));
   }
 
-  /** Overlay a single-item action without affecting the item's size. */
-  item(row, content, t) {
+  /** Reserve a stable text column and align the action with the first line. */
+  item(row, content, t, firstLineHeight) {
     const id = `chat-item-copy-${row.id}`;
     const button = this.icon(id, t, this.hover.has(id), "Copy")
       .on_click((_event, cx) => {
@@ -92,11 +97,12 @@ export class ChatWorkCopy {
           return this.read(client, row);
         }, cx);
       });
-    return content.relative().on_hover(hovered => {
+    return div().w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE).on_hover(hovered => {
       if (hovered === this.hover.has(id)) return;
       if (hovered) this.hover.add(id); else this.hover.delete(id);
       this.wake();
-    }).child(div().absolute().right_0().top_0().child(button));
+    }).child(content).child(div().absolute().right(-WORK_COPY_GLYPH_INSET)
+      .top((firstLineHeight - CONTROL_HEIGHT) / 2).child(button));
   }
 
   /** Left click copies the main part; the context menu exposes the rest. */
