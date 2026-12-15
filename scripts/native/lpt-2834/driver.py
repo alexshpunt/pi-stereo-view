@@ -25,6 +25,16 @@ def run_case(theme, size):
         check(f"[{case.name}] viewport ends above the measured composer", layout["floating"] and
               layout["viewportHeight"] <= layout["areaHeight"] - layout["footerHeight"] - 14, layout)
         case.shot("at-end", full=True)
+        # Grow the real editor through keyboard input, then wait for its measured height.
+        for line in ("first line", "second line", "third line", "fourth line"):
+            case.type_text(line)
+            if line != "fourth line":
+                case.key("shift-enter")
+        grown = case.wait_probe(lambda p: (p.get("chatLayout") or {}).get("footerHeight", 0) > layout["footerHeight"] + 20,
+                                "the multi-line composer to grow", 15)["chatLayout"]
+        check(f"[{case.name}] viewport tracks the multi-line composer", grown["viewportHeight"] <=
+              grown["areaHeight"] - grown["footerHeight"] - 14, grown)
+        case.shot("multiline", full=True)
         viewport = case.uia_retry("Chat history", lambda nodes: len(nodes) == 1, 15)
         check(f"[{case.name}] Chat history viewport is accessible", len(viewport) == 1, viewport)
         if viewport:

@@ -22,7 +22,7 @@ latest=$(npm view @earendil-works/pi-coding-agent dist-tags.latest)
 actual=$("$stand/pi-dist/node_modules/.bin/pi" --version)
 printf 'Registry latest: %s\nExact Pi executable version: %s\n' "$latest" "$actual" | tee "$PI_NATIVE_RESULT_DIR/pi-version.txt"
 [[ "$actual" == "$latest" || "$actual" == "pi $latest" ]] || { echo 'Pi executable is not the registry latest.' >&2; exit 65; }
-node scripts/native/lpt-2828/fixture.mjs "$PI_NATIVE_WSL_TMP/fixture.jsonl"
+node scripts/native/lpt-2834/fixture.mjs "$PI_NATIVE_WSL_TMP/fixture.jsonl"
 export HERDR_NATIVE_SESSION_FIXTURE="$PI_NATIVE_WSL_TMP/fixture.jsonl"
 out="$PI_NATIVE_WINDOWS_TMP/chat-layout"
 # Even on failure save only this run's synthetic evidence; the runner reaps the scratch directory.
