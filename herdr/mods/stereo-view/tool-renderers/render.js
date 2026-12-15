@@ -173,6 +173,18 @@ function inlineArgument(gpui, name, ctx, { caption, value, tooltip, color, monoS
       .text_color(theme.foreground).child(value)));
 }
 
+function inlineArgumentLayout(block, ctx) {
+  const value = block.text ?? "";
+  if (!block.label || !["chip", "code"].includes(block.kind) || /[\t\r\n]/.test(value)) return undefined;
+  const caption = block.label + ":";
+  const monoSize = ctx.monoSize ?? ctx.codeSize ?? ctx.fontSize;
+  const panelWidth = Math.max(1, ctx.width - 2 * PANEL_INSET);
+  const free = panelWidth - Math.ceil(stringWidth(caption) * ctx.fontSize * LABEL_ADVANCE) - KEY_GAP;
+  const cells = Math.floor(free / Math.max(1, monoSize * MONO_ADVANCE));
+  if (cells <= 0 || (!block.path && stringWidth(value || "(empty)") > cells)) return undefined;
+  return { caption, value: (block.path ? fitPath(value, cells) : value) || "(empty)" };
+}
+
 function sectionBlockField(row, block, key, argument = false) {
   if (!block || block.kind === "image" || !block.field) return undefined;
   return { id: `rpc-tool-details-${row.id}/${key}`, title: block.fieldTitle || block.label || (argument ? "Argument" : "Tool output"),
@@ -366,16 +378,12 @@ function paintToolBlockContent(gpui, row, block, key, ctx, plainHtml, { argument
     }), undefined, header));
   }
 
-  if (caption && argument && (block.kind === "chip" || block.kind === "code") && !/[\t\r\n]/.test(value)) {
-    const free = panelWidth - Math.ceil(stringWidth(caption) * fontSize * LABEL_ADVANCE) - KEY_GAP;
-    const cells = Math.floor(free / advance);
-    if (cells > 0 && (block.path || stringWidth(value || "(empty)") <= cells)) {
-      const inline = inlineArgument(gpui, name, ctx, {
-        caption, value: (block.path ? fitPath(value, cells) : value) || "(empty)",
-        tooltip: block.path ? value : undefined, color: colors.metadata, monoSize, monoFamily,
-      });
-      return ctx.fieldBlock ? wrapField(inline, ctx.toolSurface ?? t.surface, undefined, true) : inline;
-    }
+  const inlineLayout = argument && inlineArgumentLayout(block, ctx);
+  if (inlineLayout) {
+    const inline = inlineArgument(gpui, name, ctx, {
+      ...inlineLayout, tooltip: block.path ? value : undefined, color: colors.metadata, monoSize, monoFamily,
+    });
+    return ctx.fieldBlock ? wrapField(inline, ctx.toolSurface ?? t.surface, undefined, true) : inline;
   }
 
   const header = caption ? (argument
@@ -450,7 +458,9 @@ export function paintToolDetails(gpui, row, { model }, ctx, plainHtml) {
   const colors = detailColors(ctx.theme, ctx.toolSurface ?? ctx.theme.surface);
   const body = v_flex().w_full().min_w(0).gap(SECTION_GAP);
   const note = value => (ctx.metaRole ? paintRole(div(), ctx.metaRole) : div().text_size(ctx.fontSize)).px(PANEL_INSET).text_color(colors.metadata).child(value);
-  const argumentField = ctx.fieldBlock && model.arguments.length === 1 && sectionBlockField(row, model.arguments[0], "argument-0", true);
+  const singleArgument = model.arguments.length === 1 ? model.arguments[0] : undefined;
+  const inlineArgumentField = singleArgument && !ctx.chatWrap && inlineArgumentLayout(singleArgument, ctx);
+  const argumentField = ctx.fieldBlock && singleArgument && !inlineArgumentField && sectionBlockField(row, singleArgument, "argument-0", true);
   const resultField = ctx.fieldBlock && model.output.length === 1 && sectionBlockField(row, model.output[0], "output-0");
   if (model.arguments.length) body.child(paintDetailSection(gpui, row, ctx, "arguments", "Arguments", true,
     () => paintToolArguments(gpui, row, model.arguments, ctx, plainHtml, !!argumentField), { field: argumentField }));
