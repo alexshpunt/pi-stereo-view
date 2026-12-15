@@ -150,3 +150,29 @@ test("live dots are round, three DIP, and rise to the text baseline", () => {
     expect(dot.styles.get("top")).toEqual([-3]);
   }
 });
+
+test("the open disclosure follows the live dots without moving them", () => {
+  const role = defaultTypography.roles["chrome.tab"];
+  const props = {
+    id: "order", label: "Working for", milliseconds: 17000, live: true, hovered: false, frame: 0,
+    t: { background: "#fff", foreground: "#111", muted: "#888", accent: "#00f", surface: "#eee" },
+    role, metrics: new WorkDigitMetrics(() => {}), focus: null,
+    onHover: () => {}, onToggle: () => {}, body: new Element("body"), inBubble: true,
+  };
+  const heading = (open: boolean) => (renderWorkLine({ ...props, open }) as Element).byId("chat-work-order");
+  const closed = heading(false);
+  const expanded = heading(true);
+  const children = (node: Element) => node.nodes.filter((child): child is Element => child instanceof Element);
+  const hasFold = (node: Element) => [...node.walk()].some(child => child.kind === "svg");
+  const closedChildren = children(closed);
+  const openChildren = children(expanded);
+  expect(closedChildren.some(hasFold)).toBe(false);
+  expect(openChildren.findIndex(hasFold)).toBe(openChildren.length - 1);
+  const dots = openChildren.at(-2)!;
+  const fold = openChildren.at(-1)!;
+  expect([...dots.walk()].filter(node => node.styles.has("rounded_full"))).toHaveLength(3);
+  expect(dots.snapshot()).toBe(closedChildren.at(-1)!.snapshot());
+  expect(fold.styles.get("ml")).toEqual(dots.styles.get("ml"));
+  expect(expanded.styles.has("items_baseline")).toBe(true);
+  expect(fold.styles.get("top")).toEqual([-5]);
+});
