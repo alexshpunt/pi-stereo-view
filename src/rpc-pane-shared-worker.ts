@@ -146,11 +146,11 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
     for (const pending of selections.values()) pending.reject(error);
     selections.clear();
   }
-  let generation: string | undefined;
+  let attachmentFence: string | undefined;
   const attachmentEvent = (event: string) => {
-    // Only the broker's random UUID and fixed event names leave the worker.
-    const id = generation && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(generation) ? generation : "unknown";
-    notify({ type: "diagnostic", source: "shared-attachment", message: `${event} generation=${id}` });
+    // Only the random attachment fence and fixed event names leave the worker.
+    const id = attachmentFence && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attachmentFence) ? attachmentFence : "unknown";
+    notify({ type: "diagnostic", source: "shared-attachment", message: `${event} attachmentFence=${id}` });
   };
   let storageFault: Error | undefined;
   const waitForStorage = (error: unknown) => {
@@ -310,7 +310,7 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
           }
         };
         hooks.relocation(retire, select);
-        generation = fence.brokerGeneration;
+        attachmentFence = fence.brokerGeneration;
         attachmentEvent(initial ? "initial-registered" : "reattach-registered");
         const wasInitial = initial;
         initial = false;

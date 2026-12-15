@@ -32,10 +32,14 @@ async function verifyCore(endpoint: string, pid: number, generation: string, sig
 async function connect(path: string, signal?: AbortSignal): Promise<Socket> {
   signal?.throwIfAborted();
   return await new Promise((resolve, reject) => {
-    const socket = createConnection({ path, signal });
-    const failed = (error: Error) => { socket.destroy(); reject(error); };
+    const socket = createConnection({ path });
+    const cleanup = () => { signal?.removeEventListener("abort", aborted); socket.off("error", failed); };
+    const failed = (error: Error) => { cleanup(); socket.destroy(); reject(error); };
+    const aborted = () => failed(signal!.reason instanceof Error ? signal!.reason : new Error("Connection aborted"));
+    signal?.addEventListener("abort", aborted, { once: true });
     socket.once("error", failed);
-    socket.once("connect", () => { socket.off("error", failed); resolve(socket); });
+    socket.once("connect", () => { cleanup(); resolve(socket); });
+    if (signal?.aborted) aborted();
   });
 }
 
