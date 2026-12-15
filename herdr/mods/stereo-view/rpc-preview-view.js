@@ -33,7 +33,7 @@ import { TerminalStore } from "./rpc-terminal-store.js";
 import { shownRow, shownRowKey } from "./rpc-terminal-rows.js";
 import { paintActivityToolBody, plainHtml, renderToolBody as renderTypedToolBody } from "./rpc-preview-tools.js";
 import { createChatZoomHost, chatBlockNeedsZoom, chatToolNeedsZoom } from "./chat-overflow-zoom.js";
-import { ChatWorkCopy, WORK_COPY_GLYPH_INSET, WORK_COPY_TEXT_RESERVE } from "./chat-work-copy.js";
+import { ChatWorkCopy, WORK_COPY_GLYPH_INSET, WORK_COPY_INK_INSET, WORK_COPY_TEXT_RESERVE } from "./chat-work-copy.js";
 import { formatToolCopy, toolCopyFormats, toolCopyParts } from "./chat-work-copy-model.js";
 import { reconcilePreviewRows } from "./rpc-preview-rows.js";
 import { collapseErrorRows, errorTitle, isErrorRow } from "./rpc-error-bubble.js";
@@ -59,7 +59,7 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { chatWorkGroups } from "./chat-work-groups.js";
-import { renderWorkLine, workLinePresentation, WorkDigitMetrics } from "./chat-work-line.js";
+import { renderWorkLine, workLinePresentation, WorkDigitMetrics, WORK_BODY_INSET } from "./chat-work-line.js";
 import { renderCommunicationLine } from "./chat-communication-line.js";
 import { WorkLineClock } from "./chat-work-line-model.js";
 import { ReasoningGlide, renderChatReasoning } from "./chat-reasoning.js";
@@ -1148,7 +1148,7 @@ export class RpcPreviewView {
       focus: this.workFocus.get(work.id),
       onHover: hovered => { this.workHover = hovered ? work.id : undefined; this.workRevision++; this.wake(); },
       onToggle: () => { this.workStates.get(work.id).manual = !open; this.workRevision++; this.syncVisible(); this.wake(); },
-      body: open ? this.workBody(column, work, t, width, fill, ctx, mono) : undefined });
+      body: open ? this.workBody(column, work, t, Math.max(0, width - 2 * WORK_BODY_INSET), fill, ctx, mono) : undefined });
     return line;
   }
 
@@ -3381,7 +3381,7 @@ export class RpcPreviewView {
     const header = h_flex().w_full().min_w(0).items_start().relative();
     if (!typedHeader && headerHot) {
       header.child(inWork
-        ? div().absolute().left(CLOCK_INK_PAD - WORK_COPY_GLYPH_INSET).right(-WORK_COPY_GLYPH_INSET)
+        ? div().absolute().left(CLOCK_INK_PAD - WORK_COPY_INK_INSET).right(-WORK_COPY_GLYPH_INSET)
           .top(open ? -ACTIVITY_BAND_RISE : 0).bottom(open ? ACTIVITY_BAND_RISE : 0).rounded(TOOL_RADIUS).bg(headerSurface)
         : open ? this.activityBand(headerSurface, -ACTIVITY_BAND_RISE, ACTIVITY_BAND_RISE)
           : this.activityBand(headerSurface));
@@ -3480,7 +3480,7 @@ export class RpcPreviewView {
     if (typedHeader) {
       const strips = v_flex().w_full().min_w(0).relative().pb(TOOL_HEADER_FOCUS_INSET);
       if (headerHot) strips.child(div().absolute()
-        .left(inWork ? CLOCK_INK_PAD - WORK_COPY_GLYPH_INSET : TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
+        .left(inWork ? CLOCK_INK_PAD - WORK_COPY_INK_INSET : TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
         .right(inWork ? -WORK_COPY_GLYPH_INSET : TOOL_HEADER_FOCUS_INSET - BLOCK_INSET)
         .top_0().bottom_0().rounded(TOOL_RADIUS).bg(headerSurface));
       strips.child(header);

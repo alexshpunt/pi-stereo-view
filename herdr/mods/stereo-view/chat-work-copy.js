@@ -8,6 +8,8 @@ import { formatToolCopy, toolCopyFormats, toolCopyParts } from "./chat-work-copy
 const CONTROL_HEIGHT = 22;
 const ICON = 12;
 export const WORK_COPY_GLYPH_INSET = (CONTROL_HEIGHT - ICON) / 2;
+// The copy.svg path ends at x=13.14 with a 1.1 stroke in a 16-unit viewBox.
+export const WORK_COPY_INK_INSET = WORK_COPY_GLYPH_INSET + ICON * (16 - 13.14 - 1.1 / 2) / 16;
 const WORK_COPY_TEXT_GAP = 4;
 export const WORK_COPY_TEXT_RESERVE = CONTROL_HEIGHT - WORK_COPY_GLYPH_INSET + WORK_COPY_TEXT_GAP;
 const RADIUS = 6;
