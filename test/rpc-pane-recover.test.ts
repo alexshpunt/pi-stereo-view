@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -62,7 +62,7 @@ function host(options: { env?: NodeJS.ProcessEnv; serve?: Host["serve"]; checkEn
 describe("shared child preparation", () => {
   it("preserves the session, writer fence and Pi entry without putting environment into controller metadata", async () => {
     const prepared = await prepareSharedPane(writePlan({ agentDir: dir }), dir);
-    expect(prepared).toMatchObject({ runtime: entry, sessionId: "s", sessionFile: session, headless: false,
+    expect(prepared).toMatchObject({ runtime: realpathSync(entry), sessionId: "s", sessionFile: session, headless: false,
       controller: { cwd: dir, agentDir: dir, directory: dir, terminal: "t9", model: "fake/fake-1", thinking: "off", leafId: "old" } });
     expect(prepared.controller).not.toHaveProperty("env");
     expect(prepared.launch.program).toBe("/usr/bin/setpriv");
