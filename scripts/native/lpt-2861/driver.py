@@ -39,17 +39,17 @@ def run_case(theme):
             helpers.first_in_chat(case, approval + ", collapsed")
         except RuntimeError:
             # Diagnostic fallback only: fixed fixture and wide frame. The approval
-            # line is approximately 200 DIP right and 446 DIP below the Chat viewport's top-left
+            # line is approximately 200 DIP right and 497 DIP below the Chat viewport's top-left
             # in the saved folded frame. A later visual review must confirm the click.
             case.shot("coordinate-folded", full=True)
             box = chat[0]
-            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(446 * case.scale)))
+            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(497 * case.scale)))
             time.sleep(1)
             case.shot("coordinate-open", full=True)
-            # With left-aligned +2 the expected point is near 105,598 DIP
+            # With left-aligned +2 the expected point is near 130,598 DIP
             # from the viewport origin. These are fixture-specific diagnostics,
             # not assertions about arbitrary chat geometry.
-            case.app.window.click((box["left"] + round(105 * case.scale), box["top"] + round(598 * case.scale)))
+            case.app.window.click((box["left"] + round(130 * case.scale), box["top"] + round(598 * case.scale)))
             time.sleep(1)
             case.shot("coordinate-more", full=True)
             # Reopen the private view so approval's expanded height cannot move
@@ -62,7 +62,7 @@ def run_case(theme):
                 raise RuntimeError(f"Expected a Chat history viewport after restart, got {chat}")
             box = chat[0]
             case.shot("coordinate-feedback-folded", full=True)
-            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(497 * case.scale)))
+            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(547 * case.scale)))
             time.sleep(1)
             case.shot("coordinate-feedback-open", full=True)
             case.app.close()
@@ -73,7 +73,7 @@ def run_case(theme):
                 raise RuntimeError(f"Expected a Chat history viewport after restart, got {chat}")
             box = chat[0]
             case.shot("coordinate-pr-folded", full=True)
-            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(547 * case.scale)))
+            case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(598 * case.scale)))
             time.sleep(1)
             case.shot("coordinate-pr-open", full=True)
             raise RuntimeError("UIA disclosure unavailable; coordinate frames require visual review")
