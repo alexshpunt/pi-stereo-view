@@ -83,7 +83,6 @@ const SPLIT_TOGGLE = "rpc-activity-toggle";
 const DIVIDER_RULE = 1;
 const HISTORY_COMPOSER_GAP = 14;
 const COMPOSER_FADE_HEIGHT = 18;
-const COMPOSER_FADE_SIDE = 20;
 const SHARED_HISTORY_FADE_HEIGHT = 56;
 const TOP_HISTORY_FADE_HEIGHT = 14; // Soften the first partially visible line.
 const DIVIDER_DOUBLE_GAP = 1.5; // About two native pixels at 150% display scale.
@@ -1443,8 +1442,7 @@ export class RpcPreviewView {
     const next = column.rows[index + 1];
     if (!next) {
       if (this.activity && !activity && this.floatingComposer) {
-        return Math.max(0, (this.splitFooterHeight ?? 0) + COMPOSER_FADE_HEIGHT
-          - this.turnBlockPadding(column, index).bottom);
+        return Math.max(0, COMPOSER_FADE_HEIGHT - this.turnBlockPadding(column, index).bottom);
       }
       return this.activity
         ? Math.max(0, Math.ceil(this.bodyRole(this.chat).lineHeightDip) - this.turnBlockPadding(column, index).bottom
@@ -1779,7 +1777,8 @@ export class RpcPreviewView {
   /** The visible height of one history list. The dock takes its share from Activity only. */
   viewportHeight(column) {
     return column === this.activity ? Math.max(0, this.height - this.dockHeight())
-      : Math.max(0, this.height - (this.floatingComposer ? 0 : this.splitFooterHeight ?? 0));
+      : this.floatingComposer && !this.splitFooterHeight ? 0
+        : Math.max(0, this.height - (this.splitFooterHeight ?? 0) - (this.floatingComposer ? HISTORY_COMPOSER_GAP : 0));
   }
 
   /** Once a second while a terminal runs (its elapsed time), and whenever the dock appears or goes. */
@@ -3966,18 +3965,12 @@ export class RpcPreviewView {
     return fade.h(height);
   }
 
-  /** The scrollable Chat continues behind the editor, fading into the pane at its edges. */
+  /** Fade only inside the bottom edge of the clipped Chat viewport. */
   composerFade(t, width) {
-    const footerHeight = this.splitFooterHeight ?? 0;
+    const height = Math.min(COMPOSER_FADE_HEIGHT, this.viewportHeight(this.chat));
     const transparent = `${t.background.slice(0, 7)}00`;
-    const veil = `${t.background.slice(0, 7)}cc`;
-    const gradient = (angle, from, to) => window.paint_path(RECT_SHAPE, Background.linear_gradient(angle, from, to)).absolute();
-    return div().absolute().bottom_0().left_0().w(width).h(footerHeight + COMPOSER_FADE_HEIGHT)
-      .child(gradient(HISTORY_FADE_ANGLE, transparent, veil).top_0().left_0().w_full().h(COMPOSER_FADE_HEIGHT))
-      .child(gradient(HISTORY_FADE_ANGLE, veil, veil).bottom_0().left_0().w_full().h(footerHeight))
-      .child(gradient(HISTORY_FADE_ANGLE, veil, t.background).bottom_0().left_0().w_full().h(Math.min(footerHeight, COMPOSER_FADE_HEIGHT)))
-      .child(gradient(GRADIENT_RIGHT, t.background, transparent).bottom_0().left_0().w(COMPOSER_FADE_SIDE).h(footerHeight))
-      .child(gradient(GRADIENT_LEFT, t.background, transparent).bottom_0().right_0().w(COMPOSER_FADE_SIDE).h(footerHeight));
+    return window.paint_path(RECT_SHAPE, Background.linear_gradient(HISTORY_FADE_ANGLE, transparent, t.background))
+      .absolute().bottom(this.height - this.viewportHeight(this.chat)).left_0().w(width).h(height);
   }
 
   topHistoryFade(t) {
@@ -4290,7 +4283,10 @@ export class RpcPreviewView {
       const activityDock = split.open ? this.renderDock("activity", t) : null;
       chatDock = split.open ? null : this.renderDock("chat", t);
       const chatColumn = v_flex().w(chatContentWidth).h_full().flex_none().min_h(0)
-        .child(div().flex_1().min_h(0).w_full().child(this.renderColumn(this.chat, t, chatJump)));
+        .child(div().min_h(0).w_full().overflow_hidden()
+          .when(floatingComposer, el => el.h(this.viewportHeight(this.chat)).flex_none())
+          .when(!floatingComposer, el => el.flex_1())
+          .child(this.renderColumn(this.chat, t, chatJump)));
       if (embeddedFooter && !floatingComposer) chatColumn.child(div().flex_none().w_full().on_size_change(({ height }) => {
         const next = height / this.type.zoom;
         if (this.splitFooterHeight === next) return;
@@ -4324,7 +4320,7 @@ export class RpcPreviewView {
         else if (chatJump) area.child(this.historyFade(t, 0, chatContentWidth, embeddedFooter ? this.splitFooterHeight : 0));
         if (split.open && activityJump) area.child(this.historyFade(t, chatWidth + DIVIDER_WIDTH, undefined, this.dockHeight()));
       }
-      if (chatJump) area.child(div().absolute().bottom(embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatContentWidth)
+      if (chatJump) area.child(div().absolute().bottom(floatingComposer ? this.height - this.viewportHeight(this.chat) : embeddedFooter ? this.splitFooterHeight ?? 0 : 0).left_0().w(chatContentWidth)
         .child(this.jumpControl(this.chat, t, chatJump)));
       if (activityJump && (!this.panelKey || this.panelFolded)) area.child((activityDock ? div().absolute().bottom(this.dockHeight()) : div().absolute().bottom_0())
         .left(chatWidth + DIVIDER_WIDTH).right_0().child(this.jumpControl(this.activity, t, activityJump)));

@@ -474,6 +474,23 @@ test.each([false, true])("feed fades follow each column's jump control without c
   } finally { close(); }
 });
 
+test.each([72, 152])("Chat history viewport ends above the %s DIP composer", (height) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    view.composer = { render: () => new Element("test-composer"),
+      input: { value: () => "" }, syncRpcDraft() {}, closeRpc() {} };
+    const area = draw().byId("rpc-history-area");
+    const composer = [...area.walk()].find(node => node.handlers.has("on_size_change") &&
+      node.nodes.some(child => child instanceof Element && child.kind === "test-composer"))!;
+    composer.fire("on_size_change", { height: height * view.type.zoom });
+    syncVisible();
+    const tree = draw();
+    const list = [...tree.byId("rpc-preview-history-viewport").walk()].find(node => node.kind === "v_virtual_list")!;
+    const bottom = Number(list.styles.get("h")?.[0]);
+    expect(bottom).toBeLessThan(viewHeight - height);
+  } finally { close(); }
+});
+
 test.each(["Paper", "Ink"] as const)("the floating composer clears the last reply and keeps its fade in %s", (theme) => {
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "Question", turn: 1 },
@@ -496,12 +513,10 @@ test.each(["Paper", "Ink"] as const)("the floating composer clears the last repl
       syncVisible();
       const tree = draw();
       const area = tree.byId("rpc-history-area");
-      const fades = area.nodes.filter((node): node is Element => node instanceof Element &&
-        node.nodes.filter(child => child instanceof Element && child.kind === "paint_path").length === 5);
+      const fades = area.nodes.filter((node): node is Element => node instanceof Element && node.kind === "paint_path");
       expect(fades).toHaveLength(1);
       const fade = fades[0];
-      const paths = fade.nodes as Element[];
-      expect(paths.every(path => path.args[0] && typeof path.args[0] === "object" && "linear_gradient" in path.args[0])).toBe(true);
+      expect(fade.args[0] && typeof fade.args[0] === "object" && "linear_gradient" in fade.args[0]).toBe(true);
       const index = view.chat.rows.length - 1;
       const last = view.chat.rows[index];
       const paint = tree.byId(`rpc-turn-part-${last.id}`);
@@ -509,12 +524,10 @@ test.each(["Paper", "Ink"] as const)("the floating composer clears the last repl
       // The turn plate includes bottom padding outside the message itself.
       const bottomInset = view.turnBlockPadding(view.chat, index).bottom;
       const trailing = view.chat.sizes[index] - topInset - Number(paint.styles.get("h")?.[0]) + bottomInset;
-      const fadeHeight = Number(paths[0].styles.get("h")?.[0]);
-      expect(trailing - view.splitFooterHeight).toBeGreaterThan(0);
-      expect(trailing - view.splitFooterHeight).toBeGreaterThanOrEqual(fadeHeight);
-      expect(Number(fade.styles.get("h")?.[0])).toBe(view.splitFooterHeight + fadeHeight);
-      expect(Number(paths[1].styles.get("h")?.[0])).toBe(view.splitFooterHeight);
-      return { clearance: trailing - view.splitFooterHeight, fadeHeight };
+      const fadeHeight = Number(fade.styles.get("h")?.[0]);
+      expect(trailing).toBeGreaterThanOrEqual(fadeHeight);
+      expect(Number(fade.styles.get("bottom")?.[0])).toBe(viewHeight - view.viewportHeight(view.chat));
+      return { clearance: trailing, fadeHeight };
     };
     measureComposer(72);
     const streaming = inspect();
