@@ -3476,11 +3476,14 @@ export class RpcPreviewView {
           });
         }).child(svg("mods/stereo-view/icons/find.svg").size(12));
       // The field box is attached to the panel, not its label or section spacing.
-      const plate = toolHoverSurface(t, block.surface ?? ctx.toolSurface ?? t.surface);
-      box.child(h_flex().absolute().right(PANEL_INSET)
-        .when(inline, el => el.top_0().bottom_0().items_center())
-        .when(!inline, el => el.top(1))
-        .child(h_flex().rounded(6).bg(plate).child(zoom).child(copy)));
+      if (inline) {
+        const plate = toolHoverSurface(t, block.surface ?? ctx.toolSurface ?? t.surface);
+        box.child(h_flex().absolute().right(PANEL_INSET).top_0().bottom_0().items_center()
+          .child(h_flex().rounded(6).bg(plate).child(zoom).child(copy)));
+      } else {
+        box.child(h_flex().absolute().right(PANEL_INSET).top(1)
+          .rounded(6).bg(t.hover).child(zoom).child(copy));
+      }
     }
     return box;
   }
