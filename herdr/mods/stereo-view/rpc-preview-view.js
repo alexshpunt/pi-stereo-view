@@ -1,6 +1,6 @@
 import { callDisclosureLabel, callLabelHeight, paintCallLabel } from "./tool-renderers/call-label.js";
 import { DETAIL_DISCLOSURE_GAP, detailActionEnd } from "./tool-renderers/detail-group.js";
-import { fitImage, toolCardSurface } from "./tool-renderers/presentation.js";
+import { detailColors, fitImage, toolCardSurface } from "./tool-renderers/presentation.js";
 import { openAskImage, openToolImage } from "./tool-renderers/image-dialog.js";
 import { PANEL_INSET } from "./tool-renderers/render.js";
 import { ToolOverflowScrolls } from "./tool-renderers/overflow-scrolls.js";
@@ -3333,7 +3333,8 @@ export class RpcPreviewView {
             } catch { /* The visible preview remains available when the original cannot be read. */ }
           });
         }).child(svg("mods/stereo-view/icons/find.svg").size(12));
-      box.child(h_flex().absolute().right_0().top_0().child(zoom).child(copy));
+      box.child(h_flex().absolute().right_0().top_0().rounded(6)
+        .bg(block.surface ?? detailColors(t, ctx.toolSurface ?? t.surface).panel).child(zoom).child(copy));
     }
     return box;
   }

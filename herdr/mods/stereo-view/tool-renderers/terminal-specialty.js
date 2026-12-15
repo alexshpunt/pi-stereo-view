@@ -162,7 +162,8 @@ export function shellPanel(gpui, row, data, ctx) {
   };
   const body = v_flex().w_full().min_w(0).gap(SECTION_GAP);
   const field = (name, title, text, content) => ctx.fieldBlock
-    ? ctx.fieldBlock({ id: `${id}/${name}`, title, text: text ?? "", content, field: name }, ctx, row) : content;
+    ? ctx.fieldBlock({ id: `${id}/${name}`, title, text: text ?? "", content, field: name,
+      surface: name === "cwd" ? ctx.toolSurface ?? ctx.theme.surface : plate }, ctx, row) : content;
   const fieldCtx = ctx.fieldBlock ? { ...ctx, chatBlock: undefined } : ctx;
   if (term.cwd || slot.prompt || data.args) body.child(paintDetailSection(gpui, row, ctx, "arguments", "Arguments", true, () => {
     const args = v_flex().w_full().min_w(0).gap(DETAIL_DISCLOSURE_GAP);
