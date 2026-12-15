@@ -84,6 +84,10 @@ function brokerFor(rows: HistoryRow[], completeHistory = false) {
         return;
       }
       const row = message.id ? byId.get(message.id) : undefined;
+      if (message.op === "copy" && row?.kind === "reasoning") {
+        send({ type: "response", rq: message.rq, result: { text: row.text } });
+        return;
+      }
       pending.push(assets.request(row, message).then(result => {
         const version = result && typeof result === "object" && "codemode" in result ? { ...result, sourceVersion: 1 } : result;
         send({ type: "response", rq: message.rq, result: version });
@@ -206,10 +210,102 @@ test.each(["Paper", "Ink"] as const)("worked reasoning displays all paragraphs w
     const reasoning = nodes.find(node => node.kind.startsWith("TextView.") && node.args[0] === "chat-reasoning-long-thought")!;
     expect(reasoning).toBeDefined();
     expect(String(reasoning.args[1])).toContain("First paragraph");
+    expect(String(reasoning.args[1])).toContain("Second paragraph");
     expect(String(reasoning.args[1])).toContain("Final paragraph");
+    expect(nodes.some(node => node.kind === "svg" && String(node.args[0]).includes("fold"))).toBe(false);
     expect(nodes.some(node => node.styles.has("max_h") || node.styles.has("overflow_hidden"))).toBe(false);
     expect(nodes.some(node => node.handlers.has("on_click") && node.styles.get("role")?.[0] === "button")).toBe(false);
     expect(body.byId("chat-item-copy-long-thought")).toBeDefined();
+  } finally { close(); }
+});
+
+test.each(["Paper", "Ink"] as const)("streaming Chat reasoning reveals every paragraph and copies the full source in %s", async theme => {
+  const text = "First paragraph with several words.\n\nSecond paragraph with more words.\n\nFinal paragraph remains visible.";
+  const row: HistoryRow = { id: "live-thought", kind: "reasoning", text, streaming: true, turn: 1 };
+  const { view, close } = renderSession(theme, 520, [row]);
+  const clock = vi.spyOn(Date, "now");
+  let now = 1000;
+  clock.mockImplementation(() => now);
+  try {
+    const render = () => view.workBody(view.chat, { members: [row] }, themes[theme], 500, themes[theme].surface, {}, {}, undefined) as Element;
+    const body = render();
+    const wrapper = body.nodes[0] as Element;
+    const header = wrapper.nodes[0] as Element;
+    wrapper.fire("on_hover", true);
+    header.fire("on_hover", true);
+    const hovered = render();
+    const hoverHeader = ((hovered.nodes[0] as Element).nodes[0] as Element);
+    expect(hoverHeader.nodes.some(node => node instanceof Element && node.styles.has("absolute") && node.styles.has("bg"))).toBe(true);
+    expect(hovered.byId("chat-item-copy-live-thought").styles.get("opacity")).toEqual([1]);
+    const writes: string[] = [];
+    const pending: Promise<void>[] = [];
+    const cx = { stop_propagation() {}, write_to_clipboard: (value: string) => writes.push(value),
+      timer: { after() {} }, spawn(fn: (cx: unknown) => Promise<void>) { pending.push(fn(this)); } };
+    hovered.byId("chat-item-copy-live-thought").fire("on_click", {}, cx);
+    await Promise.all(pending);
+    expect(writes).toEqual([text]);
+    now += 10000;
+    const nodes = [...render().walk()];
+    const reasoning = nodes.find(node => node.kind.startsWith("TextView.") && node.args[0] === "chat-reasoning-live-thought")!;
+    expect(String(reasoning.args[1])).toContain("First paragraph");
+    expect(String(reasoning.args[1])).toContain("Second paragraph");
+    expect(String(reasoning.args[1])).toContain("Final paragraph");
+    expect(nodes.some(node => node.styles.has("max_h") || node.styles.has("overflow_hidden"))).toBe(false);
+    expect(nodes.some(node => node.handlers.has("on_click") && node.styles.get("role")?.[0] === "button")).toBe(false);
+    expect(nodes.some(node => node.kind === "svg" && String(node.args[0]).includes("fold"))).toBe(false);
+  } finally { clock.mockRestore(); close(); }
+});
+
+test.each([
+  ["thinking", false, true],
+  ["working", true, true],
+  ["thought", false, false],
+  ["worked", true, false],
+] as const)("%s Chat card shows its entire nested reasoning", (label, withTool, live) => {
+  const text = "First paragraph with several words.\n\nSecond paragraph with more words.\n\nFinal paragraph remains visible.";
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "thought", kind: "reasoning", text, streaming: live, turn: 1 },
+    ...(withTool ? [{ id: "tool", kind: "tool" as const, name: "read", status: "completed" as const, args: {}, turn: 1 }] : []),
+    ...(!live ? [{ id: "reply", kind: "assistant" as const, text: "Done", turn: 1 }] : []),
+  ];
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
+  const clock = vi.spyOn(Date, "now");
+  let now = 1000;
+  clock.mockImplementation(() => now);
+  try {
+    view.updateRows(rows, live, undefined, view.composerState, undefined, { ...display, openedWorkView: "whole" }, undefined, undefined);
+    syncVisible();
+    const work = view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts[0];
+    expect(work.label).toBe(label);
+    open(draw(), "chat-work-work:human");
+    draw();
+    now += 10000;
+    const chat = [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === "rpc-preview-history")!;
+    const nodes = [...chat.walk()];
+    const reasoning = nodes.find(node => node.kind.startsWith("TextView.") && node.args[0] === "chat-reasoning-thought")!;
+    expect(reasoning).toBeDefined();
+    for (const paragraph of ["First paragraph", "Second paragraph", "Final paragraph"]) expect(String(reasoning.args[1])).toContain(paragraph);
+    expect(nodes.some(node => node.identifier === "rpc-fold-reasoning-thought")).toBe(false);
+    expect(chat.byId("chat-item-copy-thought")).toBeDefined();
+  } finally { clock.mockRestore(); close(); }
+});
+
+test("History reasoning remains independently foldable", () => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "thought", kind: "reasoning", text: "First paragraph.\n\nSecond paragraph.", streaming: false, turn: 1 },
+    { id: "reply", kind: "assistant", text: "Done", turn: 1 },
+  ];
+  const { draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const bodyVisible = () => [...draw().walk()].some(node => node.kind.startsWith("TextView.") && node.args[0] === "rpc-thought-markdown-thought");
+    expect(bodyVisible()).toBe(true);
+    open(draw(), "rpc-fold-reasoning-thought");
+    expect(bodyVisible()).toBe(false);
+    open(draw(), "rpc-fold-reasoning-thought");
+    expect(bodyVisible()).toBe(true);
   } finally { close(); }
 });
 
