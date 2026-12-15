@@ -46,7 +46,7 @@ async function request(escape: string, value: object) {
 
 async function withHeadlessSupervisor(ready: boolean, check: (fixture: {
   root: ChildProcess; child: number; escape: string; tick(): Promise<void>; next(): Promise<string>; waitLabels(): Promise<string[]>;
-}) => Promise<void>) {
+}) => Promise<void>, storageWait = true) {
   // Shared spool admission intentionally rejects tmpfs. The checkout filesystem is used instead of /tmp.
   const dir = await mkdtemp(join(process.cwd(), ".stereo-storage-test-"));
   let root: ChildProcess | undefined;
@@ -58,7 +58,7 @@ async function withHeadlessSupervisor(ready: boolean, check: (fixture: {
     await writeFile(broker, `
 export function serveSharedPane(_file, directory, _spool, port) {
   port.postMessage({ type: "shared-started" });
-  port.postMessage({ type: "storage-wait", reason: ${JSON.stringify(storageReason)} });
+  if (${JSON.stringify(storageWait)}) port.postMessage({ type: "storage-wait", reason: ${JSON.stringify(storageReason)} });
   port.postMessage({ type: "startup-phase", phase: 1, label: "starting the test worker", writer: true });
   if (${JSON.stringify(ready)}) port.postMessage({ type: "ready" });
   port.on("message", message => {
@@ -152,7 +152,7 @@ test("a lost quota acknowledgement reports an unknown outcome rather than succes
   });
 }, 15_000);
 
-test("resuming storage before readiness reinstates the startup deadline", async () => {
+test("resuming storage before readiness keeps the headless child alive while the broker is unavailable", async () => {
   await withHeadlessSupervisor(false, async ({ root, child, escape, tick, waitLabels }) => {
     await vi.waitFor(async () => expect((await waitLabels()).at(-1)).toContain(storageReason));
     await tick();
@@ -165,6 +165,19 @@ test("resuming storage before readiness reinstates the startup deadline", async 
     await tick();
     expect(() => process.kill(child, 0)).not.toThrow();
     await tick();
-    await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow());
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(() => process.kill(child, 0)).not.toThrow();
+    expect(root.exitCode).toBeNull();
   });
+}, 15_000);
+
+test("a headless child waits beyond the startup limit when the broker never becomes ready", async () => {
+  await withHeadlessSupervisor(false, async ({ root, child, tick }) => {
+    await tick();
+    await tick();
+    await tick();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(() => process.kill(child, 0)).not.toThrow();
+    expect(root.exitCode).toBeNull();
+  }, false);
 }, 15_000);

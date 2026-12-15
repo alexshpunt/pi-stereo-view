@@ -91,6 +91,8 @@ function startTimer(label) {
   clearStartupTimer();
   if (storageWaiting) return;
   publishWait(label);
+  // Shared headless panes have no TUI fallback and must wait for the broker.
+  if (sharedMode && launch.headless) return;
   const generation = startupTimerGeneration;
   timer = setTimeout(() => {
     if (!storageWaiting && generation === startupTimerGeneration) failed(`Timed out while ${label}.`);
