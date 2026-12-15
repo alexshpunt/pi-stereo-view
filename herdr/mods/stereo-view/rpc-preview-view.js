@@ -3479,6 +3479,7 @@ export class RpcPreviewView {
       if (inline) {
         const plate = toolHoverSurface(t, block.surface ?? ctx.toolSurface ?? t.surface);
         box.child(h_flex().absolute().right(PANEL_INSET).top_0().bottom_0().items_center()
+          .child(paintOverflowFade(plate, false).w(PANEL_INSET).h(22))
           .child(h_flex().rounded(6).bg(plate).child(zoom).child(copy)));
       } else {
         box.child(h_flex().absolute().right(PANEL_INSET).top(1)
