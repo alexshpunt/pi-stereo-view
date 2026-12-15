@@ -38,16 +38,15 @@ def run_case(theme, size):
         viewport = case.uia_retry("Chat history", lambda nodes: len(nodes) == 1, 15)
         check(f"[{case.name}] Chat history viewport is accessible", len(viewport) == 1, viewport)
         if viewport:
-            box = viewport[0]
-            point = base.wintypes.POINT((box["left"] + box["right"]) // 2, (box["top"] + box["bottom"]) // 2)
-            window = case.app.window
-            case.app.do("ui.pointer", action="move", x=point.x, y=point.y, settle_ms=500)
-            window.user.ClientToScreen(window.hwnd, base.ctypes.byref(point))
-            for _ in range(8):
-                if not window.user.PostMessageW(window.hwnd, 0x020A, (120 * 3) << 16,
-                                                (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16)):
-                    raise base.ctypes.WinError(base.ctypes.get_last_error())
-                time.sleep(0.15)
+            # Use the actual logical scrollbar: synthetic posted wheel events left
+            # the fixture at the end in the native run, despite a scrollable history.
+            scrollbar = case.uia_retry("Chat scrollbar", lambda nodes: len(nodes) == 1, 10)
+            if not scrollbar:
+                raise RuntimeError("Chat scrollbar not found")
+            box = scrollbar[0]
+            case.app.do("ui.pointer", action="click", x=(box["left"] + box["right"]) // 2,
+                        y=box["top"] + (box["bottom"] - box["top"]) // 3,
+                        button="left", settle_ms=500)
             jump = case.uia_retry("Jump to latest", lambda nodes: len(nodes) == 1, 10)
             check(f"[{case.name}] scrolling reveals Jump to latest", len(jump) == 1, jump)
             case.shot("scrolled", full=True)
