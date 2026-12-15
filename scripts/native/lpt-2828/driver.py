@@ -32,7 +32,7 @@ def first_in_chat(case, pattern):
         if len(candidates) == 1:
             return candidates[0], box
         time.sleep(0.4)
-    raise RuntimeError(f"Expected one visible {pattern!r} in Chat; found {candidates}")
+    raise RuntimeError(f"Expected one visible {pattern!r} in Chat; found {candidates}; matching bash nodes: {case.uia('*bash*')}")
 
 
 def click_in_chat(case, pattern):
