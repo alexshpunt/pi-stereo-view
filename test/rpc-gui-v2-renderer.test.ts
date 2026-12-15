@@ -561,7 +561,12 @@ test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out heigh
     column.scroll.scroll_to_offset = (value: number) => requests.push(value);
     column.follow = true;
     column.pendingScroll = false;
-    const layout = () => { view.afterHistoryLayout(column); while (timers.length) timers.shift()!(); };
+    const drainTimers = () => {
+      // A timer-driven follow loop would keep scheduling scroll requests without a new layout.
+      for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
+      expect(timers).toHaveLength(0);
+    };
+    const layout = () => { view.afterHistoryLayout(column); drainTimers(); };
     layout();
     requests.length = 0;
     extent = 1250;
@@ -572,12 +577,42 @@ test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out heigh
     offset = 700;
     layout();
     expect(column.follow).toBe(false);
-    extent = 1300;
-    layout();
-    expect(requests).toHaveLength(1);
+    for (const height of [1300, 1350, 1400]) {
+      extent = height;
+      layout();
+      expect(column.follow).toBe(false);
+      expect(requests).toHaveLength(1);
+    }
     view.followTail(column);
     expect(column.follow).toBe(true);
     expect(requests).toHaveLength(2);
+  } finally { close(); }
+});
+
+test.each(["chat", "activity"])("%s streaming updates do not start a timer-driven tail scroll", (lane) => {
+  const { view, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    const requests: number[] = [];
+    const timers: (() => void)[] = [];
+    view.cx.timer.after = (_ms: number, callback: () => void) => timers.push(callback);
+    column.scroll.offset = () => ({ x: 0, y: 800 });
+    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    column.scroll.content_size = () => ({ width: 800, height: 1200 });
+    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    column.follow = true;
+    column.pendingScroll = false;
+    const rows = [
+      { id: "human", kind: "user", turn: 1, text: "Start" },
+      { id: "reply", kind: "assistant", turn: 1, text: "Streaming", streaming: true },
+      { id: "tool", kind: "tool", turn: 1, name: "read", text: "Working" },
+    ];
+    view.historyWindow = undefined;
+    view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
+    expect(timers).toHaveLength(0);
+    expect(requests).toHaveLength(0);
   } finally { close(); }
 });
 
