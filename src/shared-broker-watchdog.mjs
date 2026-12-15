@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { fstatSync, readdirSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { fstatSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { processIncarnation } from "./shared-broker-election.mjs";
@@ -20,12 +21,31 @@ function inheritedLock(path) {
   throw new Error("Watchdog did not inherit the election lock");
 }
 
+function registerOwner(lock, brokerModule) {
+  const ownerFile = `${lock}.owner`;
+  const modulePath = fileURLToPath(brokerModule);
+  const revision = /\/revisions\/([^/]+)\//.exec(modulePath)?.[1] ?? modulePath;
+  const owner = JSON.stringify({ pid: process.pid, starttime: processIncarnation(process.pid).split(":")[1], revision });
+  const temporary = `${ownerFile}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, owner, { mode: 0o600, flag: "wx" });
+  try { renameSync(temporary, ownerFile); }
+  catch (error) { unlinkSync(temporary); throw error; }
+  return () => {
+    try {
+      if (readFileSync(ownerFile, "utf8") === owner) unlinkSync(ownerFile);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  };
+}
+
 /** Run only under an elected flock -F. Resolves when stopped, never bypasses the lock. */
 export function runWatchdog({ lock, brokerModule, brokerArgs = [], coreGeneration = "", heartbeatMs, timeoutMs, restartMs }) {
   if (![heartbeatMs, timeoutMs, restartMs].every(n => Number.isSafeInteger(n) && n > 0) || timeoutMs <= heartbeatMs) {
     throw new Error("Invalid watchdog intervals");
   }
   const lockFd = inheritedLock(lock);
+  const removeOwner = registerOwner(lock, brokerModule);
   let child;
   let timer;
   let restart;
@@ -33,8 +53,12 @@ export function runWatchdog({ lock, brokerModule, brokerArgs = [], coreGeneratio
   let lastPong = 0;
   let sequence = 0;
   let pending = 0;
-  let finish;
-  const stopped = new Promise(resolve => { finish = resolve; });
+  let resolveStopped;
+  const stopped = new Promise(resolve => { resolveStopped = resolve; });
+  function finish() {
+    removeOwner();
+    resolveStopped();
+  }
 
   function coreAlive() {
     if (!coreGeneration) return true;

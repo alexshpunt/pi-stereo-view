@@ -25,7 +25,7 @@ test("ships only public runtime files and loads the installed archive in real Pi
     });
     const [archive]: { filename: string; files: { path: string }[] }[] = JSON.parse(packed.stdout);
     const paths = archive.files.map(file => file.path).sort();
-    expect(paths.filter(file => !/^(package\.json|README\.md|CHANGELOG\.md|LICENSE|src\/rpc-switch-contract\.json|src\/.+\.(?:ts|mjs|d\.mts)|scripts\/serve-herdr-rpc-preview\.ts|herdr\/mods\/stereo-view\/.+)$/.test(file))).toEqual([]);
+    expect(paths.filter(file => !/^(package\.json|README\.md|CHANGELOG\.md|LICENSE|src\/rpc-switch-contract\.json|src\/.+\.(?:ts|mjs|d\.mts)|scripts\/(?:serve-herdr-rpc-preview\.ts|shared-broker-restart\.mjs)|herdr\/mods\/stereo-view\/.+)$/.test(file))).toEqual([]);
     expect(paths).toContain("src/rpc-switch-contract.json");
     expect(paths).toContain("herdr/mods/stereo-view/main.js");
     expect(paths).toContain("LICENSE");
@@ -33,6 +33,7 @@ test("ships only public runtime files and loads the installed archive in real Pi
     expect(paths).toContain("src/index.ts");
     expect(paths).toContain("src/reply-diagram-renderer.mjs");
     expect(paths).toContain("scripts/serve-herdr-rpc-preview.ts");
+    expect(paths).toContain("scripts/shared-broker-restart.mjs");
 
     await writeFile(path.join(runtime, "package.json"), JSON.stringify({ private: true }));
     await exec("npm", ["install", path.join(scratch, archive.filename), "--omit=dev", "--ignore-scripts",

@@ -38,7 +38,6 @@ export function runtimeFingerprint(runtimeUrl: string): string {
 export function installedRuntime(loadedUrl: string, agentDir: string): { runtime: string; supervisor: URL; watchdog: URL } {
   let selected: string;
   try {
-    selected = dirname(realpathSync(fileURLToPath(loadedUrl)));
     const root = join(agentDir, "pierdr-packages", "pi-stereo-view");
     // Standalone Stereo profiles have no managed package and keep their own runtime.
     // lstat also detects a broken symlink, which must not fall back silently.
@@ -52,6 +51,8 @@ export function installedRuntime(loadedUrl: string, agentDir: string): { runtime
       for (const name of ["rpc-pane-runtime.ts", "rpc-pane-supervisor.mjs", "rpc-pane-writer-watchdog.mjs"]) {
         accessSync(join(selected, name), constants.R_OK);
       }
+    } else {
+      selected = dirname(realpathSync(fileURLToPath(loadedUrl)));
     }
   } catch { throw new Error(RELOAD); }
   return { runtime: pathToFileURL(join(selected, "rpc-pane-runtime.ts")).href,

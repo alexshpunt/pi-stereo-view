@@ -62,6 +62,8 @@ export class SharedBrokerController {
   private closed = false;
   private reading = false;
   private lastSequence = 0;
+  private pendingAck?: number;
+  private sendingAck = false;
   private nextMutation = 0;
   private uiRevision?: number;
   private uiSnapshotRevision?: number;
@@ -290,8 +292,26 @@ export class SharedBrokerController {
     if (!replayDialog && !olderHead) await this.output(output);
     this.lastSequence = message.sequence;
     if (message.sequence > this.options.registration.stream.sequence) {
-      await this.options.send({ type: "ack", ...this.options.fence, epoch: message.epoch, sequence: message.sequence });
+      this.acknowledge(message.sequence);
     }
+  }
+
+  /** Acks are cumulative. Keep one write in flight and only the latest pending position,
+   * so socket backpressure cannot stop us reading the frames the stub is publishing. */
+  private acknowledge(sequence: number): void {
+    this.pendingAck = sequence;
+    if (this.sendingAck) return;
+    this.sendingAck = true;
+    void (async () => {
+      try {
+        while (!this.closed && this.pendingAck !== undefined) {
+          const next = this.pendingAck;
+          this.pendingAck = undefined;
+          await this.options.send({ type: "ack", ...this.options.fence,
+            epoch: this.options.registration.stream.epoch, sequence: next });
+        }
+      } finally { this.sendingAck = false; }
+    })().catch(error => this.fail(error));
   }
 
   private async output(raw: string): Promise<void> {

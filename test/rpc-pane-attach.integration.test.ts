@@ -3,12 +3,13 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { MessageChannel } from "node:worker_threads";
 import { expect, test } from "vitest";
 import { attachRpcPane, type AttachedPane } from "../scripts/serve-herdr-rpc-preview.ts";
-import { sessionBoundary } from "../src/rpc-pane-checkpoint.ts";
+import { savedSessionPosition, sessionBoundary } from "../src/rpc-pane-checkpoint.ts";
 import { RpcPaneProcess } from "../src/rpc-pane-process.ts";
 import { RPC_PANE_BROKER_PROTOCOL_VERSION } from "../src/rpc-pane-broker-contract.ts";
 
@@ -64,7 +65,29 @@ async function probeState(child: ChildProcessWithoutNullStreams, id: string): Pr
   }
 }
 
-test.skipIf(!core || !paste)("initial controller attachment preserves its real Pi; reattachment fails closed", async () => {
+async function handoff(socketPath: string, session: string) {
+  const socket = createConnection(socketPath);
+  const lines = createInterface({ input: socket });
+  try {
+    await once(socket, "connect");
+    socket.write(JSON.stringify({ op: "subscribe", writable: true }) + "\n");
+    for await (const line of lines) {
+      const packet = JSON.parse(line);
+      if (packet.type === "ready" && packet.composer?.writable === true) {
+        socket.write(JSON.stringify({ op: "handoff", rq: 1, mode: "tui", draft: false, owner: process.pid, session }) + "\n");
+      }
+      if (packet.rq === 1) {
+        expect(packet.result).toEqual({ outcome: "switching" });
+        return;
+      }
+    }
+    throw new Error("GUI route closed before handoff completed");
+  } finally { lines.close(); socket.destroy(); }
+}
+
+const orchestration = process.env.PI_STEREO_TEST_ORCHESTRATION;
+
+async function checkAttachment(returnToTui: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "stereo-attach-"));
   const work = join(dir, "work"), agent = join(dir, "agent"), run = join(dir, "run"), config = join(dir, "config"), state = join(dir, "state");
   for (const path of [work, agent, run, join(config, "herdr-core"), state]) await mkdir(path, { recursive: true });
@@ -86,11 +109,13 @@ test.skipIf(!core || !paste)("initial controller attachment preserves its real P
   let ready = false;
   let route: { socket: string; pid: number } | undefined;
   let stderr = "";
+  let notifyExit: (() => void) | undefined;
+  const exited = new Promise<void>(resolve => { notifyExit = resolve; });
   const pane: AttachedPane = {
     directory: join(dir, "pane"), cwd: work, agentDir: agent, ownerPid: process.pid, attachment: "initial",
     identity: { sessionId, sessionFile: file, leafId: "00000001", model: "rpc-preview-fixture/fixture", thinking: "off" },
-    sessionBoundary: boundary, headless: true,
-    startupPhase() {}, startupProgress() {}, status() {}, exit() {}, stop() {},
+    sessionBoundary: boundary, headless: !returnToTui,
+    startupPhase() {}, startupProgress() {}, status() {}, exit() { notifyExit?.(); }, stop() {},
     async start(socket, pid) {
       await exec(core!, ["label", "attach-fixture", "--json", `herdr.rpc=${JSON.stringify({ socket, pid, session: sessionId })}`], { cwd: work, env });
       route = { socket, pid };
@@ -110,9 +135,18 @@ test.skipIf(!core || !paste)("initial controller attachment preserves its real P
     startedCore = true;
     await exec(core!, ["run", "--bg", "--no-parent", "--no-notify", "--name", "attach-fixture", "--cwd", work,
       process.execPath, "-e", "setInterval(() => {}, 1000)"], { cwd: work, env });
-    child = spawn(pi, ["--mode", "rpc", "-ne", "-ns", "-np", "-e", extension, "-e", provider, "-e", paste!,
-      "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", file],
-    { cwd: work, env: { ...env, PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+    const args = ["--mode", "rpc", "-ne", "-ns", "-np", "-e", extension, "-e", provider, "-e", paste!,
+      ...(returnToTui ? ["-e", orchestration!] : []),
+      "--provider", "rpc-preview-fixture", "--model", "fixture", "--session", file];
+    const childEnv = { ...env, PI_PASTE_RPC_COMPOSER: "1", PI_STEREO_HISTORY: "1", PI_HERDR_RPC_OWNER: String(process.pid) };
+    // Seed any model-selection records just as the terminal Pi would before switching views.
+    const seed = spawn(pi, args, { cwd: work, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
+    try { await probeState(seed, "seed"); }
+    finally { const closed = once(seed, "close"); seed.kill("SIGKILL"); await closed; }
+    const position = await savedSessionPosition(file);
+    pane.identity.leafId = position.leafId;
+    pane.sessionBoundary = position.sessionBoundary;
+    child = spawn(pi, args, { cwd: work, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
     child.stderr.on("data", data => { stderr += String(data); });
     await once(child, "spawn");
     const originalPid = child.pid!;
@@ -124,7 +158,10 @@ test.skipIf(!core || !paste)("initial controller attachment preserves its real P
     expect(route?.pid).toBe(child?.pid);
     expect(connectCount).toBe(1);
     expect(closeController).toBeDefined();
-    await closeController!();
+    if (returnToTui) {
+      await handoff(route!.socket, sessionId);
+      await Promise.race([exited, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Committed return did not notify the pane owner")), 5_000))]);
+    } else await closeController!();
     expect(child?.exitCode).toBeNull();
     expect(child?.signalCode).toBeNull();
     expect(() => process.kill(child!.pid!, 0)).not.toThrow();
@@ -152,4 +189,7 @@ test.skipIf(!core || !paste)("initial controller attachment preserves its real P
     if (startedCore) await exec(core!, ["server", "stop"], { cwd: work, env });
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
-}, 90_000);
+}
+
+test.skipIf(!core || !paste)("initial controller attachment preserves its real Pi; reattachment fails closed", () => checkAttachment(false), 90_000);
+test.skipIf(!core || !paste || !orchestration)("committed return notifies the attached pane owner", () => checkAttachment(true), 90_000);

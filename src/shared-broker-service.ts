@@ -9,7 +9,7 @@ import { SHARED_PANE_MAX_ENVELOPE_BYTES, SHARED_PANE_MAX_PI_LINE_BYTES, SHARED_P
 import { SharedBrokerJsonl } from "./shared-broker-jsonl.ts";
 import { decodeSharedPaneMessage, IncompatibleSharedPaneProtocolError } from "./shared-broker-protocol.ts";
 import { SharedBrokerRegistrationStore } from "./shared-broker-registration.ts";
-import { privateDirectory, processIncarnation, serviceKey } from "./shared-broker-election.mjs";
+import { brokerDirectory, privateDirectory, processIncarnation, serviceKey } from "./shared-broker-election.mjs";
 import { sharedBrokerSocket, type SharedBrokerIdentity } from "./shared-broker-discovery.ts";
 import { withSocketCore } from "./rpc-pane-keep.ts";
 import { verifySharedBrokerIdentity } from "./shared-broker-identity.ts";
@@ -22,14 +22,15 @@ const LIMITS = { envelopeBytes: SHARED_PANE_MAX_ENVELOPE_BYTES, rawBytes: SHARED
 function startupIdentity(value: unknown): SharedBrokerIdentity {
   if (!value || typeof value !== "object") throw new Error("Invalid broker identity");
   const identity = value as SharedBrokerIdentity;
-  if (typeof process.getuid !== "function" || identity.directory !== `/tmp/pi-stereo-${process.getuid()}` ||
+  if (typeof process.getuid !== "function" || typeof identity.directory !== "string" ||
       typeof identity.key !== "string" || !/^[a-f0-9]{64}$/.test(identity.key) ||
       !identity.core || typeof identity.core.endpoint !== "string" || typeof identity.core.generation !== "string" ||
       typeof identity.runtime !== "string") throw new Error("Invalid broker identity");
   const match = /^(\d+):\d+$/.exec(identity.core.generation);
   if (!match) throw new Error("Invalid Core incarnation");
   const pid = Number(match[1]);
-  if (realpathSync(identity.core.endpoint) !== identity.core.endpoint || realpathSync(identity.runtime) !== identity.runtime ||
+  if (identity.directory !== brokerDirectory(identity.core.endpoint) ||
+      realpathSync(identity.core.endpoint) !== identity.core.endpoint || realpathSync(identity.runtime) !== identity.runtime ||
       processIncarnation(pid) !== identity.core.generation ||
       serviceKey({ coreEndpoint: identity.core.endpoint, corePid: pid, runtime: identity.runtime }) !== identity.key) {
     throw new Error("Broker identity changed");
