@@ -43,10 +43,17 @@ test.skipIf(!core || process.platform !== "linux")("starts the installed shared 
     const key = serviceKey({ coreEndpoint: env.HC_SOCKET, corePid: status.pid, runtime: pi });
     runtimeDirectory = brokerDirectory(env.HC_SOCKET);
     ownerFile = join(runtimeDirectory, `${key}.lock.owner`);
-    const connected = await connectOrStartSharedBroker({ coreEndpoint: env.HC_SOCKET, runtime: pi, agentDir: agent, signal: AbortSignal.timeout(10_000) });
+    const deadline = new AbortController();
+    const connected = await connectOrStartSharedBroker({ coreEndpoint: env.HC_SOCKET, runtime: pi, agentDir: agent, signal: deadline.signal });
     expect(connected.core.generation.startsWith(`${status.pid}:`)).toBe(true);
+    const errors: Error[] = [];
+    connected.socket.on("error", error => errors.push(error));
+    deadline.abort();
+    await new Promise(resolve => setImmediate(resolve));
     expect(connected.socket.destroyed).toBe(false);
+    expect(errors).toEqual([]);
     connected.socket.destroy();
+    await expect(connectOrStartSharedBroker({ coreEndpoint: env.HC_SOCKET, runtime: pi, agentDir: agent, signal: deadline.signal })).rejects.toThrow();
   } finally {
     if (ownerFile) {
       try {

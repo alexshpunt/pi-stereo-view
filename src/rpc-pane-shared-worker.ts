@@ -89,11 +89,11 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
   let blockedReason: string | undefined;
   let storageRetry: NodeJS.Timeout | undefined;
   let connection: net.Socket | undefined;
-  let generation: string | undefined;
+  let attachmentFence: string | undefined;
   const attachmentEvent = (event: string) => {
-    // Only the broker's random UUID and fixed event names leave the worker.
-    const id = generation && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(generation) ? generation : "unknown";
-    notify({ type: "diagnostic", source: "shared-attachment", message: `${event} generation=${id}` });
+    // Only the random attachment fence and fixed event names leave the worker.
+    const id = attachmentFence && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attachmentFence) ? attachmentFence : "unknown";
+    notify({ type: "diagnostic", source: "shared-attachment", message: `${event} attachmentFence=${id}` });
   };
   let storageFault: Error | undefined;
   const waitForStorage = (error: unknown) => {
@@ -219,7 +219,7 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
         if (registration.type === "registration-rejected") throw Object.assign(new Error("Shared broker rejected registration"), { code: "PANE_UNRECOVERABLE" });
         if (registration.type !== "registered") throw new Error("Invalid shared broker registration");
         const fence = registration.fence;
-        generation = fence.brokerGeneration;
+        attachmentFence = fence.brokerGeneration;
         attachmentEvent(initial ? "initial-registered" : "reattach-registered");
         const wasInitial = initial;
         initial = false;
