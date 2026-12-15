@@ -28,6 +28,7 @@ export class WorkStripView {
     this.scale = scale;
     this.strip = new WorkStrip();
     this.sizes = new Map();
+    this.capacity = undefined;
     this.hovered = false;
     this.timer = undefined;
     this.deadline = undefined;
@@ -52,14 +53,25 @@ export class WorkStripView {
     this.input = input;
     const now = this.now();
     const { ids, activity, lineHeight, gap, live } = input;
-    const visibleStart = Math.max(this.strip.start, ids.length - STRIP_ROWS);
+    const full = layout(ids, this.sizes, lineHeight, gap, this.strip.start);
+    const lastRows = ids.slice(-STRIP_ROWS);
+    if (this.capacity === undefined && lastRows.length === STRIP_ROWS && lastRows.every(id => this.sizes.has(id))) {
+      this.capacity = layout(lastRows, this.sizes, lineHeight, gap).height;
+    }
+    const height = Math.min(full.height, this.capacity ?? layout(ids, this.sizes, lineHeight, gap,
+      Math.max(this.strip.start, ids.length - STRIP_ROWS)).height);
+    const clipTop = full.height - height;
+    const visibleStart = full.entries.find(entry => entry.top + entry.extent > clipTop)?.index ?? this.strip.start;
     const frame = this.strip.update({ ids, activity, now, hovered: this.hovered, visibleStart });
     this.schedule(live ? frame.nextAt : undefined, now);
-    const start = Math.max(frame.start, ids.length - STRIP_ROWS);
-    const geometry = layout(ids, this.sizes, lineHeight, gap, start);
+    const geometry = layout(ids, this.sizes, lineHeight, gap, frame.start);
+    const baseHeight = Math.min(geometry.height, this.capacity ?? height);
+    const baseClip = geometry.height - baseHeight;
     const fading = geometry.entries.find(entry => entry.index === frame.fading);
-    const offset = (fading?.extent ?? 0) * frame.progress;
-    return { ...frame, start, geometry, height: geometry.height - offset, offset };
+    const visible = fading ? Math.min(fading.extent, Math.max(0, fading.top + fading.extent - baseClip)) : 0;
+    const currentHeight = baseHeight - visible * frame.progress;
+    const offset = geometry.height - currentHeight;
+    return { ...frame, start: frame.start, geometry, height: currentHeight, offset };
   }
 
   hover(hovered) {

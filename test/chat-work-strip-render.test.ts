@@ -38,9 +38,28 @@ describe("live work strip", () => {
     f.state.dispose();
   });
 
+  test("keeps its full height while differently sized work arrives", () => {
+    const f = fixture();
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    for (const id of ids) f.state.measure(id, { height: id === "a" ? 40 : 20 });
+    expect(f.render(ids).styles.get("h")).toEqual([140]);
+
+    const next = [...ids, "g"];
+    expect(f.render(next).styles.get("h")).toEqual([140]);
+    f.state.measure("g", { height: 20 });
+    expect(f.render(next).styles.get("h")).toEqual([140]);
+    const after = [...next, "h"];
+    expect(f.render(after).styles.get("h")).toEqual([140]);
+    f.state.measure("h", { height: 40 });
+    expect(f.render(after).styles.get("h")).toEqual([140]);
+    f.state.dispose();
+  });
+
   test("trims exactly the visible part of the oldest row and retains the newest", () => {
     const f = fixture();
     const ids = ["a", "b", "c", "d", "e", "f", "g"];
+    for (const id of ids.slice(0, 6)) f.state.measure(id, { height: 20 });
+    f.render(ids.slice(0, 6));
     let strip = f.render(ids);
     // The first visible row has only 20 DIP visible after the top clip.
     strip.byId("chat-work-strip-turn-item-b").fire("on_size_change", { height: 30 });
