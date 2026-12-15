@@ -76,6 +76,13 @@ def run_case(theme):
             case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(598 * case.scale)))
             time.sleep(1)
             case.shot("coordinate-communication-group-open", full=True)
+            # The private fixture steers a real Pi turn with a decision, then
+            # holds the next model request so the live group can be inspected.
+            case.trigger("bash", {"command": "printf LPT2861_LIVE_MARKER; sleep 2"},
+                         lambda: any("Plannotator: live-review.md" in json.dumps(entry) for entry in case.session_lines()),
+                         "the live Plannotator steer")
+            time.sleep(2)
+            case.shot("live-working-candidate", full=True)
             raise RuntimeError("UIA disclosure unavailable; coordinate frames require visual review")
         case.click_named("Hide History")
         helpers.first_in_chat(case, approval + ", collapsed")

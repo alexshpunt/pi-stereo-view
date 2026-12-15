@@ -16,6 +16,15 @@ ln -s "$paste" "$stand/paste"
 # The downstream harness copies this directory with cp -a; a symlink would be
 # preserved and rejected by the App installer as an unmanaged extension.
 cp -a "$orchestration" "$stand/pi-agent/extensions/herdr-orchestration"
+# The synthetic extension only runs in this job-owned copy of the Pi profile.
+cp "$repo/scripts/native/lpt-2861/live-fixture.ts" "$stand/pi-agent/extensions/herdr-orchestration/live-fixture.ts"
+node --input-type=module -e '
+  import { readFileSync, writeFileSync } from "node:fs";
+  const file = process.argv[1];
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.pi.extensions.push("./live-fixture.ts");
+  writeFileSync(file, JSON.stringify(manifest, null, 2));
+' "$stand/pi-agent/extensions/herdr-orchestration/package.json"
 npm ci
 ln -s "$repo/node_modules" "$stand/pi-dist/node_modules"
 latest=$(npm view @earendil-works/pi-coding-agent dist-tags.latest)
