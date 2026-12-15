@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { formatWorkDuration, workDotFrame, workDurationCells, WorkLineClock } from "../herdr/mods/stereo-view/chat-work-line-model.js";
 // @ts-expect-error The native view is JavaScript loaded by Herdr.
-import { renderWorkLine, WorkDigitMetrics } from "../herdr/mods/stereo-view/chat-work-line.js";
+import { renderWorkLine, workLinePresentation, WorkDigitMetrics } from "../herdr/mods/stereo-view/chat-work-line.js";
 import { Element, defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 
 describe("work duration", () => {
@@ -56,6 +56,16 @@ test("the shared clock does no work while hidden and cancels on disposal", () =>
   clock.dispose();
   expect(cancels).toBe(2);
   expect(pending).toBeUndefined();
+});
+
+test("a cut freezes the old work part and times the continuation from the cut", () => {
+  const before = { state: "done", label: "worked", startedAt: 1000, duration: 180000 };
+  const after = { state: "running", label: "working", startedAt: 181000 };
+  expect(workLinePresentation(before, 200000)).toEqual({ live: false, label: "Worked for", milliseconds: 180000 });
+  expect(workLinePresentation(after, 200000)).toEqual({ live: true, label: "Working for", milliseconds: 19000 });
+  expect(workLinePresentation(after, 181500)).toEqual({ live: true, label: "Working", milliseconds: undefined });
+  const finished = { ...after, state: "done", label: "worked", duration: 19000 };
+  expect(workLinePresentation(finished, 500000).milliseconds + before.duration).toBe(199000);
 });
 
 test("work disclosure owns input and shows its original body only when open", () => {

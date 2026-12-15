@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RpcPreviewHistory, type Message } from "../src/rpc-preview-history.ts";
+import { projectHistoryWindow, RpcPreviewHistory, type Message } from "../src/rpc-preview-history.ts";
 import { durationLabel } from "../src/recorded-metrics.ts";
 
 const saved: Message = { role: "user", content: "# Literal\n**not Markdown**" };
@@ -7,6 +7,59 @@ const call = (id: string, name: string) => ({ type: "toolCall", id, name, argume
 const t = (text: string) => ({ type: "text", text });
 
 describe("RPC preview history", () => {
+  it("preserves a linked result timestamp when the result is on another page", () => {
+    const rows = projectHistoryWindow([{ type: "message", id: "assistant", parentId: null,
+      timestamp: "2025-03-04T05:00:00Z", message: { role: "assistant", content: [call("read", "read")] } }], undefined,
+    [{ callId: "read", entryId: "assistant", resultEntryId: "result", resultTimestamp: 123456, ambiguous: false }]);
+    expect(rows[0]).toMatchObject({ kind: "tool", resultEntryId: "result", resultTimestamp: 123456 });
+  });
+  it("projects assistant message boundaries and result delivery from live and saved entries", () => {
+    let now = 2_000;
+    const history = new RpcPreviewHistory(() => now, true);
+    const assistant: Message = { role: "assistant", timestamp: 1_000, stopReason: "toolUse", content: [
+      { type: "thinking", thinking: "reason" }, t("answer"), call("read", "read"),
+    ] };
+    history.receive({ type: "message_start", message: assistant });
+    expect(history.rows().map(row => row.messageStartTimestamp)).toEqual([1_000, 1_000, 1_000]);
+    expect(history.rows().every(row => row.messageEndTimestamp === undefined)).toBe(true);
+    history.receive({ type: "message_end", message: assistant });
+    now = 4_000;
+    history.receive({ type: "message_end", message: { role: "toolResult", toolCallId: "read", timestamp: 3_000, isError: false } });
+    expect(history.rows().map(row => [row.messageStartTimestamp, row.messageEndTimestamp])).toEqual([
+      [1_000, 2_000], [1_000, 2_000], [1_000, 2_000],
+    ]);
+    expect(history.rows()[2]).toMatchObject({ resultTimestamp: 4_000 });
+
+    history.commit({ leafId: "result", entries: [
+      { id: "assistant", parentId: null, type: "message", timestamp: new Date(2_001).toISOString(), message: assistant },
+      { id: "result", parentId: "assistant", type: "message", timestamp: new Date(4_001).toISOString(),
+        message: { role: "toolResult", toolCallId: "read", timestamp: 3_000, isError: false } },
+    ] });
+    expect(history.rows().map(row => [row.messageStartTimestamp, row.messageEndTimestamp, row.entryTimestamp])).toEqual([
+      [1_000, 2_001, 2_001], [1_000, 2_001, 2_001], [1_000, 2_001, 2_001],
+    ]);
+    expect(history.rows()[2]).toMatchObject({ resultTimestamp: 4_001 });
+  });
+
+  it("links a live result to its unique saved call and clears timing for ambiguous calls", () => {
+    const history = new RpcPreviewHistory(() => 4_000, true);
+    const assistant: Message = { role: "assistant", timestamp: 1_000, content: [call("read", "read")] };
+    history.commit({ leafId: "assistant", entries: [{ id: "assistant", parentId: null, type: "message",
+      timestamp: new Date(2_000).toISOString(), message: assistant }] });
+    history.receive({ type: "message_end", message: { role: "toolResult", toolCallId: "read", isError: false } });
+    expect(history.rows()[0]).toMatchObject({ resultTimestamp: 4_000 });
+    history.receive({ type: "message_end", message: { role: "toolResult", toolCallId: "read", isError: false } });
+    expect(history.rows()[0]).not.toHaveProperty("resultTimestamp", 4_000);
+  });
+
+
+  it("uses entry timestamps for saved and live user messages", () => {
+    const history = new RpcPreviewHistory(() => 4_000);
+    history.commit({ leafId: "user", entries: [{ id: "user", parentId: null, type: "message",
+      timestamp: new Date(2_000).toISOString(), message: { role: "user", timestamp: 1_000, content: "saved" } }] });
+    history.receive({ type: "message_end", message: { role: "user", timestamp: 3_000, content: "live" } });
+    expect(history.rows().map(row => row.entryTimestamp)).toEqual([2_000, 4_000]);
+  });
   it("reconciles a saved compaction checkpoint without dropping a steer received during its disk read", () => {
     const history = new RpcPreviewHistory(Date.now, true);
     const first = { id: "first", type: "message", parentId: null, message: saved };

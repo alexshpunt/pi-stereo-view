@@ -164,6 +164,68 @@ test("renders a stopped agent's message before its next thought", () => {
   } finally { close(); }
 });
 
+test("a pause gives each burst its own header, copy and navigation", async () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", timestamp: time - 1000, turn: 1 },
+    { id: "first", kind: "assistant", text: "First", timestamp: time, stopReason: "stop", turn: 1 },
+    { id: "incoming", kind: "user", text: '<hc from="t9 reviewer">Update</hc>', timestamp: time + 180_000, turn: 2 },
+    { id: "reply", kind: "assistant", text: "Second", timestamp: time + 181_000, turn: 2 },
+  ];
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const bubbles = view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts);
+    expect(bubbles.map((row: { id: string }) => row.id)).toEqual(["agent:human", "agent:incoming"]);
+    expect(bubbles.map((row: { timestamp: number }) => row.timestamp)).toEqual([time, time + 180_000]);
+    expect(bubbles.map((row: { chatParts: { id: string }[] }) => row.chatParts[0].id)).toEqual(["first", "communication:incoming"]);
+    const message = draw().byId("chat-work-communication:incoming");
+    const text = [...message.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+    expect(text).toContain("reviewer");
+    expect(text).not.toContain(timestampLabel(time + 180_000));
+    const sources: string[] = [];
+    view.client.request = async (_method: string, { id }: { id: string }) => { sources.push(id); return { text: id }; };
+    expect(await view.copySource(bubbles[0])).toBe("first");
+    expect(await view.copySource(bubbles[1])).toBe("reply");
+    expect(sources).toEqual(["first", "reply"]);
+    view.goTo(bubbles[1], view.chat);
+    expect(view.activity.anchor?.id).toBe("incoming");
+  } finally { close(); }
+});
+
+test("a live work cut keeps both groups independent and repeats the waiting tool", () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const now = vi.spyOn(Date, "now").mockReturnValue(time);
+  const user = { id: "human", kind: "user", text: "Start", timestamp: time - 1000, turn: 1 };
+  const tool = { id: "wait", kind: "tool", name: "hc", status: "running", args: {}, startedAt: time, turn: 1 };
+  const incoming = { id: "incoming", kind: "user", text: '<hc from="t9 reviewer">Update</hc>', timestamp: time + 180_000, turn: 2 };
+  const { view, syncVisible, close } = renderSession("Paper", 520, []);
+  const publish = (rows: object[]) => {
+    view.updateRows(rows, true, undefined, view.composerState, undefined, display, undefined, undefined);
+    syncVisible();
+  };
+  try {
+    publish([user, tool]);
+    const old = view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts[0];
+    view.workStates.get(old.id).manual = true;
+    publish([user, tool, incoming]);
+    expect(view.chat.follow).toBe(true);
+    expect([...view.chat.sizes].every((size: number) => Number.isFinite(size) && size > 0)).toBe(true);
+    const bubbles = view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts);
+    const before = bubbles[0].chatParts[0];
+    const after = bubbles[1].chatParts[1];
+    expect([before.state, before.duration, after.state, after.startedAt]).toEqual(["done", 180_000, "working", time + 180_000]);
+    expect(before.memberIds).toEqual(["wait"]);
+    expect(after.memberIds).toEqual(["wait"]);
+    expect(view.workOpen(before)).toBe(true);
+    view.workStates.get(after.id).manual = true;
+    publish([user, tool, incoming]);
+    const next = view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts);
+    expect(view.workOpen(next[0].chatParts[0])).toBe(true);
+    expect(view.workOpen(next[1].chatParts[1])).toBe(true);
+  } finally { close(); now.mockRestore(); }
+});
+
 test("keeps consecutive replies in one bubble until the next visible user message", () => {
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "First request", turn: 1 },
@@ -412,6 +474,72 @@ test.each([false, true])("feed fades follow each column's jump control without c
   } finally { close(); }
 });
 
+test.each([72, 152])("Chat history viewport ends above the %s DIP composer", (height) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    view.composer = { render: () => new Element("test-composer"),
+      input: { value: () => "" }, syncRpcDraft() {}, closeRpc() {} };
+    const area = draw().byId("rpc-history-area");
+    const composer = [...area.walk()].find(node => node.handlers.has("on_size_change") &&
+      node.nodes.some(child => child instanceof Element && child.kind === "test-composer"))!;
+    composer.fire("on_size_change", { height: height * view.type.zoom });
+    syncVisible();
+    const tree = draw();
+    const list = [...tree.byId("rpc-preview-history-viewport").walk()].find(node => node.kind === "v_virtual_list")!;
+    const bottom = Number(list.styles.get("h")?.[0]);
+    expect(bottom).toBeLessThan(viewHeight - height);
+  } finally { close(); }
+});
+
+test.each(["Paper", "Ink"] as const)("the floating composer clears the last reply and keeps its fade in %s", (theme) => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Question", turn: 1 },
+    { id: "reply", kind: "assistant", text: "Answer", turn: 1, streaming: true },
+  ];
+  const { view, draw, syncVisible, close } = renderSession(theme, 520, rows);
+  try {
+    // Native layout is outside this recorder: drive the actual size callback with
+    // measured single- and multiline editor heights, as the host would.
+    view.composer = { render: () => new Element("test-composer"),
+      input: { value: () => "" }, syncRpcDraft() {}, closeRpc() {} };
+    const measureComposer = (height: number) => {
+      const area = draw().byId("rpc-history-area");
+      const wrapper = [...area.walk()].find(node => node.handlers.has("on_size_change") &&
+        node.nodes.some(child => child instanceof Element && child.kind === "test-composer"))!;
+      expect(wrapper).toBeDefined();
+      wrapper.fire("on_size_change", { height: height * view.type.zoom });
+    };
+    const inspect = () => {
+      syncVisible();
+      const tree = draw();
+      const area = tree.byId("rpc-history-area");
+      const fades = area.nodes.filter((node): node is Element => node instanceof Element && node.kind === "paint_path");
+      expect(fades).toHaveLength(1);
+      const fade = fades[0];
+      expect(fade.args[0] && typeof fade.args[0] === "object" && "linear_gradient" in fade.args[0]).toBe(true);
+      const index = view.chat.rows.length - 1;
+      const last = view.chat.rows[index];
+      const paint = tree.byId(`rpc-turn-part-${last.id}`);
+      const topInset = index === 0 ? Number((paint as Element).styles.get("pt")?.[0] ?? 0) : 0;
+      // The turn plate includes bottom padding outside the message itself.
+      const bottomInset = view.turnBlockPadding(view.chat, index).bottom;
+      const trailing = view.chat.sizes[index] - topInset - Number(paint.styles.get("h")?.[0]) + bottomInset;
+      const fadeHeight = Number(fade.styles.get("h")?.[0]);
+      expect(trailing).toBeGreaterThanOrEqual(fadeHeight);
+      expect(Number(fade.styles.get("bottom")?.[0])).toBe(viewHeight - view.viewportHeight(view.chat));
+      return { clearance: trailing, fadeHeight };
+    };
+    measureComposer(72);
+    const streaming = inspect();
+    view.updateRows(rows.map(row => row.id === "reply" ? { ...row, streaming: false } : row),
+      true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    const settled = inspect();
+    expect(settled.clearance).toBe(streaming.clearance);
+    measureComposer(152);
+    const multiline = inspect();
+    expect(multiline).toEqual(settled);
+  } finally { close(); }
+});
 test("queued preview layout settles while the image loads and becomes ready", () => {
   const { view, draw, close } = renderSession("Paper", 520, []);
   try {
@@ -453,6 +581,7 @@ test("queued preview layout settles while the image loads and becomes ready", ()
 test("a failed row paint is isolated and reported once while other rows render", () => {
   const { view, draw, diagnostics, close } = renderSession("Paper", 520, []);
   try {
+    diagnostics.length = 0; // Ignore the relay-ready lifecycle diagnostic.
     const queued = { id: "bad-row", kind: "user", text: "Queued", pendingSend: { mode: "steer", state: "queued" },
       queuedPreviews: [{ name: "fixture.png", source: "/fixture.png" }] };
     view.composer = { preview: () => ({ state: "loading" }), input: { value: () => "" },
@@ -470,6 +599,7 @@ test("a failed row paint is isolated and reported once while other rows render",
 test("a failed send is reported without clearing the draft", async () => {
   const { view, diagnostics, close } = renderSession("Paper", 520, []);
   try {
+    diagnostics.length = 0; // Ignore the relay-ready lifecycle diagnostic.
     const draft = "private fixture draft";
     const setValue = vi.fn();
     view.composer = { rpcDraftRevision: 1, input: { value: () => draft, set_value: setValue }, closeRpc() {} };
@@ -485,6 +615,7 @@ test("a failed send is reported without clearing the draft", async () => {
 test("a synchronous composer send failure leaves the draft and reports the error", () => {
   const { view, diagnostics, close } = renderSession("Paper", 520, []);
   try {
+    diagnostics.length = 0; // Ignore the relay-ready lifecycle diagnostic.
     const composer = { busySend: true, rpcSendError: "", draft: "private fixture draft",
       sendRpc() { throw new Error("fixture synchronous send failure"); } };
     const notify = vi.fn();
@@ -777,7 +908,9 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
       const contentWidth = numberStyle(chatColumn, "w");
       const messagePath = pathTo(tree, "rpc-human")!;
       const bubble = [...messagePath].reverse().find(node => node.styles.has("max_w"))!;
-      expect(numberStyle(bubble, "max_w")).toBeCloseTo((contentWidth - left - right) * 0.78);
+      const available = contentWidth - numberStyle(outer, "pl") - numberStyle(outer, "pr");
+      const column = Math.min(available, Math.max(600, available * 0.8));
+      expect(numberStyle(bubble, "max_w")).toBeCloseTo((column - numberStyle(inner, "pl") - numberStyle(inner, "pr")) * 0.8);
       const toggleLeft = numberStyle(toggleBox, "left");
       // The control has space on both sides and does not cover the Chat scrollbar.
       expect(toggleLeft).toBeGreaterThan(contentWidth);

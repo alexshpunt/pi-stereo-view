@@ -7,7 +7,7 @@ import { HistorySnapshot, type SessionBoundary } from "./rpc-history-jsonl.ts";
 import { readHistoryRecord } from "./rpc-history-record.ts";
 import { advanceTranscriptTurn, INITIAL_TRANSCRIPT_TURN, type TranscriptTurnEvent } from "./transcript-turn.ts";
 import type { Entry } from "./rpc-preview-history.ts";
-import type { HistoryPointer, HistoryRange, IndexPage, IndexReply, IndexRequest, IndexState, ToolLink } from "./rpc-history-index.ts";
+import type { HistoryPointer, HistoryRange, IndexPage, IndexReply, IndexRequest, IndexState } from "./rpc-history-index.ts";
 
 const CHUNK_COMMIT = 128;
 const ANCHOR_BYTES = 4096;
@@ -65,7 +65,7 @@ async function createIndex(file: string, root: string, cancelled: () => boolean)
   const pageRows = db.prepare("SELECT records.id, parentId, start, end, type, COALESCE(turnOverrides.beforeTurn, records.beforeTurn) AS beforeTurn, COALESCE(turnOverrides.beforeWork, records.beforeWork) AS beforeWork FROM spine JOIN records USING (id) LEFT JOIN turnOverrides ON turnOverrides.id = records.id WHERE position >= ? ORDER BY position LIMIT ?");
   const pageCalls = db.prepare("SELECT callId, entryId FROM calls JOIN spine ON spine.id = calls.entryId WHERE position >= ? AND position < ?");
   const callCount = db.prepare("SELECT count(*) AS count FROM calls JOIN spine ON spine.id = calls.entryId WHERE callId = ?");
-  const resultMatches = db.prepare("SELECT entryId, isError FROM results JOIN spine ON spine.id = results.entryId WHERE callId = ? LIMIT 2");
+  const resultMatches = db.prepare("SELECT results.entryId, results.isError, records.start, records.end, records.type, records.parentId FROM results JOIN spine ON spine.id = results.entryId JOIN records ON records.id = results.entryId WHERE results.callId = ? LIMIT 2");
   const rebuildSpine = db.prepare(`WITH RECURSIVE chain(id, parentId, start, distance) AS (
       SELECT id, parentId, start, 0 FROM records WHERE id = ?
       UNION ALL SELECT parent.id, parent.parentId, parent.start, chain.distance + 1
@@ -227,13 +227,15 @@ async function createIndex(file: string, root: string, cancelled: () => boolean)
     const entries = pageRows.all(start, take) as HistoryPointer[];
     const first = entries[0];
     const initialTurn = first ? { turn: first.beforeTurn ?? 0, worked: first.beforeWork === 1 } : INITIAL_TRANSCRIPT_TURN;
-    const tools: ToolLink[] = pageCalls.all(start, start + take).map(call => {
+    const tools = pageCalls.all(start, start + take).map(call => {
       const callId = call.callId as string;
       const entryId = call.entryId as string;
       const matches = resultMatches.all(callId);
       const ambiguous = Number(callCount.get(callId)?.count) !== 1 || matches.length > 1;
       const result = ambiguous ? undefined : matches[0];
-      return { callId, entryId, ambiguous, resultEntryId: result?.entryId as string | undefined,
+      const resultPointer = result ? { id: result.entryId as string, type: result.type as string,
+        parentId: result.parentId as string | null, start: Number(result.start), end: Number(result.end) } : undefined;
+      return { callId, entryId, ambiguous, resultEntryId: result?.entryId as string | undefined, resultPointer,
         isError: typeof result?.isError === "number" ? result.isError : undefined };
     });
     return { entries, start, total, complete, initialTurn, tools };

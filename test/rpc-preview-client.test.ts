@@ -42,3 +42,16 @@ it("still bounds asset requests and releases pending submissions on disconnect",
   client.close();
   await expect(submission).resolves.toBeNull();
 });
+it("reports the first applied ready picture without copying its contents", () => {
+  const writes: string[] = [];
+  let receive = (_line: string) => {};
+  const client = new RpcPreviewClient(() => ({
+    onLine: callback => { receive = callback; }, onExit() {}, write: line => { writes.push(line); }, kill() {},
+  }), { timer: { after() {} } }, { socket: "/tmp/pi-rpc-preview-abcdef/s" }, () => {}, () => {});
+  receive(JSON.stringify({ type: "ready", count: 0, composer: { secret: "private-content" } }));
+  receive(JSON.stringify({ type: "ready", count: 0 }));
+  const diagnostics = writes.map(line => JSON.parse(line)).filter(message => message.op === "diagnostic");
+  expect(diagnostics).toHaveLength(1);
+  expect(JSON.stringify(diagnostics)).not.toContain("private-content");
+  client.close();
+});

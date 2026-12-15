@@ -5,9 +5,10 @@ import type { TranscriptTurnState } from "./transcript-turn.ts";
 
 export const MAX_HISTORY_ENTRIES = 128;
 export type HistoryPointer = HistoryIdentity & HistorySpan & { beforeTurn?: number; beforeWork?: number };
-export type ToolLink = { callId: string; entryId: string; resultEntryId?: string; isError?: number; ambiguous: boolean };
+export type ToolLink = { callId: string; entryId: string; resultEntryId?: string; resultTimestamp?: number; isError?: number; ambiguous: boolean };
+type IndexedToolLink = ToolLink & { resultPointer?: HistoryPointer };
 export type HistoryRange = {
-  entries: HistoryPointer[]; start: number; total: number; complete: boolean; initialTurn?: TranscriptTurnState; tools?: ToolLink[];
+  entries: HistoryPointer[]; start: number; total: number; complete: boolean; initialTurn?: TranscriptTurnState; tools?: IndexedToolLink[];
 };
 export type IndexState = { count: number; complete: boolean };
 export type IndexPage = { kind: "tail" | "oldest"; limit: number }

@@ -1,3 +1,5 @@
+import { plainAnsi } from "../ansi.js";
+import { paintChatToolText } from "./chat-tool-block.js";
 import { paintRole, textTypography } from "../rpc-typography.js";
 import { stringWidth } from "../wrap.js";
 import { fitWorkingDirectory } from "./working-directory.js";
@@ -69,6 +71,41 @@ function cwdRow(gpui, id, term, copy, ctx, mono) {
 function terminalBlock(gpui, name, row, ctx, group, opts, copy, command = false) {
   const { div, v_flex, AnsiRows, TextView } = gpui;
   const { inverseBackground: plate, role, foreground } = opts;
+  if (ctx.chatWrap && AnsiRows) {
+    const source = group.batches.flat().join("\n");
+    const text = group.batches.flat().map(plainAnsi).join("\n");
+    const metrics = ctx.chatTerminalMetrics?.(name);
+    const available = Math.max(1, (metrics?.width ?? ctx.width) - 2 * PANEL_INSET);
+    const cell = metrics?.cell ?? (role?.sizeDip ?? opts.fontSize) * MONO_ADVANCE;
+    const rows = terminalRows(group, source, Math.max(1, Math.floor(available / cell)), true);
+    const batches = [];
+    let batch = [], chars = 0;
+    for (const line of rows) {
+      if (batch.length && (batch.length >= 512 || chars + line.length > 200_000)) {
+        batches.push(batch); batch = []; chars = 0;
+      }
+      batch.push(line); chars += line.length;
+    }
+    if (batch.length) batches.push(batch);
+    // Measure both the real plate and the configured mono font; re-wrap on resize or font change.
+    const probe = div().id(name + "/cell-probe").absolute().left_0().top_0().opacity(0)
+      .whitespace_nowrap().on_size_change(({ width }) => ctx.setChatTerminalMetric?.(name, "cell", width / 32));
+    if (role) paintRole(probe, role);
+    else probe.font_family(opts.fontFamily).text_size(opts.fontSize);
+    probe.child("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
+    const content = div().id(name + "/chat-plate").relative().w_full().min_w(0).overflow_x_hidden()
+      .px(PANEL_INSET).py(SCROLL_PLATE_PAD).rounded(RADIUS).bg(plate)
+      .on_size_change(({ width }) => ctx.setChatTerminalMetric?.(name, "width", width))
+      .child(probe).child(v_flex().w_full().min_w(0).children(batches.map(lines => AnsiRows(lines, opts))));
+    return ctx.chatBlock ? ctx.chatBlock({ id: name, title: command ? "Command" : "Terminal output", text,
+      copyField: ctx.requestTool?.nested ? undefined : command ? "command" : "result",
+      ansi: { batches: group.batches, opts, columns: group.columns, cell }, content }) : content;
+  }
+  if (ctx.chatWrap) {
+    const text = group.batches.flat().map(plainAnsi).join("\n");
+    return paintChatToolText(gpui, ctx, { id: name, title: command ? "Command" : "Terminal output", text,
+      copyField: ctx.requestTool?.nested ? undefined : command ? "command" : "result", foreground, surface: plate, role });
+  }
   const fontSize = role?.sizeDip ?? opts.fontSize;
   const lineHeight = role?.lineHeightDip ?? opts.lineHeight;
   const content = AnsiRows
