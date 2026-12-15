@@ -72,10 +72,10 @@ def run_case(theme):
             if len(chat) != 1:
                 raise RuntimeError(f"Expected a Chat history viewport after restart, got {chat}")
             box = chat[0]
-            case.shot("coordinate-pr-folded", full=True)
+            case.shot("coordinate-communication-group-folded", full=True)
             case.app.window.click((box["left"] + round(200 * case.scale), box["top"] + round(598 * case.scale)))
             time.sleep(1)
-            case.shot("coordinate-pr-open", full=True)
+            case.shot("coordinate-communication-group-open", full=True)
             raise RuntimeError("UIA disclosure unavailable; coordinate frames require visual review")
         case.click_named("Hide History")
         helpers.first_in_chat(case, approval + ", collapsed")
