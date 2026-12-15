@@ -164,6 +164,68 @@ test("renders a stopped agent's message before its next thought", () => {
   } finally { close(); }
 });
 
+test("a pause gives each burst its own header, copy and navigation", async () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Start", timestamp: time - 1000, turn: 1 },
+    { id: "first", kind: "assistant", text: "First", timestamp: time, stopReason: "stop", turn: 1 },
+    { id: "incoming", kind: "user", text: '<hc from="t9 reviewer">Update</hc>', timestamp: time + 180_000, turn: 2 },
+    { id: "reply", kind: "assistant", text: "Second", timestamp: time + 181_000, turn: 2 },
+  ];
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const bubbles = view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts);
+    expect(bubbles.map((row: { id: string }) => row.id)).toEqual(["agent:human", "agent:incoming"]);
+    expect(bubbles.map((row: { timestamp: number }) => row.timestamp)).toEqual([time, time + 180_000]);
+    expect(bubbles.map((row: { chatParts: { id: string }[] }) => row.chatParts[0].id)).toEqual(["first", "communication:incoming"]);
+    const message = draw().byId("chat-work-communication:incoming");
+    const text = [...message.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string")).join("");
+    expect(text).toContain("reviewer");
+    expect(text).not.toContain(timestampLabel(time + 180_000));
+    const sources: string[] = [];
+    view.client.request = async (_method: string, { id }: { id: string }) => { sources.push(id); return { text: id }; };
+    expect(await view.copySource(bubbles[0])).toBe("first");
+    expect(await view.copySource(bubbles[1])).toBe("reply");
+    expect(sources).toEqual(["first", "reply"]);
+    view.goTo(bubbles[1], view.chat);
+    expect(view.activity.anchor?.id).toBe("incoming");
+  } finally { close(); }
+});
+
+test("a live work cut keeps both groups independent and repeats the waiting tool", () => {
+  const time = new Date(2026, 11, 8, 12, 34, 5).getTime();
+  const now = vi.spyOn(Date, "now").mockReturnValue(time);
+  const user = { id: "human", kind: "user", text: "Start", timestamp: time - 1000, turn: 1 };
+  const tool = { id: "wait", kind: "tool", name: "hc", status: "running", args: {}, startedAt: time, turn: 1 };
+  const incoming = { id: "incoming", kind: "user", text: '<hc from="t9 reviewer">Update</hc>', timestamp: time + 180_000, turn: 2 };
+  const { view, syncVisible, close } = renderSession("Paper", 520, []);
+  const publish = (rows: object[]) => {
+    view.updateRows(rows, true, undefined, view.composerState, undefined, display, undefined, undefined);
+    syncVisible();
+  };
+  try {
+    publish([user, tool]);
+    const old = view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts[0];
+    view.workStates.get(old.id).manual = true;
+    publish([user, tool, incoming]);
+    expect(view.chat.follow).toBe(true);
+    expect([...view.chat.sizes].every((size: number) => Number.isFinite(size) && size > 0)).toBe(true);
+    const bubbles = view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts);
+    const before = bubbles[0].chatParts[0];
+    const after = bubbles[1].chatParts[1];
+    expect([before.state, before.duration, after.state, after.startedAt]).toEqual(["done", 180_000, "working", time + 180_000]);
+    expect(before.memberIds).toEqual(["wait"]);
+    expect(after.memberIds).toEqual(["wait"]);
+    expect(view.workOpen(before)).toBe(true);
+    view.workStates.get(after.id).manual = true;
+    publish([user, tool, incoming]);
+    const next = view.chat.rows.filter((row: { chatParts?: unknown }) => row.chatParts);
+    expect(view.workOpen(next[0].chatParts[0])).toBe(true);
+    expect(view.workOpen(next[1].chatParts[1])).toBe(true);
+  } finally { close(); now.mockRestore(); }
+});
+
 test("keeps consecutive replies in one bubble until the next visible user message", () => {
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "First request", turn: 1 },

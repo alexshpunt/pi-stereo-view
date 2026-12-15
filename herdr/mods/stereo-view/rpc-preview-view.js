@@ -59,7 +59,7 @@ import { collectToolCopy } from "./tool-renderers/copy.js";
 import { RpcActivityKeyboardFocus, RpcTurnHover } from "./rpc-turn-hover.js";
 import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { chatWorkGroups } from "./chat-work-groups.js";
-import { renderWorkLine, WorkDigitMetrics } from "./chat-work-line.js";
+import { renderWorkLine, workLinePresentation, WorkDigitMetrics } from "./chat-work-line.js";
 import { renderCommunicationLine } from "./chat-communication-line.js";
 import { WorkLineClock } from "./chat-work-line-model.js";
 import { ReasoningGlide, renderChatReasoning } from "./chat-reasoning.js";
@@ -1135,12 +1135,8 @@ export class RpcPreviewView {
   }
 
   paintWork(column, work, t, width, fill, ctx, mono, inBubble) {
-    const live = work.state !== "done";
+    const { live, milliseconds, label } = workLinePresentation(work, Date.now());
     const open = this.workOpen(work);
-    const elapsed = live && Number.isFinite(work.startedAt) ? Math.max(0, Date.now() - work.startedAt) : work.duration;
-    const milliseconds = elapsed >= 1000 ? elapsed : undefined;
-    const labels = { thinking: "Thinking for", working: "Working for", thought: "Thought for", worked: "Worked for" };
-    const label = Number.isFinite(milliseconds) ? labels[work.label] : labels[work.label].replace(/ for$/, "");
     const line = renderWorkLine({ id: work.id, label, milliseconds, live, open, hovered: this.workHover === work.id,
       frame: this.workClock.frame(), t, role: this.bodyRole(column),
       metrics: this.workMetrics, inBubble,
@@ -1161,7 +1157,7 @@ export class RpcPreviewView {
     return matches.length === 1 ? matches[0].pane : undefined;
   }
 
-  paintCommunication(column, part, t, width, fill, inBubble) {
+  paintCommunication(column, part, t, width, fill, inBubble, opensBubble) {
     const members = new Map(part.members.map(member => [member.id, member]));
     const lookup = {
       getSender: id => { const row = members.get(id); return row?.sender ?? row?.delivery; },
@@ -1198,7 +1194,7 @@ export class RpcPreviewView {
         }));
     }
     return renderCommunicationLine({ part, lookup, clock: first ? this.visibleClock(first) : "",
-      labelWeight: this.type.weights.label, open, hovered: this.workHover === part.id,
+      labelWeight: this.type.weights.label, opensBubble, open, hovered: this.workHover === part.id,
       t, role: this.bodyRole(column), metrics: this.workMetrics, inBubble,
       focus: this.workFocus.get(part.id),
       onHover: hovered => { this.workHover = hovered ? part.id : undefined; this.workRevision++; this.wake(); },
@@ -1218,7 +1214,7 @@ export class RpcPreviewView {
     if (this.activity && column === this.chat) {
       const groupedRows = collapseErrorRows(projected);
       const byId = new Map(groupedRows.map(row => [row.id, row]));
-      const sequence = chatWorkGroups(groupedRows, { active: !!this.busy, startedAt: this.workStartedAt });
+      const sequence = chatWorkGroups(groupedRows, { active: !!this.busy, startedAt: this.workStartedAt }, { splitAfterPause: true });
       let previousUser;
       const lane = sequence.map(item => {
         if (item.kind !== "agent") { if (item.kind === "user") previousUser = item; return item; }
@@ -1234,8 +1230,9 @@ export class RpcPreviewView {
           }
         }
         const replies = parts.filter(part => part.kind === "assistant");
-        const first = replies[0] ?? parts.flatMap(part => part.members ?? [part])[0] ?? previousUser ?? {};
-        return { ...first, id: item.id, kind: "assistant", turn: first.turn ?? previousUser?.turn,
+        const first = parts.flatMap(part => part.members ?? [part])[0] ?? previousUser ?? {};
+        return { ...(replies[0] ?? first), id: item.id, kind: "assistant", turn: first.turn ?? previousUser?.turn,
+          timestamp: item.startedAt ?? first.timestamp, clock: Number.isFinite(item.startedAt) ? undefined : first.clock,
           chatParts: parts, mergedParts: replies, text: replies.map(part => part.text).join("\n\n"),
           rich: replies.some(part => part.rich), streaming: replies.some(part => part.streaming), placeholder: false };
       });
@@ -2145,8 +2142,10 @@ export class RpcPreviewView {
     this.goToEditorFocus = undefined;
     if (restoreEditor) this.composer?.input.focus();
     const source = sourceColumn ?? (this.activity?.index.has(row.id) ? this.activity : this.chat);
-    const sourceId = row.chatParts ? row.mergedParts[0]?.id ?? row.chatParts.find(part => part.memberIds?.length)?.memberIds[0] : row.id;
-    const target = sourceColumn === this.chat && row.kind !== "assistant"
+    const firstPart = row.chatParts?.[0];
+    const sourceId = firstPart ? firstPart.memberIds?.[0] ?? firstPart.id : row.id;
+    const directActivity = source === this.chat && firstPart && firstPart.kind !== "assistant";
+    const target = directActivity || sourceColumn === this.chat && row.kind !== "assistant"
       ? { column: "activity", id: sourceId }
       : rpcCounterpart(source.historyProjection ?? this.projectedRows, sourceId);
     const column = target ? target.column === "chat" ? this.chat : this.activity : source === this.chat ? this.activity : this.chat;
@@ -3529,13 +3528,13 @@ export class RpcPreviewView {
     } else if (row.kind === "assistant") {
       const body = v_flex().w_full().min_w(0).gap(PART_GAP)
         .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
-      for (const part of row.chatParts ?? row.mergedParts ?? [row]) {
+      for (const [partIndex, part] of (row.chatParts ?? row.mergedParts ?? [row]).entries()) {
         if (part.kind === "work") {
           body.child(this.paintWork(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, ctx, mono, !!bubbleColor));
           continue;
         }
         if (part.kind === "communication") {
-          body.child(this.paintCommunication(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, !!bubbleColor));
+          body.child(this.paintCommunication(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, !!bubbleColor, partIndex === 0));
           continue;
         }
         if (isErrorRow(part)) {
