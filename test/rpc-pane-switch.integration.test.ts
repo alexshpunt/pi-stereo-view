@@ -154,10 +154,17 @@ exec "$@"`);
     await listening;
   }
   const stage = `
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { stageRpcPane } from ${JSON.stringify(runtime)};
 const { CASE_FILE, CASE_FAILURE, HC_TERMINAL_ID } = process.env;
-writeFileSync(CASE_FILE, JSON.stringify({ pid: process.pid, terminal: HC_TERMINAL_ID,
+const initialFile = CASE_FILE;
+if (CASE_FAILURE === "return-timeout") {
+  // Hold a partial write open long enough for the reader to observe the publication boundary.
+  writeFileSync(initialFile, "{");
+  writeFileSync(CASE_FILE + ".writing", "");
+  while (!existsSync(CASE_FILE + ".continue")) await new Promise(resolve => setTimeout(resolve, 10));
+}
+writeFileSync(initialFile, JSON.stringify({ pid: process.pid, terminal: HC_TERMINAL_ID,
   keep: true, state: "live", labels: {} }));
 const staged = stageRpcPane(${JSON.stringify({ entry: fixture, args, sessionFile, sessionId: "session-1",
     leafId: null, model: "offline/fixture", thinking: "off" })}, process.cwd(), ${JSON.stringify(hc)}, ${JSON.stringify(view)}, "test-input-fence");
@@ -215,6 +222,14 @@ process.once("exit", () => {
       await sleep(50);
     } while (performance.now() < deadline);
     throw new Error(`The pane did not switch: ${JSON.stringify(readCore())}\n${stderr}`);
+  }
+  if (failure === "return-timeout") {
+    await until(() => existsSync(file + ".writing") ? true : undefined);
+    try {
+      expect(readCore()).toBeUndefined();
+    } finally {
+      writeFileSync(file + ".continue", "");
+    }
   }
   async function assertTui(expectedArgs = args, mode = "tui", fence: string | null = "test-input-fence") {
     const result = await until(() => existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : undefined);
