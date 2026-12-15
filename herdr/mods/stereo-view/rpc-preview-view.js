@@ -2546,8 +2546,8 @@ export class RpcPreviewView {
     const label = text ?? div().whitespace_nowrap().child(clock);
     const layers = rpcClockLayers(t, this.turnColors(row, t), parent, this.rowIsHighlighted(row));
     const hot = this.turnHover.owns("clock", row.id);
-    const inlineWork = column === this.chat && (row.kind === "tool" || row.kind === "reasoning") && !column.index.has(row.id);
-    const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : inlineWork ? undefined : layers.rest;
+    const nestedChatRow = column === this.chat && !column.index.has(row.id);
+    const bg = hot ? (this.pressedTarget?.id === id ? layers.down : layers.hot) : nestedChatRow ? undefined : layers.rest;
     const ink = this.clockInk(label, column);
     if (bg) ink.bg(bg);
     const el = this.clockFrame(action ? Button.new(id) : h_flex().id(id), column)

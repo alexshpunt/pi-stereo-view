@@ -82,7 +82,16 @@ def run_case(theme):
                          lambda: any("Plannotator: live-review.md" in json.dumps(entry) for entry in case.session_lines()),
                          "the live Plannotator steer")
             time.sleep(2)
+            # Establish a known away position before the comparison frame.
+            case.app.window.post(0x0200, 0, 3, 3)
+            time.sleep(1)
             case.shot("live-working-candidate", full=True)
+            # Fixed physical coordinates for this private wide fixture; the
+            # saved frame must be visually checked for the hovered target.
+            case.app.window.post(0x0200, 0, 400, 1175)  # WM_MOUSEMOVE
+            time.sleep(1)
+            case.shot("live-working-hover-candidate", full=True)
+            case.app.window.post(0x0200, 0, 3, 3)
             raise RuntimeError("UIA disclosure unavailable; coordinate frames require visual review")
         case.click_named("Hide History")
         helpers.first_in_chat(case, approval + ", collapsed")
