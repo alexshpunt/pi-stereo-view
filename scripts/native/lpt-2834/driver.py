@@ -41,12 +41,19 @@ def run_case(theme, size):
             box = viewport[0]
             point = base.wintypes.POINT((box["left"] + box["right"]) // 2, (box["top"] + box["bottom"]) // 2)
             window = case.app.window
-            window.post(0x0200, 0, point.x, point.y)
+            case.app.do("ui.pointer", action="move", x=point.x, y=point.y, settle_ms=500)
             window.user.ClientToScreen(window.hwnd, base.ctypes.byref(point))
-            window.user.PostMessageW(window.hwnd, 0x020A, (120 * 4) << 16,
-                                     (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16))
-            time.sleep(1)
+            for _ in range(8):
+                if not window.user.PostMessageW(window.hwnd, 0x020A, (120 * 3) << 16,
+                                                (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16)):
+                    raise base.ctypes.WinError(base.ctypes.get_last_error())
+                time.sleep(0.15)
+            jump = case.uia_retry("Jump to latest", lambda nodes: len(nodes) == 1, 10)
+            check(f"[{case.name}] scrolling reveals Jump to latest", len(jump) == 1, jump)
             case.shot("scrolled", full=True)
+            if jump:
+                case.click_named("Jump to latest")
+                check(f"[{case.name}] Jump to latest returns to the end", not case.uia_retry("Jump to latest", timeout=3))
         capture.json_file(case.dir / "final-probe.json", case.probe())
     except Exception as error:
         check(f"[{case.name}] native scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})
