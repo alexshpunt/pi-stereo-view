@@ -499,6 +499,16 @@ describe("the form in the real view", () => {
     expect(view.dockMaxHeight("activity")).toBe(600);
   });
 
+  test.each([280, 520])("the ask body keeps its contents clear of the scrollbar at width %i", width => {
+    const { draw, ctx } = form();
+    ctx.width = width;
+    const body = draw().byId("rpc-ask-body");
+    const side = width <= 430 ? 8 : 12;
+    // The full App track is outside the form's normal side padding.
+    expect(body.styles.get("pl")).toEqual([side]);
+    expect(body.styles.get("pr")).toEqual([side + 16]);
+  });
+
   test("the dock body scrolls to padding before its fixed footer and fades only the clipped edge", () => {
     const { view } = liveView();
     const { occupant, draw, ctx } = form();

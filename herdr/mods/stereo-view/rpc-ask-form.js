@@ -18,6 +18,7 @@ import { Button, Scrollbar, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
 import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
 import { choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
@@ -317,7 +318,7 @@ export class AskFormOccupant {
     }
     const side = narrow(ctx) ? NARROW_SIDE : BODY_PAD.x;
     const scroll = v_flex().id("rpc-ask-body").w_full().min_w(0).min_h(0).flex_1()
-      .px(side).pt(BODY_PAD.top).overflow_y_scroll().track_scroll(this.bodyScroll)
+      .pl(side).pr(side + APP_SCROLLBAR_GUTTER).pt(BODY_PAD.top).overflow_y_scroll().track_scroll(this.bodyScroll)
       .child(ctx.placement === "peek" && ctx.inlineContextOpen ? body.flex_1().min_h(0) : body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
     if (form.editor && (ctx.placement !== "panel" || form.editor.kind === "comment")) {

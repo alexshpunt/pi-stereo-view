@@ -81,8 +81,19 @@ describe("the context window", () => {
       const markdown = [...view.walk()].find(node => node.kind === "TextView.markdown");
       expect(markdown?.args[1]).toBe(source);
       expect(markdown?.styles.get("scrollable")).toEqual([true]);
+      expect(markdown?.styles.get("pr")).toEqual([28]);
       expect(markdown?.styles.get("focus_ring_color")).toEqual(["#1f62d0"]);
     }
+  });
+
+  test("literal context rows leave the overlay track outside their content", () => {
+    const { kit, flow, copy } = setup(QUESTION({ contextSource: { kind: "file", name: "data.txt" } }));
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    const view = ctxWindow.buildContext(copy(), kit);
+    const content = view.byId("kc-list-content");
+    expect(content.styles.get("pr")).toEqual([16]);
+    expect([...content.walk()].some(node => node.kind === "v_virtual_list")).toBe(true);
+    expect([...view.walk()].some(node => node.kind === "Scrollbar.vertical")).toBe(true);
   });
 
   test("older Apps open Markdown context with the original scrollable rows", () => {

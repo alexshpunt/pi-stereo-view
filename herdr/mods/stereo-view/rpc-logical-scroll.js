@@ -1,6 +1,5 @@
 import { div } from "gpui-kit";
-
-const HIT_WIDTH = 24;
+import { LOGICAL_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 const THUMB_WIDTH = 6;
 const GESTURE_IDLE_MS = 300;
 const MIN_THUMB_SIZE = 8;
@@ -43,7 +42,7 @@ export function paintLogicalScrollbar(view, column, theme, viewport) {
     view.wake();
   };
 
-  return div().id(`${column.id}-logical-scrollbar`).absolute().right_0().top_0().w(HIT_WIDTH).h(viewport)
+  return div().id(`${column.id}-logical-scrollbar`).absolute().right_0().top_0().w(LOGICAL_SCROLLBAR_GUTTER).h(viewport)
     .cursor_pointer()
     .accessibility_label(column === view.activity ? "History scrollbar" : "Chat scrollbar")
     .on_mouse_down("left", (event, cx) => {

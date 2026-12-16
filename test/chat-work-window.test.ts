@@ -78,6 +78,8 @@ describe("work Window", () => {
     const viewport = result.byId("chat-work-window-sample");
     expect(viewport.styles.get("max_h")).toEqual([180]);
     expect(viewport.styles.has("overflow_y_scroll")).toBe(true);
+    // The full row, including hover fill and copy actions, must end before the App track.
+    expect(result.styles.get("pr")).toEqual([16]);
     expect([...viewport.walk()]).toContain(body);
     result.byId("chat-work-new-sample").fire("on_click", {}, { stop_propagation() {} });
     expect(scroll.writes.at(-1)).toBe(200);

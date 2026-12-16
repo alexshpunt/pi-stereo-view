@@ -1,7 +1,7 @@
 import { paintRole } from "./rpc-typography.js";
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 
 const END_SLOP = 1; // Ignore fractional layout differences at the scroll edge.
-const SCROLLBAR_WIDTH = 14;
 const PILL_BOTTOM = 8;
 const PILL_INSET = 12;
 const PILL_HEIGHT = 24;
@@ -97,9 +97,9 @@ export function renderWorkWindow({ div, Button, Scrollbar }, state, { id, body, 
     .overflow_y_scroll().track_scroll(state.handle).child(body);
   if (typeof viewport.on_scroll_change === "function") viewport.on_scroll_change(geometry => state.observe(geometry));
 
-  const root = div().id(`${scrollId}-root`).relative().w_full().min_w(0).child(viewport)
+  const root = div().id(`${scrollId}-root`).relative().w_full().min_w(0).pr(APP_SCROLLBAR_GUTTER).child(viewport)
     .child(Scrollbar.vertical(scrollId).absolute().top_0().bottom_0().right_0()
-      .w(SCROLLBAR_WIDTH).viewport_from_layout().mode("always"));
+      .w(APP_SCROLLBAR_GUTTER).viewport_from_layout().mode("always"));
   if (!state.follow) {
     const pill = Button.new(`chat-work-new-${id}`).h(PILL_HEIGHT).px(PILL_INSET).rounded_full()
       .bg(theme.foreground).text_color(theme.background).cursor_pointer().tab_stop(true)

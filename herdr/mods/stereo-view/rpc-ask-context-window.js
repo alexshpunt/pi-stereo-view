@@ -10,10 +10,10 @@ import { theme } from "herdr";
 import { paintRole } from "./rpc-typography.js";
 import { ContextRows, isMarkdownContext, MAX_CONTEXT } from "./rpc-ask-context.js";
 import { renderMarkdown } from "./reply-renderer.js";
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 
 export const CONTEXT_KIND = "context";
 const PAD = 12;
-const SCROLLBAR = 14;
 const PROBE_CHARS = 40;
 const STATUS_HEIGHT = 32;
 const PAGE_ROWS = 10;
@@ -111,7 +111,7 @@ export function buildContext(copy, windows) {
     Object.assign(mine, { fontRevision: revision, rowH, cellW: undefined });
   }
   const rect = windows.rectOf(CONTEXT_KIND);
-  const width = (rect ? rect.w / windows.designScale() : PREF_SIZE[0]) - 2 * PAD - SCROLLBAR;
+  const width = (rect ? rect.w / windows.designScale() : PREF_SIZE[0]) - 2 * PAD - APP_SCROLLBAR_GUTTER;
   const cellW = mine.cellW ?? code.sizeDip * 0.6;
   const cols = Math.max(8, Math.floor(width / cellW));
   const layout = rowsFor(copy, entry, cols);
@@ -146,7 +146,9 @@ export function buildContext(copy, windows) {
     .track_focus(mine.focus).tab_stop(true).accessibility_label("Question context")
     .focus_visible(el => el.border_1().border_color(t.accent))
     .on_mouse_down("left", () => mine.focus.focus())
-    .on_key_down(scroll).child(probe).child(list).child(Scrollbar.vertical("kc-rows").absolute().inset_0());
+    .on_key_down(scroll).child(probe)
+    .child(div().id("kc-list-content").w_full().flex_1().min_h(0).pr(APP_SCROLLBAR_GUTTER).child(list))
+    .child(Scrollbar.vertical("kc-rows").absolute().inset_0());
   const body = v_flex().size_full().min_h(0).child(region);
   const note = statusLine(entry, host, layout);
   if (note) body.child(statusRow(note, t, roles["composer.meta"], host, flow, question, copy));
@@ -162,7 +164,7 @@ function markdownContext(copy, host, flow, question, entry, t) {
   // Older Apps lack the selectable TextView scroll bridge. Keep their existing
   // virtual rows until the focus-ring override, shipped with that bridge, exists.
   if (!("scrollable" in view) || !("focus_ring_color" in view)) return undefined;
-  view.scrollable(true).focus_ring_color(t.accent).size_full().min_w(0).px(PAD);
+  view.scrollable(true).focus_ring_color(t.accent).size_full().min_w(0).px(PAD).pr(PAD + APP_SCROLLBAR_GUTTER);
   // The focus ring belongs outside the existing text inset, not over glyphs.
   const body = v_flex().size_full().min_h(0)
     .child(div().w_full().flex_1().min_h(0).pt(PAD / 2).child(view));

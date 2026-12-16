@@ -1818,6 +1818,8 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
       const left = numberStyle(outer, "pl") + numberStyle(inner, "pl");
       const right = numberStyle(outer, "pr") + numberStyle(inner, "pr");
       expect(left).toBe(right);
+      // Message content stays clear of the logical track.
+      expect(right).toBeGreaterThanOrEqual(24);
 
       const viewportPath = pathTo(tree, "rpc-preview-history-viewport")!;
       const chatColumn = [...viewportPath].reverse().find(node => typeof node.styles.get("w")?.[0] === "number")!;
