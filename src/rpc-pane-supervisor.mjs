@@ -286,7 +286,10 @@ function hasContinuation(file, sessionId, operationId, customType) {
 function reconcileFallback() {
   const plan = readPrivateJson(launch.file);
   if (!plan || ![1, 2].includes(plan.version) || plan.terminal !== launch.terminal ||
-      plan.entry !== launch.entry || plan.lock !== launch.lock || dirname(plan.lock) !== dirname(launch.file) ||
+      typeof plan.entry !== "string" || !isAbsolute(plan.entry) ||
+      (plan.node !== undefined && (typeof plan.node !== "string" || !isAbsolute(plan.node))) ||
+      (!Object.hasOwn(plan, "teleport") && plan.entry !== launch.entry) ||
+      plan.lock !== launch.lock || dirname(plan.lock) !== dirname(launch.file) ||
       !isAbsolute(plan.cwd) || !isAbsolute(plan.sessionFile) || !isAbsolute(plan.hc) ||
       !Array.isArray(plan.args) || !plan.args.every(arg => typeof arg === "string")) {
     throw new Error("Invalid recovery plan");
@@ -313,6 +316,8 @@ function reconcileFallback() {
     throw new Error("Teleport continuation is not in the active session branch");
   }
   launch.cwd = plan.cwd;
+  launch.entry = plan.entry;
+  launch.node = plan.node;
   // A normal view switch carries the live model and thinking selection. Keep
   // those arguments only when they still identify the reconciled session;
   // after broker failure, the durable plan is the only trusted fallback.
@@ -379,7 +384,7 @@ async function reopen(mode, reason = "", runtime, continueTurn = false) {
     delete env.PI_HERDR_RPC_OWNER;
     if (mode === "gui") env.PI_HERDR_PANE_RECOVERY = launch.file;
     else delete env.PI_HERDR_PANE_RECOVERY;
-    process.execve(process.execPath, [process.execPath, launch.entry, ...args, ...(continueTurn ? ["--herdr-workflow-recovery"] : [])], env);
+    process.execve(launch.node ?? process.execPath, [launch.node ?? process.execPath, launch.entry, ...args, ...(continueTurn ? ["--herdr-workflow-recovery"] : [])], env);
   } catch (error) {
     if (cancellation.signal.aborted) return;
     console.error(error instanceof Error ? error.message : "Could not reopen the saved Pi terminal safely.");

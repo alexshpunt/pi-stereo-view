@@ -41,6 +41,18 @@ describe("Teleport crash recovery", () => {
     expect(readTeleportRecord(operation).state).toBe(state === "prepared" ? "failed" : state);
   });
 
+  it.each(["prepared", "failed", "committed"] as const)("recovers the %s runtime selection", async state => {
+    record(state);
+    plan.entry = "/new/pi.js";
+    plan.node = "/new/node";
+    plan.teleportSourceLaunch = { entry: "/old/pi.js", node: "/old/node" };
+    const recovered = await reconcileTeleport(planFile, plan);
+    const expected = state === "committed" ? { entry: "/new/pi.js", node: "/new/node" }
+      : { entry: "/old/pi.js", node: "/old/node" };
+    expect(recovered).toMatchObject(expected);
+    expect(JSON.parse(readFileSync(planFile, "utf8"))).toMatchObject(expected);
+  });
+
   it("only resumes a matching continuation on the active branch", () => {
     record("committed");
     plan.sessionFile = target;
