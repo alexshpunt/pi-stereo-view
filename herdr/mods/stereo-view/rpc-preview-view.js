@@ -12,6 +12,7 @@ import * as gpuiBase from "gpui-base";
 import { agents, checking, closeOverlay, focused, layoutOptions, panes, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { isRpcPeek } from "./view-placement.js";
+import { PeekFit } from "./rpc-peek-fit.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
 import { DockHost } from "./rpc-dock-host.js";
 import { AskStore } from "./rpc-ask-store.js";
@@ -253,6 +254,10 @@ export class RpcPreviewView {
     this.peek = isRpcPeek(placement);
     this.askPeek = placement?.peekView === "ask" && typeof placement.flowId === "string";
     this.askPeekId = this.askPeek ? placement.flowId : undefined;
+    this.peekFit = this.askPeek ? new PeekFit(
+      height => run("terminal.peek.fit", { terminal: placement.terminal, flowId: this.askPeekId, height }),
+      () => this.wake(false),
+    ) : undefined;
     this.askCards = new Map();
     this.historyOnly = this.peek && placement.rpcReadOnly === true;
     this.splitPane = this.peek ? undefined : placement?.pane;
@@ -420,7 +425,7 @@ export class RpcPreviewView {
       controller: this.askForm, windows: this.windowKit, wake: () => this.wake(false),
       // While the sheet covers the message box, a note opens straight in a window beside it.
       preferWindow: () => this.windowKit.isOpen("sheet"),
-      inlineAnswer: () => this.panelAvailable() && this.askOccupant?.size() === "dock",
+      inlineAnswer: () => this.askPeek || (this.panelAvailable() && this.askOccupant?.size() === "dock"),
       windowOpener: () => this.sheetAnswerOpener(),
       images: answerImagesOf(() => this.askForm.images),
       renderImages: (t, tiles, remove) => this.askOccupant.renderAnswerImages(this.dockContext(this.dockPlacement(), t), tiles, remove),
@@ -724,6 +729,7 @@ export class RpcPreviewView {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.peekFit?.close();
     this.pendingReturn = undefined;
     const cache = globalThis.__stereoReloadPictures;
     if (cache && cache.get(this.reloadKey)?.owner === this.reloadOwner) cache.delete(this.reloadKey);
@@ -875,6 +881,7 @@ export class RpcPreviewView {
     const flow = this.askForm.flow();
     if (flow) body.child(v_flex().w_full().max_w(OVERLAY_CHAT_MAX_WIDTH).h_full().min_h(0)
       .child(this.askOccupant.render("expanded", { ...this.dockContext("peek", t), width: Math.min(this.width, OVERLAY_CHAT_MAX_WIDTH),
+        fitHeight: height => this.peekFit?.measure(height + 2 * PART_GAP),
         escape: () => { if (this.askForm.form()?.jump) this.askForm.escape(); else closeOverlay(props()?.overlay); } })));
     else body.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.notice ?? (this.failure || "Loading questions…")));
     return root.child(body);
@@ -4657,6 +4664,7 @@ export class RpcPreviewView {
   }
 
   render() {
+    this.peekFit?.flush();
     this.syncTypography();
     this.rememberReloadPicture();
     const t = theme();

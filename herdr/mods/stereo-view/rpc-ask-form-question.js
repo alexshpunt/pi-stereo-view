@@ -8,23 +8,27 @@
 // as one target of the form's draft.
 import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
-import { Button, Textarea, TextView, h_flex, v_flex } from "gpui-base";
+import { settings } from "herdr";
+import { Button, Scrollbar, Textarea, TextView, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-focus-ring.js";
 import { hasText, typeOf } from "./rpc-ask-form-model.js";
 import { isMarkdownContext, looksLikeFile, peekLines } from "./rpc-ask-context.js";
 import { renderMarkdown } from "./reply-renderer.js";
 import { isShown, toggleContext } from "./rpc-ask-context-window.js";
-import { contextViewport } from "./rpc-ask-context-viewport.js";
+import { contextMinimumHeight, contextViewport } from "./rpc-ask-context-viewport.js";
+import { allocatePeekHeights } from "./rpc-ask-peek-allocation.js";
 import { attachedText, imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
 const SMALL_CONTROL = 24;
 const PROMPT_ROW = 28; // the row of the prompt keeps the height of the note button
 const PROMPT_TOP = 4;
 const PEEK_LINES = 3;
+export const PEEK_CONTEXT_GAP = 14;
 const PEEK_INSET = { x: 8, y: 4 };
 const NOTE_LINES = 2;
 const CUSTOM_LINES = 3;
 const CLEAR = "#00000000";
+const questionMeasurements = new WeakMap();
 
 const EDITOR_CONTEXT = "StereoAskEditor";
 const NEXT_CONTROL = "stereo_ask_editor_focus_next";
@@ -82,6 +86,57 @@ function notePreview(ctx, note) {
  * control (`optionId`, `noteId`, `pick`, `keys`, `onNote`, `onOption`, `onOwn`, `onType`).
  */
 export function questionBody(ctx, question) {
+  if (ctx.placement === "peek") {
+    const column = v_flex().w_full().min_w(0).min_h(0).gap(PEEK_CONTEXT_GAP);
+    const key = `${ctx.flow.flowId}\u0000${question.id}`;
+    let measured = questionMeasurements.get(ctx.controller);
+    if (!measured || measured.key !== key) {
+      measured = { key };
+      questionMeasurements.set(ctx.controller, measured);
+    }
+    const report = (part, size) => {
+      const height = size.height / (settings().zoom || 1);
+      if (measured[part] === height) return;
+      measured[part] = height;
+      ctx.controller.after(0, () => ctx.controller.wake());
+      if (measured.rest !== undefined && measured.list !== undefined && measured.viewport !== undefined) {
+        ctx.reportQuestionHeight?.(measured.rest - measured.viewport + measured.list);
+      }
+    };
+    column.on_size_change(size => report("available", size));
+    const context = contextPeek(ctx, question);
+    const ready = measured.available !== undefined && measured.rest !== undefined && measured.viewport !== undefined
+      && measured.list !== undefined && ctx.peekContextNatural !== undefined;
+    const allocation = ready ? allocatePeekHeights({
+      available: Math.max(0, measured.available - ctx.peekContextTopGap - (context ? PEEK_CONTEXT_GAP : 0)),
+      contextNatural: ctx.peekContextNatural,
+      contextMinimum: context ? contextMinimumHeight(ctx, question) + 20 : 0,
+      fixed: Math.max(0, measured.rest - measured.viewport),
+      optionsNatural: measured.list,
+    }) : undefined;
+    if (context) column.child(allocation ? context.min_h(0).h(allocation.context).flex_none() : context);
+    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_none()
+      .child(paintRole(div().w_full().min_w(0).whitespace_normal().mb(8).flex_none(), ctx.typography.roles["composer.section"])
+        .text_color(ctx.t.foreground).child(question.prompt));
+    const list = div().id("rpc-ask-options-content").w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question, { excludeOwn: true }));
+    const viewport = div().id("rpc-ask-options-scroll").w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll()
+      .track_scroll(ctx.peekOptionsScroll).on_size_change(size => report("viewport", size)).child(list);
+    rest.child(v_flex().id("rpc-ask-options-frame").relative().w_full().min_w(0).min_h(0).flex_shrink(1)
+      .when(Boolean(allocation), el => el.h(allocation.options).flex_none())
+      .child(viewport.flex_1())
+      .child(Scrollbar.vertical("rpc-ask-options-scroll").absolute().inset_0().viewport_from_layout().mode("hover")));
+    const answer = ctx.form.answers[question.id];
+    const writingOwn = ctx.form.editor?.kind === "custom" && ctx.form.editor.questionId === question.id;
+    rest.child(div().w_full().mt(6).flex_none().child(peekOwnField(ctx, question, answer?.customText ?? "", writingOwn)));
+    const note = answer?.note ?? "";
+    rest.child(ctx.button("rpc-ask-note", hasText(note) ? "Edit note to the agent" : "+ Note to the agent",
+      () => ctx.controller.openEditor("question"), { quiet: true }).flex_none());
+    if (hasText(note)) rest.child(ctx.text().whitespace_normal().text_color(ctx.t.muted).child(note).flex_none());
+    if (ctx.form.editor?.kind === "question" && ctx.form.editor.questionId === question.id) rest.child(editorBox(ctx, question).flex_none());
+    rest.on_size_change(size => report("rest", size));
+    column.child(rest);
+    return column;
+  }
   const column = v_flex().w_full().min_w(0).min_h(0).child(promptRow(ctx, question).flex_none());
   if (ctx.placement === "panel" && ctx.form.editor?.kind === "question" && ctx.form.editor.questionId === question.id) {
     column.child(editorBox(ctx, question));
@@ -136,7 +191,7 @@ export function choiceList(ctx, question, opts = {}) {
   const noteId = opts.noteId ?? (index => `rpc-ask-option-note-${index}`);
   const pick = opts.pick ?? (index => controller.pick(index));
   const keys = opts.keys ?? ctx.keys;
-  const list = v_flex().w_full().min_w(0).gap(2);
+  const list = v_flex().w_full().min_w(0).gap(ctx.placement === "peek" ? 6 : 2);
   question.options.forEach((option, index) => {
     const on = selected.has(option.value);
     const optionNote = answer?.optionNotes[option.value] ?? "";
@@ -152,11 +207,15 @@ export function choiceList(ctx, question, opts = {}) {
     list.child(choiceRow(ctx, { index, on, multi, label, id: optionId(index), name: option.label, pick, keys,
       action: ctx.iconButton(noteId(index), "ask-note", `${hasText(optionNote) ? "Edit" : "Add"} note for ${option.label}`,
         () => (opts.onOption ?? (() => controller.openEditor("option", index)))(index), { dot: hasText(optionNote), key: keys(index) }) }));
-    if (ctx.placement === "panel" && form.editor?.kind === "option" && form.editor.questionId === question.id && form.editor.value === option.value) {
+    if ((ctx.placement === "panel" || ctx.placement === "peek") && form.editor?.kind === "option" && form.editor.questionId === question.id && form.editor.value === option.value) {
       list.child(editorBox(ctx, question));
     }
   });
   const ownIndex = question.options.length;
+  if (ctx.placement === "peek") {
+    if (!opts.excludeOwn) list.child(peekOwnField(ctx, question, own, writingOwn));
+    return list;
+  }
   const ownName = hasOwn ? "Your own answer" : "Write your own";
   const ownLabel = v_flex().flex_1().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(ownName));
   if (writingOwn) {
@@ -174,10 +233,40 @@ export function choiceList(ctx, question, opts = {}) {
   return list;
 }
 
+function peekOwnField(ctx, question, own, writing) {
+  const { controller, form, palette, t } = ctx;
+  const box = v_flex().id("rpc-ask-own-field").w_full().min_w(0).mt(6).rounded(8).border_1()
+    .border_color(writing ? palette.accent : palette.line).bg(t.background).px(10).py(7);
+  if (writing && controller.textarea && controller.textareaFlow === form.flowId) {
+    box.key_context(EDITOR_CONTEXT)
+      .on_action(NEXT_CONTROL, () => { globalThis.window.focus_next(); controller.wake(); })
+      .on_action(PREVIOUS_CONTROL, () => { globalThis.window.focus_prev(); controller.wake(); })
+      .on_action(ADVANCE_EDITOR, () => saveEditor(ctx, { advance: true }))
+      .on_key_down((event, click) => {
+        if (String(event.keystroke ?? event.key ?? "") !== "escape") return;
+        click?.stop_propagation?.();
+        saveEditor(ctx);
+      })
+      .child(Textarea.new(controller.textarea).id("rpc-ask-editor").w_full().min_w(0));
+  } else {
+    const id = `rpc-ask-option-${question.options.length}`;
+    box.child(focusRing(ctx.track(Button.new(id).w_full().min_w(0).p(0).justify_start().tab_stop(true)
+      .hover(style => style.bg(CLEAR)), id), ctx.ring)
+      .accessibility_label("Write your own answer")
+      .cursor_pointer().on_key_down(ctx.keys())
+      .on_click(() => {
+        controller.openEditor("custom");
+        controller.after(0, () => controller.textarea?.focus());
+      })
+      .child(ctx.text().whitespace_normal().text_color(own ? t.foreground : t.muted).child(own || "Write your own answer…")));
+  }
+  return box;
+}
+
 /** One row of the choice list (mockup `.choice-wrap`): the mark and the label as a button, the note button beside it. */
 function choiceRow(ctx, { index, on, multi, label, id, name, action, pick, keys }) {
   const { palette, t } = ctx;
-  const mark = h_flex().size(13).flex_none().mt(3).rounded(multi ? 4 : 999).border_1()
+  const mark = h_flex().size(13).flex_none().when(ctx.placement !== "peek", el => el.mt(3)).rounded(multi ? 4 : 999).border_1()
     .border_color(on ? palette.accent : palette.icon).items_center().justify_center()
     .child(on ? (multi ? ctx.icon("check", palette.accent).size(11) : div().size(7).rounded_full().bg(palette.accent)) : div().size(7));
   const button = focusRing(ctx.track(Button.new(id).flex_1().min_w(0).p(0).justify_start().rounded(8).border_1().border_color(CLEAR)
@@ -185,11 +274,15 @@ function choiceRow(ctx, { index, on, multi, label, id, name, action, pick, keys 
     .on_key_down(keys(index))
     .accessibility_label(`${name}${on ? ", selected" : ""}`)
     .on_click(() => pick(index))
-    .child(h_flex().w_full().min_w(0).items_start().gap(8).px(6).py(5).child(mark).child(label));
+    .child(h_flex().w_full().min_w(0).items_start().gap(8).px(ctx.placement === "peek" ? 10 : 6).py(ctx.placement === "peek" ? 9 : 5)
+      .child(ctx.placement === "peek" ? h_flex().h(ctx.lineHeight).items_center().child(mark) : mark).child(label));
   return h_flex().id(`${id}-row`).w_full().min_w(0).items_start().gap(2).rounded(8).border_1()
-    .border_color(on ? palette.selectionBorder : CLEAR).bg(on ? palette.selection : CLEAR)
+    .border_color(on ? palette.selectionBorder : ctx.placement === "peek" ? palette.line : CLEAR).bg(on ? palette.selection : ctx.placement === "peek" ? t.background : CLEAR)
     .hover(style => style.bg(on ? palette.selection : t.hover))
-    .child(button).when(Boolean(action), el => el.child(action));
+    .when(ctx.placement === "peek", el => el.on_hover(hovered => ctx.setPeekOptionHover?.(hovered ? index : undefined)))
+    .child(button).when(Boolean(action) && ctx.placement === "peek", el => el.child(div().w(SMALL_CONTROL).flex_none()
+      .when(on || ctx.peekOptionHover === index, slot => slot.child(action))))
+    .when(Boolean(action) && ctx.placement !== "peek", el => el.child(action));
 }
 
 /**
@@ -204,7 +297,7 @@ export function contextPeek(ctx, question) {
   const qi = ctx.page ? flow.questions.indexOf(question) : -1;
   const id = (part) => qi < 0 ? `rpc-ask-context-${part}` : `rpc-ask-q${qi}-context-${part}`;
   const inline = ctx.placement === "peek";
-  const open = inline ? ctx.inlineContextOpen : Boolean(windows) && isShown(windows, flow.flowId, question.id);
+  const open = inline ? true : Boolean(windows) && isShown(windows, flow.flowId, question.id);
   const toggle = () => {
     if (!ctx.active || !windows) return;
     if (inline) ctx.toggleInlineContext(question);
@@ -218,16 +311,14 @@ export function contextPeek(ctx, question) {
     head.child(paintRole(div().min_w(0).truncate(), ctx.typography.roles["code.inline"]).text_color(t.muted).child(source.name));
   }
   head.child(div().flex_1());
-  if (windows) head.child(ctx.button(id("open"), open ? "Close" : "Open", toggle, { quiet: true, height: 22 }));
+  if (windows && !inline) head.child(ctx.button(id("open"), open ? "Close" : "Open", toggle, { quiet: true, height: 22 }));
   // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
   if (inline && open) {
     const reader = contextViewport(ctx, question, id("reader"));
-    const body = v_flex().id(id("body")).w_full().min_w(0).min_h(0).flex_shrink(1).px(8).pt(6).pb(8).child(reader);
-    const box = v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(0).flex_shrink(1).rounded(8).border_1()
-      .border_color(ctx.palette.line).overflow_hidden().bg(t.background).role("group").accessibility_label("Question context")
-      .child(head.flex_none()).child(divider).child(body);
-    return v_flex().w_full().min_w(0).min_h(0).flex_shrink(1).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
+    return v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(contextMinimumHeight(ctx, question) + 20).flex_shrink(1)
+      .rounded(8).overflow_hidden().bg(ctx.palette.form).px(12).py(10)
+      .role("group").accessibility_label("Question context").child(reader);
   }
   const mono = source?.kind === "file" || looksLikeFile(question.context ?? "");
   const preview = isMarkdownContext(question)
@@ -291,7 +382,7 @@ function saveEditor(ctx, options = {}) {
 
 /** The in-form editor (mockup `.editor`): its name, text and Save actions. Esc saves and closes. */
 export function editorBox(ctx, question) {
-  if (ctx.answers?.available() && ctx.placement !== "panel") return null;
+  if (ctx.answers?.available() && ctx.placement !== "panel" && ctx.placement !== "peek") return null;
   const { controller, form, t, palette, text, flow } = ctx;
   const { editor } = form;
   const target = question ?? flow.questions.find(item => item.id === editor.questionId);

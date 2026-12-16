@@ -21,7 +21,7 @@ import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
-import { choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
+import { PEEK_CONTEXT_GAP, choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
 import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
@@ -58,6 +58,8 @@ const CLEAR = "#00000000";
 const JUMP = { inset: 8, maxWidth: 360, pad: 4, row: 28, gap: 2 };
 /** A label this long is likely cut by the trail, so it gets a tooltip with its full text (mockup `data-tip-cut`). */
 const LONG_LABEL = 28;
+/** Peek spacing, tab underline and review row gaps, in DIP. */
+const PEEK = { side: 12, top: 8, bottom: 10, tabGap: 16, tabHeight: 32, underline: 2, footerGap: 10, reviewGap: 12 };
 
 /**
  * The form's soft palette: variant F's own tokens (mockup `styles.css`, Paper and Ink). The accent of the App theme is a
@@ -66,9 +68,9 @@ const LONG_LABEL = 28;
  */
 export const ASK_PALETTES = {
   light: { selection: "#eaf3f0", selectionBorder: "#bdc4c4", accent: "#284e46", solid: "#36594f", solidHover: "#284e46", solidText: "#ffffff",
-    gold: "#785516", danger: "#923e4a", icon: "#727278", line: "#dedee0", mint: "#d6ebe6", focus: "#546d9a" },
+    form: "#f5f5f6", gold: "#785516", danger: "#923e4a", icon: "#727278", line: "#dedee0", mint: "#d6ebe6", focus: "#546d9a" },
   dark: { selection: "#203632", selectionBorder: "#4c595f", accent: "#afdbcb", solid: "#b3daca", solidHover: "#c6e6d7", solidText: "#172720",
-    gold: "#e5c884", danger: "#f0aab3", icon: "#a0a9b5", line: "#363d47", mint: "#173737", focus: "#9fb9e5" },
+    form: "#1d1f23", gold: "#e5c884", danger: "#f0aab3", icon: "#a0a9b5", line: "#363d47", mint: "#173737", focus: "#9fb9e5" },
 };
 
 /** Paper or Ink palette by the lightness of the theme's page. */
@@ -89,12 +91,13 @@ export function askFocusKeys(flow) {
     "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit", "rpc-ask-check", "rpc-ask-save", "rpc-ask-save-next", "rpc-ask-own-edit",
     "rpc-ask-comment-submit", "rpc-ask-comment-cancel", "rpc-ask-editor",
     // Slice C: the context window's Open button, and the image controls of the editor in view.
-    "rpc-ask-context-open", ...askImageKeys(), ...(flow.images ?? []).map(image => reviewImageKey(image.id)),
+    "rpc-ask-context-open", "rpc-ask-context-reader", ...askImageKeys(), ...(flow.images ?? []).map(image => reviewImageKey(image.id)),
     // The options and the "Write your own" row after them; a note button for every option.
     ...Array.from({ length: options + 1 }, (_, index) => `rpc-ask-option-${index}`),
     ...Array.from({ length: options }, (_, index) => `rpc-ask-option-note-${index}`),
     ...flow.questions.map((_, index) => `rpc-ask-edit-${index}`),
-    ...Array.from({ length: flow.questions.length + 1 }, (_, index) => `rpc-ask-jump-${index}`)];
+    ...Array.from({ length: flow.questions.length + 1 }, (_, index) => `rpc-ask-jump-${index}`),
+    ...Array.from({ length: flow.questions.length + 1 }, (_, index) => `rpc-ask-tab-${index}`), "rpc-ask-back"] ;
 }
 
 
@@ -128,6 +131,7 @@ export class AskFormOccupant {
     /** The body's scroll state: an editor that opens at the end of a long body is scrolled into view. */
     this.bodyScroll = ScrollHandle.new();
     this.contextScroll = ScrollHandle.new();
+    this.peekOptionsScroll = ScrollHandle.new();
     this.inlineContextQuestion = undefined;
     this.inlineContextOpen = true;
     this.bodyTopClipped = false;
@@ -235,7 +239,7 @@ export class AskFormOccupant {
     const focus = id => { base.focusHandle?.(id)?.focus(); };
     // A step change redraws the body, and the control that had focus (Next, a Review row) may be gone: keyboard focus then stays
     // on the header's Next question arrow, which every step has, so Tab keeps walking from inside the form.
-    const stepTo = change => { change(); focus("rpc-ask-next"); };
+    const stepTo = change => { change(); focus(base.placement === "peek" ? "rpc-ask-continue" : "rpc-ask-next"); };
     const bodyRole = typography.roles["composer.body"];
     const size = bodyRole.sizeDip;
     const compact = narrow(base);
@@ -256,12 +260,14 @@ export class AskFormOccupant {
     const question = onReview ? undefined : flow.questions[form.step];
 
     ctx.contextScroll = this.contextScroll;
+    ctx.peekOptionsScroll = this.peekOptionsScroll;
     if (ctx.placement === "peek") {
       const key = question ? `${flow.flowId}\u0000${question.id}` : undefined;
       if (this.inlineContextQuestion !== key) {
         this.inlineContextQuestion = key;
         this.inlineContextOpen = true;
         this.contextScroll.scroll_to_item(0);
+        this.peekOptionsScroll.scroll_to_item(0);
         if (question) controller.contexts?.ensure(flow, question);
       }
     }
@@ -275,6 +281,7 @@ export class AskFormOccupant {
     const keys = this.keyHandler(question, ctx);
     ctx.keys = keys;
     this.setupButtons(ctx);
+    if (base.placement === "peek") return this.renderPeek(ctx, question, onReview);
     // Line 1: the form name and the dismiss button. Line 2: where you are (question first, counter and arrows last).
     const title = paintRole(div().flex_1().min_w(0).truncate(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(flow.title ?? "Questions")
       .when((flow.title ?? "").length > LONG_LABEL * 2, el => el.tooltip(flow.title));
@@ -349,6 +356,96 @@ export class AskFormOccupant {
       .when(base.placement !== "panel" && base.placement !== "peek", el => el.child(this.handle(ctx, sized)))
       .when(Boolean(menu), el => el.child(menu));
     return this.trackForm(root, ctx);
+  }
+
+  /** The peek has its own chrome: the App supplies the title and the form supplies only its work. */
+  renderPeek(ctx, question, onReview) {
+    const { flow, form, controller, t, text, palette } = ctx;
+    const multi = flow.questions.length > 1;
+    const step = form.step;
+    const contextTopGap = multi && !onReview && question?.context?.trim() ? PEEK_CONTEXT_GAP : 0;
+    const key = `${flow.flowId}\u0000${step}`;
+    this.peekMeasurements ??= new Map();
+    let measurements = this.peekMeasurements.get(key);
+    if (!measurements) {
+      measurements = { footer: undefined, body: undefined, context: question?.context?.trim() ? undefined : 0 };
+      this.peekMeasurements.set(key, measurements);
+    }
+    const report = () => {
+      if (this.controller.form()?.flowId !== flow.flowId || this.controller.form()?.step !== step) return;
+      if ([measurements.footer, measurements.body, measurements.context].some(value => value === undefined)) return;
+      ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap);
+    };
+    ctx.peekContextNatural = measurements.context === undefined ? undefined : Math.max(0, measurements.context - (question?.context?.trim() ? PEEK_CONTEXT_GAP : 0));
+    ctx.peekContextTopGap = contextTopGap;
+    ctx.peekOptionHover = this.peekOptionHover;
+    ctx.setPeekOptionHover = index => { if (this.peekOptionHover !== index) { this.peekOptionHover = index; controller.wake(); } };
+    ctx.reportQuestionHeight = height => { measurements.body = height; report(); };
+    // Context's natural content plus the viewport's vertical padding and the gap before the question.
+    ctx.reportContextHeight = content => { measurements.context = content + 20 + PEEK_CONTEXT_GAP; report(); };
+    ctx.peekAdvance = () => {
+      if (!controller.canAct()) return;
+      if (!multi && !onReview) controller.go(reviewStep(flow));
+      if (onReview || !multi) controller.review("submit");
+      else ctx.stepTo(() => controller.next());
+    };
+    const root = v_flex().id("rpc-ask-form").w_full().h_full().flex_1().min_w(0).min_h(0)
+      .px(PEEK.side).pt(PEEK.top).pb(PEEK.bottom)
+      .accessibility_label(`${flow.title ?? "Questions"}, question form`)
+      .when(controller.stale, el => el.opacity(STALE_OPACITY));
+    if (multi) {
+      const tabs = h_flex().id("rpc-ask-tabs").w_full().min_w(0).flex_none().items_center().gap(PEEK.tabGap)
+        .border_b_1().border_color(palette.line);
+      [...flow.questions, null].forEach((item, index) => {
+        const current = form.step === index;
+        const enabled = ctx.active && stepsOf(flow, form).includes(index);
+        const id = `rpc-ask-tab-${index}`;
+        const label = item?.label ?? "Review";
+        let tab = ctx.track(Button.new(id).h(PEEK.tabHeight).min_w(0).px(0).rounded(0).items_center().gap(4)
+          .border_b_2().border_color(current ? palette.accent : CLEAR), id);
+        if (enabled) tab = tab.cursor_pointer().hover(style => style.bg(t.hover));
+        tab = focusRing(tab, ctx.ring).on_key_down(ctx.keys()).accessibility_label(`${label}${current ? ", current" : ""}`)
+          .on_click(() => { if (enabled) { controller.go(index); ctx.focus(id); } });
+        if (item) tab.child(paintRole(text(), ctx.typography.roles["composer.meta"]).text_color(t.muted)
+          .child(isAnswered(form, item) ? "✓" : String(index + 1)));
+        tabs.child(tab.child(text().truncate().text_color(current ? t.foreground : t.muted)
+          .when(current, el => paintRole(el, ctx.typography.roles["composer.section"])).child(label)));
+      });
+      root.child(tabs);
+    }
+    let body;
+    if (onReview) {
+      const list = v_flex().w_full().min_w(0).gap(PEEK.reviewGap)
+        .on_size_change(size => { measurements.body = size.height / (settings().zoom || 1) + PEEK.top; report(); });
+      flow.questions.forEach(item => {
+        const answer = form.answers[item.id];
+        const chosen = (answer?.values ?? []).map(value => item.options.find(option => option.value === value)?.label ?? value);
+        if (answer?.customSelected && answer.customText?.trim()) chosen.push(answer.customText.trim());
+        list.child(v_flex().w_full().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(item.label))
+          .child(paintRole(text().whitespace_normal(), ctx.typography.roles["composer.section"]).text_color(palette.accent)
+            .child(chosen.join(", ") || "—")));
+      });
+      body = v_flex().id("rpc-ask-review").relative().w_full().flex_shrink(1).min_h(0).pt(PEEK.top)
+        .child(div().id("rpc-ask-review-scroll").w_full().min_h(0).flex_1().overflow_y_scroll().track_scroll(this.reviewScroll).child(list))
+        .child(Scrollbar.vertical("rpc-ask-review-scroll").absolute().inset_0().viewport_from_layout().mode("hover"));
+    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_1().min_h(0).pt(contextTopGap);
+    root.child(body);
+    const status = this.status(form, ctx, text);
+    const footer = v_flex().id("rpc-ask-footer").w_full().flex_none().pt(PEEK.footerGap)
+      .on_size_change(size => { measurements.footer = size.height / (settings().zoom || 1); report(); });
+    if (status) footer.child(h_flex().w_full().min_w(0).gap(4).pb(4).child(status)
+      .when(form.phase === "unconfirmed", row => row.child(ctx.button("rpc-ask-check", "Check again", () => controller.retryConfirmation(), { enabled: true }))));
+    const actions = h_flex().w_full().min_w(0).items_center().gap(4)
+      .child(ctx.button("rpc-ask-cancel", form.guard === "dismiss" ? "Confirm cancel" : "Cancel", () => controller.dismiss("Cancel", { cancel: true }), { quiet: true }));
+    if (!multi) actions.child(paintRole(text(), ctx.typography.roles["composer.meta"]).text_color(t.dim ?? t.muted).child(`1–${flow.questions[0].options.length} choose · Enter sends`));
+    actions.child(div().flex_1());
+    if ((multi || onReview) && form.step > 0) actions.child(ctx.button("rpc-ask-back", "Back", () => ctx.stepTo(() => controller.back()), { quiet: true }));
+    if (multi && !onReview) actions.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()), { quiet: true }));
+    const label = onReview || !multi ? "Send" : form.step === flow.questions.length - 1 ? "Review" : "Next";
+    actions.child(ctx.button("rpc-ask-continue", label, ctx.peekAdvance, { primary: true }));
+    root.child(footer.child(actions));
+    report();
+    return root;
   }
 
   /** Sample the last completed layout, including scrollbar drags that move no form control. */
@@ -623,6 +720,11 @@ export class AskFormOccupant {
         return;
       }
       if (!ctx.active) return;
+      if (ctx.placement === "peek" && stroke === "enter" && optionIndex !== undefined) {
+        handled();
+        ctx.peekAdvance?.();
+        return;
+      }
       // Plain Enter remains the focused control's activation; modified composer send keys advance the form.
       if (stroke.includes("-") && ctx.sendKeys?.includes(stroke)) {
         handled();
