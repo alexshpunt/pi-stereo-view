@@ -253,6 +253,7 @@ def main() -> None:
 
     def configure_with_composer(profile: Path, runtime: str, distro: str, appearance: str) -> None:
         configure(profile, runtime, distro, appearance)
+        capture.json_file(profile / "quota-profiles.json", {"profiles": []})
         layout = json.loads((plugins / "layouts/personal.json").read_text(encoding="utf-8"))
         sidebar = next(child for child in layout["children"] if child["id"] == "sidebar")
         lists = next(child for child in sidebar["children"] if child["id"] == "sidebar-lists")
