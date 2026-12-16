@@ -102,7 +102,8 @@ export function questionBody(ctx, question) {
         ctx.reportQuestionHeight?.(measured.rest - measured.viewport + measured.list);
       }
     };
-    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_shrink(1)
+    // Reserve the question and answers before the context takes the remaining height.
+    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_none()
       .child(paintRole(div().w_full().min_w(0).whitespace_normal().mb(8).flex_none(), ctx.typography.roles["composer.section"])
         .text_color(ctx.t.foreground).child(question.prompt));
     const list = div().id("rpc-ask-options-content").w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question));
