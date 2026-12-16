@@ -1,4 +1,4 @@
-import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, type Element } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { setOldTextViewBridge } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 
@@ -94,6 +94,23 @@ describe("the context window", () => {
     expect(content.styles.get("pr")).toEqual([16]);
     expect([...content.walk()].some(node => node.kind === "v_virtual_list")).toBe(true);
     expect([...view.walk()].some(node => node.kind === "Scrollbar.vertical")).toBe(true);
+  });
+
+  test("literal context wraps before the track rather than underneath it", () => {
+    const source = "x".repeat(53);
+    const { kit, flow, copy, flushLayout } = setup(QUESTION({ context: source, contextSource: { kind: "file", name: "data.txt" } }));
+    ctxWindow.toggleContext(kit, flow, flow.questions[0], {});
+    const window = copy();
+    const initial = ctxWindow.buildContext(window, kit);
+    const probe = [...initial.walk()].find(node => String(node.identifier).startsWith("kc-probe/"))!;
+    probe.fire("on_size_change", { width: 400 * defaultTypography.zoom }); // 10 DIP per character
+    ctxWindow.buildContext(window, kit);
+    flushLayout();
+    const view: Element = ctxWindow.buildContext(window, kit);
+    const rows = [...view.walk()].filter(node => node.styles.has("whitespace_nowrap"))
+      .flatMap(node => node.nodes.filter((child): child is string => typeof child === "string" && child.includes("x")));
+    // 560 DIP window, less 12 DIP on each side and a 16 DIP track: 52 cells.
+    expect(rows).toEqual(["x".repeat(52), "x"]);
   });
 
   test("older Apps open Markdown context with the original scrollable rows", () => {
