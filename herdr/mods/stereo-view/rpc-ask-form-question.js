@@ -16,6 +16,7 @@ import { isMarkdownContext, looksLikeFile, peekLines } from "./rpc-ask-context.j
 import { renderMarkdown } from "./reply-renderer.js";
 import { isShown, toggleContext } from "./rpc-ask-context-window.js";
 import { contextMinimumHeight, contextViewport } from "./rpc-ask-context-viewport.js";
+import { allocatePeekHeights } from "./rpc-ask-peek-allocation.js";
 import { attachedText, imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
 const SMALL_CONTROL = 24;
@@ -87,8 +88,6 @@ function notePreview(ctx, note) {
 export function questionBody(ctx, question) {
   if (ctx.placement === "peek") {
     const column = v_flex().w_full().min_w(0).min_h(0).gap(PEEK_CONTEXT_GAP);
-    const context = contextPeek(ctx, question);
-    if (context) column.child(context);
     const key = `${ctx.flow.flowId}\u0000${question.id}`;
     let measured = questionMeasurements.get(ctx.controller);
     if (!measured || measured.key !== key) {
@@ -99,20 +98,37 @@ export function questionBody(ctx, question) {
       const height = size.height / (settings().zoom || 1);
       if (measured[part] === height) return;
       measured[part] = height;
+      ctx.controller.after(0, () => ctx.controller.wake());
       if (measured.rest !== undefined && measured.list !== undefined && measured.viewport !== undefined) {
         ctx.reportQuestionHeight?.(measured.rest - measured.viewport + measured.list);
       }
     };
-    // Reserve the question and answers before the context takes the remaining height.
-    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_shrink(1)
+    column.on_size_change(size => report("available", size));
+    const context = contextPeek(ctx, question);
+    const ready = measured.available !== undefined && measured.rest !== undefined && measured.viewport !== undefined
+      && measured.list !== undefined && ctx.peekContextNatural !== undefined;
+    const allocation = ready ? allocatePeekHeights({
+      available: Math.max(0, measured.available - ctx.peekContextTopGap - (context ? PEEK_CONTEXT_GAP : 0)),
+      contextNatural: ctx.peekContextNatural,
+      contextMinimum: context ? contextMinimumHeight(ctx, question) + 20 : 0,
+      fixed: Math.max(0, measured.rest - measured.viewport),
+      optionsNatural: measured.list,
+    }) : undefined;
+    if (context) column.child(allocation ? context.min_h(0).h(allocation.context).flex_none() : context);
+    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_none()
       .child(paintRole(div().w_full().min_w(0).whitespace_normal().mb(8).flex_none(), ctx.typography.roles["composer.section"])
         .text_color(ctx.t.foreground).child(question.prompt));
-    const list = div().id("rpc-ask-options-content").w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question));
+    const list = div().id("rpc-ask-options-content").w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question, { excludeOwn: true }));
     const viewport = div().id("rpc-ask-options-scroll").w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll()
       .track_scroll(ctx.peekOptionsScroll).on_size_change(size => report("viewport", size)).child(list);
-    rest.child(div().relative().w_full().min_w(0).min_h(0).flex_shrink(1).child(viewport)
+    rest.child(v_flex().id("rpc-ask-options-frame").relative().w_full().min_w(0).min_h(0).flex_shrink(1)
+      .when(Boolean(allocation), el => el.h(allocation.options).flex_none())
+      .child(viewport.flex_1())
       .child(Scrollbar.vertical("rpc-ask-options-scroll").absolute().inset_0().viewport_from_layout().mode("hover")));
-    const note = ctx.form.answers[question.id]?.note ?? "";
+    const answer = ctx.form.answers[question.id];
+    const writingOwn = ctx.form.editor?.kind === "custom" && ctx.form.editor.questionId === question.id;
+    rest.child(div().w_full().mt(6).flex_none().child(peekOwnField(ctx, question, answer?.customText ?? "", writingOwn)));
+    const note = answer?.note ?? "";
     rest.child(ctx.button("rpc-ask-note", hasText(note) ? "Edit note to the agent" : "+ Note to the agent",
       () => ctx.controller.openEditor("question"), { quiet: true }).flex_none());
     if (hasText(note)) rest.child(ctx.text().whitespace_normal().text_color(ctx.t.muted).child(note).flex_none());
@@ -197,7 +213,7 @@ export function choiceList(ctx, question, opts = {}) {
   });
   const ownIndex = question.options.length;
   if (ctx.placement === "peek") {
-    list.child(peekOwnField(ctx, question, own, writingOwn));
+    if (!opts.excludeOwn) list.child(peekOwnField(ctx, question, own, writingOwn));
     return list;
   }
   const ownName = hasOwn ? "Your own answer" : "Write your own";

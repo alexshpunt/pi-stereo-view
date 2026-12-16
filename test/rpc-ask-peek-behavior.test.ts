@@ -59,6 +59,26 @@ describe("ask form in the peek", () => {
     measure("rpc-ask-context-reader-content", 300);
     expect(heights.at(-1)).toBe(689);
   });
+  test("allocates context and a scrollable option frame within the given height", () => {
+    const { draw } = setup();
+    const tree = draw();
+    const measure = (id: string, height: number) => tree.byId(id).fire("on_size_change", { width: 400, height });
+    measure("rpc-ask-step-content", 500);
+    measure("rpc-ask-question-rest", 200);
+    measure("rpc-ask-options-scroll", 100);
+    measure("rpc-ask-options-content", 700);
+    measure("rpc-ask-context-reader", 100);
+    measure("rpc-ask-context-reader-content", 600);
+    const allocated = draw();
+    const context = allocated.byId("rpc-ask-context").styles.get("h")?.[0] as number;
+    const options = allocated.byId("rpc-ask-options-frame").styles.get("h")?.[0] as number;
+    expect(context).toBeGreaterThan(20);
+    expect(options).toBeGreaterThan(0);
+    expect(options).toBeLessThan(700);
+    expect(context + options).toBe(372); // 500 less top gap, context gap and 100 fixed.
+    expect(allocated.byId("rpc-ask-options-scroll").styles.has("overflow_y_scroll")).toBe(true);
+    expect([...allocated.byId("rpc-ask-options-scroll").walk()].some(node => node.identifier === "rpc-ask-own-field")).toBe(false);
+  });
   test("question tabs navigate and mark an answered question; Review retains the chosen answer", () => {
     const { draw, controller } = setup();
     let tree = draw();

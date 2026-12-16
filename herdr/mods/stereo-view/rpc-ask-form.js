@@ -376,6 +376,8 @@ export class AskFormOccupant {
       if ([measurements.footer, measurements.body, measurements.context].some(value => value === undefined)) return;
       ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap);
     };
+    ctx.peekContextNatural = measurements.context === undefined ? undefined : Math.max(0, measurements.context - (question?.context?.trim() ? PEEK_CONTEXT_GAP : 0));
+    ctx.peekContextTopGap = contextTopGap;
     ctx.peekOptionHover = this.peekOptionHover;
     ctx.setPeekOptionHover = index => { if (this.peekOptionHover !== index) { this.peekOptionHover = index; controller.wake(); } };
     ctx.reportQuestionHeight = height => { measurements.body = height; report(); };
