@@ -23,6 +23,13 @@ describe("question card in Chat", () => {
     expect(onAnswer).toHaveBeenCalledTimes(1);
   });
 
+  test("uses the warm question icon at the text cap height", () => {
+    const { tree } = card(false);
+    const question = [...tree.walk()].find(node => node.kind === "icon");
+    expect(question?.args).toEqual(["ask-question", theme.working]);
+    expect(question?.styles.get("size")?.[0]).toBeLessThan(defaultTypography.roles["composer.body"].sizeDip);
+  });
+
   test.each(["enter", "space"])("opens the answer with %s", key => {
     const { tree, onAnswer } = card(false);
     const stop = vi.fn();

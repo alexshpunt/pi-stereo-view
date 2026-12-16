@@ -23,8 +23,22 @@ def require_control(case: Any, pattern: str) -> None:
         raise RuntimeError(f"Expected one control {pattern!r}, found {nodes}")
 
 
-def run_case() -> None:
-    case = Case("paper", "wide")
+def shot_element(case: Any, label: str, pattern: str) -> None:
+    """Capture the native frame and crop exactly to an accessible element's client bounds."""
+    nodes = case.uia_retry(pattern, lambda found: len(found) == 1, 25)
+    if len(nodes) != 1:
+        raise RuntimeError(f"Expected one crop element {pattern!r}, found {nodes}")
+    node = nodes[0]
+    case.shot(label, full=True)
+    capture.json_file(case.dir / f"uia-{label}.json", case.uia("*"))
+    width, height = node["right"] - node["left"], node["bottom"] - node["top"]
+    name = f"{case.name}-{label}.png"
+    base.wsl("convert", f"{args.guest_output}/native/{name}", "-crop",
+             f"{width}x{height}+{node['left']}+{node['top']}", "+repage", f"{args.guest_output}/crops/{name}")
+
+
+def run_case(theme: str) -> None:
+    case = Case(theme, "wide")
     second = None
     title = "First ownership check"
     try:
@@ -40,13 +54,13 @@ def run_case() -> None:
         if not flow:
             raise RuntimeError("The first announced flow disappeared")
         require_control(case, f"Answer {title}")
-        case.shot("chat-card", full=True)
+        shot_element(case, "chat-card-waiting", f"Waiting for answer: {title}")
 
         # A separate Pi is required: the scripted provider emits one tool call per
         # turn, and the first ask blocks its Pi until it is answered.
-        second = Case("paper", "wide")
+        second = Case(theme, "wide")
         second.app = case.app
-        second.name = "paper-wide-second"
+        second.name = f"{theme}-wide-second"
         second.session = f"{args.runtime}/sessions/{second.name}.jsonl"
         second.probe_log = f"{args.guest_output}/{second.name}-hub.jsonl"
         base.wsl("sh", "-c", 'cp "$1" "$2"', "sh", f"{args.runtime}/seed.jsonl", second.session)
@@ -88,11 +102,11 @@ def run_case() -> None:
         # The underlying current space is the second Pi. Its option has a
         # different accessible name, so this control can only be in the peek.
         require_control(case, "First 24 labels*")
-        case.shot("ask-peek", full=True)
+        shot_element(case, "ask-peek", "Question peek")
         require_control(case, "Next form")
         case.click_named("Next form")
         require_control(case, "Second 24 labels*")
-        case.shot("ask-peek-second-via-next", full=True)
+        shot_element(case, "ask-peek-second-via-next", "Question peek")
         case.click_named("Previous form")
         require_control(case, "First 24 labels*")
         check("Peek navigation reaches both forms with next and previous", True)
@@ -118,7 +132,10 @@ def run_case() -> None:
               {"results": results, "userMessagesBefore": users_before, "userMessagesAfter": case.user_messages()})
         check("Submitting the first peek leaves the second flow pending",
               not second.hub_closed(second_flow["flowId"]) and len(second.ask_results()) == second_results_before)
-        case.shot("answered", full=True)
+        case.click_named("Open chat")
+        case.app.do("pane.focus", pane=case.pane)
+        time.sleep(1)
+        shot_element(case, "chat-card-answered", f"Answered: {title}")
     except Exception as error:
         check("Native scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})
         try:
@@ -138,7 +155,8 @@ def main() -> None:
         feed.mkdir(parents=True, exist_ok=True)
         (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
     os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
-    run_case()
+    for theme in args.themes.split(","):
+        run_case(theme)
     (args.output / "asserts.json").write_text(json.dumps(assert_log, indent=2), encoding="utf-8")
     (args.output / "asserts.log").write_text("\n".join(f"{a['result']} {a['check']}" for a in assert_log) + "\n", encoding="utf-8")
     sys.exit(1 if any(a["result"] == "FAIL" for a in assert_log) else 0)

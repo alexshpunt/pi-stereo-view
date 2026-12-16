@@ -387,6 +387,7 @@ class Case:
         command = f"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName WindowsBase
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{window.hwnd})
 if ($root.Current.ProcessId -ne {window.pid}) {{ exit 2 }}

@@ -345,6 +345,43 @@ test.each([
   } finally { clock.mockRestore(); close(); }
 });
 
+test.each([false, true])("question card remains a full-width row after the work group (answered: %s)", answered => {
+  const rows = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "tool", kind: "tool", name: "ask_user", status: answered ? "completed" : "running", callId: "call-1", args: { title: "Greenhouse plans" }, turn: 1 },
+  ];
+  const { view, syncVisible, close } = renderSession("Paper", 520, []);
+  try {
+    view.askCards.set("flow-1", { flowId: "flow-1", toolCallId: "call-1", title: "Greenhouse plans", questions: [{}] });
+    if (answered) view.asks.closed.set("flow-1", { outcome: "answered" });
+    view.updateRows(rows, !answered, undefined, view.composerState, undefined, display, undefined, undefined);
+    syncVisible();
+    const row = view.chat.rows.find((entry: { id: string }) => entry.id === "agent:human");
+    const tree = view.row(view.chat, row, themes.Paper) as Element;
+    const card = tree.byId("rpc-ask-card-flow-1");
+    const work = tree.byId("chat-work-work:human");
+    const ancestors = (target: Element) => {
+      const path: Element[] = [];
+      const visit = (node: Element): boolean => {
+        path.push(node);
+        if (node === target) return true;
+        for (const child of node.nodes) if (child instanceof Element && visit(child)) return true;
+        path.pop();
+        return false;
+      };
+      expect(visit(tree)).toBe(true);
+      return path;
+    };
+    const cardPath = ancestors(card), workPath = ancestors(work);
+    const split = cardPath.findIndex((node, index) => node !== workPath[index]);
+    const common = cardPath[split - 1];
+    expect(common.styles.has("bg")).toBe(false);
+    expect(common.nodes.indexOf(workPath[split])).toBeLessThan(common.nodes.indexOf(cardPath[split]));
+    expect(card.styles.has("w_full")).toBe(true);
+    expect(card.styles.get("accessibility_label")).toEqual([`${answered ? "Answered" : "Waiting for answer"}: Greenhouse plans`]);
+  } finally { close(); }
+});
+
 test("History reasoning remains independently foldable", () => {
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "Start", turn: 1 },

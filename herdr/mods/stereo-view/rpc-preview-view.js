@@ -859,6 +859,7 @@ export class RpcPreviewView {
         closeOverlay(props()?.overlay);
       }));
     const root = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
+      .role("group").accessibility_label("Question peek")
       .when(props()?.peekHeader !== "ask", el => el.child(bar));
     const body = h_flex().flex_1().min_h(0).w_full().justify_center().px(INSET).py(PART_GAP)
       .on_size_change(size => { this.width = size.width / this.type.zoom; this.height = size.height / this.type.zoom; });
@@ -3786,6 +3787,21 @@ export class RpcPreviewView {
     return card;
   }
 
+  askCardsForWork(work) {
+    const cards = [];
+    for (const member of work.members) {
+      if (member.kind !== "tool" || member.name !== "ask_user" || !member.callId) continue;
+      const flow = [...this.askCards.values()].find(item => item.toolCallId === member.callId);
+      const result = member.result?.details;
+      const saved = result?.cancelled === false && Array.isArray(result.questions) && result.answers && typeof result.answers === "object";
+      const outcome = flow && (this.asks.closed.get(flow.flowId)?.outcome ?? this.askForm.finished.get(flow.flowId));
+      if (outcome === "cancelled" || (!flow && !saved)) continue;
+      cards.push({ id: flow?.flowId ?? `tool:${member.callId}`, title: flow?.title ?? result?.title ?? member.args?.title ?? "Questions",
+        questionCount: flow?.questions.length ?? result.questions.length, answered: !!(saved || outcome === "answered") });
+    }
+    return cards;
+  }
+
   row(column, row, t) {
     const { zoom, revision } = this.type;
     if (row.kind === "startup") {
@@ -3858,13 +3874,18 @@ export class RpcPreviewView {
         clock: clock ? this.noticeClock(row, clock, t, fill, firstLine) : null });
       content.child(this.watchTurnPointer(notice, row, "header"));
     } else if (row.kind === "assistant") {
-      const body = v_flex().id(`rpc-assistant-body-${row.id}`).w_full().min_w(0).gap(PART_GAP)
+      let bodyIndex = 0;
+      const makeBody = () => v_flex().id(`rpc-assistant-body-${row.id}${bodyIndex++ ? `-${bodyIndex}` : ""}`).w_full().min_w(0).gap(PART_GAP)
         .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
+      let body = makeBody();
+      let bodyHasParts = false;
+      let cardStack;
       const measureWorkParts = column === this.chat && row.chatParts?.some(part => part.kind === "work");
-      const addPart = (part, element) => {
-        if (!measureWorkParts) { body.child(element); return; }
+      const addPart = (part, element, target = body) => {
+        if (target === body) bodyHasParts = true;
+        if (!measureWorkParts) { target.child(element); return; }
         const key = `${row.id}/${part.id}`;
-        body.child(div().id(`chat-work-part-size-${key}/${width}/${revision}`).w_full().min_w(0).flex_none()
+        target.child(div().id(`chat-work-part-size-${key}/${width}/${revision}`).w_full().min_w(0).flex_none()
           .on_size_change(size => {
             if (width !== this.bodyWidth(column) || revision !== this.type.revision) return;
             const height = size.height / zoom;
@@ -3877,21 +3898,15 @@ export class RpcPreviewView {
       for (const [partIndex, part] of (row.chatParts ?? row.mergedParts ?? [row]).entries()) {
         if (part.kind === "work") {
           addPart(part, this.paintWork(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, ctx, mono, !!bubbleColor));
-          for (const member of part.members) {
-            if (member.kind !== "tool" || member.name !== "ask_user" || !member.callId) continue;
-            const flow = [...this.askCards.values()].find(item => item.toolCallId === member.callId);
-            const result = member.result?.details;
-            const saved = result?.cancelled === false && Array.isArray(result.questions) && result.answers && typeof result.answers === "object";
-            const outcome = flow && (this.asks.closed.get(flow.flowId)?.outcome ?? this.askForm.finished.get(flow.flowId));
-            if (outcome === "cancelled" || (!flow && !saved)) continue;
-            const id = flow?.flowId ?? `tool:${member.callId}`;
-            const answered = saved || outcome === "answered";
-            addPart({ id: `ask-card:${id}` }, renderAskCard({
-              id, title: flow?.title ?? result?.title ?? member.args?.title ?? "Questions",
-              questionCount: flow?.questions.length ?? result.questions.length, answered,
-              onAnswer: () => this.openAsk({ terminal: props()?.terminal, flowId: id }),
+          for (const card of this.askCardsForWork(part)) {
+            cardStack ??= v_flex().w_full().min_w(0).gap(PART_GAP);
+            if (bodyHasParts) cardStack.child(body);
+            body = makeBody();
+            bodyHasParts = false;
+            addPart({ id: `ask-card:${card.id}` }, renderAskCard({
+              ...card, onAnswer: () => this.openAsk({ terminal: props()?.terminal, flowId: card.id }),
               t, typography: this.type, icon: (name, color) => this.actionIcon(name, color),
-            }));
+            }), cardStack);
           }
           continue;
         }
@@ -3938,7 +3953,10 @@ export class RpcPreviewView {
           }
         }).child(partBody));
       }
-      content.child(body);
+      if (cardStack) {
+        if (bodyHasParts) cardStack.child(body);
+        content.child(cardStack);
+      } else content.child(body);
       if (actions) content.child(actions);
     } else {
       const key = `rpc-${row.id}`;
@@ -4482,6 +4500,16 @@ export class RpcPreviewView {
                 }).child(header))));
       }
       top = bottom + PART_GAP;
+      const cards = part.kind === "work" ? this.askCardsForWork(part) : [];
+      if (cards.length) {
+        if (bubble) top += CARD_INSET;
+        for (const card of cards) {
+          const cardHeight = this.workPartHeights.get(`${row.id}/ask-card:${card.id}`);
+          if (!cardHeight || cardHeight.width !== width || cardHeight.revision !== revision) return null;
+          top += cardHeight.height + PART_GAP;
+        }
+        if (bubble) top += CARD_INSET;
+      }
     }
     return null;
   }

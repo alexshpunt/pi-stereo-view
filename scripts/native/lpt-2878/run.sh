@@ -39,7 +39,7 @@ main() {
   trap save EXIT
   bash scripts/native/lpt-2297/run.sh --out "$out" --app "$app" --stand "$stand" --ide "$ide" --ask "$ask" --paste "$paste" \
     --extension "$ide/integrations/herdr/src/index.ts" --desktop "$PI_NATIVE_DESKTOP" --pd-tool "$PI_NATIVE_DESKTOP_TOOL" --owner "${PI_WORKER_OWNER:-lpt-2878}" \
-    --themes paper --sizes wide --driver "$repo/scripts/native/lpt-2878/driver.py"
+    --themes paper,ink --sizes wide --driver "$repo/scripts/native/lpt-2878/driver.py"
   exit 0
 }
 main "$@"

@@ -6,6 +6,9 @@ import { askPalette, ASK_PALETTES } from "./rpc-ask-form.js";
 import { focusRing } from "./rpc-terminal-dock.js";
 import { paintRole, roleControlHeight } from "./rpc-typography.js";
 
+// The question mark tracks the cap height of the adjacent body text.
+const ICON_CAP_HEIGHT = 0.75;
+
 /**
  * @param {{ id: string, title: string, questionCount: number, answered: boolean,
  *   onAnswer: () => void, t: any, typography: any,
@@ -19,9 +22,10 @@ export function renderAskCard({ id, title, questionCount, answered, onAnswer, t,
   const role = typography.roles["composer.body"];
   const text = () => paintRole(div(), role);
   const count = `${questionCount} ${questionCount === 1 ? "question" : "questions"}`;
-  const card = h_flex().id(`rpc-ask-card-${id}`).w_full().min_w(0).items_center().gap(10)
+  const label = `${answered ? "Answered" : "Waiting for answer"}: ${title}`;
+  const card = h_flex().id(`rpc-ask-card-${id}`).role("group").accessibility_label(label).w_full().min_w(0).items_center().gap(10)
     .px(12).py(10).rounded(8).border_1().border_color(border).bg(surface)
-    .child(icon("ask-inbox", palette.gold).size(16).flex_none())
+    .child(icon("ask-question", t.working).size(Math.round(role.sizeDip * ICON_CAP_HEIGHT)).flex_none())
     .child(h_flex().min_w(0).flex_1().items_center().gap(4)
       .child(text().min_w(0).truncate().font_weight(typography.weights.strong).text_color(t.foreground)
         .child(`${answered ? "Answered" : "Waiting for answer"}: ${title}`))
