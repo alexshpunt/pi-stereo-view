@@ -36,19 +36,22 @@ const NAME_FLAGS = new Set(["--name", "-n"]);
 const SESSION_FLAGS = new Set(["-c", "--continue"]);
 const FIRST_START_ONLY = new Set(["--herdr-workflow-recovery"]);
 
-/** `pi` as the launcher's PATH resolves it, as the real file. */
-export function findPiEntry(env: NodeJS.ProcessEnv): string {
+function findExecutable(name: string, env: NodeJS.ProcessEnv): string {
   for (const directory of (env.PATH ?? "").split(delimiter)) {
     if (!isAbsolute(directory)) continue;
-    const candidate = join(directory, "pi");
+    const candidate = join(directory, name);
     try {
       accessSync(candidate, constants.X_OK);
       const real = realpathSync(candidate);
       if (statSync(real).isFile()) return real;
     } catch { /* Try the next directory. */ }
   }
-  throw new HeadlessLaunchError("The headless launch could not find `pi` on PATH.");
+  throw new HeadlessLaunchError(`The launch could not find \`${name}\` on PATH.`);
 }
+
+/** Resolve the installed Pi and its Node interpreter through the pane's PATH. */
+export function findPiEntry(env: NodeJS.ProcessEnv): string { return findExecutable("pi", env); }
+export function findNode(env: NodeJS.ProcessEnv): string { return findExecutable("node", env); }
 
 function piPackageRoot(entry: string): string {
   for (let directory = dirname(entry); dirname(directory) !== directory; directory = dirname(directory)) {

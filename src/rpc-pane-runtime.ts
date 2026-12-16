@@ -136,7 +136,7 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   // A managed profile can still point at an older compatible supervisor which has no diagnostic helper.
   const diagnostics = supervisor.includes("createPaneDiagnosticLog(") ? readFileSync(diagnosticPath, "utf8") : "";
   const source = [readFileSync(WAIT_LIMIT, "utf8"), readFileSync(installed.watchdog, "utf8"), diagnostics, supervisor].join("\n");
-  const launch = JSON.stringify({ runtime: installed.runtime, view, file, lock, cwd, entry, args, hc, terminal, fence, sessionId,
+  const launch = JSON.stringify({ runtime: installed.runtime, view, file, lock, cwd, entry, node: plan.node, args, hc, terminal, fence, sessionId,
     recovery, attempt: recovery ? undefined : plan.attempt, headless: plan.headless, sharedBroker: sharedBrokerForPlan(plan) });
   return () => {
     historyMetric({ diagnostic: "stereo-history-handoff", point: "supervisor-exec" });
@@ -144,8 +144,8 @@ function stageSupervisor(plan: Plan, file: string, view: string, recovery?: Reco
   };
 }
 
-function recoverCommand(file: string, view: string, fallback: string, runtime = RUNTIME): string[] {
-  return [process.execPath, runtime, "recover", file, view, fallback];
+function recoverCommand(file: string, view: string, fallback: string, runtime = RUNTIME, node = process.execPath): string[] {
+  return [node, runtime, "recover", file, view, fallback];
 }
 
 
@@ -167,7 +167,7 @@ function reopen(plan: Plan, reason: string): never {
   const env: NodeJS.ProcessEnv = { ...process.env, [FENCE]: plan.fence, [VIEW]: "tui", [ERROR]: reason };
   delete env[OWNER];
   delete env[PLAN];
-  return exec(process.execPath, [plan.entry, ...plan.args], env);
+  return exec(plan.node ?? process.execPath, [plan.entry, ...plan.args], env);
 }
 
 async function runBroker(plan: Plan, mode: string, supervision: Supervision, file: string, recovery?: RecoveredLaunch, teleport?: TeleportHooks): Promise<void> {
@@ -251,7 +251,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, fil
     launch: { program: SETPRIV, args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
       "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
       String(process.pid),
-      process.execPath, plan.entry, ...rpcChildArgs(plan, resumeWorkflow)],
+      plan.node ?? process.execPath, plan.entry, ...rpcChildArgs(plan, resumeWorkflow)],
       env: { ...process.env, [OWNER]: String(process.pid), ...teleport?.env } },
     async start(socket, pid, signal) {
       supervision.notify({ type: "label-wait", waiting: true });
@@ -312,7 +312,7 @@ async function serveTeleportBroker(initial: Plan, file: string, mode: string, su
   recovery?: RecoveredLaunch): Promise<void> {
   await servePaneTeleport(initial, file, supervision.directory, {
     async saveRecovery(plan) {
-      const command = recoverCommand(file, mode, "");
+      const command = recoverCommand(file, mode, "", RUNTIME, plan.node);
       await keepPaneRecovery(plan.terminal, { command, folder: plan.cwd, env: storedLaunchEnvironment(plan.env) ?? {} });
     },
     start: (plan, recovered, hooks) => runBroker(plan, mode, supervision, file, recovered, hooks),
@@ -424,7 +424,7 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   }
   const note = restored.length ? ` Restored launch settings: ${restored.join(", ")}.` : "";
   // First, so a loss before the reopened Pi has started still finds a command (the old Core consumed it at relaunch).
-  const command = recoverCommand(file, view, linkedTeleport ? "" : rawFallback ?? "");
+  const command = recoverCommand(file, view, linkedTeleport ? "" : rawFallback ?? "", RUNTIME, plan.node);
   const keep = host.keep(plan.terminal, { command, folder: plan.cwd, env });
   if (linkedTeleport) await keep;
   else await keep.catch(() => { /* The record is still there on a Core that keeps it. */ });
@@ -507,7 +507,7 @@ async function main([action, ...rest]: string[]): Promise<void> {
       const position = await savedSessionPosition(plan.sessionFile);
       const next = { ...plan, ...position };
       savePlan(file, next);
-      await keepPaneRecovery(next.terminal, { command: recoverCommand(file, option, extra ?? ""), folder: next.cwd,
+      await keepPaneRecovery(next.terminal, { command: recoverCommand(file, option, extra ?? "", RUNTIME, next.node), folder: next.cwd,
         env: storedLaunchEnvironment(next.env) ?? {} });
       const recovery = continuation === "--continue" ? { position, note: "" } : undefined;
       stageSupervisor(next, file, option, recovery && sharedBrokerForPlan(next)

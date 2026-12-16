@@ -96,6 +96,21 @@ test.each([1, 14])("horizontal overflow adds no height to a %i-line plate", line
   expect(fitting.find("rail")).toBeUndefined();
 });
 
+test.each([false, true])("tool viewport reserves the vertical track outside content (diff: %s)", diff => {
+  const box = () => new LayoutNode();
+  const gpui = { div: box, h_flex: box, Scrollbar: { vertical: () => new LayoutNode("vertical") } };
+  const content = new LayoutNode("content");
+  const gutter = diff ? { width: 30, element: new LayoutNode("line-numbers") } : undefined;
+  const view: LayoutNode = boundedViewport(gpui, "result", "call", { fontSize: 17 },
+    { width: 180, contentWidth: 300, contentHeight: 500, gutter }, "#fff", content);
+  expect(view.styles.get("pr")).toBe(16);
+  expect(view.find("result")?.find("content")).toBe(content);
+  const rail = view.find("vertical");
+  expect(rail?.styles.get("w")).toBe(16);
+  expect(rail?.styles.get("right")).toBe(0);
+  expect(view.children).toContain(rail);
+});
+
 test("nested Copy reserves space beside the fold rather than covering its hit target", async () => {
   const box = () => new LayoutNode();
   const gpui = { div: box, h_flex: box, v_flex: box, svg: box, Button: { new: (id: string) => new LayoutNode(id) } };

@@ -27,7 +27,8 @@ export type Plan = LivePane["identity"] & { version: number; entry: string; args
   /** Started straight in Pi RPC: a headless pane never reopens a terminal Pi on failure. */
   headless?: true;
   /** The launch selection is retained for a session that has no saved messages. */
-  resumeArgs?: string[]; agentDir?: string; teleport?: string; sharedBroker?: boolean };
+  resumeArgs?: string[]; agentDir?: string; teleport?: string; sharedBroker?: boolean; node?: string;
+  teleportSourceLaunch?: { entry: string; node: string } };
 
 export type BrokerNotice =
   | { type: "ready" }
@@ -74,6 +75,10 @@ export function loadPlan(file: string): Plan {
     !isAbsolute(plan.cwd) || !isAbsolute(plan.sessionFile) || !isAbsolute(plan.hc) ||
     (plan.teleport !== undefined && (typeof plan.teleport !== "string" || !isAbsolute(plan.teleport))) ||
     (plan.sharedBroker !== undefined && typeof plan.sharedBroker !== "boolean") ||
+    (plan.node !== undefined && (typeof plan.node !== "string" || !isAbsolute(plan.node))) ||
+    (plan.teleportSourceLaunch !== undefined && (!plan.teleportSourceLaunch ||
+      typeof plan.teleportSourceLaunch.entry !== "string" || !isAbsolute(plan.teleportSourceLaunch.entry) ||
+      typeof plan.teleportSourceLaunch.node !== "string" || !isAbsolute(plan.teleportSourceLaunch.node))) ||
     dirname(plan.lock) !== dirname(file) || !Array.isArray(plan.args) || !plan.args.every(arg => typeof arg === "string")) {
     throw new PaneError("Invalid pane recovery plan.");
   }
@@ -83,7 +88,7 @@ export function loadPlan(file: string): Plan {
 /** The Core record after a deliberate return must reopen the plain Pi. */
 export function keepPlainPi(plan: Plan, args: string[]): Promise<unknown> {
   const env = storedLaunchEnvironment(plan.env) ?? {};
-  return keepPaneRecovery(plan.terminal, { command: [process.execPath, plan.entry, ...args], folder: plan.cwd, env });
+  return keepPaneRecovery(plan.terminal, { command: [plan.node ?? process.execPath, plan.entry, ...args], folder: plan.cwd, env });
 }
 
 export function keepPaneRecovery(terminal: string, record: RecoveryRecord): Promise<void> {
@@ -153,7 +158,7 @@ export async function prepareSharedPane(file: string, directory: string, recover
       program: SETPRIV,
       args: ["--pdeathsig", "KILL", FLOCK, "-x", "-n", "-F", plan.lock,
         "/bin/sh", "-c", 'test "$PPID" = "$1" || exit 1; shift; exec "$@"', "pi-rpc-child",
-        String(process.pid), process.execPath, plan.entry, ...rpcChildArgs(plan, teleport?.resumeWorkflow ?? recovery !== undefined)],
+        String(process.pid), plan.node ?? process.execPath, plan.entry, ...rpcChildArgs(plan, teleport?.resumeWorkflow ?? recovery !== undefined)],
       env,
       cwd: plan.cwd,
     },

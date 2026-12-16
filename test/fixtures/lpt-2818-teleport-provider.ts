@@ -1,10 +1,13 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** A deterministic offline model: only an explicit synthetic prompt starts a move. */
 export default function teleportProvider(pi: ExtensionAPI): void {
+  if (process.env.PI_STEREO_TEST_RECORD_ARGV === "1") {
+    writeFileSync(join(process.env.HOME!, `argv-${process.pid}.json`), JSON.stringify(process.argv));
+  }
   const targetFailure = process.cwd() === join(process.env.HOME!, "target") &&
     !!process.env.PI_HERDR_TELEPORT_RECORD && existsSync(join(process.env.HOME!, "fail-target"));
   // Pi silently falls back when a model is unavailable; terminate the arriving

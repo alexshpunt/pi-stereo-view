@@ -107,7 +107,8 @@ export async function reconcileTeleport(file: string, plan: Plan): Promise<Plan>
   if (!matches(record.source) && !matches(record.target)) throw new Error("Teleport recovery does not match the saved pane.");
   const destination = record.state === "committed" ? record.target : record.source;
   if (record.state === "prepared") writeTeleportRecord(plan.teleport, { ...record, state: "failed", error: "The move was interrupted before it committed." });
-  const recovered = await planAt(plan, destination);
+  const recovered = { ...await planAt(plan, destination),
+    ...(record.state !== "committed" ? plan.teleportSourceLaunch : undefined) };
   savePlan(file, recovered);
   return recovered;
 }

@@ -1,3 +1,4 @@
+import { findNode, findPiEntry } from "./rpc-headless-launch.ts";
 import { listenTeleportChannel } from "./rpc-pane-teleport-channel.ts";
 import { readTeleportRecord, writeTeleportRecord, type TeleportRecord } from "./rpc-pane-teleport-record.ts";
 import { planAt, savePlan, selectionArgs, sessionArgs, validateLocation } from "./rpc-pane-teleport-plan.ts";
@@ -89,7 +90,8 @@ export async function servePaneTeleport(initial: Plan, file: string, directory: 
         if (!selection || !stop) throw new Error("The Pi process is not ready to move.");
         const selected = await selection();
         const linked = { ...plan, ...selected, args: selectionArgs(plan.args, selected),
-          ...(plan.resumeArgs ? { resumeArgs: selectionArgs(plan.resumeArgs, selected) } : {}), teleport: path };
+          ...(plan.resumeArgs ? { resumeArgs: selectionArgs(plan.resumeArgs, selected) } : {}), teleport: path,
+          teleportSourceLaunch: { entry: plan.entry, node: plan.node ?? process.execPath } };
         savePlan(file, linked);
         plan = linked;
       } catch (error) { moving = false; throw error; }
@@ -170,7 +172,7 @@ export async function servePaneTeleport(initial: Plan, file: string, directory: 
     try {
       await stopCurrent();
       if (timeoutError) throw timeoutError;
-      const target = await planAt(plan, record.target);
+      const target = { ...await planAt(plan, record.target), entry: findPiEntry(process.env), node: findNode(process.env) };
       await saveRecovery(target);
       if (timeoutError) throw timeoutError;
       const current = teleportAttempt(path, record, "target");
@@ -195,7 +197,7 @@ export async function servePaneTeleport(initial: Plan, file: string, directory: 
         const failure = error instanceof Error ? error.message : "The target Pi could not start.";
         const failed = { ...saved, state: "failed" as const, error: failure };
         writeTeleportRecord(path, failed);
-        const source = await planAt(plan, failed.source);
+        const source = { ...await planAt(plan, failed.source), ...plan.teleportSourceLaunch };
         await saveRecovery(source);
         announceFallback();
         const restored = teleportAttempt(path, failed, "source");
