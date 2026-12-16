@@ -16,7 +16,9 @@ The record is a mode-0600 JSON file in a mode-0700 directory, created exclusivel
 {"version":1,"id":"UUID","source":{"cwd":"/absolute/source","session":"/absolute/source.jsonl"},"target":{"cwd":"/absolute/target","session":"/absolute/target.jsonl"},"state":"prepared"}
 ```
 
-`target.cwd` may equal `source.cwd`, but `target.session` must differ from `source.session`. The broker currently launches the saved Pi entry with its current Node executable; it does not re-resolve the installed Pi at restart. Re-resolving the installation is follow-up work for LPT-2786. The broker supports managed Linux and WSL panes, not native Windows.
+`target.cwd` may equal `source.cwd`, but `target.session` must differ from `source.session`. The broker supports managed Linux and WSL panes, not native Windows.
+
+For the target restart, the broker resolves the installed `pi` entry and `node` executable again from its PATH. It saves both resolved paths in the target pane plan and Core recovery record before starting Pi, so recovery uses the same launch. If resolution or target startup fails, the broker follows the failure and source fallback procedure below: it restores the source plan and Core record, including the original Pi entry and Node executable.
 
 The broker validates the record, current source identity and target, then replies `{"accepted":true}` before stopping Pi. A rejection is `{"accepted":false,"error":"…"}` and means the broker did not start the move. A disconnected request without a reply has unknown outcome: inspect the record; do not retry or delete either session. Once accepted, Teleport waits for the old Pi to stop.
 The broker changes `state` to `committed` on success or to `failed` with an `error` string on failure. All other fields, including immutable identity and Teleport's own fields, are retained.
