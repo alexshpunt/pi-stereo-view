@@ -68,9 +68,9 @@ const PEEK = { side: 12, top: 8, bottom: 10, tabGap: 16, tabHeight: 32, underlin
  */
 export const ASK_PALETTES = {
   light: { selection: "#eaf3f0", selectionBorder: "#bdc4c4", accent: "#284e46", solid: "#36594f", solidHover: "#284e46", solidText: "#ffffff",
-    gold: "#785516", danger: "#923e4a", icon: "#727278", line: "#dedee0", mint: "#d6ebe6", focus: "#546d9a" },
+    form: "#f5f5f6", gold: "#785516", danger: "#923e4a", icon: "#727278", line: "#dedee0", mint: "#d6ebe6", focus: "#546d9a" },
   dark: { selection: "#203632", selectionBorder: "#4c595f", accent: "#afdbcb", solid: "#b3daca", solidHover: "#c6e6d7", solidText: "#172720",
-    gold: "#e5c884", danger: "#f0aab3", icon: "#a0a9b5", line: "#363d47", mint: "#173737", focus: "#9fb9e5" },
+    form: "#1d1f23", gold: "#e5c884", danger: "#f0aab3", icon: "#a0a9b5", line: "#363d47", mint: "#173737", focus: "#9fb9e5" },
 };
 
 /** Paper or Ink palette by the lightness of the theme's page. */
@@ -379,7 +379,7 @@ export class AskFormOccupant {
     ctx.setPeekOptionHover = index => { if (this.peekOptionHover !== index) { this.peekOptionHover = index; controller.wake(); } };
     ctx.reportQuestionHeight = height => { measurements.body = height; report(); };
     // Context's natural content plus the viewport's vertical padding and the gap before the question.
-    ctx.reportContextHeight = content => { measurements.context = Math.max(content, ctx.lineHeight * 3) + 20 + 14; report(); };
+    ctx.reportContextHeight = content => { measurements.context = content + 20 + 14; report(); };
     ctx.peekAdvance = () => {
       if (!controller.canAct()) return;
       if (!multi && !onReview) controller.go(reviewStep(flow));
@@ -422,10 +422,10 @@ export class AskFormOccupant {
           .child(paintRole(text().whitespace_normal(), ctx.typography.roles["composer.section"]).text_color(palette.accent)
             .child(chosen.join(", ") || "—")));
       });
-      body = v_flex().id("rpc-ask-review").relative().w_full().flex_1().min_h(0).pt(PEEK.top)
+      body = v_flex().id("rpc-ask-review").relative().w_full().flex_shrink(1).min_h(0).pt(PEEK.top)
         .child(div().id("rpc-ask-review-scroll").w_full().min_h(0).flex_1().overflow_y_scroll().track_scroll(this.reviewScroll).child(list))
         .child(Scrollbar.vertical("rpc-ask-review-scroll").absolute().inset_0().viewport_from_layout().mode("hover"));
-    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_1().min_h(0);
+    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_shrink(1).min_h(0);
     root.child(body);
     const status = this.status(form, ctx, text);
     const footer = v_flex().id("rpc-ask-footer").w_full().flex_none().pt(PEEK.footerGap)
@@ -434,7 +434,7 @@ export class AskFormOccupant {
       .when(form.phase === "unconfirmed", row => row.child(ctx.button("rpc-ask-check", "Check again", () => controller.retryConfirmation(), { enabled: true }))));
     const actions = h_flex().w_full().min_w(0).items_center().gap(4)
       .child(ctx.button("rpc-ask-cancel", form.guard === "dismiss" ? "Confirm cancel" : "Cancel", () => controller.dismiss("Cancel", { cancel: true }), { quiet: true }));
-    if (!multi) actions.child(paintRole(text(), ctx.typography.roles["composer.meta"]).text_color(t.dim ?? t.muted).child("1–N choose · Enter sends"));
+    if (!multi) actions.child(paintRole(text(), ctx.typography.roles["composer.meta"]).text_color(t.dim ?? t.muted).child(`1–${flow.questions[0].options.length} choose · Enter sends`));
     actions.child(div().flex_1());
     if ((multi || onReview) && form.step > 0) actions.child(ctx.button("rpc-ask-back", "Back", () => ctx.stepTo(() => controller.back()), { quiet: true }));
     if (multi && !onReview) actions.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()), { quiet: true }));

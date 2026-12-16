@@ -249,7 +249,7 @@ function peekOwnField(ctx, question, own, writing) {
 /** One row of the choice list (mockup `.choice-wrap`): the mark and the label as a button, the note button beside it. */
 function choiceRow(ctx, { index, on, multi, label, id, name, action, pick, keys }) {
   const { palette, t } = ctx;
-  const mark = h_flex().size(13).flex_none().mt(3).rounded(multi ? 4 : 999).border_1()
+  const mark = h_flex().size(13).flex_none().when(ctx.placement !== "peek", el => el.mt(3)).rounded(multi ? 4 : 999).border_1()
     .border_color(on ? palette.accent : palette.icon).items_center().justify_center()
     .child(on ? (multi ? ctx.icon("check", palette.accent).size(11) : div().size(7).rounded_full().bg(palette.accent)) : div().size(7));
   const button = focusRing(ctx.track(Button.new(id).flex_1().min_w(0).p(0).justify_start().rounded(8).border_1().border_color(CLEAR)
@@ -257,7 +257,8 @@ function choiceRow(ctx, { index, on, multi, label, id, name, action, pick, keys 
     .on_key_down(keys(index))
     .accessibility_label(`${name}${on ? ", selected" : ""}`)
     .on_click(() => pick(index))
-    .child(h_flex().w_full().min_w(0).items_start().gap(8).px(ctx.placement === "peek" ? 10 : 6).py(ctx.placement === "peek" ? 9 : 5).child(mark).child(label));
+    .child(h_flex().w_full().min_w(0).items_start().gap(8).px(ctx.placement === "peek" ? 10 : 6).py(ctx.placement === "peek" ? 9 : 5)
+      .child(ctx.placement === "peek" ? h_flex().h(ctx.lineHeight).items_center().child(mark) : mark).child(label));
   return h_flex().id(`${id}-row`).w_full().min_w(0).items_start().gap(2).rounded(8).border_1()
     .border_color(on ? palette.selectionBorder : ctx.placement === "peek" ? palette.line : CLEAR).bg(on ? palette.selection : ctx.placement === "peek" ? t.background : CLEAR)
     .hover(style => style.bg(on ? palette.selection : t.hover))
@@ -298,8 +299,8 @@ export function contextPeek(ctx, question) {
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
   if (inline && open) {
     const reader = contextViewport(ctx, question, id("reader"));
-    return v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(ctx.lineHeight * 3 + 20).flex_shrink(1)
-      .rounded(8).overflow_hidden().bg(t.surface ?? t.background).px(12).py(10)
+    return v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(0).flex_shrink(1)
+      .rounded(8).overflow_hidden().bg(ctx.palette.form).px(12).py(10)
       .role("group").accessibility_label("Question context").child(reader);
   }
   const mono = source?.kind === "file" || looksLikeFile(question.context ?? "");
