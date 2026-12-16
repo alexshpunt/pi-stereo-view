@@ -5,7 +5,7 @@
 // Editor controls use fixed slots. Review keys use the staged image ids, so two attached images never share a focus handle.
 import { div, image } from "gpui-kit";
 import { Button, h_flex } from "gpui-base";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { sizeLabel, IMAGE_LIMITS } from "./rpc-ask-images.js";
 
 const CLEAR = "#00000000";

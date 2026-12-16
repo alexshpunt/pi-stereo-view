@@ -19,8 +19,6 @@ import { HeadlessMiniView } from "./headless-mini-view.js";
 import { paintRole } from "./rpc-typography.js";
 import { stereoViewShown } from "./view-placement.js";
 import { paintToolImageDialog } from "./tool-renderers/image-dialog.js";
-import { TerminalPopup } from "./rpc-terminal-popup.js";
-import { terminalPopupHost } from "./rpc-terminal-popup-host.js";
 import { chatZoomHost, ChatOverflowZoom } from "./chat-overflow-zoom.js";
 import { windowKitCopy } from "./rpc-window-kit.js";
 import * as hostApi from "herdr";
@@ -312,16 +310,6 @@ export default class StereoView extends View {
       if (!host) { hostApi.closeOverlay(overlay); return; }
       this.chatOverflowZoom = new ChatOverflowZoom(overlay, host, cx);
       if (!checking()) this.chatOverflowZoom.start();
-      return;
-    }
-    if (props()?.overlay && props()?.terminalPopup) {
-      // The terminal popup (LPT-2254): an overlay copy of the mod, fed by the chat view that opened it.
-      const { overlay, terminalPopup: { id } } = props();
-      const host = terminalPopupHost(overlay);
-      if (!host) { hostApi.closeOverlay(overlay); return; }
-      this.terminalPopup = new TerminalPopup({ cx, id, overlay, store: host.store, client: host.client(),
-        typography: host.typography, onClosed: host.closed });
-      if (!checking()) this.terminalPopup.start(cx);
       return;
     }
     if (props()?.rpcSocket !== undefined) {
@@ -2033,11 +2021,6 @@ export default class StereoView extends View {
     }
     this.chatOverflowZoom?.dispose();
     this.chatOverflowZoom = undefined;
-    if (this.terminalPopup) {
-      this.terminalPopup.dispose();
-      this.terminalPopup.release();
-      this.terminalPopup = undefined;
-    }
     this.rpcPreview?.close();
   }
 
@@ -2047,7 +2030,6 @@ export default class StereoView extends View {
     if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
     if (current?.overlay && current?.kitWindow) return this.kitCopy?.render() ?? div().size_full();
     if (current?.overlay && current?.chatOverflowZoom) return this.chatOverflowZoom?.render() ?? div().size_full();
-    if (current?.overlay && current?.terminalPopup) return this.terminalPopup?.renderPanel() ?? div().size_full();
     if (this.rpcPreview) {
       const frame = this.rpcPreview.render();
       this.rpcPreview.reportMountedConnection();

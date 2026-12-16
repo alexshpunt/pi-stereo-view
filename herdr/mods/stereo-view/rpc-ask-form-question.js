@@ -9,7 +9,7 @@
 import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, Textarea, TextView, h_flex, v_flex } from "gpui-base";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { hasText, typeOf } from "./rpc-ask-form-model.js";
 import { isMarkdownContext, looksLikeFile, peekLines } from "./rpc-ask-context.js";
 import { renderMarkdown } from "./reply-renderer.js";

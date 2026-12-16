@@ -6,7 +6,7 @@
 // `queueParts` while it builds the header, so this slice's drawing stays out of rpc-ask-form.js.
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { roleControlHeight } from "./rpc-typography.js";
 
 export const PILL_HEIGHT = 24;

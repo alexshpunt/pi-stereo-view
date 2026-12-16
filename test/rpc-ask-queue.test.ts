@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { DockHost } from "../herdr/mods/stereo-view/rpc-dock-host.js";
-import { TerminalDock } from "../herdr/mods/stereo-view/rpc-terminal-dock.js";
-import { TerminalStore } from "../herdr/mods/stereo-view/rpc-terminal-store.js";
 import { AskStore } from "../herdr/mods/stereo-view/rpc-ask-store.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { AskFormController } from "../herdr/mods/stereo-view/rpc-ask-form-model.js";
@@ -12,7 +10,6 @@ import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { AskResumeStrip } from "../herdr/mods/stereo-view/rpc-ask-resume.js";
 import { defaultTypography, Element, setHostTheme, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
-import * as frozen from "./fixtures/terminal-bridge-v1/records.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -49,9 +46,6 @@ function setup(width = 520) {
   });
   store.receive(bridge.state(true));
   const host = new DockHost();
-  const terminals = new TerminalStore({ now: () => NOW });
-  terminals.receive({ ...frozen.snapshot("g1", 0, [frozen.item({ id: "a", name: "dev-server", startedAt: NOW - 3_000 })]), at: NOW });
-  host.register(new TerminalDock({ store: terminals, now: () => NOW }));
   host.register(new AskFormOccupant({ controller }));
   host.register(new AskResumeStrip({ controller }));
   const ctx = { t: paper, typography, placement: "activity" as const, width, wake, height: 400,
@@ -177,14 +171,13 @@ describe("the queue as a dock occupant", () => {
     expect(texts(tree.byId("rpc-ask-form")).filter(text => text === "1 pending")).toHaveLength(1);
   });
 
-  test("a put-aside queue leaves the 'Resume questions' strip beside the terminals; Resume sends the action", async () => {
+  test("a put-aside queue leaves the 'Resume questions' strip; Resume sends the action", async () => {
     const { store, draw, modes, calls, settle } = setup();
     store.receive(bridge.snapshot("e1", 0, [bridge.background("b1", 2), bridge.background("b2", 3)], "s1", true));
-    expect(modes()).toMatchObject({ terminals: "expanded", "ask-queue": "expanded" });
+    expect(modes()).toMatchObject({ "ask-queue": "expanded" });
     expect(modes().ask).toBe("hidden");
     const tree = draw();
     expect(texts(tree.byId("rpc-ask-strip"))).toEqual(["2 pending questions", "Resume questions"]);
-    expect(ids(tree)).toContain("rpc-terminal-dock");
     tree.byId("rpc-ask-resume").fire("on_click");
     await settle();
     expect(calls.at(-1)).toEqual({ name: "queue", fields: { action: "resume" } });

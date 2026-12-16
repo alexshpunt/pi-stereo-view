@@ -70,6 +70,16 @@ describe("specialized saved tool projections", () => {
     expect(toolCallHeader(tool({ name: "bash", status: "running" })).exitCode).toBeUndefined();
   });
 
+  it("projects a bash terminal address only from result details", () => {
+    const bash = tool({ name: "bash", status: "running", result: { details: { herdrTerminal: "machine/t123" } } });
+    expect(toolCallHeader(bash).herdrTerminal).toBe("machine/t123");
+    expect(toolCallHeader({ ...bash, status: "completed" }).herdrTerminal).toBe("machine/t123");
+    expect(toolCallHeader({ ...bash, name: "read" }).herdrTerminal).toBeUndefined();
+    for (const value of [undefined, "", 42, "x".repeat(1025)]) {
+      expect(toolCallHeader({ ...bash, result: { details: { herdrTerminal: value } } }).herdrTerminal).toBeUndefined();
+    }
+  });
+
   it("uses real terminal metadata and exact saved output, without inventing a background exit", () => {
     const raw = "  \x1b[32mPASS\x1b[0m\t✓\r\n";
     expect(terminalPayload(tool({ name: "remote_powershell", args: { command: "Get-Date\nGet-Item ." },

@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { DockHost } from "../herdr/mods/stereo-view/rpc-dock-host.js";
-import { TerminalDock } from "../herdr/mods/stereo-view/rpc-terminal-dock.js";
-import { TerminalStore } from "../herdr/mods/stereo-view/rpc-terminal-store.js";
 import { AskStore } from "../herdr/mods/stereo-view/rpc-ask-store.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { AskFormController } from "../herdr/mods/stereo-view/rpc-ask-form-model.js";
@@ -13,7 +11,6 @@ import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
 import { renderPage } from "../herdr/mods/stereo-view/rpc-ask-page.js";
 import { defaults } from "../src/preferences.ts";
 import { defaultTypography, Element, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
-import * as frozen from "./fixtures/terminal-bridge-v1/records.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -61,9 +58,6 @@ function form() {
   store.receive(bridge.snapshot("e1", 0, [PRINT]));
   const occupant = new AskFormOccupant({ controller });
   const host = new DockHost();
-  const terminals = new TerminalStore({ now: () => NOW });
-  terminals.receive({ ...frozen.snapshot("g1", 0, [frozen.item({ id: "a", name: "dev-server", startedAt: NOW - 3_000 })]), at: NOW });
-  host.register(new TerminalDock({ store: terminals, now: () => NOW }));
   host.register(occupant);
   const ctx = { t: paper, typography, placement: "activity" as const, width: 520, wake, height: 400,
     fold: (open: boolean) => new Element("fold", [open]), icon: (name: string) => new Element("icon", [name]) };
@@ -95,12 +89,12 @@ describe("notes in the sheet and maximized page", () => {
 });
 
 describe("the ask_user form as a dock occupant", () => {
-  test("it is an exclusive occupant: the terminals shrink to a strip beside it, and come back after it", () => {
+  test("the form appears in the dock and disappears when answered", () => {
     const { host, store, controller } = form();
-    expect(Object.fromEntries(host.resolve().map(({ occupant, mode }: any) => [occupant.id, mode]))).toEqual({ terminals: "strip", ask: "expanded" });
+    expect(Object.fromEntries(host.resolve().map(({ occupant, mode }: any) => [occupant.id, mode]))).toEqual({ ask: "expanded" });
     store.receive(bridge.closed("e1", 1, "f1", "answered", "op"));
     expect(controller.visible()).toBe(false);
-    expect(Object.fromEntries(host.resolve().map(({ occupant, mode }: any) => [occupant.id, mode]))).toEqual({ terminals: "expanded", ask: "hidden" });
+    expect(Object.fromEntries(host.resolve().map(({ occupant, mode }: any) => [occupant.id, mode]))).toEqual({ ask: "hidden" });
   });
 
   test("question step: two-line header (name, queue pill and dismiss, then the question first and the counter last), context, choices, Next", () => {
@@ -117,8 +111,7 @@ describe("the ask_user form as a dock occupant", () => {
     expect(preview?.args[1]).toBe(PRINT_CONTEXT);
     expect(ids(ask)).toEqual(expect.arrayContaining(["rpc-ask-dismiss", "rpc-ask-previous", "rpc-ask-next", "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-continue"]));
     expect(label(tree, "rpc-ask-dismiss")).toBe("Cancel blocking form");
-    // The terminals are a strip, not hidden, and the form is never taller than its room.
-    expect(ids(tree)).toContain("rpc-terminal-dock");
+    // The form is never taller than its room.
     expect(ask.styles.get("max_h")?.[0]).toBe(400);
     // Question label before the counter, as the accepted mockup orders the trail.
     const flat = texts(ask);

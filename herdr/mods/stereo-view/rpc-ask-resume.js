@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { Button, h_flex } from "gpui-base";
 import { askPalette } from "./rpc-ask-form.js";
 import { pendingQuestionsLabel } from "./rpc-ask-queue.js";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { rpcRowSurface } from "./rpc-turn-colors.js";
 

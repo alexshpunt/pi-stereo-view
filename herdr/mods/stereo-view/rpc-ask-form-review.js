@@ -5,7 +5,7 @@
 import { paintRole, roleControlHeight } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { hasOwn, hasText, isAnswered, isSkipped } from "./rpc-ask-form-model.js";
 import { imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 

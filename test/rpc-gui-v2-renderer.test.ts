@@ -8,8 +8,9 @@ import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-preview-history.ts";
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
+import { rpcActionColor } from "../herdr/mods/stereo-view/rpc-turn-colors.js";
 import { timestampLabel } from "../src/timestamp-label.ts";
-import { defaultTypography, Element, renderInHost, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, setUserScroll, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, renderInHost, rpcMountCommands, setHostTheme, setHostTypography, setNativeSummaryFit, setTextViewTypography, setRpcMountHost, setUserScroll, setAppTerminals, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import { guiV2RegressionSession } from "./fixtures/rpc-gui-v2-regression-session.ts";
 import { NOTICE_SAMPLES } from "./fixtures/rpc-notice-extension.ts";
 
@@ -137,6 +138,55 @@ async function finishFixtureLanding(view: any) {
 function open(tree: Element, id: string) {
   tree.byId(id).fire("on_click");
 }
+
+test.each(["Paper", "Ink"] as const)("live terminal action uses the same quiet icon treatment as its neighbors in %s", theme => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Run", turn: 1 },
+    { id: "shell", kind: "tool", name: "bash", status: "running", args: { command: "sleep 10" }, turn: 1,
+      result: { details: { herdrTerminal: "machine/t123" } } },
+  ];
+  setAppTerminals([{ address: "machine/t123", state: "live" }]);
+  const { draw, close } = renderSession(theme, 520, rows);
+  try {
+    const tree = draw();
+    const icons = ["rpc-terminal-shell", "rpc-jump-shell", "rpc-copy-shell"].map(id =>
+      [...tree.byId(id).walk()].find(node => node.kind === "svg")!);
+    for (const icon of icons) {
+      expect(icon.styles.get("text_color")).toEqual([rpcActionColor(themes[theme])]);
+      expect(icon.styles.get("size")).toEqual(icons[1]!.styles.get("size"));
+    }
+  } finally { close(); setAppTerminals(); }
+});
+
+test("bash terminal action follows the App's live snapshot and opens the native peek", () => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Run", turn: 1 },
+    { id: "shell", kind: "tool", name: "bash", status: "running", args: { command: "sleep 10" }, turn: 1,
+      result: { details: { herdrTerminal: "machine/t123" } } },
+  ];
+  setAppTerminals([{ address: "machine/t123", state: "live" }]);
+  const { draw, close } = renderSession("Paper", 520, rows);
+  try {
+    const present = (id: string) => [...draw().walk()].some(node => node.identifier === id);
+    open(draw(), "chat-work-work:human");
+    expect(present("rpc-terminal-shell")).toBe(true);
+    expect(present("chat-terminal-shell")).toBe(true);
+    rpcMountCommands.length = 0;
+    const stop = { stop_propagation() {} };
+    draw().byId("rpc-terminal-shell").fire("on_click", {}, stop);
+    draw().byId("chat-terminal-shell").fire("on_click", {}, stop);
+    expect(rpcMountCommands).toEqual([
+      { name: "terminal.peek", args: { terminal: "machine/t123" } },
+      { name: "terminal.peek", args: { terminal: "machine/t123" } },
+    ]);
+    const stale = draw().byId("rpc-terminal-shell");
+    setAppTerminals([{ address: "machine/t123", state: "finished" }]);
+    stale.fire("on_click", {}, stop);
+    expect(rpcMountCommands).toHaveLength(2);
+    expect(present("rpc-terminal-shell")).toBe(false);
+    expect(present("chat-terminal-shell")).toBe(false);
+  } finally { close(); setAppTerminals(); }
+});
 
 test.each([
   ["Worked tool", "rpc-preview-history", "rpc-tool-tool", "chat-tool-copy-tool"],
