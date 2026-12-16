@@ -85,10 +85,12 @@ def question(number: int, context: str = "") -> dict[str, Any]:
 def scenarios() -> list[tuple[str, list[dict[str, Any]]]]:
     short = "Six lines of context:\nFirst point.\nSecond point.\nThird point.\nFourth point.\nFifth point."
     long = "# Detailed spec\n\n| Key | Value |\n| --- | --- |\n| Render | Table marker |\n\n```js\nconst marker = 'code block';\n```\n\n" + "\n\n".join(f"Paragraph {i:03d}: The context must scroll independently of the answers." for i in range(1, 101))
+    stress = question(1, long)
+    stress["options"] = [{"value": f"choice-{i}", "label": f"Choice {i}"} for i in range(1, 21)]
     return [("short", [question(1, short), question(2)]), ("no-context", [question(1), question(2)]),
             ("long-markdown", [question(1, long), question(2)]),
             ("three", [question(1, short), question(2), question(3)]),
-            ("single-150ms", [question(1)])]
+            ("single-150ms", [question(1)]), ("stress", [stress, question(2)])]
 
 
 def wait_result(case: Case, flow: dict[str, Any], before: int, expected: list[str]) -> None:
@@ -113,14 +115,14 @@ def open_peek(case: Case, name: str, questions: list[dict[str, Any]]) -> tuple[d
         raise RuntimeError("The ask flow disappeared")
     case.await_labels(lambda labels: flow["flowId"] in labels.get("pi.ask.open", ""), "open form metadata")
     case.app.do("terminal.peek", terminal=case.terminal, view="ask", flowId=flow["flowId"])
-    require(case, "Alpha 1*")
+    require(case, "Choice 1" if name == "stress" else "Alpha 1*")
     snapshot(case, name)
     return flow, before
 
 
 def run_scenario(case: Case, name: str, questions: list[dict[str, Any]]) -> None:
     flow, before = open_peek(case, name, questions)
-    check(f"[{case.name}] {name}: context visibility", bool(case.uia("Question context")) == (name in ("short", "long-markdown", "three")))
+    check(f"[{case.name}] {name}: context visibility", bool(case.uia("Question context")) == (name in ("short", "long-markdown", "three", "stress")))
     if name == "long-markdown":
         context = require(case, "Question context")
         x, y = (context["left"] + context["right"]) // 2, (context["top"] + context["bottom"]) // 2
@@ -135,6 +137,24 @@ def run_scenario(case: Case, name: str, questions: list[dict[str, Any]]) -> None
         snapshot(case, "long-markdown-scrolled")
         require(case, "Gamma 1*")
         require(case, "Next")
+    if name == "stress":
+        peek = require(case, "Question peek")
+        first = require(case, "Choice 1")
+        footer = require(case, "Next")
+        check(f"[{case.name}] stress: footer inside peek", peek["top"] <= footer["top"] < footer["bottom"] <= peek["bottom"], footer)
+        x = (first["left"] + first["right"]) // 2
+        y = min(first["bottom"] - 1, max(first["top"] + 1, (first["top"] + first["bottom"]) // 2))
+        window = case.app.window
+        point = wintypes.POINT(x, y)
+        if window.owner(window.hwnd) != window.pid or not window.user.ClientToScreen(window.hwnd, ctypes.byref(point)):
+            raise RuntimeError("Refusing wheel input: test window ownership or coordinates failed")
+        window.post(0x0200, 0, x, y)
+        if not window.user.PostMessageW(window.hwnd, 0x020A, ((-720 & 0xFFFF) << 16), (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        time.sleep(1)
+        snapshot(case, "stress-scrolled")
+        after = case.uia("Choice 1")
+        check(f"[{case.name}] stress: option list scrolls", not after or after[0]["top"] < first["top"], {"before": first, "after": after})
     if name == "three":
         case.click_named("Alpha 1*")
         case.click_named("Q2")
