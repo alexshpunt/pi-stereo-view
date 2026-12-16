@@ -97,7 +97,7 @@ export function renderWorkWindow({ div, Button, Scrollbar }, state, { id, body, 
     .overflow_y_scroll().track_scroll(state.handle).child(body);
   if (typeof viewport.on_scroll_change === "function") viewport.on_scroll_change(geometry => state.observe(geometry));
 
-  const root = div().relative().w_full().min_w(0).child(viewport)
+  const root = div().id(`${scrollId}-root`).relative().w_full().min_w(0).child(viewport)
     .child(Scrollbar.vertical(scrollId).absolute().top_0().bottom_0().right_0()
       .w(SCROLLBAR_WIDTH).viewport_from_layout().mode("always"));
   if (!state.follow) {
