@@ -8,8 +8,8 @@ The App uses an allowlisted environment with private profile directories. The co
 
 - A CI-built Windows App containing the LPT-2904 peek-height change, and a matching real Linux Core binary. Fetch verified artifacts with `native-runner/scripts/fetch-build.mjs`; do not use a live App or Core.
 - Git checkouts of pi-agent-ide and pi-agent-ask containing commits `7941e68` and `36656b9` respectively. The archives below must be made from these exact commits; the runner checks their names, not their contents.
-- A Paste Composer checkout with `herdr/mods/paste-composer` and `createRpcComposer` RPC support, a Herdr orchestration extension directory, and a plugins snapshot containing `layouts/personal.json` and `mods/`. Package these from known revisions; record those revisions in the run evidence. Paste Composer is installed both in Stereo's private mod graph and as a separate App mod for the personal layout.
-- Node, npm, ImageMagick, Windows Python and an **absolute** executable path to pnpm on the worker. The private IDE and ask archives are installed with `pnpm install --frozen-lockfile`; the Stereo checkout uses `npm ci`. Network/package cache must support these installs.
+- A complete Paste Composer Pi package checkout with `herdr/mods/paste-composer` and `createRpcComposer` RPC support, a Herdr orchestration extension directory, and a plugins snapshot containing `layouts/personal.json` and `mods/`. Package these from known revisions; record those revisions in the run evidence. Paste Composer is installed both in Stereo's private mod graph and as a separate App mod for the personal layout.
+- Node, npm, ImageMagick, Windows Python and an **absolute** executable path to pnpm on the worker. The private IDE and ask archives are installed with `pnpm install --frozen-lockfile`; the Stereo and Paste checkouts use `npm ci`. Network/package cache must support these installs.
 
 ## Prepare and submit
 
@@ -33,7 +33,7 @@ PNPM=/absolute/path/on/worker/to/pnpm
 mkdir -p "$WORK"
 git -C "$IDE" archive --format=tar 7941e68 > "$WORK/ide-7941e68.tar"
 git -C "$ASK" archive --format=tar 36656b9 > "$WORK/ask-36656b9.tar"
-tar -C "$PASTE" -cf "$WORK/paste.tar" herdr/mods/paste-composer
+git -C "$PASTE" archive --format=tar HEAD > "$WORK/paste.tar"
 tar -C "$(dirname "$ORCH")" -cf "$WORK/orchestration.tar" "$(basename "$ORCH")"
 git -C "$PLUGINS" archive --format=tar HEAD layouts/personal.json mods > "$WORK/plugins.tar"
 ```

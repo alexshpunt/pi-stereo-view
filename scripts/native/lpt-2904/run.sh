@@ -14,6 +14,7 @@ main() {
     [[ -e $path ]] || { echo "Missing required input: $path" >&2; exit 66; }
   done
   [[ $pnpm = /* && -x $pnpm ]] || { echo 'PNPM_ABSOLUTE must be an absolute executable path' >&2; exit 64; }
+  [[ -f $paste/package.json && -f $paste/src/index.ts && -d $paste/herdr/mods/paste-composer ]] || { echo 'Paste must be a complete Pi package checkout, not just its App mod' >&2; exit 66; }
   app=$(realpath "$app"); core=$(realpath "$core"); paste=$(realpath "$paste"); orchestration=$(realpath "$orchestration")
   export TMPDIR="$PI_NATIVE_WSL_TMP"
   unset HERDR_NATIVE_SESSION_FIXTURE
@@ -25,6 +26,7 @@ main() {
   tar -xf "$ask_source" -C "$ask"
   (cd "$ide" && "$pnpm" install --frozen-lockfile)
   (cd "$ask" && "$pnpm" install --frozen-lockfile)
+  (cd "$paste" && npm ci)
   ln -s "$core" "$stand/bin/herdr-core"
   ln -s "$paste" "$stand/paste"
   cp -a "$orchestration" "$stand/pi-agent/extensions/herdr-orchestration"
