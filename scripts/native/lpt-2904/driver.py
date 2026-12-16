@@ -202,7 +202,11 @@ def run_case(theme: str) -> None:
         case.start_fresh()
         case.geometry()
         case.start_hub_probe()
-        for name, questions in scenarios():
+        available = scenarios()
+        selected = available if args.scenarios == "chain" else [(name, questions) for name, questions in available if name in args.scenarios.split(",")]
+        if not selected:
+            raise RuntimeError(f"No matching scenarios: {args.scenarios}")
+        for name, questions in selected:
             run_scenario(case, name, questions)
     except Exception as error:
         check(f"[{case.name}] native scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})

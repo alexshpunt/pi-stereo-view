@@ -46,6 +46,6 @@ main() {
   trap save EXIT
   bash scripts/native/lpt-2297/run.sh --out "$out" --app "$app" --stand "$stand" --ide "$ide" --ask "$ask" --paste "$paste" \
     --extension "$ide/integrations/herdr/src/index.ts" --desktop "$PI_NATIVE_DESKTOP" --pd-tool "$PI_NATIVE_DESKTOP_TOOL" --owner "${PI_WORKER_OWNER:-lpt-2904}" \
-    --themes paper,ink --sizes wide --driver "$repo/scripts/native/lpt-2904/driver.py"
+    --themes "${PI_LPT2904_THEMES:-paper,ink}" --sizes wide --scenarios "${PI_LPT2904_SCENARIOS:-chain}" --driver "$repo/scripts/native/lpt-2904/driver.py"
 }
 main "$@"
