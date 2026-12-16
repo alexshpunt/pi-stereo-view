@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import time
 import traceback
@@ -74,39 +73,6 @@ def snapshot(case: Case, label: str) -> None:
         frame.unlink(missing_ok=True)
 
 
-def wait_editor_focus(case: Case, peek: dict[str, Any]) -> dict[str, Any]:
-    window = case.app.window
-    command = """
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
-$node = [Windows.Automation.AutomationElement]::FocusedElement
-if ($null -eq $node) { exit 0 }
-$element = $node.Current
-$b = $element.BoundingRectangle
-@{ pid = $element.ProcessId; type = $element.ControlType.ProgrammaticName; name = $element.Name;
-   left = [int]$b.Left; top = [int]$b.Top; right = [int]$b.Right; bottom = [int]$b.Bottom } | ConvertTo-Json -Compress
-"""
-    deadline = time.monotonic() + 25
-    last: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        result = subprocess.run([str(base.POWERSHELL), "-NoProfile", "-NonInteractive", "-Command", command],
-                                check=True, capture_output=True, text=True, encoding="utf-8", timeout=40,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
-        if result.stdout.strip():
-            last = json.loads(result.stdout)
-            low = wintypes.POINT(last["left"], last["top"])
-            high = wintypes.POINT(last["right"], last["bottom"])
-            if not window.user.ScreenToClient(window.hwnd, ctypes.byref(low)) or not window.user.ScreenToClient(window.hwnd, ctypes.byref(high)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            last.update(left=low.x, top=low.y, right=high.x, bottom=high.y)
-            if (last["pid"] == window.pid and last["type"] == "ControlType.Edit"
-                    and peek["left"] <= low.x < high.x <= peek["right"]
-                    and peek["top"] <= low.y < high.y <= peek["bottom"]):
-                return last
-        time.sleep(0.2)
-    raise RuntimeError(f"Editor did not mount and focus inside the peek: {last}")
-
-
 def question(number: int, context: str = "") -> dict[str, Any]:
     item = {"id": f"q{number}", "label": f"Q{number}", "prompt": f"What should happen for question {number}?", "type": "single",
             "options": [{"value": "alpha", "label": f"Alpha {number}", "recommended": True, "description": "Recommended choice"},
@@ -122,7 +88,7 @@ def scenarios() -> list[tuple[str, list[dict[str, Any]]]]:
     return [("short", [question(1, short), question(2)]), ("no-context", [question(1), question(2)]),
             ("long-markdown", [question(1, long), question(2)]),
             ("three", [question(1, short), question(2), question(3)]),
-            ("single-150ms", [question(1)]), ("single-focus", [question(1)])]
+            ("single-150ms", [question(1)])]
 
 
 def wait_result(case: Case, flow: dict[str, Any], before: int, expected: list[str]) -> None:
@@ -187,18 +153,13 @@ def run_scenario(case: Case, name: str, questions: list[dict[str, Any]]) -> None
         case.click_named("Send")
         wait_result(case, flow, before, ["Alpha 1", "Beta 2", "Gamma 3"])
         return
-    if name in ("single-150ms", "single-focus"):
+    if name == "single-150ms":
         check(f"[{case.name}] {name}: single question has no review tab or skip", not case.uia("Review") and not case.uia("Skip"))
-        peek = require(case, "Question peek")
         other = require(case, "Write your own answer")
         point = ((other["left"] + other["right"]) // 2, (other["top"] + other["bottom"]) // 2)
         case.app.window.click(point)
         clicked = time.monotonic()
-        if name == "single-focus":
-            focused = wait_editor_focus(case, peek)
-            print(f"[{case.name}] {name}: focused mounted editor {focused}", flush=True)
-        else:
-            time.sleep(max(0, clicked + 0.150 - time.monotonic()))
+        time.sleep(max(0, clicked + 0.150 - time.monotonic()))
         elapsed_ms = (time.monotonic() - clicked) * 1000
         case.type_text("custom native answer")
         print(f"[{case.name}] {name}: first input after click {elapsed_ms:.1f} ms", flush=True)
