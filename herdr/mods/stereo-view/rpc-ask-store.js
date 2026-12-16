@@ -105,6 +105,7 @@ export class AskStore {
     /** The background queue is put aside (LPT-2300): its forms stay, but they do not take the surface. */
     this.aside = false;
     this.flows = new Map();
+    this.owners = new Map();
     /** Closed flows this view saw, newest last: flowId -> { outcome, opId }. */
     this.closed = new Map();
     this.desynced = false;
@@ -120,6 +121,13 @@ export class AskStore {
   receive(record) {
     if (!record || typeof record !== "object" || record.v !== 1 || typeof record.type !== "string") return false;
     switch (record.type) {
+      case "ask.owner": {
+        if (typeof record.flowId !== "string" || typeof record.owned !== "boolean" || typeof record.claimed !== "boolean") return false;
+        const previous = this.owners.get(record.flowId);
+        if (previous?.owned === record.owned && previous?.claimed === record.claimed) return false;
+        this.owners.set(record.flowId, { owned: record.owned, claimed: record.claimed });
+        return this.#bump();
+      }
       case "ask.state": return this.#state(record);
       case "ask.snapshot": return this.#snapshot(record);
       case "ask.flow": return this.#change(record, () => {
@@ -131,6 +139,7 @@ export class AskStore {
       case "ask.closed": return this.#change(record, () => {
         if (typeof record.flowId !== "string" || !OUTCOMES.has(record.outcome)) return false;
         this.flows.delete(record.flowId);
+        this.owners.delete(record.flowId);
         this.closed.set(record.flowId, { outcome: record.outcome, ...(typeof record.opId === "string" ? { opId: record.opId } : {}) });
         while (this.closed.size > LIMITS.flows) this.closed.delete(this.closed.keys().next().value);
         return true;
@@ -154,12 +163,14 @@ export class AskStore {
     if (typeof record.epoch !== "string" || !record.epoch || !Number.isSafeInteger(record.seq) || record.seq < 0 || !Array.isArray(record.flows)) return false;
     this.subscribed = true;
     this.hubConnected = true;
+    this.snapshotRevision = (this.snapshotRevision ?? 0) + 1;
     this.epoch = record.epoch;
     this.seq = record.seq;
     this.session = typeof record.session === "string" ? record.session : null;
     this.aside = record.aside === true;
     this.desynced = false;
     this.flows = new Map();
+    this.owners.clear();
     for (const raw of record.flows.slice(0, LIMITS.flows)) {
       const flow = sanitizeFlow(raw);
       if (flow) this.flows.set(flow.flowId, flow);

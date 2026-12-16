@@ -45,8 +45,9 @@ export class AskFormController {
    *   `editorHost.create` makes the text state of the in-form editor (a native Textarea in the view); without one a text
    *   target can still be written with `setEditorText`, so tests and a host that edits elsewhere (slice E) need no state.
    */
-  constructor({ store, call, wake, after = (ms, task) => setTimeout(task, ms), behaviour = {}, writable = () => true, editorHost, images, contexts }) {
+  constructor({ store, call, wake, after = (ms, task) => setTimeout(task, ms), behaviour = {}, writable = () => true, selectedFlow, editorHost, images, contexts }) {
     this.store = store;
+    this.selectedFlow = selectedFlow;
     /** Only the view that owns the composer may write (draft, submit, cancel); another view only shows the form. */
     this.writable = writable;
     this.call = call;
@@ -81,7 +82,7 @@ export class AskFormController {
 
   /** The flow that owns the surface, or the last one while the view's socket is down. */
   flow() {
-    const open = this.queue.front();
+    const open = this.selectedFlow ? this.store.get(this.selectedFlow()) : this.queue.front();
     if (open) return this.retained = open;
     // The relay was lost: the store forgot its flows until the next snapshot. Keep showing the last picture, honestly stale.
     if (this.retained && !this.store.ready && !this.finished.has(this.retained.flowId)) return this.retained;

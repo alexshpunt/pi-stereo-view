@@ -1,0 +1,58 @@
+import { describe, expect, test } from "vitest";
+// @ts-expect-error The Herdr mod ships as JavaScript.
+import { openAskNavigation, adjacentAsk, askAfterClose } from "../herdr/mods/stereo-view/rpc-ask-navigation.js";
+
+const form = (flowId: string, createdAt: number, title = flowId) => ({ flowId, createdAt, title, questions: 1, background: true });
+const terminal = (address: string, forms: unknown[]) => ({ address, labels: { "pi.ask.open": JSON.stringify({ version: 1, forms }) } });
+const item = (terminal: string, flowId: string, createdAt: number, title = flowId) => ({ terminal, flowId, title, createdAt });
+
+describe("open ask navigation", () => {
+  test("puts the current terminal first, then other terminals in host order, sorting forms by time and id", () => {
+    const terminals = [terminal("other", [form("c", 1)]), terminal("current", [form("z", 4), form("b", 2), form("a", 2)]), terminal("last", [form("d", 0)])];
+    expect(openAskNavigation(terminals, "current")).toEqual([
+      item("current", "a", 2), item("current", "b", 2), item("current", "z", 4), item("other", "c", 1), item("last", "d", 0),
+    ]);
+    expect(openAskNavigation(terminals, "missing")[0]).toEqual(item("other", "c", 1));
+  });
+
+  test("ignores malformed labels and entries without losing valid forms", () => {
+    const terminals = [null, {}, { address: "bad", labels: { "pi.ask.open": "{" } },
+      { address: "v2", labels: { "pi.ask.open": JSON.stringify({ version: 2, forms: [form("x", 0)] }) } },
+      terminal("ok", [null, {}, form("good", 3), { flowId: "", createdAt: 0 }, { flowId: "bad", createdAt: "0" }])];
+    expect(openAskNavigation(terminals, "ok")).toEqual([item("ok", "good", 3)]);
+    expect(openAskNavigation(null, "ok")).toEqual([]);
+  });
+
+  test("uses published ISO timestamps and the sidebar's full-tree ordering when present", () => {
+    const timestamp = "2026-12-15T20:00:00.000Z";
+    const fallback = [terminal("a", [{ flowId: "one", createdAt: timestamp, title: "First" }])];
+    expect(openAskNavigation(fallback, "a")).toEqual([{ terminal: "a", flowId: "one", title: "First", createdAt: timestamp }]);
+    const tree = { version: 1, forms: [
+      { kind: "ask", terminal: "b", flowId: "two", title: "Second", createdAt: timestamp },
+      { kind: "review", terminal: "a", flowId: "ignored", title: "Review", createdAt: timestamp },
+      { kind: "ask", terminal: "a", flowId: "one", title: "First", createdAt: timestamp },
+    ] };
+    expect(openAskNavigation(fallback, "a", tree).map((entry: { flowId: string }) => entry.flowId)).toEqual(["two", "one"]);
+    expect(openAskNavigation(fallback, "a", { version: 1, forms: [] })).toEqual([]);
+    expect(openAskNavigation(fallback, "a", { version: 2, forms: tree.forms })).toEqual([]);
+  });
+
+  test("arrows follow any supplied order without wrapping and distinguish identical flow IDs in different terminals", () => {
+    const list = [item("a", "same", 1), item("b", "same", 2), item("c", "last", 3)];
+    expect(adjacentAsk(list, list[1], -1)).toEqual(list[0]);
+    expect(adjacentAsk(list, list[1], 1)).toEqual(list[2]);
+    expect(adjacentAsk(list, list[0], -1)).toBeNull();
+    expect(adjacentAsk(list, list[2], 1)).toBeNull();
+    expect(adjacentAsk(list, item("missing", "same", 0), 1)).toBeNull();
+    expect(adjacentAsk(list, list[1], 0)).toBeNull();
+  });
+
+  test("after close chooses the next surviving snapshot entry, else the nearest previous one", () => {
+    const snapshot = [item("a", "first", 1), item("b", "closed", 2), item("c", "gone", 3), item("d", "next", 4)];
+    const updated = [item("new", "new", 0), item("d", "next", 4, "updated"), snapshot[0]];
+    expect(askAfterClose(snapshot, updated, snapshot[1])).toEqual(updated[1]);
+    expect(askAfterClose(snapshot, [snapshot[0]], snapshot[1])).toEqual(snapshot[0]);
+    expect(askAfterClose(snapshot, [], snapshot[1])).toBeNull();
+    expect(askAfterClose(snapshot, updated, item("x", "unknown", 0))).toBeNull();
+  });
+});
