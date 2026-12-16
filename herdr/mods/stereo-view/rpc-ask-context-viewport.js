@@ -43,7 +43,24 @@ export function contextViewport(ctx, question, id) {
     if (measured.content !== undefined && measured.viewport !== undefined) ctx.reportContextHeight?.(measured.content, measured.viewport);
   };
   const measuredContent = div().id(`${id}-content`).w_full().min_w(0).on_size_change(size => report("content", size)).child(content);
-  const scroll = div().id(id).w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll()
+  const scroll = ctx.track(div().id(id).w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll(), id)
+    .accessibility_label("Question context")
+    .focus_visible(el => el.border_1().border_color(ctx.ring.accent))
+    .on_key_down((event, cx) => {
+      const key = String(event.keystroke ?? event.key ?? "").toLowerCase();
+      const current = contextScroll.offset();
+      const page = contextScroll.viewport_size().height;
+      const max = Math.max(0, contextScroll.content_size().height - page);
+      const steps = { up: -ctx.lineHeight, down: ctx.lineHeight, pageup: -page, pagedown: page };
+      let next;
+      if (key === "home") next = 0;
+      else if (key === "end") next = max;
+      else if (Object.hasOwn(steps, key)) next = current.y + steps[key];
+      else { ctx.keys?.()(event, cx); return; }
+      contextScroll.set_offset({ x: current.x, y: Math.min(max, Math.max(0, next)) });
+      cx.stop_propagation();
+      controller.after(0, () => controller.wake());
+    })
     .on_size_change(size => report("viewport", size))
     .on_scroll_wheel(() => controller.after(0, () => controller.wake()))
     .track_scroll(contextScroll).pr(APP_SCROLLBAR_GUTTER).child(measuredContent);

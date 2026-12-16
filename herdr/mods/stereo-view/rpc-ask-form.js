@@ -91,7 +91,7 @@ export function askFocusKeys(flow) {
     "rpc-ask-continue", "rpc-ask-cancel", "rpc-ask-submit", "rpc-ask-check", "rpc-ask-save", "rpc-ask-save-next", "rpc-ask-own-edit",
     "rpc-ask-comment-submit", "rpc-ask-comment-cancel", "rpc-ask-editor",
     // Slice C: the context window's Open button, and the image controls of the editor in view.
-    "rpc-ask-context-open", ...askImageKeys(), ...(flow.images ?? []).map(image => reviewImageKey(image.id)),
+    "rpc-ask-context-open", "rpc-ask-context-reader", ...askImageKeys(), ...(flow.images ?? []).map(image => reviewImageKey(image.id)),
     // The options and the "Write your own" row after them; a note button for every option.
     ...Array.from({ length: options + 1 }, (_, index) => `rpc-ask-option-${index}`),
     ...Array.from({ length: options }, (_, index) => `rpc-ask-option-note-${index}`),
@@ -428,7 +428,7 @@ export class AskFormOccupant {
       body = v_flex().id("rpc-ask-review").relative().w_full().flex_shrink(1).min_h(0).pt(PEEK.top)
         .child(div().id("rpc-ask-review-scroll").w_full().min_h(0).flex_1().overflow_y_scroll().track_scroll(this.reviewScroll).child(list))
         .child(Scrollbar.vertical("rpc-ask-review-scroll").absolute().inset_0().viewport_from_layout().mode("hover"));
-    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_shrink(1).min_h(0).pt(contextTopGap);
+    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_1().min_h(0).pt(contextTopGap);
     root.child(body);
     const status = this.status(form, ctx, text);
     const footer = v_flex().id("rpc-ask-footer").w_full().flex_none().pt(PEEK.footerGap)
