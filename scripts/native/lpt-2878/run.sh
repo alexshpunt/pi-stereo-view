@@ -30,7 +30,7 @@ main() {
   save() {
     local status=$?
     if [[ -d $out ]]; then
-      for path in native asserts.json asserts.log driver.log driver.stdout.txt driver.stderr.txt paper-wide/uia-failure.json paper-wide/uia-ready.json; do
+      for path in native crops asserts.json asserts.log driver.log driver.stdout.txt driver.stderr.txt paper-wide ink-wide; do
         if [[ -e $out/$path ]]; then mkdir -p "$PI_NATIVE_RESULT_DIR/$(dirname "$path")"; cp -a "$out/$path" "$PI_NATIVE_RESULT_DIR/$path"; fi
       done
     fi

@@ -64,12 +64,13 @@ def run_case(theme: str) -> None:
         second.session = f"{args.runtime}/sessions/{second.name}.jsonl"
         second.probe_log = f"{args.guest_output}/{second.name}-hub.jsonl"
         base.wsl("sh", "-c", 'cp "$1" "$2"', "sh", f"{args.runtime}/seed.jsonl", second.session)
-        case.app.do("space.new", name="Second ask form", tab="Ask", machine="", folder=f"{args.runtime}/work/preview",
+        second_space = f"Second ask form {theme}"
+        case.app.do("space.new", name=second_space, tab="Ask", machine="", folder=f"{args.runtime}/work/preview",
                     argv=[args.pi, "--session", second.session, "--model", "lpt2253/scripted"])
         deadline = time.monotonic() + capture.STARTUP_SECONDS
         while time.monotonic() < deadline:
             world = case.app.call("ls")
-            terminals = [term for space in world["spaces"] if space["name"] == "Second ask form"
+            terminals = [term for space in world["spaces"] if space["name"] == second_space
                          for tab in space["tabs"] for term in tab["terminals"]]
             if len(terminals) == 1:
                 second.pane, second.terminal = terminals[0]["pane"], terminals[0]["terminal"]
