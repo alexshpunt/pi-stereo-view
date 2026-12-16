@@ -1785,60 +1785,18 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
   } finally { clock.mockRestore(); close(); }
 });
 
-test("pending Questions stays in the reserved lane and reopens the panel", () => {
+test("pending questions do not restore the removed dock or toggle", () => {
   const { draw, view, close } = renderSession("Paper", 520, [{ id: "human", kind: "user", text: "Hello", turn: 1 }]);
-  const pathTo = (root: Element, id: string): Element[] | undefined => {
-    if (root.identifier === id) return [root];
-    for (const child of root.nodes) {
-      if (!(child instanceof Element)) continue;
-      const path = pathTo(child, id);
-      if (path) return [root, ...path];
-    }
-  };
-  const numberStyle = (node: Element, name: string) => {
-    const value = node.styles.get(name)?.[0];
-    expect(typeof value).toBe("number");
-    return value as number;
-  };
-  let now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
-  let frame = () => {};
-  view.cx.timer.after = (_delay: number, callback: () => void) => { frame = callback; };
   try {
-    const questions = Array.from({ length: 100 }, (_, i) => ({
-      id: `q${i}`, label: `Question ${i}`, prompt: "Choose", type: "single", options: [{ value: "yes", label: "Yes" }],
-    }));
     view.asks.receive({ v: 1, at: 5000, type: "ask.state", connected: true });
     view.asks.receive({ v: 1, at: 5000, type: "ask.snapshot", epoch: "e1", seq: 0, session: "s1", aside: false,
-      flows: [{ flowId: "f1", toolCallId: "call-1", createdAt: 1000, revision: 1, questions }] });
+      flows: [{ flowId: "f1", toolCallId: "call-1", createdAt: 1000, revision: 1,
+        questions: [{ id: "q1", label: "Question", prompt: "Choose", type: "single", options: [{ value: "yes", label: "Yes" }] }] }] });
     view.syncDock();
-    draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
-    now += 320;
-    frame();
-    const tree = draw();
-    const split = view.splitLayout();
-    expect(split.open).toBe(false);
-    const historyPath = pathTo(tree, "rpc-activity-toggle")!;
-    const questionsPath = pathTo(tree, "rpc-questions-toggle")!;
-    const historyBox = historyPath.at(-2)!;
-    const questionsBox = questionsPath.at(-2)!;
-    const viewportPath = pathTo(tree, "rpc-preview-history-viewport")!;
-    const chatColumn = [...viewportPath].reverse().find(node => typeof node.styles.get("w")?.[0] === "number")!;
-    const left = numberStyle(questionsBox, "left");
-    const width = numberStyle(questionsBox, "size");
-    expect(left).toBe(numberStyle(historyBox, "left"));
-    expect(numberStyle(questionsBox, "top")).toBe(numberStyle(historyBox, "size"));
-    expect(left).toBeGreaterThan(numberStyle(chatColumn, "w"));
-    expect(left + width).toBeLessThan(split.chatWidth);
-    const badge = [...questionsPath.at(-1)!.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
-    expect(badge).toContain("99+");
-    questionsPath.at(-1)!.fire("on_click", {}, { stop_propagation() {} });
-    now += 320;
-    frame();
-    expect(view.splitLayout().open).toBe(true);
-    expect(pathTo(draw(), "rpc-ask-form")).toBeDefined();
-    expect(pathTo(draw(), "rpc-questions-toggle")).toBeUndefined();
-  } finally { clock.mockRestore(); close(); }
+    const nodes = [...draw().walk()];
+    expect(nodes.some(node => node.identifier === "rpc-questions-toggle")).toBe(false);
+    expect(nodes.some(node => node.identifier === "rpc-ask-form")).toBe(false);
+  } finally { close(); }
 });
 
 const appearance = [

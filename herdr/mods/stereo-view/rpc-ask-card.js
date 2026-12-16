@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { Button, h_flex } from "gpui-base";
 import { askPalette, ASK_PALETTES } from "./rpc-ask-form.js";
-import { focusRing } from "./rpc-terminal-dock.js";
+import { focusRing } from "./rpc-focus-ring.js";
 import { paintRole, roleControlHeight } from "./rpc-typography.js";
 
 // The question mark tracks the cap height of the adjacent body text.
