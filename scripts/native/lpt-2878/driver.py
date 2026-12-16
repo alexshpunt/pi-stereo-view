@@ -103,9 +103,7 @@ def run_case() -> None:
         case.click_named("Next")
         require_control(case, "Submit answers*")
         case.click_named("Submit answers*")
-        require_control(case, "Confirm submit*")
-        case.shot("peek-confirm", full=True)
-        case.click_named("Confirm submit*")
+        require_control(case, "Second 24 labels*")
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
             if case.hub_closed(flow["flowId"]) and len(case.ask_results()) > results_before:
