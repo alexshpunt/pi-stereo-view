@@ -97,7 +97,7 @@ function brokerFor(rows: HistoryRow[], completeHistory = false) {
     },
   };
   return {
-    stream, diagnostics,
+    stream, diagnostics, send,
     publish() {
       send({ type: "reset" });
       send({ type: "rows", at: 0, rows: rows.map(wireRow) });
@@ -122,7 +122,7 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   const zoom = view.type.zoom;
   tree.byId("rpc-history-area").fire("on_size_change", { width: (paneWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
   broker.publish();
-  return { rows, view, draw, diagnostics: broker.diagnostics, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
+  return { rows, view, draw, send: broker.send, diagnostics: broker.diagnostics, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
 
 async function finishFixtureLanding(view: any) {
@@ -187,6 +187,42 @@ test("bash terminal action follows the App's live snapshot and opens the native 
     expect(rpcMountCommands).toHaveLength(2);
     expect(present("rpc-terminal-shell")).toBe(false);
     expect(present("chat-terminal-shell")).toBe(false);
+    setAppTerminals([{ address: "other/t123", state: "live" }]);
+    expect(present("rpc-terminal-shell")).toBe(false);
+    expect(present("chat-terminal-shell")).toBe(false);
+    stale.fire("on_click", {}, stop);
+    expect(rpcMountCommands).toHaveLength(2);
+  } finally { close(); setAppTerminals(); setRpcMountHost(); }
+});
+
+test("a live process does not restore the retired Processes dock", () => {
+  setAppTerminals([{ address: "machine/t123", state: "live" }]);
+  const { draw, send, close } = renderSession("Paper", 520);
+  try {
+    // A stale broker can still send the former terminal feed during an upgrade.
+    send({ v: 1, type: "terminal.snapshot", generation: "fixture", seq: 0,
+      items: [{ id: "legacy", status: "running", background: true, startedAt: 1, command: "sleep 10" }] });
+    const nodes = [...draw().walk()];
+    expect(nodes.some(node => node.identifier === "rpc-terminal-dock-toggle")).toBe(false);
+  } finally { close(); setAppTerminals(); }
+});
+
+test("finished bash output stays readable without a terminal action", async () => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", text: "Run", turn: 1 },
+    { id: "shell", kind: "tool", name: "bash", status: "completed", args: { command: "echo done" }, turn: 1,
+      result: { content: [{ type: "text", text: "finished-output-marker" }], details: { herdrTerminal: "t123" } } },
+  ];
+  setRpcMountHost({ machine: "machine" });
+  setAppTerminals([{ address: "machine/t123", state: "finished" }]);
+  const { draw, drain, close } = renderSession("Paper", 520, rows);
+  try {
+    open(draw(), "chat-work-work:human");
+    open(draw(), "rpc-tool-shell");
+    await drain();
+    const tree = draw();
+    expect(tree.snapshot()).toContain("finished-output-marker");
+    expect([...tree.walk()].some(node => ["rpc-terminal-shell", "chat-terminal-shell"].includes(String(node.identifier)))).toBe(false);
   } finally { close(); setAppTerminals(); setRpcMountHost(); }
 });
 
