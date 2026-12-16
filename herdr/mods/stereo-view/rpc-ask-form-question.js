@@ -22,6 +22,7 @@ const SMALL_CONTROL = 24;
 const PROMPT_ROW = 28; // the row of the prompt keeps the height of the note button
 const PROMPT_TOP = 4;
 const PEEK_LINES = 3;
+export const PEEK_CONTEXT_GAP = 14;
 const PEEK_INSET = { x: 8, y: 4 };
 const NOTE_LINES = 2;
 const CUSTOM_LINES = 3;
@@ -85,7 +86,7 @@ function notePreview(ctx, note) {
  */
 export function questionBody(ctx, question) {
   if (ctx.placement === "peek") {
-    const column = v_flex().w_full().min_w(0).min_h(0).gap(14);
+    const column = v_flex().w_full().min_w(0).min_h(0).gap(PEEK_CONTEXT_GAP);
     const context = contextPeek(ctx, question);
     if (context) column.child(context);
     const key = `${ctx.flow.flowId}\u0000${question.id}`;

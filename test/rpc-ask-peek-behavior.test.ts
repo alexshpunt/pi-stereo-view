@@ -55,9 +55,9 @@ describe("ask form in the peek", () => {
     expect(heights).toEqual([]);
     measure("rpc-ask-context-reader", 80);
     measure("rpc-ask-context-reader-content", 200);
-    expect(heights.at(-1)).toBe(575);
+    expect(heights.at(-1)).toBe(589);
     measure("rpc-ask-context-reader-content", 300);
-    expect(heights.at(-1)).toBe(675);
+    expect(heights.at(-1)).toBe(689);
   });
   test("question tabs navigate and mark an answered question; Review retains the chosen answer", () => {
     const { draw, controller } = setup();

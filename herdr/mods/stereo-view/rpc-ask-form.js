@@ -21,7 +21,7 @@ import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
-import { choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
+import { PEEK_CONTEXT_GAP, choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
 import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
@@ -363,6 +363,7 @@ export class AskFormOccupant {
     const { flow, form, controller, t, text, palette } = ctx;
     const multi = flow.questions.length > 1;
     const step = form.step;
+    const contextTopGap = multi && !onReview && question?.context?.trim() ? PEEK_CONTEXT_GAP : 0;
     const key = `${flow.flowId}\u0000${step}`;
     this.peekMeasurements ??= new Map();
     let measurements = this.peekMeasurements.get(key);
@@ -373,13 +374,13 @@ export class AskFormOccupant {
     const report = () => {
       if (this.controller.form()?.flowId !== flow.flowId || this.controller.form()?.step !== step) return;
       if ([measurements.footer, measurements.body, measurements.context].some(value => value === undefined)) return;
-      ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context);
+      ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap);
     };
     ctx.peekOptionHover = this.peekOptionHover;
     ctx.setPeekOptionHover = index => { if (this.peekOptionHover !== index) { this.peekOptionHover = index; controller.wake(); } };
     ctx.reportQuestionHeight = height => { measurements.body = height; report(); };
     // Context's natural content plus the viewport's vertical padding and the gap before the question.
-    ctx.reportContextHeight = content => { measurements.context = content + 20 + 14; report(); };
+    ctx.reportContextHeight = content => { measurements.context = content + 20 + PEEK_CONTEXT_GAP; report(); };
     ctx.peekAdvance = () => {
       if (!controller.canAct()) return;
       if (!multi && !onReview) controller.go(reviewStep(flow));
@@ -425,7 +426,7 @@ export class AskFormOccupant {
       body = v_flex().id("rpc-ask-review").relative().w_full().flex_shrink(1).min_h(0).pt(PEEK.top)
         .child(div().id("rpc-ask-review-scroll").w_full().min_h(0).flex_1().overflow_y_scroll().track_scroll(this.reviewScroll).child(list))
         .child(Scrollbar.vertical("rpc-ask-review-scroll").absolute().inset_0().viewport_from_layout().mode("hover"));
-    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_shrink(1).min_h(0);
+    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_shrink(1).min_h(0).pt(contextTopGap);
     root.child(body);
     const status = this.status(form, ctx, text);
     const footer = v_flex().id("rpc-ask-footer").w_full().flex_none().pt(PEEK.footerGap)
