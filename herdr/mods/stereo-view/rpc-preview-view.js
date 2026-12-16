@@ -3426,9 +3426,10 @@ export class RpcPreviewView {
     if (row.kind !== "tool" || row.name !== "ask_user" || !row.callId || this.askForm.stale) return undefined;
     const flow = this.asks.get(`tool:${row.callId}`);
     if (!flow || flow.toolCallId !== row.callId || this.askForm.finished.has(flow.flowId)) return undefined;
-    const open = this.askForm.flow()?.flowId === flow.flowId;
+    // Activity no longer has a single selected form: every live question has its own peek.
+    const open = !!this.activity || this.askForm.flow()?.flowId === flow.flowId;
     const askStatus = flow.background && this.asks.aside ? "aside" : !open ? "queued"
-      : this.panelFolded ? "Waiting for your answer" : flow.background ? "waiting" : "reply required";
+      : !this.activity && this.panelFolded ? "Waiting for your answer" : flow.background ? "waiting" : "reply required";
     return { ...row, askStatus, status: open ? "running" : "queued", hint: flow.title ?? "Questions" };
   }
 

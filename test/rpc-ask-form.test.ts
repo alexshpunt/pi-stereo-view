@@ -15,7 +15,11 @@ import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
 vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
-vi.mock("herdr", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).host);
+const placement = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+vi.mock("herdr", async () => {
+  const { host } = await import("./fixtures/rpc-gui-v2-renderer-host.ts");
+  return { ...host, props: () => ({ ...host.props(), ...placement.value }) };
+});
 
 const paper = { background: "#ffffff", surface: "#ffffff", foreground: "#1b1b1e", raised: "#f6f6f6",
   muted: "#69696a", dim: "#7f7f81", hover: "#0000000c", border: "#00000017", accent: "#1f62d0",
@@ -33,7 +37,7 @@ const PRINT = bridge.flow("f1", {
 });
 
 beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(paper, 520); setHostTypography({ ...defaultTypography, zoom: 1 }); });
-afterEach(() => { setHostTypography(); vi.unstubAllGlobals(); });
+afterEach(() => { placement.value = {}; setHostTypography(); vi.unstubAllGlobals(); });
 
 const texts = (tree: Element) => [...tree.walk()]
   .filter(node => !String(node.identifier ?? "").startsWith("rpc-ask-crumb-measure-"))
@@ -438,7 +442,8 @@ describe("the ask_user form as a dock occupant", () => {
 });
 
 // The real view with a fake broker socket: records arrive as lines, requests leave through `write`.
-function liveView() {
+function liveView(mode: "activity" | "peek" = "activity") {
+  placement.value = mode === "peek" ? { overlay: "terminal-peek", peekView: "ask", flowId: "f1" } : {};
   setHostTheme(paper, 520);
   let receive: (line: string) => void = () => { throw new Error("The view did not attach"); };
   const written: any[] = [];
@@ -446,7 +451,7 @@ function liveView() {
   const view = new RpcPreviewView(viewContext(), () => stream, { get: () => "" }, () => true);
   const send = (packet: object) => receive(JSON.stringify(packet));
   const draw = (): Element => view.render();
-  draw().byId("rpc-history-area").fire("on_size_change", { width: 640 + 8 + 520, height: 800 });
+  if (mode !== "peek") draw().byId("rpc-history-area").fire("on_size_change", { width: 640 + 8 + 520, height: 800 });
   send({ type: "reset" });
   send({ type: "rows", at: 0, rows: [] });
   send({ type: "ready", count: 0, display: defaults, composer: { writable: true } });
@@ -454,7 +459,7 @@ function liveView() {
 }
 
 describe("the form in the real view", () => {
-  test("Activity identifies live asks by call ID and keeps a queued receipt distinct from a required reply", () => {
+  test("Activity identifies live asks by call ID and distinguishes a background ask from a required reply", () => {
     const { send, draw } = liveView();
     const rows = [
       { id: "queued-call", kind: "tool", name: "ask_user", callId: "same-title-1", status: "completed", hint: "title: Opening plan", durationMs: 42, turn: 1 },
@@ -468,39 +473,40 @@ describe("the form in the real view", () => {
     send({ type: "ready", count: rows.length, display: defaults, composer: { writable: true } });
     send(bridge.state(true));
     send(bridge.snapshot("e1", 0, [queued, blocking]));
-    draw().byId("rpc-ask-fold").fire("on_click");
-    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · queued · Opening plan");
-    expect(label(draw(), "rpc-tool-blocking-call")).toContain("ask_user · Waiting for your answer · Opening plan");
+    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · waiting · Opening plan");
+    expect(label(draw(), "rpc-tool-blocking-call")).toContain("ask_user · reply required · Opening plan");
     expect(label(draw(), "rpc-tool-old-call")).toContain("ask_user · Done · title: Opening plan");
     send(bridge.closed("e1", 1, blocking.flowId, "answered"));
-    draw().byId("rpc-ask-fold").fire("on_click");
-    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · Waiting for your answer · Opening plan");
+    expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · waiting · Opening plan");
   });
 
-  test("the composer gives a docked question the available height without taking room from terminal-only docks", () => {
+  test("the dock height budget expands for a question and releases history while answering", () => {
     vi.stubGlobal("window", { ...windowHost, viewport_size: () => ({ width: 1280, height: 930 }) });
-    const { view, send, draw } = liveView();
+    const { view, draw } = liveView();
+    const { host, store } = form();
+    view.dockHost = host;
+    store.receive(bridge.closed("e1", 1, "f1", "answered"));
     setHostTheme(paper, 280);
     draw().byId("rpc-history-area").fire("on_size_change", { width: 600, height: 600 });
     let answering = false;
     view.composer = { answering: () => answering, render: () => null };
     expect(view.dockMaxHeight("activity")).toBe(300);
-    send(bridge.state(true));
-    send(bridge.snapshot("e1", 0, [PRINT]));
-    expect(draw().byId("rpc-ask-form").styles.get("max_h")?.[0]).toBe(428);
+    store.receive(bridge.snapshot("e2", 0, [PRINT]));
+    expect(view.dockMaxHeight("activity")).toBe(446);
     answering = true;
-    expect(draw().byId("rpc-ask-form").styles.get("max_h")?.[0]).toBe(582);
-    send(bridge.changed("e1", 1, { ...PRINT, background: true }));
-    expect(draw().byId("rpc-ask-form").styles.get("max_h")?.[0]).toBe(560);
+    expect(view.dockMaxHeight("activity")).toBe(600);
+    store.receive(bridge.changed("e2", 1, { ...PRINT, background: true }));
+    expect(view.dockMaxHeight("activity")).toBe(600);
   });
 
-  test("the body scrolls to padding before its fixed footer and fades only the clipped edge", () => {
-    const { view, send, draw } = liveView();
-    send(bridge.state(true));
-    send(bridge.snapshot("e1", 0, [PRINT]));
+  test("the dock body scrolls to padding before its fixed footer and fades only the clipped edge", () => {
+    const { view } = liveView();
+    const { occupant, draw, ctx } = form();
+    const { paintOverflowFade, paintTopScrollFade } = view.dockContext("activity", paper);
+    Object.assign(ctx, { paintOverflowFade, paintTopScrollFade });
     let y = 0;
     let contentHeight = 100;
-    Object.assign(view.askOccupant.bodyScroll, {
+    Object.assign(occupant.bodyScroll, {
       viewport_size: () => ({ width: 256, height: 100 }),
       content_size: () => ({ width: 256, height: contentHeight }),
       offset: () => ({ x: 0, y }),
@@ -514,28 +520,26 @@ describe("the form in the real view", () => {
       expect(clip.byId("rpc-ask-body-end-space").styles.get("h")?.[0]).toBe(12);
       return ids(clip).filter(id => String(id).startsWith("rpc-ask-body-fade-"));
     };
-    view.syncDock();
+    occupant.syncBodyScroll();
     expect(scrollParts()).toEqual([]);
     contentHeight = 180;
-    view.syncDock();
+    occupant.syncBodyScroll();
     expect(scrollParts()).toEqual(["rpc-ask-body-fade-bottom"]);
     y = 80;
-    view.syncDock();
+    occupant.syncBodyScroll();
     expect(scrollParts()).toEqual(["rpc-ask-body-fade-top"]);
     const topFade = draw().byId("rpc-ask-body-fade-top");
     expect(topFade.styles.get("h")).toEqual(view.topHistoryFade(paper).styles.get("h"));
   });
-  test("a flow from the hub opens the form in the panel, or in Chat when the panel cannot open; its answer leaves as an ask request", async () => {
-    const { view, send, draw, written } = liveView();
+  test("an owned ask peek renders its targeted flow and sends a draft to the hub", () => {
+    const { send, draw, written } = liveView("peek");
     send(bridge.state(true));
-    send(bridge.snapshot("e1", 0, [PRINT]));
-    view.syncDock();
-    let tree = draw();
+    send(bridge.snapshot("e1", 0, [PRINT, bridge.flow("other")]));
+    send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    const tree = draw();
     expect(ids(tree)).toContain("rpc-ask-form");
-    expect(ids(tree)).not.toContain("rpc-dock-activity");
-    tree.byId("rpc-history-area").fire("on_size_change", { width: 600, height: 800 });
-    tree = draw();
-    expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-dock-chat", "rpc-ask-form"]));
+    expect(texts(tree)).toContain("How many labels should I print?");
+    expect(ids(tree)).not.toContain("rpc-dock-chat");
     tree.byId("rpc-ask-option-1").fire("on_click");
     const draft = written.find(line => line.op === "ask" && line.call === "draft");
     expect(draft).toMatchObject({ flowId: "f1", baseRevision: 1, draft: { v: 1, step: 0, answers: { print: { values: ["24"] } } } });
@@ -545,9 +549,10 @@ describe("the form in the real view", () => {
   test("the preview's Tab actions close a focused question menu but do not capture Tab elsewhere", () => {
     const next = vi.fn(), previous = vi.fn();
     vi.stubGlobal("window", { ...windowHost, focus_next: next, focus_prev: previous });
-    const { view, send, draw } = liveView();
+    const { view, send, draw } = liveView("peek");
     send(bridge.state(true));
     send(bridge.snapshot("e1", 0, [PRINT]));
+    send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
     view.syncDock();
     let focused = "";
     for (const id of ["rpc-ask-jump", "rpc-ask-jump-0", "rpc-ask-option-0"]) {
@@ -571,19 +576,19 @@ describe("the form in the real view", () => {
     expect(view.askForm.form().jump).toBe(true);
   });
 
-  test("a read-only view (it does not own the composer) shows the form and sends nothing", () => {
-    const { view, send, draw, written } = liveView();
+  test("an unowned ask peek shows the form and sends no answer", () => {
+    const { view, send, draw, written } = liveView("peek");
     send({ type: "ready", count: 0, display: defaults, composer: { writable: false } });
     send(bridge.state(true));
     send(bridge.snapshot("e1", 0, [PRINT]));
     view.syncDock();
     const tree = draw();
     tree.byId("rpc-ask-option-0").fire("on_click");
-    expect(written.filter(line => line.op === "ask")).toHaveLength(0);
+    expect(written.filter(line => line.op === "ask" && ["draft", "submit", "cancel"].includes(line.call))).toHaveLength(0);
   });
 
-  test("when the relay is lost the form stays on screen, stale", () => {
-    const { view, send, draw } = liveView();
+  test("when the relay is lost the ask peek stays on screen, stale", () => {
+    const { view, send, draw } = liveView("peek");
     send(bridge.state(true));
     send(bridge.snapshot("e1", 0, [PRINT]));
     view.syncDock();
