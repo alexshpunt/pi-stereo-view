@@ -1,8 +1,17 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entry, type ToolRow } from "../src/rpc-preview-history.ts";
 import { originalToolPayload } from "../src/rpc-tool-payload.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
+// @ts-expect-error The Herdr mod ships as JavaScript.
+import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
+// @ts-expect-error The Herdr mod ships as JavaScript.
+import { renderAskCard } from "../herdr/mods/stereo-view/rpc-ask-card.js";
+import { defaultTypography, Element } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+
+vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
+vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
+vi.mock("herdr", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).host);
 
 const title = "Greenhouse opening plan";
 const comment = "Keep the east bench closed.";
@@ -28,6 +37,39 @@ function loadQueued() {
 }
 
 describe("completed asks in RPC history", () => {
+  test("the same question card stays answered after history reload", () => {
+    const history = loadQueued();
+    const flow = { flowId: "tool:tool1", toolCallId: "tool1", title, questions: answered.questions };
+    const view = Object.assign(Object.create(RpcPreviewView.prototype), {
+      askCards: new Map([[flow.flowId, flow]]), asks: { closed: new Map() }, askForm: { finished: new Map() },
+    });
+    const theme = { background: "#ffffff", surface: "#f4f4f4", border: "#cccccc", foreground: "#222222", muted: "#666666", working: "#bd6e1d", hover: "#eeeeee", accent: "#336699", solid: "#234d42", solid_foreground: "#ffffff" };
+    const render = (source: RpcPreviewHistory) => {
+      const cards = view.askCardsForWork({ members: [ask(source)] });
+      expect(cards).toHaveLength(1);
+      const tree = renderAskCard({ ...cards[0], onAnswer: () => {}, t: theme, typography: defaultTypography,
+        icon: (name: string, color: string) => new Element("icon", [name, color]) }) as Element;
+      return { card: cards[0], tree };
+    };
+    const waiting = render(history);
+    expect(waiting.card).toMatchObject({ id: flow.flowId, title, answered: false });
+    expect(waiting.tree.byId(`rpc-ask-card-answer-${flow.flowId}`)).toBeDefined();
+
+    const saved = completion(answered);
+    expect(history.refreshAskCompletions({ entries: [saved], leafId: saved.id }, history.cursor)).toBe(true);
+    const live = render(history);
+    expect(live.card).toMatchObject({ id: flow.flowId, title, answered: true });
+    expect([...live.tree.walk()].some(node => node.identifier === `rpc-ask-card-answer-${flow.flowId}`)).toBe(false);
+
+    const reloaded = new RpcPreviewHistory();
+    reloaded.commit({ entries: [call, queued, receipt, saved], leafId: saved.id });
+    view.askCards.clear(); // A restarted view has no live flow to supply the card.
+    const replay = render(reloaded);
+    expect(replay.card).toMatchObject({ id: flow.flowId, title, answered: true });
+    expect(replay.tree.styles.get("accessibility_label")?.[0]).toContain(title);
+    expect([...replay.tree.walk()].some(node => node.identifier === `rpc-ask-card-answer-${flow.flowId}`)).toBe(false);
+  });
+
   test("checkpoint on close updates the original row without replacing an in-flight reply", async () => {
     const history = loadQueued();
     const before = ask(history);
