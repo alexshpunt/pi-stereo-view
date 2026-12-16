@@ -9,7 +9,7 @@
 import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { settings } from "herdr";
-import { Button, ScrollHandle, Scrollbar, Textarea, TextView, h_flex, v_flex } from "gpui-base";
+import { Button, Scrollbar, Textarea, TextView, h_flex, v_flex } from "gpui-base";
 import { focusRing } from "./rpc-focus-ring.js";
 import { hasText, typeOf } from "./rpc-ask-form-model.js";
 import { isMarkdownContext, looksLikeFile, peekLines } from "./rpc-ask-context.js";
@@ -91,7 +91,7 @@ export function questionBody(ctx, question) {
     const key = `${ctx.flow.flowId}\u0000${question.id}`;
     let measured = questionMeasurements.get(ctx.controller);
     if (!measured || measured.key !== key) {
-      measured = { key, scroll: ScrollHandle.new() };
+      measured = { key };
       questionMeasurements.set(ctx.controller, measured);
     }
     const report = (part, size) => {
@@ -102,12 +102,12 @@ export function questionBody(ctx, question) {
         ctx.reportQuestionHeight?.(measured.rest - measured.viewport + measured.list);
       }
     };
-    const rest = v_flex().w_full().min_w(0).min_h(0).flex_shrink(1)
+    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_shrink(1)
       .child(paintRole(div().w_full().min_w(0).whitespace_normal().mb(8).flex_none(), ctx.typography.roles["composer.section"])
         .text_color(ctx.t.foreground).child(question.prompt));
-    const list = div().w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question));
+    const list = div().id("rpc-ask-options-content").w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question));
     const viewport = div().id("rpc-ask-options-scroll").w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll()
-      .track_scroll(measured.scroll).on_size_change(size => report("viewport", size)).child(list);
+      .track_scroll(ctx.peekOptionsScroll).on_size_change(size => report("viewport", size)).child(list);
     rest.child(div().relative().w_full().min_w(0).min_h(0).flex_shrink(1).child(viewport)
       .child(Scrollbar.vertical("rpc-ask-options-scroll").absolute().inset_0().viewport_from_layout().mode("hover")));
     const note = ctx.form.answers[question.id]?.note ?? "";

@@ -4,7 +4,7 @@ import { AskStore } from "../herdr/mods/stereo-view/rpc-ask-store.js";
 import { AskFormController } from "../herdr/mods/stereo-view/rpc-ask-form-model.js";
 // @ts-expect-error The native mod ships as JavaScript.
 import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
-import { defaultTypography, Element, setHostTheme, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, renderInHost, setHostTheme, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 // Record the native drawing boundary; the store, controller and form renderer are real.
@@ -26,7 +26,7 @@ const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.fil
 beforeEach(() => { vi.stubGlobal("window", windowHost); setHostTheme(theme, 520); });
 afterEach(() => vi.unstubAllGlobals());
 
-function setup(questions: Array<typeof first | typeof second> = [first, second]) {
+function setup(questions: Array<typeof first | typeof second> = [first, second], fitHeight: (height: number) => void = () => {}) {
   const calls: Array<{ name: string; fields: any }> = [];
   const store = new AskStore({ onChange: () => controller.storeChanged(), now: () => 1000 });
   const controller = new AskFormController({ store, wake: () => {}, after: () => {}, writable: () => true,
@@ -37,12 +37,28 @@ function setup(questions: Array<typeof first | typeof second> = [first, second])
   store.receive(bridge.snapshot("e1", 0, [bridge.flow("f1", { title: "Fixture title", questions })]));
   const occupant = new AskFormOccupant({ controller });
   const ctx = { t: theme, typography: defaultTypography, placement: "peek", width: 520, height: 600, wake: () => {},
-    fold: (open: boolean) => new Element("fold", [open]), icon: (name: string) => new Element("icon", [name]) };
-  const draw = () => occupant.render("expanded", ctx) as Element;
+    fitHeight, fold: (open: boolean) => new Element("fold", [open]), icon: (name: string) => new Element("icon", [name]) };
+  const draw = () => renderInHost(() => occupant.render("expanded", ctx) as Element);
   return { controller, draw, calls };
 }
 
 describe("ask form in the peek", () => {
+  test("reports natural form height instead of the clipped viewport height", () => {
+    const heights: number[] = [];
+    const { draw } = setup([first, second], height => heights.push(height));
+    const tree = draw();
+    const measure = (id: string, height: number) => tree.byId(id).fire("on_size_change", { width: 400, height });
+    measure("rpc-ask-footer", 40);
+    measure("rpc-ask-question-rest", 200);
+    measure("rpc-ask-options-scroll", 100);
+    measure("rpc-ask-options-content", 150);
+    expect(heights).toEqual([]);
+    measure("rpc-ask-context-reader", 80);
+    measure("rpc-ask-context-reader-content", 200);
+    expect(heights.at(-1)).toBe(575);
+    measure("rpc-ask-context-reader-content", 300);
+    expect(heights.at(-1)).toBe(675);
+  });
   test("question tabs navigate and mark an answered question; Review retains the chosen answer", () => {
     const { draw, controller } = setup();
     let tree = draw();

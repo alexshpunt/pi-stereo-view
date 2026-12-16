@@ -131,6 +131,7 @@ export class AskFormOccupant {
     /** The body's scroll state: an editor that opens at the end of a long body is scrolled into view. */
     this.bodyScroll = ScrollHandle.new();
     this.contextScroll = ScrollHandle.new();
+    this.peekOptionsScroll = ScrollHandle.new();
     this.inlineContextQuestion = undefined;
     this.inlineContextOpen = true;
     this.bodyTopClipped = false;
@@ -259,12 +260,14 @@ export class AskFormOccupant {
     const question = onReview ? undefined : flow.questions[form.step];
 
     ctx.contextScroll = this.contextScroll;
+    ctx.peekOptionsScroll = this.peekOptionsScroll;
     if (ctx.placement === "peek") {
       const key = question ? `${flow.flowId}\u0000${question.id}` : undefined;
       if (this.inlineContextQuestion !== key) {
         this.inlineContextQuestion = key;
         this.inlineContextOpen = true;
         this.contextScroll.scroll_to_item(0);
+        this.peekOptionsScroll.scroll_to_item(0);
         if (question) controller.contexts?.ensure(flow, question);
       }
     }
