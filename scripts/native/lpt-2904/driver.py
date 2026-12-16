@@ -1,0 +1,192 @@
+"""Capture the real ask peek on a private desktop, in Paper and Ink."""
+import ctypes
+from ctypes import wintypes
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+import traceback
+from typing import Any
+
+_spec = importlib.util.spec_from_file_location("lpt2297_driver", Path(__file__).resolve().parent.parent / "lpt-2297" / "driver.py")
+if _spec is None or _spec.loader is None:
+    raise RuntimeError("Cannot load the native driver helpers")
+base = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = base
+_spec.loader.exec_module(base)
+args, capture, check = base.args, base.capture, base.check
+
+
+class Case(base.Case):
+    def open_session(self) -> None:
+        base.wsl("sh", "-c", 'mkdir -p "$1/sessions" && cp "$2" "$3"', "sh", args.runtime, f"{args.runtime}/seed.jsonl", self.session)
+        space_name = f"LPT-2904 {self.name}"
+        self.app.do("space.new", name=space_name, tab="Ask", machine="", folder=f"{args.runtime}/work/preview",
+                    argv=[args.pi, "--session", self.session, "--model", "lpt2253/scripted"])
+        deadline = time.monotonic() + capture.STARTUP_SECONDS
+        while time.monotonic() < deadline:
+            world = self.app.call("ls")
+            terminals = [term for space in world["spaces"] if space["name"] == space_name
+                         for tab in space["tabs"] for term in tab["terminals"]]
+            if len(terminals) == 1:
+                self.pane, self.terminal = terminals[0]["pane"], terminals[0]["terminal"]
+                return
+            time.sleep(0.2)
+        raise RuntimeError(f"Pi did not open in {space_name}")
+
+
+def require(case: Case, pattern: str) -> dict[str, Any]:
+    nodes = case.uia_retry(pattern, lambda found: len(found) == 1, 25)
+    if len(nodes) != 1:
+        raise RuntimeError(f"Expected one control {pattern!r}, found {nodes}")
+    return nodes[0]
+
+
+def snapshot(case: Case, label: str) -> None:
+    peek = require(case, "Question peek")
+    case.shot(label, full=True)
+    capture.json_file(case.dir / f"uia-{label}.json", case.uia("*"))
+    width, height = peek["right"] - peek["left"], peek["bottom"] - peek["top"]
+    name = f"{case.name}-{label}.png"
+    base.wsl("convert", f"{args.guest_output}/native/{name}", "-crop",
+             f"{width}x{height}+{peek['left']}+{peek['top']}", "+repage", f"{args.guest_output}/crops/{name}")
+
+
+def question(number: int, context: str = "") -> dict[str, Any]:
+    item = {"id": f"q{number}", "label": f"Q{number}", "prompt": f"What should happen for question {number}?", "type": "single",
+            "options": [{"value": "alpha", "label": f"Alpha {number}", "recommended": True, "description": "Recommended choice"},
+                        {"value": "beta", "label": f"Beta {number}"}, {"value": "gamma", "label": f"Gamma {number}"}]}
+    if context:
+        item["context"] = context
+    return item
+
+
+def scenarios() -> list[tuple[str, list[dict[str, Any]]]]:
+    short = "Six lines of context:\nFirst point.\nSecond point.\nThird point.\nFourth point.\nFifth point."
+    long = "# Detailed spec\n\n| Key | Value |\n| --- | --- |\n| Render | Table marker |\n\n```js\nconst marker = 'code block';\n```\n\n" + "\n\n".join(f"Paragraph {i:03d}: The context must scroll independently of the answers." for i in range(1, 101))
+    return [("short", [question(1, short), question(2)]), ("no-context", [question(1), question(2)]),
+            ("long-markdown", [question(1, long), question(2)]),
+            ("three", [question(1, short), question(2), question(3)]), ("single", [question(1)])]
+
+
+def wait_result(case: Case, flow: dict[str, Any], before: int, expected: str) -> None:
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        closed = case.hub_closed(flow["flowId"])
+        results = case.ask_results()[before:]
+        if closed and results:
+            check(f"[{case.name}] answer reaches the real Pi exactly once", len(closed) == 1 and closed[0].get("outcome") == "answered" and len(results) == 1 and expected in results[0], {"closed": closed, "results": results})
+            case.settle_agent()
+            return
+        time.sleep(0.4)
+    raise RuntimeError("The answer did not reach Pi")
+
+
+def open_peek(case: Case, name: str, questions: list[dict[str, Any]]) -> tuple[dict[str, Any], int]:
+    title = f"LPT-2904 {name}"
+    before = len(case.ask_results())
+    case.trigger("ask_user", {"title": title, "questions": questions}, lambda: case.hub_flow(title) is not None, title)
+    flow = case.hub_flow(title)
+    if not flow:
+        raise RuntimeError("The ask flow disappeared")
+    case.await_labels(lambda labels: flow["flowId"] in labels.get("pi.ask.open", ""), "open form metadata")
+    case.app.do("terminal.peek", terminal=case.terminal, view="ask", flowId=flow["flowId"])
+    require(case, "Alpha 1*")
+    snapshot(case, name)
+    return flow, before
+
+
+def run_scenario(case: Case, name: str, questions: list[dict[str, Any]]) -> None:
+    flow, before = open_peek(case, name, questions)
+    check(f"[{case.name}] {name}: context visibility", bool(case.uia("Question context")) == (name in ("short", "long-markdown", "three")))
+    if name == "long-markdown":
+        context = require(case, "Question context")
+        x, y = (context["left"] + context["right"]) // 2, (context["top"] + context["bottom"]) // 2
+        window = case.app.window
+        point = wintypes.POINT(x, y)
+        if window.owner(window.hwnd) != window.pid or not window.user.ClientToScreen(window.hwnd, ctypes.byref(point)):
+            raise RuntimeError("Refusing wheel input: test window ownership or coordinates failed")
+        window.post(0x0200, 0, x, y)
+        if not window.user.PostMessageW(window.hwnd, 0x020A, ((-720 & 0xFFFF) << 16), (point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        time.sleep(1)
+        snapshot(case, "long-markdown-scrolled")
+        require(case, "Gamma 1*")
+        require(case, "Next")
+    if name == "three":
+        case.click_named("Alpha 1*")
+        case.click_named("Q2")
+        case.click_named("Beta 2*")
+        case.click_named("Q3")
+        require(case, "Alpha 3*")
+        snapshot(case, "three-q3")
+        case.click_named("Gamma 3*")
+        reviews = case.uia_retry("Review", lambda found: len(found) >= 1, 25)
+        if not reviews:
+            raise RuntimeError("The Review control is missing")
+        button = max(reviews, key=lambda node: node["top"])
+        case.app.window.click(((button["left"] + button["right"]) // 2, (button["top"] + button["bottom"]) // 2))
+        require(case, "Send")
+        snapshot(case, "three-review")
+        case.click_named("Send")
+        wait_result(case, flow, before, "alpha")
+        return
+    if name == "single":
+        check(f"[{case.name}] single question has no review tab or skip", not case.uia("Review") and not case.uia("Skip"))
+        case.click_named("Write your own answer")
+        case.type_text("custom native answer")
+        case.key("escape")
+        snapshot(case, "single-custom")
+        case.click_named("Send")
+        wait_result(case, flow, before, "custom native answer")
+        return
+    case.click_named("Cancel")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not case.hub_closed(flow["flowId"]):
+        time.sleep(0.3)
+    check(f"[{case.name}] {name}: cancelled", bool(case.hub_closed(flow["flowId"])))
+    case.settle_agent()
+
+
+def run_case(theme: str) -> None:
+    case = Case(theme, "wide")
+    try:
+        case.start_fresh()
+        case.geometry()
+        case.start_hub_probe()
+        for name, questions in scenarios():
+            run_scenario(case, name, questions)
+    except Exception as error:
+        check(f"[{case.name}] native scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})
+        try:
+            capture.json_file(case.dir / "uia-failure.json", case.uia("*"))
+            case.shot("failure", full=True)
+        except Exception:
+            pass
+    finally:
+        case.close()
+
+
+def main() -> None:
+    for kind, body in (("app", {"version": "0.0.1"}), ("core", {"version": "0.0.1", "generation": 0})):
+        feed = args.output / "releases" / kind
+        feed.mkdir(parents=True, exist_ok=True)
+        (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
+    os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
+    configure = capture.configure
+    def configure_with_composer(profile: Path, runtime: str, distro: str, appearance: str) -> None:
+        configure(profile, runtime, distro, appearance)
+        shutil.copytree(args.output / "stage/mods/stereo-view/paste-composer", profile / "mods/paste-composer")
+    capture.configure = configure_with_composer
+    for theme in args.themes.split(","):
+        run_case(theme)
+    (args.output / "asserts.json").write_text(json.dumps(base.assert_log, indent=2), encoding="utf-8")
+    (args.output / "asserts.log").write_text("\n".join(f"{a['result']} {a['check']}" for a in base.assert_log) + "\n", encoding="utf-8")
+    sys.exit(1 if any(a["result"] == "FAIL" for a in base.assert_log) else 0)
+
+
+if __name__ == "__main__":
+    main()
