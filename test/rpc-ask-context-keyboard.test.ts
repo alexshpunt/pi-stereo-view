@@ -40,6 +40,10 @@ describe("question context keyboard access", () => {
     reader.fire("on_key_down", { key: "pagedown" }, { stop_propagation: stop });
     expect(offset).toBe(100);
     expect(stop).toHaveBeenCalled();
+    reader.fire("on_key_down", { key: "down" }, { stop_propagation: stop });
+    expect(offset).toBe(120);
+    reader.fire("on_key_down", { key: "up" }, { stop_propagation: stop });
+    expect(offset).toBe(100);
     reader.fire("on_key_down", { key: "end" }, { stop_propagation: stop });
     expect(offset).toBe(400);
     reader.fire("on_key_down", { key: "home" }, { stop_propagation: stop });

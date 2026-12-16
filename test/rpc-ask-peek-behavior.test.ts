@@ -37,6 +37,7 @@ function setup(questions: Array<typeof first | typeof second> = [first, second],
   store.receive(bridge.snapshot("e1", 0, [bridge.flow("f1", { title: "Fixture title", questions })]));
   const occupant = new AskFormOccupant({ controller });
   const ctx = { t: theme, typography: defaultTypography, placement: "peek", width: 520, height: 600, wake: () => {},
+    focusHandle: () => ({ focus: () => {}, is_focused: () => false }),
     fitHeight, fold: (open: boolean) => new Element("fold", [open]), icon: (name: string) => new Element("icon", [name]) };
   const draw = () => renderInHost(() => occupant.render("expanded", ctx) as Element);
   return { controller, draw, calls };
@@ -127,6 +128,7 @@ describe("ask form in the peek", () => {
     draw().byId("rpc-ask-option-2").fire("on_click");
     expect(ids(draw().byId("rpc-ask-own-field"))).toContain("rpc-ask-editor");
     controller.setEditorText("Fixture custom answer");
+    expect(controller.form().answers.size.customText).toBe("Fixture custom answer");
     draw().byId("rpc-ask-continue").fire("on_click");
     await Promise.resolve();
     expect(calls.find(call => call.name === "submit")?.fields.response.answers.size).toEqual({ customText: "Fixture custom answer" });
@@ -155,6 +157,34 @@ describe("ask form in the peek", () => {
     expect(root.styles.has("h_full")).toBe(true);
     expect(root.styles.has("min_h")).toBe(true);
     expect(tree.byId("rpc-ask-footer").styles.has("flex_none")).toBe(true);
+  });
+
+  test("rendered tab stops are ordered from question tabs through the footer", () => {
+    const { draw } = setup();
+    const tree = draw();
+    const stops = [...tree.walk()].filter(node => node.styles.get("tab_stop")?.[0] === true).map(node => node.identifier);
+    const expected = ["rpc-ask-tab-0", "rpc-ask-tab-1", "rpc-ask-tab-2", "rpc-ask-context-reader",
+      "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-note", "rpc-ask-skip", "rpc-ask-continue"];
+    for (const id of expected) expect(stops).toContain(id);
+    expect(stops.filter(id => expected.includes(String(id)))).toEqual(expected);
+  });
+
+  test("number keys choose either option and Enter advances to the next question", () => {
+    const { draw, controller } = setup();
+    const press = (stroke: string) => draw().byId("rpc-ask-option-0").fire("on_key_down", { keystroke: stroke }, { stop_propagation: () => {} });
+    press("1");
+    expect(controller.form().answers.size.values).toEqual(["s"]);
+    press("2");
+    expect(controller.form().answers.size.values).toEqual(["l"]);
+    press("enter");
+    expect(controller.form().step).toBe(1);
+  });
+
+  test("Escape dismisses the peek form", async () => {
+    const { draw, calls } = setup([first]);
+    draw().byId("rpc-ask-option-0").fire("on_key_down", { keystroke: "escape" }, { stop_propagation: () => {} });
+    await Promise.resolve();
+    expect(calls.filter(call => call.name === "cancel")).toHaveLength(1);
   });
 
   test("number keys choose an option and Enter sends it", async () => {
