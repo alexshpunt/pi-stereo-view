@@ -6,7 +6,10 @@ main() {
   [[ $# == 6 ]] || { echo 'Usage: run.sh APP_EXE CORE_BIN IDE_DIR ASK_DIR PASTE_DIR ORCHESTRATION_DIR' >&2; exit 64; }
   : "${PI_NATIVE_DESKTOP:?private desktop required}" "${PI_NATIVE_DESKTOP_TOOL:?}" "${PI_NATIVE_WSL_TMP:?}" "${PI_NATIVE_WINDOWS_TMP:?}" "${PI_NATIVE_RESULT_DIR:?}"
   local app=$1 core=$2 ide=$3 ask=$4 paste=$5 orchestration=$6
-  local repo stand out path
+  local repo stand
+  # EXIT traps run after main's locals have gone out of scope.
+  local path
+  out=
   repo=$(cd -- "$(dirname -- "$0")/../../.." && pwd)
   cd "$repo"
   for path in "$app" "$core" "$ide" "$ask" "$paste" "$orchestration"; do
