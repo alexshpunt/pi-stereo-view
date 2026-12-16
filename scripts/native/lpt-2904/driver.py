@@ -177,8 +177,13 @@ def main() -> None:
         (feed / "latest.json").write_text(json.dumps(body), encoding="utf-8")
     os.environ["HERDR_RELEASES_URL"] = "file:///" + str((args.output / "releases").resolve()).replace("\\", "/")
     configure = capture.configure
+    capture.LAYOUT = "personal"
+    plugins = args.output.parent / "lpt2904-plugins"
+
     def configure_with_composer(profile: Path, runtime: str, distro: str, appearance: str) -> None:
         configure(profile, runtime, distro, appearance)
+        shutil.copy2(plugins / "layouts/personal.json", profile / "layouts/personal.json")
+        shutil.copytree(plugins / "mods", profile / "mods")
         shutil.copytree(args.output / "stage/mods/stereo-view/paste-composer", profile / "mods/paste-composer")
     capture.configure = configure_with_composer
     for theme in args.themes.split(","):

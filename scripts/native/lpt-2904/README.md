@@ -6,7 +6,7 @@ This stand uses a real isolated Core, App, Pi and pi-agent-ask, with the offline
 
 - A CI-built Windows App containing the LPT-2904 peek-height change, and a matching real Linux Core binary. Fetch verified artifacts with `native-runner/scripts/fetch-build.mjs`; do not use a live App or Core.
 - Git checkouts of pi-agent-ide and pi-agent-ask containing commits `7941e68` and `36656b9` respectively. The archives below must be made from these exact commits; the runner checks their names, not their contents.
-- A Paste Composer checkout with `herdr/mods/paste-composer` and `createRpcComposer` RPC support, and a Herdr orchestration extension directory. Package these from known revisions; record those revisions in the run evidence. Paste Composer is installed both in Stereo's private mod graph and as a separate App mod for the personal layout.
+- A Paste Composer checkout with `herdr/mods/paste-composer` and `createRpcComposer` RPC support, a Herdr orchestration extension directory, and a plugins snapshot containing `layouts/personal.json` and `mods/`. Package these from known revisions; record those revisions in the run evidence. Paste Composer is installed both in Stereo's private mod graph and as a separate App mod for the personal layout.
 - Node, npm, ImageMagick, Windows Python and an **absolute** executable path to pnpm on the worker. The private IDE and ask archives are installed with `pnpm install --frozen-lockfile`; the Stereo checkout uses `npm ci`. Network/package cache must support these installs.
 
 ## Prepare and submit
@@ -20,6 +20,7 @@ IDE=/absolute/path/to/pi-agent-ide
 ASK=/absolute/path/to/pi-agent-ask
 PASTE=/absolute/path/to/pi-agent-paste
 ORCH=/absolute/path/to/herdr-orchestration
+PLUGINS=/absolute/path/to/herdr-app-plugins
 APP_EXE=/absolute/path/to/verified/herdr-app.exe
 CORE_BIN=/absolute/path/to/verified/herdr-core
 WORK=/absolute/path/to/new/private-scratch
@@ -32,6 +33,7 @@ git -C "$IDE" archive --format=tar 7941e68 > "$WORK/ide-7941e68.tar"
 git -C "$ASK" archive --format=tar 36656b9 > "$WORK/ask-36656b9.tar"
 tar -C "$PASTE" -cf "$WORK/paste.tar" herdr/mods/paste-composer
 tar -C "$(dirname "$ORCH")" -cf "$WORK/orchestration.tar" "$(basename "$ORCH")"
+git -C "$PLUGINS" archive --format=tar HEAD layouts/personal.json mods > "$WORK/plugins.tar"
 ```
 
 The orchestration archive must unpack to `herdr-orchestration/`; if the source directory has a different name, stage it under that name before archiving. Use committed snapshots of Paste and orchestration rather than uncommitted changes. Submit the exact Stereo revision, not a dirty worktree:
@@ -44,16 +46,18 @@ node "$RUNNER/scripts/native-check.mjs" --owner "$OWNER" --task LPT-2904 \
   --artifact "$WORK/ide-7941e68.tar:inputs/ide-7941e68.tar" \
   --artifact "$WORK/ask-36656b9.tar:inputs/ask-36656b9.tar" \
   --artifact "$WORK/paste.tar:inputs/paste.tar" --artifact "$WORK/orchestration.tar:inputs/orchestration.tar" \
+  --artifact "$WORK/plugins.tar:inputs/plugins.tar" \
   -- bash -c '
     set -euo pipefail
-    mkdir -p "$PI_NATIVE_WSL_TMP/input-paste" "$PI_NATIVE_WSL_TMP/input-orch"
+    mkdir -p "$PI_NATIVE_WSL_TMP/input-paste" "$PI_NATIVE_WSL_TMP/input-orch" "$PI_NATIVE_WSL_TMP/input-plugins"
     tar -xf inputs/paste.tar -C "$PI_NATIVE_WSL_TMP/input-paste"
     tar -xf inputs/orchestration.tar -C "$PI_NATIVE_WSL_TMP/input-orch"
+    tar -xf inputs/plugins.tar -C "$PI_NATIVE_WSL_TMP/input-plugins"
     cp inputs/herdr-core "$PI_NATIVE_WSL_TMP/herdr-core"
     chmod +x "$PI_NATIVE_WSL_TMP/herdr-core"
     bash scripts/native/lpt-2904/run.sh "$PWD/inputs/herdr-app.exe" "$PI_NATIVE_WSL_TMP/herdr-core" \
       "$PWD/inputs/ide-7941e68.tar" "$PWD/inputs/ask-36656b9.tar" \
-      "$PI_NATIVE_WSL_TMP/input-paste" "$PI_NATIVE_WSL_TMP/input-orch/herdr-orchestration" "$1"
+      "$PI_NATIVE_WSL_TMP/input-paste" "$PI_NATIVE_WSL_TMP/input-orch/herdr-orchestration" "$1" "$PI_NATIVE_WSL_TMP/input-plugins"
   ' -- "$PNPM"
 ```
 

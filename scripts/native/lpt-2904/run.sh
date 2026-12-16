@@ -3,14 +3,14 @@
 set -euo pipefail
 
 main() {
-  [[ $# == 7 ]] || { echo 'Usage: run.sh APP_EXE CORE_BIN IDE_ARCHIVE ASK_ARCHIVE PASTE_DIR ORCHESTRATION_DIR PNPM_ABSOLUTE' >&2; exit 64; }
+  [[ $# == 8 ]] || { echo 'Usage: run.sh APP_EXE CORE_BIN IDE_ARCHIVE ASK_ARCHIVE PASTE_DIR ORCHESTRATION_DIR PNPM_ABSOLUTE PLUGINS_DIR' >&2; exit 64; }
   : "${PI_NATIVE_DESKTOP:?private desktop required}" "${PI_NATIVE_DESKTOP_TOOL:?}" "${PI_NATIVE_WSL_TMP:?}" "${PI_NATIVE_WINDOWS_TMP:?}" "${PI_NATIVE_RESULT_DIR:?}"
-  local app=$1 core=$2 ide_source=$3 ask_source=$4 paste=$5 orchestration=$6 pnpm=$7
+  local app=$1 core=$2 ide_source=$3 ask_source=$4 paste=$5 orchestration=$6 pnpm=$7 plugins=$8
   local repo stand ide ask path
   out=
   repo=$(cd -- "$(dirname -- "$0")/../../.." && pwd)
   cd "$repo"
-  for path in "$app" "$core" "$ide_source" "$ask_source" "$paste" "$orchestration" "$pnpm"; do
+  for path in "$app" "$core" "$ide_source" "$ask_source" "$paste" "$orchestration" "$pnpm" "$plugins/layouts/personal.json" "$plugins/mods"; do
     [[ -e $path ]] || { echo "Missing required input: $path" >&2; exit 66; }
   done
   [[ $pnpm = /* && -x $pnpm ]] || { echo 'PNPM_ABSOLUTE must be an absolute executable path' >&2; exit 64; }
@@ -31,6 +31,7 @@ main() {
   npm ci
   ln -s "$repo/node_modules" "$stand/pi-dist/node_modules"
   out="$PI_NATIVE_WINDOWS_TMP/ask-peek"
+  cp -a "$plugins" "$PI_NATIVE_WINDOWS_TMP/lpt2904-plugins"
   save() {
     local status=$?
     if [[ -d $out ]]; then
