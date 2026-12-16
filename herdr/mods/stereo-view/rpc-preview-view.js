@@ -369,7 +369,7 @@ export class RpcPreviewView {
     });
     // The full context of a question (read in pages) and the images of an answer (staged in the extension), slice C of the ask form.
     const askCall = (call, fields) => this.client?.ask(call, fields) ?? Promise.resolve(null);
-    this.askContexts = new ContextLoader({ call: askCall, wake: () => this.windowKit.invalidate() });
+    this.askContexts = new ContextLoader({ call: askCall, wake: () => { this.windowKit.invalidate(); this.wake(false); } });
     this.askImages = new AskImages({
       call: askCall, wake: () => this.wake(false), publish: publishImage, collect: collectImage,
       after: (ms, task) => this.cx.timer.after(ms, task),
