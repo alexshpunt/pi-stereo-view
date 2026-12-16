@@ -556,34 +556,23 @@ describe("the form in the real view", () => {
     expect(draft.opId).toMatch(/\S/);
   });
 
-  test("the preview's Tab actions close a focused question menu but do not capture Tab elsewhere", () => {
+  test("the peek's Tab actions move focus while question tabs navigate the form", () => {
     const next = vi.fn(), previous = vi.fn();
     vi.stubGlobal("window", { ...windowHost, focus_next: next, focus_prev: previous });
     const { view, send, draw } = liveView("peek");
+    const questions = [...PRINT.questions, { ...PRINT.questions[0], id: "second", label: "Second" }];
     send(bridge.state(true));
-    send(bridge.snapshot("e1", 0, [PRINT]));
+    send(bridge.snapshot("e1", 0, [{ ...PRINT, questions }]));
     send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
     view.syncDock();
-    let focused = "";
-    for (const id of ["rpc-ask-jump", "rpc-ask-jump-0", "rpc-ask-option-0"]) {
-      view.dockFocus.set(id, { focus: () => { focused = id; }, is_focused: () => focused === id });
-    }
-    for (const reverse of [false, true]) {
-      draw().byId("rpc-ask-jump").fire("on_click");
-      draw();
-      expect(focused).toBe("rpc-ask-jump-0");
-      view.moveControlFocus(reverse);
-      expect(view.askForm.form().jump).toBe(false);
-      expect(focused).toBe("rpc-ask-jump");
-    }
-    expect(next).not.toHaveBeenCalled();
-    expect(previous).not.toHaveBeenCalled();
-    draw().byId("rpc-ask-jump").fire("on_click");
-    draw();
-    focused = "rpc-ask-option-0";
+    const tree = draw();
+    expect(ids(tree)).not.toContain("rpc-ask-jump");
+    tree.byId("rpc-ask-tab-1").fire("on_click");
+    expect(view.askForm.form().step).toBe(1);
     view.moveControlFocus(false);
+    view.moveControlFocus(true);
     expect(next).toHaveBeenCalledOnce();
-    expect(view.askForm.form().jump).toBe(true);
+    expect(previous).toHaveBeenCalledOnce();
   });
 
   test("an unowned ask peek shows the form and sends no answer", () => {

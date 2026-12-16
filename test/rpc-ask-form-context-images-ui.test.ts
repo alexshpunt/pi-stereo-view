@@ -87,7 +87,7 @@ function form(withImages = true) {
 }
 
 describe("the context peek", () => {
-  test("peek expands the context in place and closes it without opening a window", () => {
+  test("peek displays the context in place without an Open control or window", () => {
     const { occupant, ctx, open, store } = form();
     const context = ["First paragraph", "Second paragraph", "Third paragraph", "Fourth paragraph", "Fifth paragraph",
       "- First item\n- Second item", "`const answer = 42`", "Last paragraph"].join("\n\n");
@@ -98,11 +98,7 @@ describe("the context peek", () => {
     expect(ids(expanded)).toContain("rpc-ask-context-reader");
     expect(expanded.byId("rpc-ask-context-reader").styles.get("pr")).toEqual([16]);
     expect([...expanded.byId("rpc-ask-context-reader").walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(context);
-    expanded.byId("rpc-ask-context-open").fire("on_click");
-    const collapsed = drawPeek();
-    expect(ids(collapsed)).not.toContain("rpc-ask-context-reader");
-    collapsed.byId("rpc-ask-context-open").fire("on_click");
-    expect(ids(drawPeek())).toContain("rpc-ask-context-reader");
+    expect(ids(expanded)).not.toContain("rpc-ask-context-open");
   });
   test("the default-expanded reader fetches clipped context once and shows the remainder", async () => {
     const { occupant, ctx, store, controller, settle } = form();
@@ -118,13 +114,12 @@ describe("the context peek", () => {
     expect([...drawPeek().byId("rpc-ask-context-reader").walk()].find(node => node.kind === "TextView.markdown")?.args[1])
       .toBe("Prefix remainder");
   });
-  test("a new question starts expanded after the previous context was collapsed", () => {
+  test("switching questions shows the new question's context in place", () => {
     const { occupant, ctx, store, controller } = form();
     const next = { ...QUESTION, id: "stock", context: "Stock context" };
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", { questions: [QUESTION, next] })));
     const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
-    drawPeek().byId("rpc-ask-context-open").fire("on_click");
-    expect(ids(drawPeek())).not.toContain("rpc-ask-context-reader");
+    expect(ids(drawPeek())).toContain("rpc-ask-context-reader");
     controller.go(1);
     const reader = drawPeek().byId("rpc-ask-context-reader");
     expect([...reader.walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(next.context);

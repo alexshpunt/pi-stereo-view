@@ -379,7 +379,7 @@ test("the targeted question peek keeps the form in its full-height container thr
     const review = draw();
     expect(review.styles.has("size_full")).toBe(true);
     expect(review.byId("rpc-ask-form")).toBeDefined();
-    expect(review.byId("rpc-ask-submit")).toBeDefined();
+    expect(review.byId("rpc-ask-continue")).toBeDefined();
   } finally { view.close(); placement.mockRestore(); }
 });
 
