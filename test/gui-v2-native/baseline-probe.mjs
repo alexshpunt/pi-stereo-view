@@ -79,7 +79,13 @@ const probe = `
           if (text.length || bounds.length) parts.push({ column: column.id, row: row.id, kind: row.kind, inWork, text, bounds });
         }
       }
-      const value = JSON.stringify({pane: props()?.pane, rows, parts});
+      const askIds = ["rpc-ask-tab-0-number", "rpc-ask-tab-0-label", "rpc-ask-footer-hint",
+        "rpc-ask-cancel-label", "rpc-ask-continue-label", "rpc-ask-option-0-label", "rpc-ask-option-0-description"];
+      const askText = askIds.map(id => ({ id, runs: window.text_baselines(id) })).filter(part => part.runs.length);
+      const askBounds = typeof window.element_bounds === "function"
+        ? ["rpc-ask-option-0-mark", "rpc-ask-option-0-label"].map(id => ({ id, bounds: window.element_bounds(id) })).filter(part => part.bounds)
+        : [];
+      const value = JSON.stringify({pane: props()?.pane, rows, parts, askText, askBounds});
       if (value !== this.nativeBaselineProbeValue) {
         this.nativeBaselineProbeValue = value;
         setShared("stereo-native.baselines", value);
