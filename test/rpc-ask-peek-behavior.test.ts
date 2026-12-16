@@ -60,6 +60,25 @@ describe("ask form in the peek", () => {
     measure("rpc-ask-context-reader-content", 300);
     expect(heights.at(-1)).toBe(689);
   });
+  test("reports all five context lines even when the viewport is shorter", () => {
+    const heights: number[] = [];
+    const fiveLines = { ...first, context: "one  \ntwo  \nthree  \nfour  \nfive" };
+    const { draw } = setup([fiveLines, second], height => heights.push(height));
+    const tree = draw();
+    const measure = (id: string, height: number) => tree.byId(id).fire("on_size_change", { width: 400, height });
+    const content = tree.byId("rpc-ask-context-reader-content");
+    // The content must be laid out at its intrinsic height, not flex-shrunk to the viewport.
+    expect(content.styles.has("flex_none")).toBe(true);
+    measure("rpc-ask-footer", 40);
+    measure("rpc-ask-question-rest", 200);
+    measure("rpc-ask-options-scroll", 100);
+    measure("rpc-ask-options-content", 150);
+    measure("rpc-ask-context-reader", 60);
+    measure("rpc-ask-context-reader-content", 100); // Five lines at 20 DIP each.
+    expect(heights.at(-1)).toBe(489);
+    measure("rpc-ask-context-reader", 40);
+    expect(heights.at(-1)).toBe(489);
+  });
   test("allocates context and a scrollable option frame within the given height", () => {
     const { draw } = setup();
     const tree = draw();

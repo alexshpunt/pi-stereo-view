@@ -42,7 +42,8 @@ export function contextViewport(ctx, question, id) {
     if (part === "content") controller.after(0, () => controller.wake());
     if (measured.content !== undefined && measured.viewport !== undefined) ctx.reportContextHeight?.(measured.content, measured.viewport);
   };
-  const measuredContent = div().id(`${id}-content`).w_full().min_w(0).on_size_change(size => report("content", size)).child(content);
+  const measuredContent = div().id(`${id}-content`).w_full().min_w(0).flex_none()
+    .on_size_change(size => report("content", size)).child(content);
   const scroll = ctx.track(div().id(id).w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll(), id)
     .accessibility_label("Question context")
     .focus_visible(el => el.border_1().border_color(ctx.ring.accent))
