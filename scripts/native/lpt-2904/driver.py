@@ -21,6 +21,20 @@ args, capture, check = base.args, base.capture, base.check
 
 
 class Case(base.Case):
+    def __init__(self, theme: str, size: str) -> None:
+        super().__init__(theme, size)
+        private = self.dir / "private-home"
+        for directory in (private, private / "appdata", private / "pi-agent"):
+            directory.mkdir(parents=True, exist_ok=True)
+        allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT"}
+        self.app.env = {key: value for key, value in self.app.env.items() if key.upper() in allowed}
+        self.app.env.update(HERDR_APP_HOME=str(self.app.profile), LOCALAPPDATA=str(self.dir / "local"),
+                            APPDATA=str(private / "appdata"), USERPROFILE=str(private), HOME=str(private),
+                            PI_CODING_AGENT_DIR=str(private / "pi-agent"), HC_SESSION=Path(args.runtime).name,
+                            HERDR_TEST_INPUT="1", HERDR_RELEASES_URL=os.environ["HERDR_RELEASES_URL"],
+                            TEMP=str(private), TMP=str(private), PATH=str(Path(os.environ["WINDIR"]) / "System32"))
+        print(f"[{self.name}] isolated App environment: {', '.join(sorted(self.app.env))}", flush=True)
+
     def open_session(self) -> None:
         base.wsl("sh", "-c", 'mkdir -p "$1/sessions" && cp "$2" "$3"', "sh", args.runtime, f"{args.runtime}/seed.jsonl", self.session)
         space_name = f"LPT-2904 {self.name}"
@@ -161,6 +175,12 @@ def run_case(theme: str) -> None:
             run_scenario(case, name, questions)
     except Exception as error:
         check(f"[{case.name}] native scenario completed", False, {"error": str(error), "traceback": traceback.format_exc()})
+        if case.terminal:
+            try:
+                screen = base.wsl(f"{args.runtime}/bin/hc", "read", case.terminal, timeout=20)
+                (case.dir / "terminal-failure.txt").write_text(screen, encoding="utf-8")
+            except Exception as diagnostic_error:
+                print(f"Terminal diagnostics failed: {diagnostic_error}", flush=True)
         try:
             capture.json_file(case.dir / "uia-failure.json", case.uia("*"))
             case.shot("failure", full=True)
@@ -184,8 +204,18 @@ def main() -> None:
 
     def configure_with_composer(profile: Path, runtime: str, distro: str, appearance: str) -> None:
         configure(profile, runtime, distro, appearance)
-        shutil.copy2(plugins / "layouts/personal.json", profile / "layouts/personal.json")
-        shutil.copytree(plugins / "mods", profile / "mods")
+        layout = json.loads((plugins / "layouts/personal.json").read_text(encoding="utf-8"))
+        sidebar = next(child for child in layout["children"] if child["id"] == "sidebar")
+        lists = next(child for child in sidebar["children"] if child["id"] == "sidebar-lists")
+        assert len(lists["children"]) == 1 and lists["children"][0]["content"]["mod"] == "project-spaces"
+        sidebar["children"].remove(lists)
+        capture.json_file(profile / "layouts/personal.json", layout)
+        # Only the layout and peek dependencies are needed; never load account or usage mods.
+        mods = ("project-chrome", "project-tabs", "project-pane", "workspace-chrome", "project-status",
+                "project-toast", "files", "changes", "peek")
+        for mod in mods:
+            shutil.copytree(plugins / "mods" / mod, profile / "mods" / mod)
+        assert not (profile / "mods/project-spaces").exists()
         shutil.copytree(args.output / "stage/mods/stereo-view/paste-composer", profile / "mods/paste-composer")
     capture.configure = configure_with_composer
     for theme in args.themes.split(","):

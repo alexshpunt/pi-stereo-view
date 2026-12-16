@@ -2,6 +2,8 @@
 
 This stand uses a real isolated Core, App, Pi and pi-agent-ask, with the offline scripted model from LPT-2253. It never uses the session fixture, a fake Core, the live App or the visible desktop. The runner owns the private desktop and cleans up the scratch profile and processes. The captures and UIA rectangles are evidence, not an approved pixel baseline.
 
+The App uses an allowlisted environment with private profile directories. The copied layout excludes `project-spaces`, and only the mods needed by the layout and peek are copied. Core and Pi run with a separate private environment. Failure diagnostics include the test terminal screen.
+
 ## Inputs
 
 - A CI-built Windows App containing the LPT-2904 peek-height change, and a matching real Linux Core binary. Fetch verified artifacts with `native-runner/scripts/fetch-build.mjs`; do not use a live App or Core.
