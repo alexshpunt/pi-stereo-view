@@ -14,6 +14,7 @@ import { hasText, typeOf } from "./rpc-ask-form-model.js";
 import { isMarkdownContext, looksLikeFile, peekLines } from "./rpc-ask-context.js";
 import { renderMarkdown } from "./reply-renderer.js";
 import { isShown, toggleContext } from "./rpc-ask-context-window.js";
+import { contextViewport } from "./rpc-ask-context-viewport.js";
 import { attachedText, imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
 const SMALL_CONTROL = 24;
@@ -81,13 +82,13 @@ function notePreview(ctx, note) {
  * control (`optionId`, `noteId`, `pick`, `keys`, `onNote`, `onOption`, `onOwn`, `onType`).
  */
 export function questionBody(ctx, question) {
-  const column = v_flex().w_full().min_w(0).child(promptRow(ctx, question));
+  const column = v_flex().w_full().min_w(0).min_h(0).child(promptRow(ctx, question).flex_none());
   if (ctx.placement === "panel" && ctx.form.editor?.kind === "question" && ctx.form.editor.questionId === question.id) {
     column.child(editorBox(ctx, question));
   }
   const peek = contextPeek(ctx, question);
   if (peek) column.child(peek);
-  column.child(modeRow(ctx, question)).child(choiceList(ctx, question));
+  column.child(modeRow(ctx, question).flex_none()).child(choiceList(ctx, question).flex_none());
   return column;
 }
 
@@ -202,10 +203,12 @@ export function contextPeek(ctx, question) {
   if (!lines.length) return null;
   const qi = ctx.page ? flow.questions.indexOf(question) : -1;
   const id = (part) => qi < 0 ? `rpc-ask-context-${part}` : `rpc-ask-q${qi}-context-${part}`;
-  const open = Boolean(windows) && isShown(windows, flow.flowId, question.id);
+  const inline = ctx.placement === "peek";
+  const open = inline ? ctx.inlineContextOpen : Boolean(windows) && isShown(windows, flow.flowId, question.id);
   const toggle = () => {
     if (!ctx.active || !windows) return;
-    toggleContext(windows, flow, question, { opener: ctx.focusHandle?.(id("open")) });
+    if (inline) ctx.toggleInlineContext(question);
+    else toggleContext(windows, flow, question, { opener: ctx.focusHandle?.(id("open")) });
     ctx.wake?.();
   };
   const source = question.contextSource;
@@ -218,6 +221,14 @@ export function contextPeek(ctx, question) {
   if (windows) head.child(ctx.button(id("open"), open ? "Close" : "Open", toggle, { quiet: true, height: 22 }));
   // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
+  if (inline && open) {
+    const reader = contextViewport(ctx, question, id("reader"));
+    const body = v_flex().id(id("body")).w_full().min_w(0).min_h(0).flex_shrink(1).px(8).pt(6).pb(8).child(reader);
+    const box = v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(0).flex_shrink(1).rounded(8).border_1()
+      .border_color(ctx.palette.line).overflow_hidden().bg(t.background).role("group").accessibility_label("Question context")
+      .child(head.flex_none()).child(divider).child(body);
+    return v_flex().w_full().min_w(0).min_h(0).flex_shrink(1).mb(8).px(PEEK_INSET.x).py(PEEK_INSET.y).child(box);
+  }
   const mono = source?.kind === "file" || looksLikeFile(question.context ?? "");
   const preview = isMarkdownContext(question)
     ? renderMarkdown(TextView, `${id("markdown")}-${question.id}`, question.context ?? "", {

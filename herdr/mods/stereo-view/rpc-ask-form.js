@@ -126,6 +126,8 @@ export class AskFormOccupant {
     this.headerHeight = 66;
     /** The body's scroll state: an editor that opens at the end of a long body is scrolled into view. */
     this.bodyScroll = ScrollHandle.new();
+    this.contextScroll = ScrollHandle.new();
+    this.inlineContext = undefined;
     this.bodyTopClipped = false;
     this.bodyBottomClipped = false;
     this.jumpScroll = ScrollHandle.new();
@@ -251,6 +253,15 @@ export class AskFormOccupant {
     const onReview = form.step === reviewStep(flow);
     const question = onReview ? undefined : flow.questions[form.step];
 
+    ctx.contextScroll = this.contextScroll;
+    ctx.inlineContextOpen = question && this.inlineContext === `${flow.flowId}\u0000${question.id}`;
+    ctx.toggleInlineContext = item => {
+      const key = `${flow.flowId}\u0000${item.id}`;
+      this.inlineContext = this.inlineContext === key ? undefined : key;
+      this.contextScroll.scroll_to_item(0);
+      if (this.inlineContext) controller.contexts?.ensure(flow, item);
+      controller.wake();
+    };
     const keys = this.keyHandler(question, ctx);
     ctx.keys = keys;
     this.setupButtons(ctx);
@@ -298,7 +309,7 @@ export class AskFormOccupant {
     const side = narrow(ctx) ? NARROW_SIDE : BODY_PAD.x;
     const scroll = v_flex().id("rpc-ask-body").w_full().min_w(0).min_h(0).flex_1()
       .px(side).pt(BODY_PAD.top).overflow_y_scroll().track_scroll(this.bodyScroll)
-      .child(body.flex_none());
+      .child(ctx.placement === "peek" && ctx.inlineContextOpen ? body.flex_1().min_h(0) : body.flex_none());
     // Keep the editor a direct child: ScrollHandle.scroll_to_item only reveals direct children of the scroller.
     if (form.editor && (ctx.placement !== "panel" || form.editor.kind === "comment")) {
       const editor = editorBox(ctx, question);
