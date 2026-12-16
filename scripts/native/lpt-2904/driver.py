@@ -171,6 +171,8 @@ def run_case(theme: str) -> None:
 
 
 def main() -> None:
+    # The base harness seeds with a flat extension; the current App installs its own managed revision.
+    base.wsl("rm", "-rf", f"{args.runtime}/agent/extensions/herdr-orchestration")
     for kind, body in (("app", {"version": "0.0.1"}), ("core", {"version": "0.0.1", "generation": 0})):
         feed = args.output / "releases" / kind
         feed.mkdir(parents=True, exist_ok=True)
