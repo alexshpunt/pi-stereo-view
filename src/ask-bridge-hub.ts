@@ -25,12 +25,14 @@ type Pending = { resolve: (value: unknown) => void; timer: ReturnType<typeof set
 /** What a view receives; the extension's records pass through with the same shape. */
 export type AskHubEvent =
   | { type: "ask.state"; connected: boolean }
+  | { type: "ask.owner"; flowId: string; owned: boolean; claimed: boolean }
   | { type: "ask.snapshot"; epoch: string; seq: number; session: string | null; aside: boolean; flows: unknown[] }
   | { type: "ask.flow"; epoch: string; seq: number; flow: { flowId: string } & Fields }
   | { type: "ask.closed"; epoch: string; seq: number; flowId: string; outcome: string; opId?: string };
 
 /** The queue action names no flow; the staged-image calls name the flow holding the image. */
-const OPERATIONS = ["state", "draft", "submit", "cancel", "context", "queue", "image", "image-read", "image-drop", "image-paste"] as const;
+const OPERATIONS = ["claim", "state", "draft", "submit", "cancel", "context", "queue", "image", "image-read", "image-drop", "image-paste"] as const;
+const FLOW_MUTATIONS = new Set(["draft", "submit", "cancel", "image", "image-drop", "image-paste"]);
 /** Only these fields travel from a view to the extension. */
 const REQUEST_FIELDS = ["flowId", "opId", "baseRevision", "draft", "response", "comment", "questionId", "offset", "limit",
   "action", "imageId", "mimeType", "index", "count", "data"] as const;
@@ -52,6 +54,7 @@ export class AskBridgeHub {
   private waitId: string | undefined;
   private readonly flows = new Map<string, { flowId: string } & Fields>();
   private readonly pending = new Map<string, Pending>();
+  private readonly owners = new Map<string, Socket>();
   private readonly views = new Map<Socket, { stale: boolean }>();
   private nextRequest = 0;
   readonly token: string;
@@ -118,6 +121,7 @@ export class AskBridgeHub {
     const closed = new Promise<void>(resolve => this.server.close(() => resolve()));
     for (const socket of this.connections) socket.destroy();
     this.views.clear();
+    this.owners.clear();
     for (const item of this.pending.values()) { clearTimeout(item.timer); item.resolve(unknownOutcome("The ask channel closed")); }
     this.pending.clear();
     return closed;
@@ -166,6 +170,7 @@ export class AskBridgeHub {
     const previous = this.plugin;
     this.plugin = socket;
     previous?.destroy();
+    this.owners.clear();
     this.flows.clear();
     this.aside = false;
     this.epoch = "";
@@ -176,6 +181,7 @@ export class AskBridgeHub {
   private detach(): void {
     this.plugin = undefined;
     for (const [id, item] of this.pending) { clearTimeout(item.timer); item.resolve(unknownOutcome("The ask channel was lost")); this.pending.delete(id); }
+    this.owners.clear();
     this.flows.clear();
     this.aside = false;
     this.epoch = "";
@@ -194,12 +200,14 @@ export class AskBridgeHub {
       this.session = typeof record.session === "string" ? record.session : null;
       this.aside = record.aside === true;
       this.setWait(typeof record.waitId === "string" && record.waitId ? record.waitId : undefined);
+      this.owners.clear();
       this.flows.clear();
       for (const flow of record.flows as Array<{ flowId?: unknown }>) {
         if (typeof flow?.flowId !== "string") return false;
         this.flows.set(flow.flowId, flow as { flowId: string });
       }
       this.broadcast({ type: "ask.snapshot", epoch: this.epoch, seq: 0, session: this.session, aside: this.aside, flows: [...this.flows.values()] });
+      for (const flowId of this.flows.keys()) this.broadcastOwner(flowId);
     } else if (type === "flow" || type === "closed") {
       if (record.epoch !== this.epoch || record.seq !== this.seq + 1) return false;
       this.seq = record.seq as number;
@@ -211,6 +219,7 @@ export class AskBridgeHub {
       } else {
         const flowId = String(record.flowId);
         this.flows.delete(flowId);
+        this.owners.delete(flowId);
         this.broadcast({ type: "ask.closed", epoch: this.epoch, seq: this.seq, flowId, outcome: String(record.outcome),
           ...(typeof record.opId === "string" ? { opId: record.opId } : {}) });
         this.onClosed?.();
@@ -242,11 +251,26 @@ export class AskBridgeHub {
     this.sendSnapshot(view);
   }
 
-  drop(view: Socket): void { this.views.delete(view); }
+  drop(view: Socket): void {
+    this.views.delete(view);
+    for (const [flowId, owner] of this.owners) {
+      if (owner === view) { this.owners.delete(flowId); this.broadcastOwner(flowId); }
+    }
+  }
 
   private sendSnapshot(view: Socket): void {
     if (!this.epoch) return;
     this.sendTo(view, { type: "ask.snapshot", epoch: this.epoch, seq: this.seq, session: this.session, aside: this.aside, flows: [...this.flows.values()] }, true);
+    for (const flowId of this.flows.keys()) this.sendOwner(view, flowId, true);
+  }
+
+  private sendOwner(view: Socket, flowId: string, force = false): void {
+    const owner = this.owners.get(flowId);
+    this.sendTo(view, { type: "ask.owner", flowId, owned: owner === view, claimed: owner !== undefined }, force);
+  }
+
+  private broadcastOwner(flowId: string): void {
+    for (const view of this.views.keys()) this.sendOwner(view, flowId);
   }
 
   private broadcast(event: AskHubEvent): void { for (const view of this.views.keys()) this.sendTo(view, event); }
@@ -276,6 +300,20 @@ export class AskBridgeHub {
       return { error: { code: "bad-request", message: "Unknown queue action" } };
     }
     if (call !== "queue" && typeof fields.flowId !== "string") return { error: { code: "bad-request", message: "Missing flow id" } };
+    if (call === "claim" || FLOW_MUTATIONS.has(call)) {
+      if (!this.plugin || !this.epoch) return { error: { code: "not-connected", message: "The ask channel is not ready" } };
+      const flowId = fields.flowId as string;
+      if (!this.flows.has(flowId)) return { error: { code: "closed", message: "The flow is closed" } };
+      if (call === "claim") {
+        if (fields.ifUnclaimed === true && this.owners.has(flowId) && this.owners.get(flowId) !== view) {
+          return { error: { code: "not-owner", message: "Another view owns this form" } };
+        }
+        this.owners.set(flowId, view);
+        this.broadcastOwner(flowId);
+        return { owned: true };
+      }
+      if (this.owners.get(flowId) !== view) return { error: { code: "not-owner", message: "Another view owns this form" } };
+    }
     return this.forward(call, pick(fields));
   }
 

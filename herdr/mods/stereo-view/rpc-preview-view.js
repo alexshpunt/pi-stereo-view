@@ -9,7 +9,7 @@ import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import * as gpuiBase from "gpui-base";
-import { agents, checking, focused, layoutOptions, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
+import { agents, checking, closeOverlay, focused, layoutOptions, panes, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { isRpcPeek } from "./view-placement.js";
 import { RpcDialogView } from "./rpc-dialog-view.js";
@@ -24,6 +24,8 @@ import { AskFormOccupant, askFocusKeys, askPalette } from "./rpc-ask-form.js";
 import { ASK_EDITOR_TAB_BINDINGS, askEditorSendBindings, openerId } from "./rpc-ask-form-question.js";
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
+import { renderAskCard } from "./rpc-ask-card.js";
+import { openAskNavigation, includeCurrentAsk, adjacentAsk, askAfterClose } from "./rpc-ask-navigation.js";
 import { AskAnswerBridge } from "./rpc-ask-answer.js";
 import { answerImagesOf } from "./rpc-ask-answer-images.js";
 import { createWindowKit, FormBox } from "./rpc-window-kit.js";
@@ -248,6 +250,9 @@ export class RpcPreviewView {
     this.activity = placement?.view === "gui-v2" ? historyColumn(ACTIVITY_LIST) : null;
     if (this.activity) { this.chat.initialLanding = true; this.activity.initialLanding = true; }
     this.peek = isRpcPeek(placement);
+    this.askPeek = placement?.peekView === "ask" && typeof placement.flowId === "string";
+    this.askPeekId = this.askPeek ? placement.flowId : undefined;
+    this.askCards = new Map();
     this.historyOnly = this.peek && placement.rpcReadOnly === true;
     this.splitPane = this.peek ? undefined : placement?.pane;
     // A rebuilt tab restores the split by pane, independent of the RPC route.
@@ -359,7 +364,7 @@ export class RpcPreviewView {
     });
     // The ask_user forms of this Pi (ask bridge v1). The form controller keeps what the reader chose, the occupant draws it.
     this.asks = new AskStore({
-      onChange: () => { this.askForm?.storeChanged(); this.askOccupant?.sync(); this.ensureAskFocus(); this.askContextChanged(); this.askAnswer?.sync(); this.syncPanel(); this.wake(false); },
+      onChange: () => { this.askStoreChanged(); },
       onResync: () => this.client?.subscribeAsk(),
     });
     // The full context of a question (read in pages) and the images of an answer (staged in the extension), slice C of the ask form.
@@ -376,7 +381,8 @@ export class RpcPreviewView {
       after: (ms, task) => this.cx.timer.after(ms, task),
       images: this.askImages,
       contexts: this.askContexts,
-      writable: () => !this.switching && this.ownsComposer(),
+      selectedFlow: this.activity || this.askPeek ? () => this.askPeekId : undefined,
+      writable: () => !this.switching && this.asks.owners.get(this.askForm?.flow()?.flowId)?.owned === true,
       // Only older embedded composers need the in-form editor. Do not fork field state or focus when answer mode is available.
       editorHost: {
         create: ({ text }) => {
@@ -423,18 +429,18 @@ export class RpcPreviewView {
     // `context` is what the occupant draws with outside the dock: the sheet lives in a window of the kit.
     this.askOccupant = new AskFormOccupant({ controller: this.askForm, context: () => this.dockContext(this.dockPlacement(), theme()) });
     this.askOccupant.inPanel = () => this.panelAvailable();
-    this.dockHost.register(this.askOccupant);
+    if (!this.activity) this.dockHost.register(this.askOccupant);
     // The put-aside queue’s "Resume questions" strip (LPT-2300).
     const resumeStrip = new AskResumeStrip({ controller: this.askForm });
     const resumeVisible = resumeStrip.visible.bind(resumeStrip);
     resumeStrip.visible = () => (!this.panelAvailable() || !this.askForm.flow()) && resumeVisible();
-    this.dockHost.register(resumeStrip);
+    if (!this.activity) this.dockHost.register(resumeStrip);
     this.dockMeasured = 0;
     this.dockMeasuredChat = 0;
     this.dockWasShown = false;
     this.restoreReloadPicture();
     this.connect();
-    if (!this.historyOnly) cx.spawn(async next => {
+    if (!this.historyOnly && !this.askPeek) cx.spawn(async next => {
       try {
         const { createRpcComposer, RPC_COMPOSER_SEND_BINDINGS } = await loadRpcComposer();
         if (this.closed) return;
@@ -685,6 +691,8 @@ export class RpcPreviewView {
       // A new relay means a new picture: the hub sends the state and a snapshot when this client subscribes.
       this.terminals.reset();
       this.asks.reset();
+      this.askClaimStarted = false;
+      this.legacyClaim = undefined;
       this.sessionRevision++;
       this.diagrams = new ReplyDiagrams(this.client, () => this.wakeRich());
       this.livePages?.hide(true);
@@ -760,6 +768,115 @@ export class RpcPreviewView {
     this.startup?.close();
     this.toolScrolls.clear();
     this.toolImageFocus.clear();
+  }
+
+  askStoreChanged() {
+    if (!this.asks.hubConnected) {
+      this.askClaimStarted = false;
+      this.legacyClaim = undefined;
+      this.askPeekOwnerClaimed = undefined;
+      this.askAwaitingSnapshot = this.asks.snapshotRevision ?? 0;
+    }
+    if (this.askAwaitingSnapshot !== undefined && (this.asks.snapshotRevision ?? 0) > this.askAwaitingSnapshot) this.askAwaitingSnapshot = undefined;
+    if (this.asks.ready && this.askClaimEpoch !== this.asks.epoch) {
+      this.askClaimStarted = false;
+      this.legacyClaim = undefined;
+      this.askPeekOwnerClaimed = undefined;
+      this.askClaimEpoch = this.asks.epoch;
+    }
+    for (const flow of this.asks.open()) this.askCards.set(flow.flowId, flow);
+    this.askForm?.storeChanged();
+    this.askOccupant?.sync();
+    this.ensureAskFocus();
+    this.askContextChanged();
+    this.askAnswer?.sync();
+    this.syncPanel();
+    if (this.askPeek && this.askAwaitingSnapshot === undefined && this.asks.hubConnected && !this.asks.stale && this.asks.get(this.askPeekId) && !this.askClaimStarted) {
+      this.askClaimStarted = true;
+      const client = this.client;
+      void client?.ask("claim", { flowId: this.askPeekId }).then(result => {
+        if (this.closed || this.client !== client) return;
+        if (!result || result.error) {
+          this.notice = "Could not open this form for answering. Close it and try again.";
+          const form = this.askForm.form();
+          if (form) form.notice = this.notice;
+        }
+        this.wake(false);
+      });
+    }
+    const peekOwner = this.asks.owners.get(this.askPeekId);
+    if (this.askPeek && this.askClaimStarted && this.askPeekOwnerClaimed === true && peekOwner?.claimed === false &&
+        this.askAwaitingSnapshot === undefined && this.asks.hubConnected && !this.asks.stale && this.asks.get(this.askPeekId)) {
+      void this.client?.ask("claim", { flowId: this.askPeekId, ifUnclaimed: true });
+    }
+    this.askPeekOwnerClaimed = peekOwner?.claimed;
+    this.claimLegacyAsk();
+    if (this.askPeek && this.askAwaitingSnapshot === undefined && this.asks.ready && this.asks.hubConnected && !this.asks.stale &&
+        !this.asks.get(this.askPeekId) && !this.askLeaving) {
+      this.askLeaving = true;
+      const current = { terminal: props()?.terminal, flowId: this.askPeekId };
+      const remaining = this.askNavigation().filter(item => item.terminal !== current.terminal || item.flowId !== current.flowId);
+      const next = askAfterClose(this.askNavigationSnapshot ?? [], remaining, current) ?? remaining[0];
+      if (next) this.openAsk(next);
+      else closeOverlay(props()?.overlay);
+    }
+    this.wake(false);
+  }
+
+  claimLegacyAsk() {
+    if (this.activity || this.askPeek || !this.asks.ready || !this.asks.hubConnected || this.askAwaitingSnapshot !== undefined || !this.ownsComposer()) return;
+    const flow = this.askForm?.flow();
+    if (!flow) return;
+    const owner = this.asks.owners.get(flow.flowId);
+    if (owner?.claimed === false && this.legacyOwnerClaimed === true) this.legacyClaim = undefined;
+    this.legacyOwnerClaimed = owner?.claimed;
+    if (this.legacyClaim === flow.flowId || owner?.claimed) return;
+    this.legacyClaim = flow.flowId;
+    void this.client?.ask("claim", { flowId: flow.flowId, ifUnclaimed: true });
+  }
+
+  askNavigation() {
+    const terminal = props()?.terminal;
+    const items = openAskNavigation(terminals(), terminal, shared("project-spaces.waiting-forms"));
+    return this.askPeek ? includeCurrentAsk(items, { terminal, flowId: this.askPeekId }, this.asks.get(this.askPeekId)) : items;
+  }
+
+  openAsk(item) {
+    run("terminal.peek", { terminal: item.terminal, view: "ask", flowId: item.flowId });
+  }
+
+  renderAskPeek(t) {
+    const terminal = props()?.terminal;
+    const current = { terminal, flowId: this.askPeekId };
+    const items = this.askNavigation();
+    if (items.some(item => item.terminal === terminal && item.flowId === this.askPeekId)) this.askNavigationSnapshot = items;
+    const previous = adjacentAsk(items, current, -1), next = adjacentAsk(items, current, 1);
+    const source = terminals().find(item => item.address === terminal);
+    const name = source?.name || source?.labels?.["herdr.helper-name"] || terminal || "";
+    const button = (id, label, text, action, enabled = true) => Button.new(id).h(ACTION_HEIGHT).px(PART_GAP)
+      .when(enabled, el => el.tab_stop(true).cursor_pointer().hover(style => style.bg(t.hover)).on_click(action))
+      .text_color(enabled ? t.foreground : t.dim).accessibility_label(label).tooltip(label).child(text);
+    const bar = h_flex().w_full().h(BAR_HEIGHT).flex_none().items_center().gap(PART_GAP).px(INSET)
+      .child(paintRole(div().flex_1().min_w(0).truncate(), this.metaRole()).text_color(t.foreground).child(name))
+      .child(button("ask-peek-previous", "Previous form", "‹", () => this.openAsk(previous), !!previous))
+      .child(paintRole(div(), this.metaRole()).text_color(t.muted).child(`${Math.max(0, items.findIndex(item => item.terminal === terminal && item.flowId === this.askPeekId) + 1)} / ${items.length}`))
+      .child(button("ask-peek-next", "Next form", "›", () => this.openAsk(next), !!next))
+      .child(button("ask-peek-chat", "Open chat", "Open chat", () => {
+        if (panes().some(pane => pane.terminal === terminal)) run("pane.focus", { terminal });
+        else run("terminal.keep", { terminal });
+        closeOverlay(props()?.overlay);
+      }));
+    const root = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
+      .role("group").accessibility_label("Question peek")
+      .when(props()?.peekHeader !== "ask", el => el.child(bar));
+    const body = h_flex().flex_1().min_h(0).w_full().justify_center().px(INSET).py(PART_GAP)
+      .on_size_change(size => { this.width = size.width / this.type.zoom; this.height = size.height / this.type.zoom; });
+    const flow = this.askForm.flow();
+    if (flow) body.child(v_flex().w_full().max_w(OVERLAY_CHAT_MAX_WIDTH).h_full().min_h(0)
+      .child(this.askOccupant.render("expanded", { ...this.dockContext("peek", t), width: Math.min(this.width, OVERLAY_CHAT_MAX_WIDTH),
+        escape: () => { if (this.askForm.form()?.jump) this.askForm.escape(); else closeOverlay(props()?.overlay); } })));
+    else body.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.notice ?? (this.failure || "Loading questions…")));
+    return root.child(body);
   }
 
   ownsComposer() {
@@ -897,6 +1014,7 @@ export class RpcPreviewView {
     this.composer?.syncRpcDraft();
     if (composerChanged) this.composer?.syncRpcFollowUpKeys?.(this.cx);
     this.reportComposerState();
+    this.claimLegacyAsk();
     if (busy && !this.busy) {
       this.workStartedAt = this.ready ? Date.now() : undefined;
       this.observedWorkStart = this.workStartedAt;
@@ -3308,9 +3426,10 @@ export class RpcPreviewView {
     if (row.kind !== "tool" || row.name !== "ask_user" || !row.callId || this.askForm.stale) return undefined;
     const flow = this.asks.get(`tool:${row.callId}`);
     if (!flow || flow.toolCallId !== row.callId || this.askForm.finished.has(flow.flowId)) return undefined;
-    const open = this.askForm.flow()?.flowId === flow.flowId;
+    // Activity no longer has a single selected form: every live question has its own peek.
+    const open = !!this.activity || this.askForm.flow()?.flowId === flow.flowId;
     const askStatus = flow.background && this.asks.aside ? "aside" : !open ? "queued"
-      : this.panelFolded ? "Waiting for your answer" : flow.background ? "waiting" : "reply required";
+      : !this.activity && this.panelFolded ? "Waiting for your answer" : flow.background ? "waiting" : "reply required";
     return { ...row, askStatus, status: open ? "running" : "queued", hint: flow.title ?? "Questions" };
   }
 
@@ -3677,6 +3796,21 @@ export class RpcPreviewView {
     return card;
   }
 
+  askCardsForWork(work) {
+    const cards = [];
+    for (const member of work.members) {
+      if (member.kind !== "tool" || member.name !== "ask_user" || !member.callId) continue;
+      const flow = [...this.askCards.values()].find(item => item.toolCallId === member.callId);
+      const result = member.result?.details;
+      const saved = result?.cancelled === false && Array.isArray(result.questions) && result.answers && typeof result.answers === "object";
+      const outcome = flow && (this.asks.closed.get(flow.flowId)?.outcome ?? this.askForm.finished.get(flow.flowId));
+      if (outcome === "cancelled" || (!flow && !saved)) continue;
+      cards.push({ id: flow?.flowId ?? `tool:${member.callId}`, title: flow?.title ?? result?.title ?? member.args?.title ?? "Questions",
+        questionCount: flow?.questions.length ?? result.questions.length, answered: !!(saved || outcome === "answered") });
+    }
+    return cards;
+  }
+
   row(column, row, t) {
     const { zoom, revision } = this.type;
     if (row.kind === "startup") {
@@ -3749,13 +3883,18 @@ export class RpcPreviewView {
         clock: clock ? this.noticeClock(row, clock, t, fill, firstLine) : null });
       content.child(this.watchTurnPointer(notice, row, "header"));
     } else if (row.kind === "assistant") {
-      const body = v_flex().id(`rpc-assistant-body-${row.id}`).w_full().min_w(0).gap(PART_GAP)
+      let bodyIndex = 0;
+      const makeBody = () => v_flex().id(`rpc-assistant-body-${row.id}${bodyIndex++ ? `-${bodyIndex}` : ""}`).w_full().min_w(0).gap(PART_GAP)
         .when(!!bubbleColor, el => el.bg(bubbleColor).rounded(BUBBLE_RADIUS).px(CARD_INSET).py(CARD_INSET));
+      let body = makeBody();
+      let bodyHasParts = false;
+      let cardStack;
       const measureWorkParts = column === this.chat && row.chatParts?.some(part => part.kind === "work");
-      const addPart = (part, element) => {
-        if (!measureWorkParts) { body.child(element); return; }
+      const addPart = (part, element, target = body) => {
+        if (target === body) bodyHasParts = true;
+        if (!measureWorkParts) { target.child(element); return; }
         const key = `${row.id}/${part.id}`;
-        body.child(div().id(`chat-work-part-size-${key}/${width}/${revision}`).w_full().min_w(0).flex_none()
+        target.child(div().id(`chat-work-part-size-${key}/${width}/${revision}`).w_full().min_w(0).flex_none()
           .on_size_change(size => {
             if (width !== this.bodyWidth(column) || revision !== this.type.revision) return;
             const height = size.height / zoom;
@@ -3768,6 +3907,16 @@ export class RpcPreviewView {
       for (const [partIndex, part] of (row.chatParts ?? row.mergedParts ?? [row]).entries()) {
         if (part.kind === "work") {
           addPart(part, this.paintWork(column, part, t, width - (bubbleColor ? 2 * CARD_INSET : 0), bubbleColor ?? fill, ctx, mono, !!bubbleColor));
+          for (const card of this.askCardsForWork(part)) {
+            cardStack ??= v_flex().w_full().min_w(0).gap(PART_GAP);
+            if (bodyHasParts) cardStack.child(body);
+            body = makeBody();
+            bodyHasParts = false;
+            addPart({ id: `ask-card:${card.id}` }, renderAskCard({
+              ...card, onAnswer: () => this.openAsk({ terminal: props()?.terminal, flowId: card.id }),
+              t, typography: this.type, icon: (name, color) => this.actionIcon(name, color),
+            }), cardStack);
+          }
           continue;
         }
         if (part.kind === "communication") {
@@ -3813,7 +3962,10 @@ export class RpcPreviewView {
           }
         }).child(partBody));
       }
-      content.child(body);
+      if (cardStack) {
+        if (bodyHasParts) cardStack.child(body);
+        content.child(cardStack);
+      } else content.child(body);
       if (actions) content.child(actions);
     } else {
       const key = `rpc-${row.id}`;
@@ -3917,8 +4069,7 @@ export class RpcPreviewView {
   }
 
   syncPanel() {
-    const flow = this.askForm?.flow();
-    const key = this.dialog?.dialog ? `dialog:${this.dialog.dialog.id}` : flow ? `ask:${flow.flowId}` : undefined;
+    const key = this.dialog?.dialog ? `dialog:${this.dialog.dialog.id}` : undefined;
     if (key === this.panelKey) return;
     const before = this.splitLayout();
     this.panelKey = key;
@@ -3970,9 +4121,8 @@ export class RpcPreviewView {
     const amount = animation.folding ? ease : 1 - ease;
     const fullHeight = Math.max(ACTION_HEIGHT, this.height - (this.dockHost.shown ? this.dockHeight() : 0));
     const inset = 12 * amount;
-    const content = this.dialog?.dialog
-      ? this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })
-      : this.askOccupant.render("expanded", this.dockContext("panel", t));
+    if (!this.dialog?.dialog) return null;
+    const content = this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() });
     return div().absolute().left(split.chatWidth + DIVIDER_WIDTH + inset).right(inset)
       .top(animation.rowTop * amount).h(fullHeight + (ACTION_HEIGHT - fullHeight) * amount)
       .rounded(8).overflow_hidden().bg(t.surface).border_1().border_color(t.border)
@@ -4268,7 +4418,7 @@ export class RpcPreviewView {
         expandedTool || row.kind === "user" && row.imageCount ? this.imageRevision : null,
         expandedTool ? [this.detailState.gripPointer?.name, this.detailState.gripPointer?.overGrip,
           this.detailState.drag?.name, focusedByPointer] : null,
-        row.chatParts ? [this.chatControlsRevision, this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
+        row.chatParts ? [this.chatControlsRevision, this.asks.revision, this.workMetrics.width(), row.chatParts.map(part => part.kind === "work" ? [part.id, this.workOpen(part), this.workHover === part.id,
           this.workFocus.has(part.id), this.workOpen(part) || part.state !== "done" || part.members.some(member => this.reasoningGlides.get(member.id)?.pending) ? this.workRevision : null,
           part.members.map(member => [member.id, this.rowVersion(member), this.expanded.has(member.id), this.expanded.has(`plannotator-more:${member.id}`),
             this.rowVersion(this.tools.get(member.id)?.data), this.turnHover.highlightsRow(member), this.activityControlsVisible(member), this.terminalLink(member) ?? null])]
@@ -4359,6 +4509,16 @@ export class RpcPreviewView {
                 }).child(header))));
       }
       top = bottom + PART_GAP;
+      const cards = part.kind === "work" ? this.askCardsForWork(part) : [];
+      if (cards.length) {
+        if (bubble) top += CARD_INSET;
+        for (const card of cards) {
+          const cardHeight = this.workPartHeights.get(`${row.id}/ask-card:${card.id}`);
+          if (!cardHeight || cardHeight.width !== width || cardHeight.revision !== revision) return null;
+          top += cardHeight.height + PART_GAP;
+        }
+        if (bubble) top += CARD_INSET;
+      }
     }
     return null;
   }
@@ -4498,6 +4658,7 @@ export class RpcPreviewView {
     this.syncTypography();
     this.rememberReloadPicture();
     const t = theme();
+    if (this.askPeek) return this.renderAskPeek(t);
     const app = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
       .when(!!this.activity && !!this.historyWindow && !this.dialog.dialog, el => el.on_key_down((event, cx) => {
         if (!event.modifiers?.control || event.key?.toLowerCase() !== "f") return;
@@ -4595,12 +4756,10 @@ export class RpcPreviewView {
       const history = h_flex().size_full().min_w(0).min_h(0).child(chatColumn);
       if (laneWidth) history.child(div().w(laneWidth).h_full().flex_none());
       if (split.open) {
-        const panelShown = !this.panelFolded && (panelDialog || (this.askForm.flow() && this.askOccupant.size() === "dock"));
+        const panelShown = !this.panelFolded && panelDialog;
         const panel = panelShown ? (this.panelAnimation && this.panelAnimation.key === this.panelKey && !this.panelAnimation.folding
           ? div().size_full()
-          : panelDialog
-            ? this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })
-            : this.askOccupant.render("expanded", this.dockContext("panel", t))) : null;
+          : this.dialog.render(t, split.activityWidth, this.type, { panel: true, fold: () => this.foldPanel() })) : null;
         let activityColumn = panel ?? this.renderColumn(this.activity, t, activityJump);
         if (panelDialog && this.panelFolded) {
           const resume = Button.new("rpc-dialog-resume").w_full().h(ACTION_HEIGHT).cursor_pointer().hover(style => style.bg(t.hover))
@@ -4654,7 +4813,7 @@ export class RpcPreviewView {
         if (motion) area.child(motion);
       }
       if (split.canOpen) area.child(this.activityToggle(t, split));
-      if (split.canOpen && !split.open && this.panelKey) area.child(this.questionsToggle(t, split));
+      if (split.canOpen && !split.open && this.dialog.dialog) area.child(this.questionsToggle(t, split));
     }
     this.chatZoom.refresh();
     return app.when(header !== null, el => el.child(header))

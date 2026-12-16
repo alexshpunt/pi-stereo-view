@@ -273,10 +273,12 @@ export class AskFormOccupant {
     const trailPill = queue.pill("trail");
     const lineOne = h_flex().w_full().min_w(0).items_center().gap(6).child(title);
     if (titlePill) lineOne.child(titlePill);
-    lineOne.child(ctx.iconButton("rpc-ask-sheet", "ask-sheet", "Open as a sheet", () => this.setSize("sheet"), { always: true }));
-    if (base.placement !== "panel") lineOne.child(ctx.iconButton("rpc-ask-max", "ask-max", "Maximize", () => this.setSize("max"), { always: true }));
-    if (base.placement === "panel") lineOne.child(ctx.iconButton("rpc-ask-fold", "ask-close", "Show History", () => base.foldPanel(), { always: true }));
-    else lineOne.child(queue.dismiss());
+    if (base.placement !== "peek") {
+      lineOne.child(ctx.iconButton("rpc-ask-sheet", "ask-sheet", "Open as a sheet", () => this.setSize("sheet"), { always: true }));
+      if (base.placement !== "panel") lineOne.child(ctx.iconButton("rpc-ask-max", "ask-max", "Maximize", () => this.setSize("max"), { always: true }));
+      if (base.placement === "panel") lineOne.child(ctx.iconButton("rpc-ask-fold", "ask-close", "Show History", () => base.foldPanel(), { always: true }));
+      else lineOne.child(queue.dismiss());
+    }
     if (trailPill) trail.child(trailPill);
     const header = v_flex().id("rpc-ask-header").w_full().flex_none().min_w(0)
       .on_size_change(measured => { this.headerHeight = measured.height / (settings().zoom || 1); })
@@ -320,10 +322,10 @@ export class AskFormOccupant {
     const root = v_flex().id("rpc-ask-form").relative().w_full().min_w(0).rounded(RADIUS).overflow_hidden().bg(surface)
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(stale, el => el.opacity(STALE_OPACITY))
-      .when(base.placement === "panel", el => el.h_full().flex_1().min_h(0))
-      .when(base.placement !== "panel" && sized === undefined, el => el.max_h(cap)).when(base.placement !== "panel" && sized !== undefined, el => el.h(sized).flex_none())
+      .when(base.placement === "panel" || base.placement === "peek", el => el.h_full().flex_1().min_h(0))
+      .when(base.placement !== "panel" && base.placement !== "peek" && sized === undefined, el => el.max_h(cap)).when(base.placement !== "panel" && base.placement !== "peek" && sized !== undefined, el => el.h(sized).flex_none())
       .child(header).child(queue.list() ?? div()).child(viewportBody).child(this.footer(form, onReview, ctx, text, active))
-      .when(base.placement !== "panel", el => el.child(this.handle(ctx, sized)))
+      .when(base.placement !== "panel" && base.placement !== "peek", el => el.child(this.handle(ctx, sized)))
       .when(Boolean(menu), el => el.child(menu));
     return this.trackForm(root, ctx);
   }
@@ -738,7 +740,7 @@ export class AskFormOccupant {
         .child(div().flex_1())
         .child(ctx.button("rpc-ask-submit", "Submit answers", () => controller.review("submit"), { primary: !form.editor, enabled: controller.canSubmit(form) }));
     } else {
-      if (ctx.placement === "panel") actions.child(ctx.button("rpc-ask-cancel", "Cancel", () => controller.dismiss("Cancel", { cancel: true }), { danger: true }));
+      if (ctx.placement === "panel" || ctx.placement === "peek") actions.child(ctx.button("rpc-ask-cancel", "Cancel", () => controller.dismiss("Cancel", { cancel: true }), { danger: true }));
       if (lead) actions.child(paintRole(text().flex_none().px(4), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(lead));
       actions.child(div().flex_1())
         .when(!ctx.page, el => el.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()))))
@@ -760,9 +762,13 @@ export class AskFormOccupant {
     let warn = false;
     if (form.phase === "unconfirmed") { message = "Could not confirm whether Pi received your answer. Your answers are kept."; warn = true; }
     else if (controller.stale) { message = "Disconnected from Pi. Your answers are kept; reconnecting…"; warn = true; }
+    else if (form.notice) { message = form.notice; warn = Boolean(form.guard) || controller.readOnly; }
+    else if (ctx.placement === "peek" && controller.readOnly) {
+      message = controller.store.owners.get(form.flowId)?.claimed ? "This form is open in another view." : "Opening form…";
+      warn = controller.store.owners.get(form.flowId)?.claimed === true;
+    }
     else if (form.phase === "sending") message = "Sending your answer…";
     else if (form.phase === "checking") { message = "Checking whether Pi received your answer…"; warn = true; }
-    else if (form.notice) { message = form.notice; warn = Boolean(form.guard); }
     else if (controller.queue.notice) { message = controller.queue.notice; warn = true; }
     if (!message) return null;
     return text().id("rpc-ask-status").flex_1().min_w(0).whitespace_normal().text_color(warn ? ctx.palette.gold : t.muted)

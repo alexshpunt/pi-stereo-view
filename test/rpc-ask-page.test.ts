@@ -9,7 +9,7 @@ import { DockHost } from "../herdr/mods/stereo-view/rpc-dock-host.js";
 import { AskFormUi, clampHeight, heightLimits, keyHeight } from "../herdr/mods/stereo-view/rpc-ask-form-ui.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
-import { defaultTypography, Element, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, host, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -355,28 +355,25 @@ test("entering and leaving maximized Review keep keyboard focus inside the form"
   expect(occupant.probe().focused).toBe("rpc-ask-restore");
 });
 
-test("the view gives maximized questions the pane's full height and anchors the smaller review to the same top", () => {
+test("the targeted question peek keeps the form in its full-height container through review", () => {
+  const placement = vi.spyOn(host, "props").mockReturnValue({ ...host.props(), peekView: "ask", flowId: "f1" } as ReturnType<typeof host.props>);
   const stream = { onLine() {}, onExit() {}, kill() {}, write() {} };
   const view = new RpcPreviewView(viewContext(), () => stream, { get: () => "" }, () => true);
   try {
-    const draw = (): Element => view.render();
-    draw().byId("rpc-history-area").fire("on_size_change", { width: 600, height: 800 });
-    view.composerState = { ...view.composerState, writable: true };
     view.asks.receive(bridge.state(true));
     view.asks.receive(bridge.snapshot("e1", 0, [TWO]));
-    draw().byId("rpc-ask-max").fire("on_click");
-    const page = draw().byId("rpc-ask-overlay");
-    expect(page.styles.get("top")).toEqual([8]);
-    expect(page.styles.get("bottom")).toEqual([8]);
-    expect(page.styles.has("items_start")).toBe(true);
-    expect((page.nodes[0] as Element).styles.has("h_full")).toBe(true);
-    expect(page.byId("rpc-ask-form").styles.has("flex_1")).toBe(true);
-    expect(page.byId("rpc-ask-q0-option-0").styles.has("track_focus")).toBe(true);
+    view.asks.receive({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    const draw = (): Element => view.render();
+    const question = draw();
+    expect(question.styles.has("size_full")).toBe(true);
+    expect(question.byId("rpc-ask-form")).toBeDefined();
+    expect(question.byId("rpc-ask-option-0")).toBeDefined();
     view.askForm.go(2);
-    const review = draw().byId("rpc-ask-overlay").byId("rpc-ask-form");
-    expect(review.styles.has("flex_none")).toBe(true);
-    expect(review.styles.get("max_h")).toEqual([784]);
-  } finally { view.close(); }
+    const review = draw();
+    expect(review.styles.has("size_full")).toBe(true);
+    expect(review.byId("rpc-ask-form")).toBeDefined();
+    expect(review.byId("rpc-ask-submit")).toBeDefined();
+  } finally { view.close(); placement.mockRestore(); }
 });
 
 describe("the dock host's overlay priority", () => {

@@ -1379,9 +1379,9 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
           result = await hub.request(socket, call, message);
         } else if (op === "ask") {
           const call = String(message.call);
-          if (shuttingDown && ["draft", "submit", "cancel", "queue", "image", "image-drop", "image-paste"].includes(call)) throw new Error("Wait for the pane to finish switching.");
-          // Only the view that owns the composer may change a form; any view may read.
-          if (["draft", "submit", "cancel", "queue", "image", "image-drop", "image-paste"].includes(call) && writer !== socket) throw new Error("Another view owns the composer");
+          if (shuttingDown && ["claim", "draft", "submit", "cancel", "queue", "image", "image-drop", "image-paste"].includes(call)) throw new Error("Wait for the pane to finish switching.");
+          // Queue actions remain composer-scoped; each form has its own owner in the ask hub.
+          if (call === "queue" && writer !== socket) throw new Error("Another view owns the composer");
           result = await askHub.request(socket, call, message);
         } else if (op === "dialog") {
           if (writer !== socket || failure) throw new Error("This view cannot answer the Pi dialog.");

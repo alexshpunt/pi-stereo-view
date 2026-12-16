@@ -6,6 +6,7 @@ import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { defaults } from "../src/preferences.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-preview-history.ts";
+import { savedAskCompletions, withAskCompletion } from "../src/rpc-ask-history.ts";
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { rpcActionColor } from "../herdr/mods/stereo-view/rpc-turn-colors.js";
@@ -343,6 +344,60 @@ test.each([
     expect(nodes.some(node => node.identifier === "rpc-fold-reasoning-thought")).toBe(false);
     expect(chat.byId("chat-item-copy-thought")).toBeDefined();
   } finally { clock.mockRestore(); close(); }
+});
+
+test.each([false, true])("question card remains a full-width row after the work group (answered: %s)", answered => {
+  const rows = [
+    { id: "human", kind: "user", text: "Start", turn: 1 },
+    { id: "tool", kind: "tool", name: "ask_user", status: answered ? "completed" : "running", callId: "call-1", args: { title: "Greenhouse plans" }, turn: 1 },
+  ];
+  const { view, syncVisible, close } = renderSession("Paper", 520, []);
+  try {
+    view.askCards.set("flow-1", { flowId: "flow-1", toolCallId: "call-1", title: "Greenhouse plans", questions: [{}] });
+    if (answered) view.asks.closed.set("flow-1", { outcome: "answered" });
+    view.updateRows(rows, !answered, undefined, view.composerState, undefined, display, undefined, undefined);
+    syncVisible();
+    const row = view.chat.rows.find((entry: { id: string }) => entry.id === "agent:human");
+    const tree = view.row(view.chat, row, themes.Paper) as Element;
+    const card = tree.byId("rpc-ask-card-flow-1");
+    const work = tree.byId("chat-work-work:human");
+    const ancestors = (target: Element) => {
+      const path: Element[] = [];
+      const visit = (node: Element): boolean => {
+        path.push(node);
+        if (node === target) return true;
+        for (const child of node.nodes) if (child instanceof Element && visit(child)) return true;
+        path.pop();
+        return false;
+      };
+      expect(visit(tree)).toBe(true);
+      return path;
+    };
+    const cardPath = ancestors(card), workPath = ancestors(work);
+    const split = cardPath.findIndex((node, index) => node !== workPath[index]);
+    const common = cardPath[split - 1];
+    expect(common.styles.has("bg")).toBe(false);
+    expect(common.nodes.indexOf(workPath[split])).toBeLessThan(common.nodes.indexOf(cardPath[split]));
+    expect(card.styles.has("w_full")).toBe(true);
+    expect(card.styles.get("accessibility_label")).toEqual([`${answered ? "Answered" : "Waiting for answer"}: Greenhouse plans`]);
+  } finally { close(); }
+});
+
+test("restores an answered background question card from the journal", () => {
+  const entries: Entry[] = [
+    { id: "queued", parentId: null, type: "custom", customType: "ask:queued", data: { version: 1, requestId: "request", toolCallId: "call-1" } },
+    { id: "completed", parentId: "queued", type: "custom", customType: "ask:queue-completed",
+      data: { requestId: "request", result: { title: "Greenhouse plans", cancelled: false, questions: [{ id: "q" }], answers: { q: {} } } } },
+  ];
+  const receipt = { id: "tool", kind: "tool", name: "ask_user", status: "completed", callId: "call-1",
+    result: { details: { status: "queued", requestId: "request" } }, turn: 1 } as HistoryRow;
+  const { view, close } = renderSession("Paper", 520, []);
+  try {
+    const restored = withAskCompletion(receipt as Parameters<typeof withAskCompletion>[0], savedAskCompletions(entries));
+    expect(view.askCardsForWork({ members: [restored] })).toEqual([
+      { id: "tool:call-1", title: "Greenhouse plans", questionCount: 1, answered: true },
+    ]);
+  } finally { close(); }
 });
 
 test("History reasoning remains independently foldable", () => {
@@ -1748,60 +1803,18 @@ test("keeps Chat content symmetrically clear of the History toggle", () => {
   } finally { clock.mockRestore(); close(); }
 });
 
-test("pending Questions stays in the reserved lane and reopens the panel", () => {
+test("pending questions do not restore the removed dock or toggle", () => {
   const { draw, view, close } = renderSession("Paper", 520, [{ id: "human", kind: "user", text: "Hello", turn: 1 }]);
-  const pathTo = (root: Element, id: string): Element[] | undefined => {
-    if (root.identifier === id) return [root];
-    for (const child of root.nodes) {
-      if (!(child instanceof Element)) continue;
-      const path = pathTo(child, id);
-      if (path) return [root, ...path];
-    }
-  };
-  const numberStyle = (node: Element, name: string) => {
-    const value = node.styles.get(name)?.[0];
-    expect(typeof value).toBe("number");
-    return value as number;
-  };
-  let now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
-  let frame = () => {};
-  view.cx.timer.after = (_delay: number, callback: () => void) => { frame = callback; };
   try {
-    const questions = Array.from({ length: 100 }, (_, i) => ({
-      id: `q${i}`, label: `Question ${i}`, prompt: "Choose", type: "single", options: [{ value: "yes", label: "Yes" }],
-    }));
     view.asks.receive({ v: 1, at: 5000, type: "ask.state", connected: true });
     view.asks.receive({ v: 1, at: 5000, type: "ask.snapshot", epoch: "e1", seq: 0, session: "s1", aside: false,
-      flows: [{ flowId: "f1", toolCallId: "call-1", createdAt: 1000, revision: 1, questions }] });
+      flows: [{ flowId: "f1", toolCallId: "call-1", createdAt: 1000, revision: 1,
+        questions: [{ id: "q1", label: "Question", prompt: "Choose", type: "single", options: [{ value: "yes", label: "Yes" }] }] }] });
     view.syncDock();
-    draw().byId("rpc-activity-toggle").fire("on_click", {}, { stop_propagation() {} });
-    now += 320;
-    frame();
-    const tree = draw();
-    const split = view.splitLayout();
-    expect(split.open).toBe(false);
-    const historyPath = pathTo(tree, "rpc-activity-toggle")!;
-    const questionsPath = pathTo(tree, "rpc-questions-toggle")!;
-    const historyBox = historyPath.at(-2)!;
-    const questionsBox = questionsPath.at(-2)!;
-    const viewportPath = pathTo(tree, "rpc-preview-history-viewport")!;
-    const chatColumn = [...viewportPath].reverse().find(node => typeof node.styles.get("w")?.[0] === "number")!;
-    const left = numberStyle(questionsBox, "left");
-    const width = numberStyle(questionsBox, "size");
-    expect(left).toBe(numberStyle(historyBox, "left"));
-    expect(numberStyle(questionsBox, "top")).toBe(numberStyle(historyBox, "size"));
-    expect(left).toBeGreaterThan(numberStyle(chatColumn, "w"));
-    expect(left + width).toBeLessThan(split.chatWidth);
-    const badge = [...questionsPath.at(-1)!.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
-    expect(badge).toContain("99+");
-    questionsPath.at(-1)!.fire("on_click", {}, { stop_propagation() {} });
-    now += 320;
-    frame();
-    expect(view.splitLayout().open).toBe(true);
-    expect(pathTo(draw(), "rpc-ask-form")).toBeDefined();
-    expect(pathTo(draw(), "rpc-questions-toggle")).toBeUndefined();
-  } finally { clock.mockRestore(); close(); }
+    const nodes = [...draw().walk()];
+    expect(nodes.some(node => node.identifier === "rpc-questions-toggle")).toBe(false);
+    expect(nodes.some(node => node.identifier === "rpc-ask-form")).toBe(false);
+  } finally { close(); }
 });
 
 const appearance = [
