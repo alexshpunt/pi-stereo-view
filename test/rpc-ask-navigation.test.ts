@@ -7,12 +7,15 @@ const terminal = (address: string, forms: unknown[]) => ({ address, labels: { "p
 const item = (terminal: string, flowId: string, createdAt: number, title = flowId) => ({ terminal, flowId, title, createdAt });
 
 describe("open ask navigation", () => {
-  test("puts the current terminal first, then other terminals in host order, sorting forms by time and id", () => {
+  test("keeps host terminal order across peeks and sorts each terminal's forms by time and id", () => {
     const terminals = [terminal("other", [form("c", 1)]), terminal("current", [form("z", 4), form("b", 2), form("a", 2)]), terminal("last", [form("d", 0)])];
-    expect(openAskNavigation(terminals, "current")).toEqual([
-      item("current", "a", 2), item("current", "b", 2), item("current", "z", 4), item("other", "c", 1), item("last", "d", 0),
-    ]);
-    expect(openAskNavigation(terminals, "missing")[0]).toEqual(item("other", "c", 1));
+    const expected = [item("other", "c", 1), item("current", "a", 2), item("current", "b", 2), item("current", "z", 4), item("last", "d", 0)];
+    const first = openAskNavigation(terminals, "other");
+    const second = openAskNavigation(terminals, "current");
+    expect(first).toEqual(expected);
+    expect(second).toEqual(expected);
+    const next = adjacentAsk(first, first[0], 1);
+    expect(adjacentAsk(second, next, -1)).toEqual(first[0]);
   });
 
   test("ignores malformed labels and entries without losing valid forms", () => {

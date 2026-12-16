@@ -6,17 +6,16 @@ const time = value => Number.isFinite(value) ? value
   : typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value) ? Date.parse(value) : NaN;
 const valid = form => typeof form?.flowId === "string" && !!form.flowId && Number.isFinite(time(form.createdAt));
 
-/** Prefer the sidebar's full-tree order. Without its shared picture, use terminal order with the current terminal first. */
-export function openAskNavigation(terminals, currentTerminal, tree) {
+/** Prefer the sidebar's full-tree order. Without its shared picture, keep host terminal order stable across peeks. */
+export function openAskNavigation(terminals, _currentTerminal, tree) {
   if (tree !== undefined && tree !== null) {
     if (tree?.version !== 1 || !Array.isArray(tree.forms)) return [];
     return tree.forms.filter(form => form?.kind === "ask" && typeof form.terminal === "string" && form.terminal && valid(form))
       .map(form => ({ terminal: form.terminal, flowId: form.flowId, title: typeof form.title === "string" && form.title ? form.title : "Questions", createdAt: form.createdAt }));
   }
   if (!Array.isArray(terminals)) return [];
-  const ordered = [...terminals.filter(t => t?.address === currentTerminal), ...terminals.filter(t => t?.address !== currentTerminal)];
   const result = [];
-  for (const terminal of ordered) {
+  for (const terminal of terminals) {
     if (typeof terminal?.address !== "string" || !terminal.address) continue;
     let label;
     try { label = JSON.parse(terminal.labels?.["pi.ask.open"]); } catch { continue; }

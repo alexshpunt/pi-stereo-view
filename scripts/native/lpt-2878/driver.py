@@ -86,6 +86,13 @@ def run_case() -> None:
         # different accessible name, so this control can only be in the peek.
         require_control(case, "First 24 labels*")
         case.shot("ask-peek", full=True)
+        require_control(case, "Next form")
+        case.click_named("Next form")
+        require_control(case, "Second 24 labels*")
+        case.shot("ask-peek-second-via-next", full=True)
+        case.click_named("Previous form")
+        require_control(case, "First 24 labels*")
+        check("Peek navigation reaches both forms with next and previous", True)
         case.click_named("First 24 labels*")
         require_control(case, "First 24 labels, selected")
         check("Peek accepts a real choice", True)
