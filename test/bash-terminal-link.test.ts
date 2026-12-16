@@ -18,9 +18,19 @@ describe("bash terminal link", () => {
     expect(toolCallHeader(history.rows().at(-1) as ToolRow).herdrTerminal).toBe("machine/t123");
   });
 
+  it("resolves a Core-local terminal id within the pane's machine", () => {
+    const row = { kind: "tool", name: "bash", herdrTerminal: "t123" };
+    const terminals = [{ address: "other/t123", state: "live" }, { address: "machine/t123", state: "live" }];
+    expect(bashTerminalAddress(row, terminals, "machine")).toBe("machine/t123");
+    expect(bashTerminalAddress(row, terminals, "missing")).toBeUndefined();
+    expect(bashTerminalAddress(row, [{ address: "t123", state: "live" }], "")).toBe("t123");
+    expect(bashTerminalAddress(row, [{ address: "machine/t123", state: "finished" }], "machine")).toBeUndefined();
+  });
+
   it("only offers an exact live App terminal match", () => {
     const row = { kind: "tool", name: "bash", herdrTerminal: "machine/t123" };
     expect(bashTerminalAddress(row, [{ address: "machine/t123", state: "live" }])).toBe("machine/t123");
+    expect(bashTerminalAddress(row, [{ address: "machine/t123", state: "live" }], "another-machine")).toBe("machine/t123");
     expect(bashTerminalAddress(row, [])).toBeUndefined();
     expect(bashTerminalAddress(row, [{ address: "machine/t123", state: "finished" }])).toBeUndefined();
     expect(bashTerminalAddress(row, [{ address: "other/t123", state: "live" }])).toBeUndefined();

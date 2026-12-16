@@ -2726,7 +2726,7 @@ export class RpcPreviewView {
   terminalLink(row) {
     const current = this.receivedTools.get(row.id) ?? row;
     return current.kind === "tool" && current.name === "bash" && current.herdrTerminal
-      ? bashTerminalAddress(current, terminals()) : undefined;
+      ? bashTerminalAddress(current, terminals(), props()?.rpcMachine) : undefined;
   }
 
   activityActionWidth(row) {

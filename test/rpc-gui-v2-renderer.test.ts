@@ -163,9 +163,10 @@ test("bash terminal action follows the App's live snapshot and opens the native 
   const rows: HistoryRow[] = [
     { id: "human", kind: "user", text: "Run", turn: 1 },
     { id: "shell", kind: "tool", name: "bash", status: "running", args: { command: "sleep 10" }, turn: 1,
-      result: { details: { herdrTerminal: "machine/t123" } } },
+      result: { details: { herdrTerminal: "t123" } } },
   ];
-  setAppTerminals([{ address: "machine/t123", state: "live" }]);
+  setRpcMountHost({ machine: "machine" });
+  setAppTerminals([{ address: "other/t123", state: "live" }, { address: "machine/t123", state: "live" }]);
   const { draw, close } = renderSession("Paper", 520, rows);
   try {
     const present = (id: string) => [...draw().walk()].some(node => node.identifier === id);
@@ -186,7 +187,7 @@ test("bash terminal action follows the App's live snapshot and opens the native 
     expect(rpcMountCommands).toHaveLength(2);
     expect(present("rpc-terminal-shell")).toBe(false);
     expect(present("chat-terminal-shell")).toBe(false);
-  } finally { close(); setAppTerminals(); }
+  } finally { close(); setAppTerminals(); setRpcMountHost(); }
 });
 
 test.each([

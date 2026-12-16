@@ -273,7 +273,7 @@ export function setHostTheme(theme: typeof appearance, width: number) {
   activityWidth = width;
 }
 
-let rpcMountHost: { version?: number; checking?: boolean } = {};
+let rpcMountHost: { version?: number; checking?: boolean; machine?: string } = {};
 export const rpcMountCommands: { name: string; args: unknown }[] = [];
 
 export function setRpcMountHost(options: typeof rpcMountHost = {}) {
@@ -286,7 +286,7 @@ export function setAppTerminals(value: typeof appTerminals = []) { appTerminals 
 
 export const host = {
   terminals: () => appTerminals,
-  props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s", rpcViewResults: rpcMountHost.version }),
+  props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s", rpcViewResults: rpcMountHost.version, rpcMachine: rpcMountHost.machine }),
   checking: () => rpcMountHost.checking === true,
   run: (name: string, args: unknown) => { rpcMountCommands.push({ name, args }); },
   theme: () => appearance,
