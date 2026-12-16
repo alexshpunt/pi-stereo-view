@@ -27,10 +27,6 @@ jobs:
           node-version: 22.19.0
           cache: npm
       - run: npm ci
-      - name: Check UI typography and baseline
-        env:
-          TYPOGRAPHY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node --test scripts/typography.test.mjs
       - name: Install search runtime
         run: |
           sudo apt-get update
@@ -39,6 +35,8 @@ jobs:
           ln -s "$(command -v fdfind)" "$RUNNER_TEMP/pi-stereo-view-bin/fd"
           echo "$RUNNER_TEMP/pi-stereo-view-bin" >> "$GITHUB_PATH"
       - run: npm run check
+        env:
+          TYPOGRAPHY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: npm pack --dry-run
 
   real-core-pi:

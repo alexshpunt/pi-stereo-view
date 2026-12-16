@@ -6,9 +6,11 @@ import { isModSource, scanTypography } from './typography-scan.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const baselinePath = 'scripts/typography-baseline.json';
+const colorBaselinePath = 'scripts/color-baseline.json';
 const sourcePaths = ['herdr/mods/stereo-view', 'src/reply-diagram-renderer.mjs'];
 
 const guidance = {
+  'color-literal': 'Use a color from the theme instead of a local color literal.',
   'font-family': 'Use the shared typography role family or inherit the parent family.',
   'font-size': 'Use the shared typography role size; apply zoom only at the API boundary.',
   'font-weight': 'Use a named typography weight or inherit the parent weight.',
@@ -60,15 +62,14 @@ function git(...args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' });
 }
 
-function readBase(base) {
+function readBase(base, path) {
   if (!/^[\da-f]{40}$/i.test(base)) throw new Error('TYPOGRAPHY_BASE_SHA must be a full Git commit SHA.');
-  // See whether the baseline exists before reading it; any other Git error must fail CI.
-  if (git('ls-tree', '--name-only', base, '--', baselinePath).trim()) {
-    return JSON.parse(git('show', `${base}:${baselinePath}`));
+  if (git('ls-tree', '--name-only', base, '--', path).trim()) {
+    return JSON.parse(git('show', `${base}:${path}`));
   }
-  // The PR that introduces the guard must not ship changes to the scanned code.
+  // Initial baseline introduction is allowed only with unchanged scanned source.
   if (git('diff', '--name-only', base, '--', ...sourcePaths).trim()) {
-    throw new Error('The initial typography baseline must be taken without changing scanned source.');
+    throw new Error(`The initial ${path} baseline must be taken without changing scanned source.`);
   }
   return undefined;
 }
@@ -79,7 +80,7 @@ export function compareTypography(findings, allowed, prior) {
     ...difference(findings, allowed, finding => JSON.stringify(entryOf(finding))).map(finding =>
       `${finding.file}:${finding.line}:${finding.column} [${finding.rule}] ${guidance[finding.rule]}\n  ${finding.site}`),
     ...difference(allowed, findings.map(entryOf)).map(entry =>
-      `Stale baseline entry; remove it from ${baselinePath}: ${describe(entry)}`),
+      `Stale baseline entry; remove it from ${entry[1] === 'color-literal' ? colorBaselinePath : baselinePath}: ${describe(entry)}`),
     ...(prior ? difference(allowed, prior).map(entry =>
       `Baseline grew since the target branch: ${describe(entry)}`) : []),
   ];
@@ -87,8 +88,13 @@ export function compareTypography(findings, allowed, prior) {
 
 export function checkTypography(base = process.env.TYPOGRAPHY_BASE_SHA) {
   const findings = scanSources();
-  const allowed = JSON.parse(readFileSync(join(root, baselinePath), 'utf8'));
-  return compareTypography(findings, allowed, base && !/^0{40}$/.test(base) ? readBase(base) : undefined);
+  const typography = JSON.parse(readFileSync(join(root, baselinePath), 'utf8'));
+  const colors = JSON.parse(readFileSync(join(root, colorBaselinePath), 'utf8'));
+  const hasBase = base && !/^0{40}$/.test(base);
+  const priorTypography = hasBase ? readBase(base, baselinePath) : undefined;
+  const priorColors = hasBase ? readBase(base, colorBaselinePath) : undefined;
+  return compareTypography(findings, [...typography, ...colors], hasBase
+    ? [...(priorTypography ?? typography), ...(priorColors ?? colors)] : undefined);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
