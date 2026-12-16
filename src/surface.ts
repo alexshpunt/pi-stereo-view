@@ -577,7 +577,10 @@ export class SplitSurface extends Container {
       }
       return { handled: true };
     }
-    if (this.pressing) return this.continueSelection(event);
+    if (this.pressing) {
+      if (event.type === "wheel") return this.routeWheel(event);
+      return this.continueSelection(event);
+    }
     if (event.type === "click") return this.pendingClick ? this.finishClick(event) : undefined;
     if (event.type === "release") return undefined;
     if (event.type === "press" && event.button === "left") {
