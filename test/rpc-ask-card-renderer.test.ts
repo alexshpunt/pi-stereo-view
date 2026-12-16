@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { renderAskCard } from "../herdr/mods/stereo-view/rpc-ask-card.js";
 import { defaultTypography, Element } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 
-const theme = { background: "#ffffff", foreground: "#222222", muted: "#666666", working: "#bd6e1d", hover: "#eeeeee", accent: "#336699", solid: "#234d42", solid_foreground: "#ffffff" };
+const theme = { background: "#ffffff", surface: "#f4f4f4", border: "#cccccc", foreground: "#222222", muted: "#666666", working: "#bd6e1d", hover: "#eeeeee", accent: "#336699", solid: "#234d42", solid_foreground: "#ffffff" };
 const icon = (name: string, color: string) => new Element("icon", [name, color]);
 const text = (element: Element) => [...element.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
 
@@ -28,6 +28,17 @@ describe("question card in Chat", () => {
     const question = [...tree.walk()].find(node => node.kind === "icon");
     expect(question?.args).toEqual(["ask-question", theme.working]);
     expect(question?.styles.get("size")?.[0]).toBeLessThan(defaultTypography.roles["composer.body"].sizeDip);
+  });
+
+  test("uses attention tokens only while an answer is needed", () => {
+    const waiting = card(false).tree;
+    const answered = card(true).tree;
+    expect(waiting.styles.get("bg")?.[0]).toBe("#fff8f4");
+    expect(waiting.styles.get("border_color")?.[0]).toBe("#f2c5ad");
+    expect([...waiting.walk()].find(node => node.kind === "icon")?.args[1]).toBe(theme.working);
+    expect(answered.styles.get("bg")?.[0]).toBe(theme.surface);
+    expect(answered.styles.get("border_color")?.[0]).toBe(theme.border);
+    expect([...answered.walk()].find(node => node.kind === "icon")?.args[1]).toBe(theme.muted);
   });
 
   test.each(["enter", "space"])("opens the answer with %s", key => {

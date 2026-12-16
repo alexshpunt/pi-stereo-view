@@ -17,15 +17,15 @@ const ICON_CAP_HEIGHT = 0.75;
 export function renderAskCard({ id, title, questionCount, answered, onAnswer, t, typography, icon, focusHandle }) {
   const palette = askPalette(t);
   const dark = palette === ASK_PALETTES.dark;
-  const surface = dark ? "#302721" : "#fff8f4";
-  const border = dark ? "#694c3c" : "#f2c5ad";
+  const surface = answered ? t.surface : dark ? "#302721" : "#fff8f4";
+  const border = answered ? t.border : dark ? "#694c3c" : "#f2c5ad";
   const role = typography.roles["composer.body"];
   const text = () => paintRole(div(), role);
   const count = `${questionCount} ${questionCount === 1 ? "question" : "questions"}`;
   const label = `${answered ? "Answered" : "Waiting for answer"}: ${title}`;
   const card = h_flex().id(`rpc-ask-card-${id}`).role("group").accessibility_label(label).w_full().min_w(0).items_center().gap(10)
     .px(12).py(10).rounded(8).border_1().border_color(border).bg(surface)
-    .child(icon("ask-question", t.working).size(Math.round(role.sizeDip * ICON_CAP_HEIGHT)).flex_none())
+    .child(icon("ask-question", answered ? t.muted : t.working).size(Math.round(role.sizeDip * ICON_CAP_HEIGHT)).flex_none())
     .child(h_flex().min_w(0).flex_1().items_center().gap(4)
       .child(text().min_w(0).truncate().font_weight(typography.weights.strong).text_color(t.foreground)
         .child(`${answered ? "Answered" : "Waiting for answer"}: ${title}`))
