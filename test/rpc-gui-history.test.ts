@@ -66,6 +66,20 @@ describe("GUI history projection", () => {
     expect(new RpcGuiHistory().project([input("near", 1, "Plannotator: notes.md (pn-12ab) — Approved")])[0]?.kind).toBe("user");
   });
 
+  it.each([
+    "Plannotator: notes.md (pn-12ab) — Approved.\nTarget: /docs/notes.md\n\nThe user approved.",
+    "Plannotator: notes.md (pn-12ab) — Feedback · 2 comments.\nTarget: /docs/notes.md\n\n## Feedback\n\nPlease revise.",
+    "Plannotator: PR #42 (pn-12ab) — Changes requested.\nTarget: https://github.com/example/project/pull/42\n\nPlease update.",
+  ])("retains each review decision in History without creating a user turn", text => {
+    const review = input("review", 2, text);
+    const rows = new RpcGuiHistory().project([input("human", 1), work("before", 1), review, work("after", 2), input("next", 3)]);
+    expect(rows.map(({ id, kind, turn }) => [id, kind, turn])).toEqual([
+      ["human", "user", 1], ["before", "assistant", 1], ["review", "delivery", 1],
+      ["after", "assistant", 1], ["next", "user", 2],
+    ]);
+    expect(rows[2]).toMatchObject({ text, delivery: { plannotator: { id: "pn-12ab" } } });
+  });
+
   it("does not mistake ordinary text or an invalid envelope for a delivery", () => {
     const rows = [
       input("m0", 1, 'Please quote <hc from="t2v5">anything</hc>'),
