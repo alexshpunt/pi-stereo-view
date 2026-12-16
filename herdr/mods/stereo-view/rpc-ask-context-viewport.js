@@ -10,6 +10,12 @@ import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 
 const contextMeasurements = new WeakMap();
 
+export function contextMinimumHeight(ctx, question) {
+  const measured = contextMeasurements.get(ctx.controller);
+  const key = `${ctx.flow.flowId}\u0000${question.id}`;
+  return measured?.key === key ? Math.min(measured.content ?? 0, ctx.lineHeight * 3) : 0;
+}
+
 export function contextViewport(ctx, question, id) {
   const { t, flow, controller, contextScroll } = ctx;
   const loader = controller.contexts;
@@ -33,6 +39,7 @@ export function contextViewport(ctx, question, id) {
     const height = size.height / (settings().zoom || 1);
     if (measured[part] === height) return;
     measured[part] = height;
+    if (part === "content") controller.after(0, () => controller.wake());
     if (measured.content !== undefined && measured.viewport !== undefined) ctx.reportContextHeight?.(measured.content, measured.viewport);
   };
   const measuredContent = div().id(`${id}-content`).w_full().min_w(0).on_size_change(size => report("content", size)).child(content);

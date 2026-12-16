@@ -15,7 +15,7 @@ import { hasText, typeOf } from "./rpc-ask-form-model.js";
 import { isMarkdownContext, looksLikeFile, peekLines } from "./rpc-ask-context.js";
 import { renderMarkdown } from "./reply-renderer.js";
 import { isShown, toggleContext } from "./rpc-ask-context-window.js";
-import { contextViewport } from "./rpc-ask-context-viewport.js";
+import { contextMinimumHeight, contextViewport } from "./rpc-ask-context-viewport.js";
 import { attachedText, imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
 
 const SMALL_CONTROL = 24;
@@ -104,7 +104,7 @@ export function questionBody(ctx, question) {
       }
     };
     // Reserve the question and answers before the context takes the remaining height.
-    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_none()
+    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_shrink(1)
       .child(paintRole(div().w_full().min_w(0).whitespace_normal().mb(8).flex_none(), ctx.typography.roles["composer.section"])
         .text_color(ctx.t.foreground).child(question.prompt));
     const list = div().id("rpc-ask-options-content").w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question));
@@ -300,7 +300,7 @@ export function contextPeek(ctx, question) {
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
   if (inline && open) {
     const reader = contextViewport(ctx, question, id("reader"));
-    return v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(0).flex_shrink(1)
+    return v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(contextMinimumHeight(ctx, question) + 20).flex_shrink(1)
       .rounded(8).overflow_hidden().bg(ctx.palette.form).px(12).py(10)
       .role("group").accessibility_label("Question context").child(reader);
   }
