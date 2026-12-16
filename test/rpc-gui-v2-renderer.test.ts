@@ -6,6 +6,7 @@ import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { defaults } from "../src/preferences.ts";
 import { RpcPreviewAssets } from "../src/rpc-preview-assets.ts";
 import { RpcPreviewHistory, type Entry, type HistoryRow } from "../src/rpc-preview-history.ts";
+import { savedAskCompletions, withAskCompletion } from "../src/rpc-ask-history.ts";
 import { inertThoughtHtml } from "../src/rpc-thought-markdown.ts";
 import { toolCallHeader } from "../src/rpc-tool-specialties.ts";
 import { rpcActionColor } from "../herdr/mods/stereo-view/rpc-turn-colors.js";
@@ -379,6 +380,23 @@ test.each([false, true])("question card remains a full-width row after the work 
     expect(common.nodes.indexOf(workPath[split])).toBeLessThan(common.nodes.indexOf(cardPath[split]));
     expect(card.styles.has("w_full")).toBe(true);
     expect(card.styles.get("accessibility_label")).toEqual([`${answered ? "Answered" : "Waiting for answer"}: Greenhouse plans`]);
+  } finally { close(); }
+});
+
+test("restores an answered background question card from the journal", () => {
+  const entries: Entry[] = [
+    { id: "queued", parentId: null, type: "custom", customType: "ask:queued", data: { version: 1, requestId: "request", toolCallId: "call-1" } },
+    { id: "completed", parentId: "queued", type: "custom", customType: "ask:queue-completed",
+      data: { requestId: "request", result: { title: "Greenhouse plans", cancelled: false, questions: [{ id: "q" }], answers: { q: {} } } } },
+  ];
+  const receipt = { id: "tool", kind: "tool", name: "ask_user", status: "completed", callId: "call-1",
+    result: { details: { status: "queued", requestId: "request" } }, turn: 1 } as HistoryRow;
+  const { view, close } = renderSession("Paper", 520, []);
+  try {
+    const restored = withAskCompletion(receipt as Parameters<typeof withAskCompletion>[0], savedAskCompletions(entries));
+    expect(view.askCardsForWork({ members: [restored] })).toEqual([
+      { id: "tool:call-1", title: "Greenhouse plans", questionCount: 1, answered: true },
+    ]);
   } finally { close(); }
 });
 

@@ -774,12 +774,14 @@ export class RpcPreviewView {
     if (!this.asks.hubConnected) {
       this.askClaimStarted = false;
       this.legacyClaim = undefined;
+      this.askPeekOwnerClaimed = undefined;
       this.askAwaitingSnapshot = this.asks.snapshotRevision ?? 0;
     }
     if (this.askAwaitingSnapshot !== undefined && (this.asks.snapshotRevision ?? 0) > this.askAwaitingSnapshot) this.askAwaitingSnapshot = undefined;
     if (this.asks.ready && this.askClaimEpoch !== this.asks.epoch) {
       this.askClaimStarted = false;
       this.legacyClaim = undefined;
+      this.askPeekOwnerClaimed = undefined;
       this.askClaimEpoch = this.asks.epoch;
     }
     for (const flow of this.asks.open()) this.askCards.set(flow.flowId, flow);
@@ -802,6 +804,12 @@ export class RpcPreviewView {
         this.wake(false);
       });
     }
+    const peekOwner = this.asks.owners.get(this.askPeekId);
+    if (this.askPeek && this.askClaimStarted && this.askPeekOwnerClaimed === true && peekOwner?.claimed === false &&
+        this.askAwaitingSnapshot === undefined && this.asks.hubConnected && !this.asks.stale && this.asks.get(this.askPeekId)) {
+      void this.client?.ask("claim", { flowId: this.askPeekId, ifUnclaimed: true });
+    }
+    this.askPeekOwnerClaimed = peekOwner?.claimed;
     this.claimLegacyAsk();
     if (this.askPeek && this.askAwaitingSnapshot === undefined && this.asks.ready && this.asks.hubConnected && !this.asks.stale &&
         !this.asks.get(this.askPeekId) && !this.askLeaving) {
