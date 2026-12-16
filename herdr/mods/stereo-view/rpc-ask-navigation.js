@@ -28,6 +28,13 @@ export function openAskNavigation(terminals, _currentTerminal, tree) {
   return result;
 }
 
+/** A live targeted form is navigable even before its metadata reaches the tree. */
+export function includeCurrentAsk(list, current, flow) {
+  if (!flow || !current?.terminal || !current.flowId || list.some(item => sameAsk(item, current))) return list;
+  // Its position among the advertised forms is unknown; do not invent an order.
+  return [{ terminal: current.terminal, flowId: current.flowId, title: flow.title ?? "Questions", createdAt: flow.createdAt }];
+}
+
 /** Move through a supplied ordering without wrapping. */
 export function adjacentAsk(list, current, direction) {
   if (!Array.isArray(list) || (direction !== -1 && direction !== 1)) return null;

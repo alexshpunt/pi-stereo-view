@@ -25,7 +25,7 @@ import { ASK_EDITOR_TAB_BINDINGS, askEditorSendBindings, openerId } from "./rpc-
 import { QUEUE_FOCUS_KEYS } from "./rpc-ask-queue.js";
 import { AskResumeStrip } from "./rpc-ask-resume.js";
 import { renderAskCard } from "./rpc-ask-card.js";
-import { openAskNavigation, adjacentAsk, askAfterClose } from "./rpc-ask-navigation.js";
+import { openAskNavigation, includeCurrentAsk, adjacentAsk, askAfterClose } from "./rpc-ask-navigation.js";
 import { AskAnswerBridge } from "./rpc-ask-answer.js";
 import { answerImagesOf } from "./rpc-ask-answer-images.js";
 import { createWindowKit, FormBox } from "./rpc-window-kit.js";
@@ -827,7 +827,11 @@ export class RpcPreviewView {
     void this.client?.ask("claim", { flowId: flow.flowId, ifUnclaimed: true });
   }
 
-  askNavigation() { return openAskNavigation(terminals(), props()?.terminal, shared("project-spaces.waiting-forms")); }
+  askNavigation() {
+    const terminal = props()?.terminal;
+    const items = openAskNavigation(terminals(), terminal, shared("project-spaces.waiting-forms"));
+    return this.askPeek ? includeCurrentAsk(items, { terminal, flowId: this.askPeekId }, this.asks.get(this.askPeekId)) : items;
+  }
 
   openAsk(item) {
     run("terminal.peek", { terminal: item.terminal, view: "ask", flowId: item.flowId });

@@ -75,6 +75,9 @@ def run_case() -> None:
         second_flow = second.hub_flow(second_title)
         if not second_flow or case.hub_closed(flow["flowId"]) or second.hub_closed(second_flow["flowId"]):
             raise RuntimeError("Both distinct flows must be pending before opening peek")
+        for source, pending in ((case, flow), (second, second_flow)):
+            source.await_labels(lambda labels: pending["flowId"] in labels.get("pi.ask.open", ""),
+                                "the Herdr open-forms metadata")
         check("Two real Pi sessions have pending forms", True)
         second_results_before = len(second.ask_results())
         require_control(case, f"Answer {second_title}")

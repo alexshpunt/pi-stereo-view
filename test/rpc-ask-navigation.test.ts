@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 // @ts-expect-error The Herdr mod ships as JavaScript.
-import { openAskNavigation, adjacentAsk, askAfterClose } from "../herdr/mods/stereo-view/rpc-ask-navigation.js";
+import { openAskNavigation, includeCurrentAsk, adjacentAsk, askAfterClose } from "../herdr/mods/stereo-view/rpc-ask-navigation.js";
 
 const form = (flowId: string, createdAt: number, title = flowId) => ({ flowId, createdAt, title, questions: 1, background: true });
 const terminal = (address: string, forms: unknown[]) => ({ address, labels: { "pi.ask.open": JSON.stringify({ version: 1, forms }) } });
@@ -38,6 +38,19 @@ describe("open ask navigation", () => {
     expect(openAskNavigation(fallback, "a", tree).map((entry: { flowId: string }) => entry.flowId)).toEqual(["two", "one"]);
     expect(openAskNavigation(fallback, "a", { version: 1, forms: [] })).toEqual([]);
     expect(openAskNavigation(fallback, "a", { version: 2, forms: tree.forms })).toEqual([]);
+  });
+
+  test("a live targeted form counts as one with disabled arrows when its metadata is missing", () => {
+    const current = { terminal: "a", flowId: "one" };
+    const flow = form("one", 3, "First");
+    const other = item("b", "two", 4);
+    const missing = includeCurrentAsk([other], current, flow);
+    expect(missing).toEqual([item("a", "one", 3, "First")]);
+    expect(adjacentAsk(missing, current, -1)).toBeNull();
+    expect(adjacentAsk(missing, current, 1)).toBeNull();
+    const published = [missing[0], other];
+    expect(includeCurrentAsk(published, current, flow)).toBe(published);
+    expect(includeCurrentAsk([other], current, undefined)).toEqual([other]);
   });
 
   test("arrows follow any supplied order without wrapping and distinguish identical flow IDs in different terminals", () => {
