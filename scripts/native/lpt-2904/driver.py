@@ -83,7 +83,7 @@ def question(number: int, context: str = "") -> dict[str, Any]:
 
 
 def scenarios() -> list[tuple[str, list[dict[str, Any]]]]:
-    short = "Six lines of context:\nFirst point.\nSecond point.\nThird point.\nFourth point.\nFifth point."
+    short = "First point.\n\nSecond point.\n\nThird point.\n\nFourth point.\n\nFifth point."
     long = "# Detailed spec\n\n| Key | Value |\n| --- | --- |\n| Render | Table marker |\n\n```js\nconst marker = 'code block';\n```\n\n" + "\n\n".join(f"Paragraph {i:03d}: The context must scroll independently of the answers." for i in range(1, 101))
     stress = question(1, long)
     stress["options"] = [{"value": f"choice-{i}", "label": f"Choice {i}"} for i in range(1, 21)]
@@ -158,6 +158,8 @@ def run_scenario(case: Case, name: str, questions: list[dict[str, Any]]) -> None
     if name == "three":
         case.click_named("Alpha 1*")
         case.click_named("Q2")
+        require(case, "Beta 2*")
+        snapshot(case, "three-q2")
         case.click_named("Beta 2*")
         case.click_named("Q3")
         require(case, "Alpha 3*")
