@@ -4,6 +4,8 @@ import { defaultTypography } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 // @ts-expect-error The mod has no TypeScript declarations.
 import { paintRole } from "../herdr/mods/stereo-view/rpc-typography.js";
 import { DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS } from "../herdr/mods/stereo-view/rpc-turn-stripe.js";
+// @ts-expect-error The mod has no TypeScript declarations.
+import { APP_SCROLLBAR_GUTTER } from "../herdr/mods/stereo-view/scrollbar-gutter.js";
 
 // Native GPUI modules are available only inside Herdr. The setting model is independent of them.
 function settingsModule() {
@@ -68,6 +70,7 @@ test("validates typed threshold and hover color without changing them on invalid
 test("settings controls send typed changes and close without mutating preferences", () => {
   class Element {
     idValue?: string;
+    styles = new Map<string, unknown[]>();
     children: Element[] = [];
     click?: (...args: any[]) => void;
     constructor() {
@@ -75,6 +78,7 @@ test("settings controls send typed changes and close without mutating preference
         if (prop in target) return (target as any)[prop];
         return (...args: any[]) => {
           if (prop === "id") target.idValue = args[0];
+          if (typeof prop === "string") target.styles.set(prop, args);
           if (prop === "child" && args[0] instanceof Element) target.children.push(args[0]);
           if (prop === "on_click") target.click = args[0];
           return receiver;
@@ -91,8 +95,8 @@ test("settings controls send typed changes and close without mutating preference
   const source = readFileSync(new URL("../herdr/mods/stereo-view/settings.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nreturn { createSettingsPanel };";
   const element = () => new Element();
-  const { createSettingsPanel } = new Function("div", "h_flex", "v_flex", "Input", "InputState", "DEFAULT_TURN_STRIPE_WIDTH", "TURN_STRIPE_WIDTHS", "paintRole", source)
-    (element, element, element, { new: element }, InputState, DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS, paintRole);
+  const { createSettingsPanel } = new Function("div", "h_flex", "v_flex", "Input", "InputState", "DEFAULT_TURN_STRIPE_WIDTH", "TURN_STRIPE_WIDTHS", "paintRole", "APP_SCROLLBAR_GUTTER", source)
+    (element, element, element, { new: element }, InputState, DEFAULT_TURN_STRIPE_WIDTH, TURN_STRIPE_WIDTHS, paintRole, APP_SCROLLBAR_GUTTER);
   const preferences = { showTimestamps: true, autoPaneHeaderRows: 32, turnHoverColor: "#808080", turnStripeWidth: 7 };
   const changes: any[] = [];
   let closed = 0;
@@ -100,6 +104,7 @@ test("settings controls send typed changes and close without mutating preference
   const panel = createSettingsPanel(preferences, (key: string, value: unknown) => changes.push([key, value]), () => { closed++; });
   const root = panel.render(preferences, {}, defaultTypography);
   const find = (node: Element, id: string): Element | undefined => node.idValue === id ? node : node.children.flatMap(child => find(child, id) ?? [])[0];
+  expect(find(root, "stereo-settings-scroll")!.styles.get("pr")).toEqual([16 + APP_SCROLLBAR_GUTTER]);
   find(root, "stereo-setting-showTimestamps-next")!.click!({}, cx);
   expect(changes).toEqual([["showTimestamps", false]]);
   expect(preferences.showTimestamps).toBe(true);

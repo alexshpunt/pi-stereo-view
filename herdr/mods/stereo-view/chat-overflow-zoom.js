@@ -7,6 +7,7 @@ import { closeOverlay, openOverlay, settings, theme, typography } from "herdr";
 import { chatToolTextHtml } from "./tool-renderers/chat-tool-block.js";
 import { paintRole, textTypography } from "./rpc-typography.js";
 import { COPY_FEEDBACK_MS } from "./copy-message.js";
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 
 const HORIZONTAL_MARGIN = 36;
 const VERTICAL_MARGIN = 28;
@@ -163,7 +164,7 @@ export class ChatOverflowZoom {
     const cell = ansi?.cell ?? code.sizeDip * 0.65;
     // Give the scroll container a real intrinsic extent: auto-width text views
     // otherwise shrink to the viewport and clip instead of scrolling sideways.
-    const contentWidth = Math.max(width - 2 * PAD, Math.ceil(columns * cell + 2 * PAD));
+    const contentWidth = Math.max(width - APP_SCROLLBAR_GUTTER, Math.ceil(columns * cell + 2 * PAD));
     const view = ansi && AnsiRows
       ? v_flex().children(ansi.batches.map(lines => AnsiRows(lines, ansi.opts)))
       : textTypography(TextView.html("chat-zoom-content", chatToolTextHtml(text))
@@ -171,9 +172,9 @@ export class ChatOverflowZoom {
     const scrollId = "chat-zoom-scroll";
     const scroll = div().id(scrollId).relative().size_full().overflow_scroll()
       .child(div().w(contentWidth).flex_none().p(PAD).child(view));
-    const body = div().relative().flex_1().min_h(0).w_full().overflow_hidden().child(scroll)
-      .child(Scrollbar.vertical(scrollId).absolute().top_0().bottom_0().right_0().w(14).viewport_from_layout().mode("hover"))
-      .child(Scrollbar.horizontal(scrollId).absolute().left_0().right_0().bottom_0().h(14).viewport_from_layout().mode("hover"));
+    const body = div().relative().flex_1().min_h(0).w_full().pr(APP_SCROLLBAR_GUTTER).pb(APP_SCROLLBAR_GUTTER).overflow_hidden().child(scroll)
+      .child(Scrollbar.vertical(scrollId).absolute().top_0().bottom(APP_SCROLLBAR_GUTTER).right_0().w(APP_SCROLLBAR_GUTTER).viewport_from_layout().mode("hover"))
+      .child(Scrollbar.horizontal(scrollId).absolute().left_0().right(APP_SCROLLBAR_GUTTER).bottom_0().h(APP_SCROLLBAR_GUTTER).viewport_from_layout().mode("hover"));
     const panel = v_flex().id("chat-overflow-zoom").absolute().left(left).top(top).w(width).h(height)
       .rounded(RADIUS).border_1().border_color(t.border).bg(t.surface ?? t.background).text_color(t.foreground)
       .shadow_lg().overflow_hidden().track_focus(this.focus).tab_stop(true).role("dialog").accessibility_label(title)

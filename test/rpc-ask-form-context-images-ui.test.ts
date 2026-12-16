@@ -96,6 +96,7 @@ describe("the context peek", () => {
     const expanded = drawPeek();
     expect(open).not.toHaveBeenCalled();
     expect(ids(expanded)).toContain("rpc-ask-context-reader");
+    expect(expanded.byId("rpc-ask-context-reader").styles.get("pr")).toEqual([16]);
     expect([...expanded.byId("rpc-ask-context-reader").walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(context);
     expanded.byId("rpc-ask-context-open").fire("on_click");
     const collapsed = drawPeek();

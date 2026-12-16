@@ -65,6 +65,7 @@ import { RpcGuiHistory } from "./rpc-gui-history.js";
 import { chatWorkGroups } from "./chat-work-groups.js";
 import { WorkWindow, renderWorkWindow } from "./chat-work-window.js";
 import { WorkStripView, renderWorkStrip } from "./chat-work-strip-render.js";
+import { APP_SCROLLBAR_GUTTER, LOGICAL_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { renderWorkLine, workLinePresentation, WorkDigitMetrics, WORK_BODY_INSET } from "./chat-work-line.js";
 import { plannotatorSubject, renderCommunicationLine } from "./chat-communication-line.js";
 import { WorkLineClock } from "./chat-work-line-model.js";
@@ -114,7 +115,7 @@ const CLOCK_APPROXIMATE_WIDTH = 6;
 const RICH_PART_GAP = 14;
 const BLOCK_INSET = 6; // Inset content inside the highlight, not the stripe gap.
 const ACTIVITY_DIVIDER_GAP = 8;
-const ACTIVITY_SCROLL_GUTTER = 16; // Thumb up to 8 DIP wide, with 8 DIP clear before content.
+const ACTIVITY_SCROLL_GUTTER = LOGICAL_SCROLLBAR_GUTTER; // Reserve the entire interactive track.
 const INSET = 20; // Shared side gutter for history and the composer.
 const CARD_INSET = 12;
 const TOOL_HEADER_RING_GUTTER = 4; // Two-DIP stroke and two-DIP clearance before the time pill.
@@ -149,7 +150,7 @@ const BAR_HEIGHT = 32;
 const ACTION_HEIGHT = 24;
 // Controls occupy their own lane between Chat's scrollbar and the divider.
 const TOGGLE_LANE_WIDTH = ACTION_HEIGHT + 2 * PART_GAP;
-const CHAT_SIDE_INSET = ACTION_HEIGHT + 5 - BLOCK_INSET;
+const CHAT_SIDE_INSET = Math.max(LOGICAL_SCROLLBAR_GUTTER, ACTION_HEIGHT + 5 - BLOCK_INSET);
 const NESTED_HOVER_INSET = 4;
 const NESTED_ROW_BLEED = 6;
 const ACTIVITY_ROW_EXTRA_BLEED = 3; // Shared side inset for Activity bands and cards; leaves room around the clock.
@@ -1342,14 +1343,15 @@ export class RpcPreviewView {
         // Ordinary scrolling needs no per-item measurement. Measure only when
         // revealing an item selected in Strip; otherwise render one shared body.
         let content;
+        const windowWidth = Math.max(0, innerWidth - APP_SCROLLBAR_GUTTER);
         if (state.selected || windowState.selected) {
           content = v_flex().id(`chat-work-${work.id}-selected-content`).w_full().min_w(0).gap(ACTIVITY_INSIDE_TURN);
           for (const member of work.members) {
             content.child(div().id(`chat-work-${work.id}-selected-${member.id}`).w_full().min_w(0).on_size_change(size => {
               windowState.measure(member.id, size.height / this.type.zoom, ACTIVITY_INSIDE_TURN);
-            }).child(this.workBody(column, { ...work, members: [member] }, t, innerWidth, fill, ctx, mono)));
+            }).child(this.workBody(column, { ...work, members: [member] }, t, windowWidth, fill, ctx, mono)));
           }
-        } else content = this.workBody(column, work, t, innerWidth, fill, ctx, mono);
+        } else content = this.workBody(column, work, t, windowWidth, fill, ctx, mono);
         if (state.selected) { windowState.select(state.selected); state.selected = undefined; }
         body = renderWorkWindow({ div, Button, Scrollbar }, windowState, { id: work.id, body: content,
           maxHeight: WORK_WINDOW_BODY_MAX_HEIGHT,

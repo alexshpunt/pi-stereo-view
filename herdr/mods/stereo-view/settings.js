@@ -1,3 +1,4 @@
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { paintRole } from "./rpc-typography.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
@@ -124,7 +125,7 @@ export function createSettingsPanel(preferences, update, close) {
       const heading = roles["settings.heading"];
       const value = roles["settings.value"];
       const groups = settingGroups(p);
-      const content = v_flex().id("stereo-settings-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).gap(12);
+      const content = v_flex().id("stereo-settings-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(16).pr(16 + APP_SCROLLBAR_GUTTER).pb(16).gap(12);
       for (const group of groups) {
         const section = v_flex().gap(3).child(paintRole(div().pt(7).pb(3), heading).text_color(t.accent).child(group.title));
         for (const row of group.rows) {

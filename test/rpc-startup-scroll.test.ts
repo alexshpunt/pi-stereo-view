@@ -34,6 +34,13 @@ function position(x: number, content = 300, viewport = 100) {
 
 afterEach(() => { setScrollChange(false); vi.unstubAllGlobals(); });
 
+test("startup list keeps entries out of the overlay track", () => {
+  const { view, render } = fixture();
+  view.tab = 0;
+  view.context = { complete: true, entries: [{ source: "context", name: "example" }] };
+  expect(render().byId("rpc-startup-command-list").styles.get("pr")).toEqual([16]);
+});
+
 test("fades follow actual scroll geometry, including programmatic movement and resize", () => {
   setScrollChange(true);
   const { wake, render } = fixture();

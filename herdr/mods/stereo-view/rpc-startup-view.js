@@ -1,4 +1,5 @@
 import * as gpui from "gpui-kit";
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import * as base from "gpui-base";
 import { Button, h_flex, v_flex, ScrollHandle, Input, InputState } from "gpui-base";
 import { startupData, initialStartupDetails, initialStartupOpen, nextStartupRow, visibleStartupTabs } from "./rpc-startup-model.js";
@@ -344,7 +345,7 @@ export class RpcStartupView {
             panel.child(h_flex().w_full().items_center().gap(SPACE)
               .child(Input.new(filter).flex_1().min_w(0).h(CONTROL_HEIGHT).px(SPACE).border_1().border_color(t.input).bg(t.background))
               .when(source !== "context" && (source !== "configured" || commands.complete), el => el.child(div().flex_none().text_size(metadataSize).text_color(t.muted).child(count))));
-            const list = v_flex().id("rpc-startup-command-list").w_full().max_h(LIST_MAX_HEIGHT).overflow_y_scrollbar()
+            const list = v_flex().id("rpc-startup-command-list").w_full().max_h(LIST_MAX_HEIGHT).pr(APP_SCROLLBAR_GUTTER).overflow_y_scrollbar()
               .track_scroll(this.listScroll).track_focus(this.listFocus).tab_stop(true)
               .accessibility_label(source === "context" ? "Context files" : source === "configured" ? "Configured packages and extensions" :
                 `Loaded ${source === "skill" ? "skills" : "prompts"}`)

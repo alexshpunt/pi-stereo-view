@@ -1,3 +1,4 @@
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { div, svg } from "gpui-kit";
 import { Button, Input, InputState, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { checking, props, run, theme, typography } from "herdr";
@@ -257,7 +258,7 @@ export class HeadlessMiniView {
       .child(this.failure ? "Error" : !this.ready ? "Connecting…" : this.busy ? "Working" : waiting ? "Waiting for parent" : "Idle"));
     header.child(status);
     if (this.busy) header.child(this.button("stop", this.pending === "abort" ? "Stopping…" : "Stop", () => this.stop(), !!this.pending || !this.composer?.writable));
-    const body = v_flex().id("headless-mini-body").flex_1().min_h(0).min_w(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll).p(PAD).gap(PAD);
+    const body = v_flex().id("headless-mini-body").flex_1().min_h(0).min_w(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll).p(PAD).pr(PAD + APP_SCROLLBAR_GUTTER).gap(PAD);
     if (this.failure) body.child(paintRole(div(), roles["settings.help"]).text_color(t.danger ?? t.ansi1).child(this.failure));
     if (!this.ready && !this.rows.length) body.child(empty("Connecting to agent…"));
     else {
