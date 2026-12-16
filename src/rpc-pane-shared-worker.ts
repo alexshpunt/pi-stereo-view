@@ -71,7 +71,7 @@ export async function serveSharedPane(file: string, directory: string, spoolDire
   await servePaneTeleport(initial, file, directory, {
     async saveRecovery(plan) {
       const runtime = fileURLToPath(new URL("./rpc-pane-runtime.ts", import.meta.url));
-      await keepPaneRecovery(plan.terminal, { command: [process.execPath, runtime, "recover", file, view, ""],
+      await keepPaneRecovery(plan.terminal, { command: [plan.node ?? process.execPath, runtime, "recover", file, view, ""],
         folder: plan.cwd, env: storedLaunchEnvironment(plan.env) ?? {} });
     },
     start(_plan, recovered, hooks) {

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,7 +21,7 @@ const pi = join(root, "node_modules/.bin/pi");
 type Labels = { pid: number; state?: string; labels: Record<string, string> };
 type Operation = { id: string; state: "prepared" | "committed" | "failed"; source: { cwd: string; session: string };
   target: { cwd: string; session: string }; error?: string };
-type Plan = { terminal: string; cwd: string; sessionId: string; sessionFile: string; model: string; thinking: string; teleport?: string };
+type Plan = { terminal: string; cwd: string; sessionId: string; sessionFile: string; model: string; thinking: string; entry: string; node?: string; teleport?: string };
 
 async function until<T>(probe: () => Promise<T | undefined>, what: string, timeout = 60_000): Promise<T> {
   const deadline = Date.now() + timeout;
@@ -99,14 +99,20 @@ async function readPlan(agent: string, sessionId: string): Promise<Plan | undefi
   }
 }
 
-async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" | "deploy-restart" | "initial-ack-lost" | "registration-rejected") {
+async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" | "deploy-restart" | "initial-ack-lost" | "registration-rejected" | "installed-update" | "installed-broken") {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "stereo-shared-teleport-")));
   const source = join(dir, "source"), target = join(dir, "target"), work = source;
   const agent = join(dir, "agent"), run = join(dir, "run"), config = join(dir, "config"), state = join(dir, "state"), runtime = join(dir, "runtime");
-  const env = { PATH: `${join(root, "node_modules/.bin")}:/usr/bin:/bin`, HOME: dir, USER: process.env.USER,
+  const install = join(dir, "install"), bin = join(install, "bin");
+  const packageDir = join(install, "node_modules/@earendil-works/pi-coding-agent");
+  const firstEntry = join(packageDir, "dist/bundle/cli.js"), nextEntry = join(packageDir, "dist/bundle/cli-next.js");
+  const nextNode = join(bin, "node");
+  const installedCase = mode === "installed-update" || mode === "installed-broken";
+  const env = { PATH: `${installedCase ? bin : join(root, "node_modules/.bin")}:/usr/bin:/bin`, HOME: dir, USER: process.env.USER,
     LOGNAME: process.env.LOGNAME, LANG: "C.UTF-8", TERM: "xterm-256color", HC_SESSION: `teleport-fixture-${process.pid}`,
     HC_SOCKET: join(run, "core.sock"), HC_BIN: core!, XDG_CONFIG_HOME: config, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: run,
-    PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_STEREO_SHARED_BROKER: "1", PI_STEREO_SHARED_RECOVERY_MS: "30000" };
+    PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_STEREO_SHARED_BROKER: "1", PI_STEREO_SHARED_RECOVERY_MS: "30000",
+    PI_STEREO_TEST_RECORD_ARGV: "1" };
   const hc = async (...args: string[]) => (await exec(core!, args, { cwd: work, env })).stdout;
   const labels = async () => JSON.parse(await hc("get", "teleport-fixture", "--json")) as Labels;
   let runtimeDirectory: string | undefined;
@@ -116,6 +122,15 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
   let started = false;
   try {
     for (const path of [source, target, agent, run, join(config, "herdr-core"), state, runtime]) await mkdir(path, { recursive: true });
+    if (installedCase) {
+      await mkdir(bin, { recursive: true });
+      await mkdir(join(install, "node_modules/@earendil-works"), { recursive: true });
+      await cp(join(root, "node_modules/@earendil-works/pi-coding-agent"), packageDir, { recursive: true });
+      await symlink(join(root, "node_modules"), join(packageDir, "node_modules"));
+      await cp(firstEntry, nextEntry);
+      await symlink(firstEntry, join(bin, "pi"));
+      await symlink(process.execPath, nextNode);
+    }
     await writeFile(join(config, "herdr-core/config.toml"), "sleep_after = 0\nnotes = false\n");
     await writeFile(join(agent, "settings.json"), JSON.stringify({ compaction: { enabled: false } }));
     await cp(join(root, "src"), join(runtime, "src"), { recursive: true });
@@ -153,7 +168,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
     await hc("server", "start");
     started = true;
     const status = await withSocketCore(env.HC_SOCKET, call => call<{ pid: number }>("server.status", {}));
-    const key = serviceKey({ coreEndpoint: env.HC_SOCKET, corePid: status.pid, runtime: await realpath(pi) });
+    const key = serviceKey({ coreEndpoint: env.HC_SOCKET, corePid: status.pid, runtime: await realpath(installedCase ? join(bin, "pi") : pi) });
     runtimeDirectory = brokerDirectory(env.HC_SOCKET);
     ownerPath = join(runtimeDirectory, `${key}.lock.owner`);
     await hc("run", "--bg", "--keep", "--no-parent", "--no-notify", "--name", "teleport-fixture", "--cwd", source,
@@ -222,6 +237,14 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
       }, "post-restart response in original session");
       return;
     }
+    if (installedCase) {
+      expect((await until(() => readPlan(agent, before.child.session), "initial plan")).entry).toBe(firstEntry);
+      await unlink(join(bin, "pi"));
+      await symlink(nextEntry, join(bin, "pi"));
+      await unlink(nextNode);
+      await cp(process.execPath, nextNode);
+      if (mode === "installed-broken") await writeFile(nextEntry, "this is not valid JavaScript!\n");
+    }
     await client.request("control", { request: { action: "model", model: "teleport-fixture/thinking" } });
     await client.request("control", { request: { action: "thinking", level: "medium" } });
     await client.request("prompt", { message: "TELEPORT_TO_TARGET" });
@@ -278,7 +301,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
       }
       return;
     }
-    const expectedState = mode === "target-fails" ? "failed" : "committed";
+    const expectedState = mode === "target-fails" || mode === "installed-broken" ? "failed" : "committed";
     const settled = await until(async () => {
       const record = JSON.parse(await readFile(operation.path, "utf8")) as Operation;
       if (record.state !== expectedState) return;
@@ -297,11 +320,50 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
     expect(settled.child.session).toBe(before.child.session);
     expect(settled.plan.model).toBe("teleport-fixture/thinking");
     expect(settled.plan.thinking).toBe("medium");
+    if (mode === "installed-update") {
+      expect(settled.plan.entry).toBe(nextEntry);
+      expect(settled.plan.node).toBe(nextNode);
+      const argv = JSON.parse(await readFile(join(dir, `argv-${settled.child.pid}.json`), "utf8")) as string[];
+      expect(argv.slice(0, 2)).toEqual([nextNode, nextEntry]);
+    }
+    if (mode === "installed-update") {
+      const coreRecord = JSON.parse(await hc("get", "teleport-fixture", "--json")) as { recovery: { command: string[] } };
+      expect(coreRecord.recovery.command[0]).toBe(nextNode);
+      const recoveryPlan = JSON.parse(await readFile(coreRecord.recovery.command[3]!, "utf8")) as Plan;
+      expect(recoveryPlan).toMatchObject({ entry: nextEntry, node: nextNode });
+      // A crash recovery uses the committed plan, even if the installation changes again.
+      await unlink(join(bin, "pi"));
+      await symlink(firstEntry, join(bin, "pi"));
+      const status = JSON.parse(await hc("server", "status", "--json")) as { holder: { pid: number } };
+      process.kill(status.holder.pid, "SIGKILL");
+      const recovered = await until(async () => {
+        const info = await labels();
+        if (info.state !== "live" || info.pid === before.root || !info.labels["herdr.pi"] || !info.labels["herdr.rpc"]) return;
+        const child = JSON.parse(info.labels["herdr.pi"]) as { pid: number; session: string };
+        const route = JSON.parse(info.labels["herdr.rpc"]) as { pid: number; owner: number; socket: string };
+        if (child.pid === settled.child.pid || route.pid !== child.pid || route.owner !== info.pid) return;
+        return { child, route };
+      }, "recovered Pi after holder loss");
+      expect(recovered.child.session).toBe(before.child.session);
+      const argv = JSON.parse(await readFile(join(dir, `argv-${recovered.child.pid}.json`), "utf8")) as string[];
+      expect(argv.slice(0, 2)).toEqual([nextNode, nextEntry]);
+      expect(await readPlan(agent, before.child.session)).toMatchObject({ entry: nextEntry, node: nextNode, cwd: target });
+      client = await composer(recovered.route.socket);
+      await client.request("prompt", { message: "INSTALLED_RECOVERY_PROBE" });
+      await until(async () => (await readFile(settled.plan.sessionFile, "utf8")).includes("INSTALLED_RECOVERY_PROBE") ? true : undefined,
+        "recovered Pi continuing its session");
+      return;
+    }
     const entries = settled.text.trim().split("\n").map(line => JSON.parse(line) as { type?: string; details?: { brokerOperationId?: string } });
     expect(entries.filter(entry => entry.type === "custom_message" && entry.details?.brokerOperationId === operation.record.id)).toHaveLength(1);
-    if (mode === "target-fails") {
+    if (mode === "target-fails" || mode === "installed-broken") {
       expect(settled.plan.cwd).toBe(source);
       expect(settled.record.error).toBeTruthy();
+      if (mode === "installed-broken") {
+        expect(settled.plan.entry).toBe(firstEntry);
+        const argv = JSON.parse(await readFile(join(dir, `argv-${settled.child.pid}.json`), "utf8")) as string[];
+        expect(argv[1]).toBe(firstEntry);
+      }
       return;
     }
     expect(settled.plan.cwd).toBe(target);
@@ -343,14 +405,18 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
       await hc("kill", "teleport-fixture").catch(() => {});
       await hc("server", "stop").catch(() => {});
     }
-    if (ownerPath) {
-      try { watchdogPid = (JSON.parse(await readFile(ownerPath, "utf8")) as { pid: number }).pid; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; watchdogPid = undefined; }
+    const watchdogs = new Set<number>(watchdogPid ? [watchdogPid] : []);
+    if (runtimeDirectory) {
+      for (const name of await readdir(runtimeDirectory).catch(() => [] as string[])) {
+        if (!name.endsWith(".lock.owner")) continue;
+        try { watchdogs.add((JSON.parse(await readFile(join(runtimeDirectory, name), "utf8")) as { pid: number }).pid); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      }
     }
-    if (watchdogPid) {
-      try { process.kill(watchdogPid, "SIGTERM"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+    for (const pid of watchdogs) {
+      try { process.kill(pid, "SIGTERM"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
       await until(async () => {
-        try { const stat = await readFile(`/proc/${watchdogPid}/stat`, "utf8");
+        try { const stat = await readFile(`/proc/${pid}/stat`, "utf8");
           return /^[ZX]$/.test(stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[0]!) ? true : undefined;
         } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return true; throw error; }
       }, "broker watchdog shutdown");
@@ -362,6 +428,12 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
 
 const unavailable = !core || !paste || !orchestration || !teleport || process.platform !== "linux";
 const recoveryUnavailable = !core || !paste || !orchestration || process.platform !== "linux";
+test.skipIf(unavailable)("real Core and Pi restart onto the currently installed Pi and recover it", async () => {
+  await exercise("installed-update");
+}, 180_000);
+test.skipIf(unavailable)("real Core and Pi return to the source if the newly installed Pi cannot start", async () => {
+  await exercise("installed-broken");
+}, 180_000);
 test.skipIf(recoveryUnavailable)("real Core and Pi recover when initial registration is persisted but acknowledgement is lost", async () => {
   await exercise("initial-ack-lost");
 }, 180_000);
