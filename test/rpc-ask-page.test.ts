@@ -368,6 +368,13 @@ test("the targeted question peek keeps the form in its full-height container thr
     expect(question.styles.has("size_full")).toBe(true);
     expect(question.byId("rpc-ask-form")).toBeDefined();
     expect(question.byId("rpc-ask-option-0")).toBeDefined();
+    expect(ids(question)).toEqual(expect.arrayContaining(["ask-peek-previous", "ask-peek-next", "ask-peek-chat"]));
+    placement.mockReturnValue({ ...host.props(), peekView: "ask", flowId: "f1", peekHeader: "ask" } as ReturnType<typeof host.props>);
+    const hosted = draw();
+    expect(ids(hosted)).not.toEqual(expect.arrayContaining(["ask-peek-previous"]));
+    expect(ids(hosted)).not.toEqual(expect.arrayContaining(["ask-peek-next"]));
+    expect(ids(hosted)).not.toEqual(expect.arrayContaining(["ask-peek-chat"]));
+    expect(hosted.byId("rpc-ask-form")).toBeDefined();
     view.askForm.go(2);
     const review = draw();
     expect(review.styles.has("size_full")).toBe(true);
