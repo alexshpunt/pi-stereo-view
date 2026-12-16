@@ -212,12 +212,12 @@ export function contextPeek(ctx, question) {
     ctx.wake?.();
   };
   const source = question.contextSource;
-  const head = h_flex().w_full().min_h(28).items_center().pl(8).pr(4).py(3).gap(6)
+  const labels = h_flex().flex_1().min_w(0).items_baseline().gap(6)
     .child(paintRole(div().flex_none(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child("Context"));
   if (source) {
-    head.child(paintRole(div().min_w(0).truncate(), ctx.typography.roles["code.inline"]).text_color(t.muted).child(source.name));
+    labels.child(paintRole(div().min_w(0).truncate(), ctx.typography.roles["code.inline"]).text_color(t.muted).child(source.name));
   }
-  head.child(div().flex_1());
+  const head = h_flex().w_full().min_h(28).items_center().pl(8).pr(4).py(3).gap(6).child(labels);
   if (windows) head.child(ctx.button(id("open"), open ? "Close" : "Open", toggle, { quiet: true, height: 22 }));
   // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);

@@ -30,7 +30,8 @@ export function reviewBody(ctx) {
     // A skipped question is not a place to go back to: its heading is plain text.
     const label = paintRole(div(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child(question.label);
     let heading;
-    if (skipped) heading = h_flex().min_h(SMALL_CONTROL).px(4).items_center().gap(4).child(label).child(text().text_color(t.muted).child("· Skipped"));
+    if (skipped) heading = h_flex().min_h(SMALL_CONTROL).px(4).items_center()
+      .child(h_flex().items_baseline().gap(4).child(label).child(text().text_color(t.muted).child("· Skipped")));
     else {
       const id = `rpc-ask-edit-${index}`;
       heading = focusRing(ctx.track(Button.new(id).p(0).px(4).min_h(SMALL_CONTROL).rounded(6).justify_start()
@@ -38,7 +39,7 @@ export function reviewBody(ctx) {
         .on_key_down(ctx.keys())
         .accessibility_label(`${question.label}, ${state}, edit`)
         .on_click(() => ctx.stepTo(() => controller.go(index)))
-        .child(h_flex().items_center().gap(4).child(label).child(text().text_color(t.muted).child(`· ${state}`)));
+        .child(h_flex().items_baseline().gap(4).child(label).child(text().text_color(t.muted).child(`· ${state}`)));
     }
     const item = v_flex().w_full().min_w(0).border_l_2().border_color(palette.mint).pl(8).child(heading)
       .child(text().whitespace_normal().text_color(t.muted).child(question.prompt));

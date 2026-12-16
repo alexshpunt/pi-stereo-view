@@ -292,6 +292,67 @@ test.each([
   } finally { close(); }
 });
 
+// This checks the renderer's structural contract, not shaped glyph geometry.
+// A native measurement is still needed to prove the 0.5 DIP tolerance.
+function elementPath(root: Element, target: Element): Element[] | undefined {
+  if (root === target) return [root];
+  for (const child of root.nodes) {
+    if (!(child instanceof Element)) continue;
+    const path = elementPath(child, target);
+    if (path) return [root, ...path];
+  }
+  return undefined;
+}
+
+function clockSharesFirstBaseline(row: Element, clock: string, textView: Element): boolean {
+  // Inline text is shaped together by TextView's native inline flow.
+  if (String(textView.args[1]).includes(clock)) return true;
+  const clockElement = [...row.walk()].find(node => node.identifier === "rpc-clock-baseline-thought");
+  if (!clockElement) return false;
+  const clockPath = elementPath(row, clockElement)!;
+  const textPath = elementPath(row, textView)!;
+  let common = 0;
+  while (clockPath[common] === textPath[common] && common < Math.min(clockPath.length, textPath.length)) common++;
+  const shared = clockPath[common - 1];
+  if (!shared?.styles.has("items_baseline")) return false;
+  // A fixed-height or absolute wrapper can advertise a box baseline unrelated
+  // to the painted text, especially beside a multiline TextView.
+  return [...clockPath.slice(common), ...textPath.slice(common)]
+    .every(node => !node.styles.has("absolute") && !node.styles.has("h"));
+}
+
+test.each(["One short thought", "First line of thought.\n\nAnother paragraph."])(
+  "reasoning clock and body share the first text flow or baseline (%s)", text => {
+    const clock = "09:23:15";
+    const { view, close } = renderSession("Paper", 520, []);
+    const row = { id: "baseline-thought", kind: "reasoning", clock, text, thoughtHtml: inertThoughtHtml(text), streaming: false, turn: 1 };
+    try {
+      const body = view.workBody(view.chat, { members: [row] }, themes.Paper, 500, themes.Paper.surface, {}, {}, undefined) as Element;
+      const line = body.byId("chat-work-reasoning-row-baseline-thought");
+      const thought = [...line.walk()].find(node => node.kind.startsWith("TextView.") && node.args[0] === "chat-reasoning-baseline-thought");
+      expect(thought).toBeDefined();
+      expect(clockSharesFirstBaseline(line, clock, thought!)).toBe(true);
+    } finally { close(); }
+  },
+);
+
+test("review card aligns mixed UI and monospace text with a baseline row", () => {
+  const { view, close } = renderSession("Paper", 520, []);
+  const decision = { id: "pn-fixture", outcome: "Approved", comments: 0, body: "", targets: ["/fixture/folder/file.md"] };
+  try {
+    const card = view.reviewBody(view.chat, { id: "review-fixture", kind: "user", delivery: { plannotator: decision } },
+      themes.Paper, themes.Paper.surface) as Element;
+    for (const value of [decision.id, "/fixture/folder/"]) {
+      const text = [...card.walk()].find(node => node.nodes.includes(value));
+      expect(text).toBeDefined();
+      const path = elementPath(card, text!)!;
+      const parent = path.at(-2)!;
+      expect(parent.styles.has("items_baseline")).toBe(true);
+      expect(parent.nodes.filter(node => node instanceof Element).length).toBeGreaterThan(1);
+    }
+  } finally { close(); }
+});
+
 test.each(["Paper", "Ink"] as const)("worked reasoning displays all paragraphs without a fold control in %s", theme => {
   const { view, close } = renderSession(theme, 520, []);
   const text = "First paragraph with several words.\n\nSecond paragraph with more words.\n\nFinal paragraph remains visible.";

@@ -1398,7 +1398,7 @@ export class RpcPreviewView {
     const code = this.codeRole();
     const meta = this.metaRole(column);
     const header = h_flex().w_full().min_w(0).items_center();
-    const title = h_flex().min_w(0).flex_1().items_center();
+    const title = h_flex().min_w(0).flex_1().items_baseline();
     title.child(paintRole(div().text_color(t.muted), meta).child("Plannotator · "));
     title.child(paintRole(div().text_color(t.muted), code).child(decision.id));
     const clock = this.visibleClock(row);
@@ -1412,7 +1412,7 @@ export class RpcPreviewView {
     if (paths.length) {
       const target = v_flex().w_full().min_w(0);
       const add = (value, color, indent = 0) => target.child(paintRole(div().min_w(0).pl(indent).text_color(color), code).child(value));
-      const addFolder = (label, folder) => target.child(h_flex().min_w(0)
+      const addFolder = (label, folder) => target.child(h_flex().min_w(0).items_baseline()
         .child(paintRole(div().text_color(t.muted), meta).child(label))
         .child(paintRole(div().min_w(0).text_color(t.muted), code).child(folder)));
       if (paths.length === 1) {
