@@ -11,6 +11,32 @@ test('mod typography uses shared settings and tokens', () => {
   assert.deepEqual(checkTypography(), []);
 });
 
+test('flags color literals outside theme definitions, including CSS and templates', () => {
+  const findings = scan('div().bg("#abc").text_color("#12345678"); const css = `color: rgb(1, 2, 3); background: hsla(0 0% 0% / .5)`;');
+  assert.deepEqual(findings.map(({ rule, evidence }) => [rule, evidence]), [
+    ['color-literal', '#abc'], ['color-literal', '#12345678'],
+    ['color-literal', 'rgb(1, 2, 3)'], ['color-literal', 'hsla(0 0% 0% / .5)'],
+  ]);
+  assert.deepEqual(scan('const x = "#abc";', 'mods/fixture/theme.js'), []);
+  assert.deepEqual(scan('/* #abc */ .x { color: hsl(10 20% 30%); }', 'mods/fixture/view.css').map(v => v.evidence), ['hsl(10 20% 30%)']);
+  assert.equal(isModSource('mods/ui/__tests__/view.js'), false);
+  assert.equal(isModSource('mods/ui/view.test.js'), false);
+  assert.equal(isModSource('mods/ui/fixtures/view.js'), false);
+});
+
+test('detects numeric color constructors but permits colors derived from theme values', () => {
+  assert.deepEqual(scan('rgb(1, 2, 3); rgba(1, 2, 3, 0.5); hsl(20, 30, 40); hsla(20, 30, 40, 1); rgb(theme.foreground);')
+    .map(v => v.rule), ['color-literal', 'color-literal', 'color-literal', 'color-literal']);
+});
+
+test('color baseline rejects additions, duplicates and stale entries', () => {
+  const prior = baselineOf(scan('div().bg("#abc");'));
+  const current = scan('div().bg("#abc"); div().bg("#abc");');
+  assert.match(compareTypography(current, prior, prior).join('\n'), /\[color-literal\]/);
+  assert.match(compareTypography(current, baselineOf(current), prior).join('\n'), /Baseline grew/);
+  assert.match(compareTypography([], prior, prior).join('\n'), /Stale baseline entry/);
+});
+
 test('flags literal families, unit sizes, weights, and heights in typography APIs', () => {
   assert.deepEqual(summarize(`
     div().font_family("Segoe UI, sans-serif").text_size("0.875rem").line_height(1.3);

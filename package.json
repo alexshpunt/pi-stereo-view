@@ -51,7 +51,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "profile": "vitest run --config vitest.profile.config.ts",
-    "check": "npm run typecheck && npm test",
+    "check": "node --test scripts/typography.test.mjs && npm run typecheck && npm test",
     "check:package": "vitest run test/package.integration.test.ts"
   },
   "peerDependencies": {

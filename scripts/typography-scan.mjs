@@ -158,7 +158,19 @@ function isSettingsMember(node, checker) {
 }
 
 export function isModSource(file) {
-  return /\.(?:[cm]?[jt]s|[jt]sx|css)$/.test(file) && !/\.d\.[cm]?ts$/.test(file);
+  return /\.(?:[cm]?[jt]s|[jt]sx|css)$/.test(file) && !/\.d\.[cm]?ts$/.test(file)
+    && !/(?:^|\/)(?:__tests__|tests?|fixtures?|__fixtures__|__snapshots__)(?:\/|$)/i.test(file)
+    && !/\.(?:test|spec|snap)\.[^.]+$/i.test(file);
+}
+
+const themeFile = file => /(?:^|\/)(?:theme|themes)(?:[.-][^/]*)?\.(?:[cm]?[jt]s|[jt]sx|css)$/i.test(file);
+const colorLiteral = /#[\da-f]{8}(?![\da-f\w-])|#[\da-f]{6}(?![\da-f\w-])|#[\da-f]{4}(?![\da-f\w-])|#[\da-f]{3}(?![\da-f\w-])|\b(?:rgba?|hsla?)\(\s*[^()]*\)/gi;
+
+function scanColors(text, base, source, file, context, violations) {
+  for (const match of text.matchAll(colorLiteral)) {
+    const { line, character } = source.getLineAndCharacterOfPosition(base + match.index);
+    violations.push({ file, line: line + 1, column: character + 1, rule: 'color-literal', context, site: match[0], evidence: match[0] });
+  }
 }
 
 // Read only local source and bind identifiers for same-file const references; no type checking or module resolution.
@@ -175,6 +187,7 @@ export function scanTypography(files) {
   for (const [file, contents] of files) {
     if (file.endsWith('.css')) {
       const positions = ts.createSourceFile(file + '.js', contents, options.target);
+      if (!themeFile(file)) scanColors(contents.replace(/\/\*[\s\S]*?\*\//g, comment => comment.replace(/[^\r\n]/g, ' ')), 0, positions, file, '', violations);
       scanCss(contents, () => [], (rule, offset, site, evidence) => {
         const { line, character } = positions.getLineAndCharacterOfPosition(offset);
         violations.push({ file, line: line + 1, column: character + 1, rule, context: '', site, evidence });
@@ -239,6 +252,10 @@ export function scanTypography(files) {
     const isDiagramRenderer = /(?:^|\/)reply-diagram-renderer\.mjs$/.test(file);
     function visit(node) {
       if (ts.isCallExpression(node)) {
+        if (!themeFile(file) && /^(?:rgb|rgba|hsl|hsla)$/i.test(nameOf(node.expression)) && node.arguments.length >= 3) {
+          const values = node.arguments.flatMap(arg => literals(arg, 'color-literal', checker));
+          if (values.length) report('color-literal', node.expression, node, values);
+        }
         const name = memberOf(node.expression);
         const first = node.expression.name ?? node.expression.argumentExpression ?? node.expression;
         if (name === 'setProperty' && ts.isStringLiteralLike(node.arguments[0] ?? node)) {
@@ -267,6 +284,18 @@ export function scanTypography(files) {
           && isSettingsMember(node.left, checker)) {
         const left = ts.skipParentheses(node.left);
         check(settingRule(memberOf(left)), node, node, node.right);
+      }
+      if (!themeFile(file)) {
+        if (ts.isStringLiteralLike(node)) {
+          const start = node.getStart(source) + 1;
+          scanColors(source.text.slice(start, node.end - 1), start, source, file, contextOf(node), violations);
+        } else if (ts.isTemplateExpression(node)) {
+          for (const part of [node.head, ...node.templateSpans.map(span => span.literal)]) {
+            const start = part.getStart(source) + 1;
+            const end = part.end - (part.kind === K.TemplateTail ? 1 : 2);
+            scanColors(source.text.slice(start, end), start, source, file, contextOf(node), violations);
+          }
+        }
       }
       if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) checkCss(node);
       ts.forEachChild(node, visit);
