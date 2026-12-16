@@ -195,10 +195,10 @@ export function choiceList(ctx, question, opts = {}) {
   question.options.forEach((option, index) => {
     const on = selected.has(option.value);
     const optionNote = answer?.optionNotes[option.value] ?? "";
-    const label = v_flex().flex_1().min_w(0).child(text().whitespace_normal().text_color(t.foreground).child(option.label));
+    const label = v_flex().flex_1().min_w(0).child(text().id(`${optionId(index)}-label`).whitespace_normal().text_color(t.foreground).child(option.label));
     // One line under the label, as the mockup's: "Recommended · one per tray" (the mark and the option's own description).
-    if (option.recommended) label.child(text().whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
-    else if (option.description) label.child(text().whitespace_normal().text_color(t.muted).child(option.description));
+    if (option.recommended) label.child(text().id(`${optionId(index)}-description`).whitespace_normal().text_color(palette.gold).child(option.description ? `Recommended · ${option.description}` : "Recommended"));
+    else if (option.description) label.child(text().id(`${optionId(index)}-description`).whitespace_normal().text_color(t.muted).child(option.description));
     const writing = writingLine(ctx, question, "option", option.value);
     if (writing) label.child(text().whitespace_normal().text_color(t.muted).child(writing));
     else if (hasText(optionNote)) label.child(notePreview(ctx, optionNote));
@@ -266,7 +266,7 @@ function peekOwnField(ctx, question, own, writing) {
 /** One row of the choice list (mockup `.choice-wrap`): the mark and the label as a button, the note button beside it. */
 function choiceRow(ctx, { index, on, multi, label, id, name, action, pick, keys }) {
   const { palette, t } = ctx;
-  const mark = h_flex().size(13).flex_none().when(ctx.placement !== "peek", el => el.mt(3)).rounded(multi ? 4 : 999).border_1()
+  const mark = h_flex().id(`${id}-mark`).size(13).flex_none().when(ctx.placement !== "peek", el => el.mt(3)).rounded(multi ? 4 : 999).border_1()
     .border_color(on ? palette.accent : palette.icon).items_center().justify_center()
     .child(on ? (multi ? ctx.icon("check", palette.accent).size(11) : div().size(7).rounded_full().bg(palette.accent)) : div().size(7));
   const button = focusRing(ctx.track(Button.new(id).flex_1().min_w(0).p(0).justify_start().rounded(8).border_1().border_color(CLEAR)

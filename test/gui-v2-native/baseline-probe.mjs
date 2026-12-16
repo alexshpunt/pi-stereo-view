@@ -74,7 +74,7 @@ const probe = `
               [base + "-clock-ink", base + "-notice-clock", "rpc-notice-text-" + row.id]);
           const text = ids.map(id => ({ id, runs: window.text_baselines(id) })).filter(part => part.runs.length);
           const bounds = typeof window.element_bounds === "function"
-            ? [call + "-painted-dot", call + "-status-box", call + "-name"].map(id => ({ id, bounds: window.element_bounds(id) })).filter(part => part.bounds)
+            ? [base + "-fold", call + "-painted-dot", call + "-status-box", call + "-name"].map(id => ({ id, bounds: window.element_bounds(id) })).filter(part => part.bounds)
             : [];
           if (text.length || bounds.length) parts.push({ column: column.id, row: row.id, kind: row.kind, inWork, text, bounds });
         }
