@@ -210,9 +210,8 @@ def main() -> None:
         assert len(lists["children"]) == 1 and lists["children"][0]["content"]["mod"] == "project-spaces"
         sidebar["children"].remove(lists)
         capture.json_file(profile / "layouts/personal.json", layout)
-        # Only the layout and peek dependencies are needed; never load account or usage mods.
-        mods = ("project-chrome", "project-tabs", "project-pane", "workspace-chrome", "project-status",
-                "project-toast", "files", "changes", "peek")
+        # Copy project-specific layout mods only; the App supplies its built-in mods.
+        mods = ("project-chrome", "project-tabs", "project-pane", "project-status", "project-toast")
         for mod in mods:
             shutil.copytree(plugins / "mods" / mod, profile / "mods" / mod)
         assert not (profile / "mods/project-spaces").exists()
