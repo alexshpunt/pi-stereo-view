@@ -127,7 +127,8 @@ export class AskFormOccupant {
     /** The body's scroll state: an editor that opens at the end of a long body is scrolled into view. */
     this.bodyScroll = ScrollHandle.new();
     this.contextScroll = ScrollHandle.new();
-    this.inlineContext = undefined;
+    this.inlineContextQuestion = undefined;
+    this.inlineContextOpen = true;
     this.bodyTopClipped = false;
     this.bodyBottomClipped = false;
     this.jumpScroll = ScrollHandle.new();
@@ -254,12 +255,20 @@ export class AskFormOccupant {
     const question = onReview ? undefined : flow.questions[form.step];
 
     ctx.contextScroll = this.contextScroll;
-    ctx.inlineContextOpen = question && this.inlineContext === `${flow.flowId}\u0000${question.id}`;
+    if (ctx.placement === "peek") {
+      const key = question ? `${flow.flowId}\u0000${question.id}` : undefined;
+      if (this.inlineContextQuestion !== key) {
+        this.inlineContextQuestion = key;
+        this.inlineContextOpen = true;
+        this.contextScroll.scroll_to_item(0);
+        if (question) controller.contexts?.ensure(flow, question);
+      }
+    }
+    ctx.inlineContextOpen = this.inlineContextOpen;
     ctx.toggleInlineContext = item => {
-      const key = `${flow.flowId}\u0000${item.id}`;
-      this.inlineContext = this.inlineContext === key ? undefined : key;
+      this.inlineContextOpen = !this.inlineContextOpen;
       this.contextScroll.scroll_to_item(0);
-      if (this.inlineContext) controller.contexts?.ensure(flow, item);
+      if (this.inlineContextOpen) controller.contexts?.ensure(flow, item);
       controller.wake();
     };
     const keys = this.keyHandler(question, ctx);

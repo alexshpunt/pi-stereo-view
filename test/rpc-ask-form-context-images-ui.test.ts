@@ -93,13 +93,40 @@ describe("the context peek", () => {
       "- First item\n- Second item", "`const answer = 42`", "Last paragraph"].join("\n\n");
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", { questions: [{ ...QUESTION, context }] })));
     const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
-    drawPeek().byId("rpc-ask-context-open").fire("on_click");
     const expanded = drawPeek();
     expect(open).not.toHaveBeenCalled();
     expect(ids(expanded)).toContain("rpc-ask-context-reader");
     expect([...expanded.byId("rpc-ask-context-reader").walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(context);
     expanded.byId("rpc-ask-context-open").fire("on_click");
+    const collapsed = drawPeek();
+    expect(ids(collapsed)).not.toContain("rpc-ask-context-reader");
+    collapsed.byId("rpc-ask-context-open").fire("on_click");
+    expect(ids(drawPeek())).toContain("rpc-ask-context-reader");
+  });
+  test("the default-expanded reader fetches clipped context once and shows the remainder", async () => {
+    const { occupant, ctx, store, controller, settle } = form();
+    const call = vi.fn(async () => ({ from: 6, text: " remainder", total: 16 }));
+    controller.contexts = new ContextLoader({ call, wake: vi.fn() });
+    store.receive(bridge.changed("e1", 1, bridge.flow("f1", { questions: [{ ...QUESTION,
+      context: "Prefix", contextClipped: true, contextLength: 16 }] })));
+    const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
+    drawPeek();
+    drawPeek();
+    await settle();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect([...drawPeek().byId("rpc-ask-context-reader").walk()].find(node => node.kind === "TextView.markdown")?.args[1])
+      .toBe("Prefix remainder");
+  });
+  test("a new question starts expanded after the previous context was collapsed", () => {
+    const { occupant, ctx, store, controller } = form();
+    const next = { ...QUESTION, id: "stock", context: "Stock context" };
+    store.receive(bridge.changed("e1", 1, bridge.flow("f1", { questions: [QUESTION, next] })));
+    const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
+    drawPeek().byId("rpc-ask-context-open").fire("on_click");
     expect(ids(drawPeek())).not.toContain("rpc-ask-context-reader");
+    controller.go(1);
+    const reader = drawPeek().byId("rpc-ask-context-reader");
+    expect([...reader.walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(next.context);
   });
   test("peek reads all of a literal file rather than only its preview", () => {
     const { occupant, ctx, store } = form();
@@ -107,7 +134,6 @@ describe("the context peek", () => {
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", { questions: [{ ...QUESTION, context,
       contextSource: { kind: "file", name: "data.txt" } }] })));
     const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
-    drawPeek().byId("rpc-ask-context-open").fire("on_click");
     expect(texts(drawPeek().byId("rpc-ask-context-reader"))).toContain(context);
   });
 
