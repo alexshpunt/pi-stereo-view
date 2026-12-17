@@ -19,20 +19,23 @@ function noticeColors(t, severity) {
 }
 
 /** Keep the clock and dot centred on the first line; only the body grows when it wraps. */
-export function renderNotice(row, { t, textRole, firstLine, clock, copy }) {
+export function renderNotice(row, { t, textRole, firstLine, clock, copy, probe = `baseline-notice-${row.id}` }) {
   const severity = severityLabel[row.severity];
   const ink = noticeColors(t, row.severity);
   const label = `${severity}: ${row.text}`;
-  const line = h_flex().id(`rpc-extension-notice-${row.id}`).w_full().min_w(0).items_start().gap(ROW_GAP)
+  const baseline = typeof globalThis.window?.text_baselines === "function";
+  const line = h_flex().id(`rpc-extension-notice-${row.id}`).w_full().min_w(0)
+    .when(baseline, el => el.items_baseline()).when(!baseline, el => el.items_start()).gap(ROW_GAP)
     .py(ROW_PAD).role("group").accessibility_label(label);
   if (clock) line.child(clock);
   line.child(h_flex().flex_none().h(firstLine).items_center().px(DOT_INSET)
-    .child(div().size(DOT_SIZE).rounded_full().bg(ink.dot)
+    .when(baseline, el => el.self_start())
+    .child(div().id(`${probe}-dot`).size(DOT_SIZE).rounded_full().bg(ink.dot)
       .when(row.severity === "info", dot => dot.opacity(0.55)).tooltip(severity)));
   const body = TextView.html(`rpc-notice-text-${row.id}`, plainHtml(row.text))
     .selectable(true).scrollable(false).text_color(ink.text);
   line.child(div().flex_1().min_w(0).child(textRole(body)));
-  if (copy) line.child(copy);
+  if (copy) line.child(baseline ? copy.self_start() : copy);
   return line;
 }
 

@@ -72,20 +72,21 @@ function digitProbes(id, metrics, role, weight) {
   return probes;
 }
 
-function duration(milliseconds, metrics, role, weight) {
+function duration(milliseconds, metrics, role, weight, probeId) {
   const row = h_flex().flex_none().items_baseline();
   const width = metrics.width();
-  for (const cell of workDurationCells(milliseconds)) {
-    const ink = timerInk(div().flex_none().whitespace_nowrap(), role, weight).child(cell.text);
+  for (const [index, cell] of workDurationCells(milliseconds).entries()) {
+    const ink = timerInk(div().id(`${probeId}-duration-${index}`).flex_none().whitespace_nowrap(), role, weight).child(cell.text);
     row.child(cell.digit && width !== undefined ? h_flex().flex_none().w(width).justify_center().child(ink) : ink);
   }
   return row;
 }
 
-function dots(t, frame, hovered) {
+function dots(t, frame, hovered, probeId) {
+  const baseline = typeof globalThis.window?.text_baselines === "function";
   const row = h_flex().flex_none().items_baseline().gap(DOT_GAP);
-  for (const dot of workDotFrame(frame, hovered)) {
-    row.child(div().relative().top(-DOT_BASELINE_RISE - dot.lift).size(DOT_SIZE).rounded_full().bg(t.foreground).opacity(dot.opacity));
+  for (const [index, dot] of workDotFrame(frame, hovered).entries()) {
+    row.child(div().id(`${probeId}-status-${index}`).relative().top(-(baseline ? 0 : DOT_BASELINE_RISE) - dot.lift).size(DOT_SIZE).rounded_full().bg(t.foreground).opacity(dot.opacity));
   }
   return row;
 }
@@ -137,6 +138,7 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
   metrics, focus, onHover, onToggle, body, inBubble, view, effectiveView = view, backToStrip = false,
   onViewChange, onShowWhole, onBackToStrip, headerOnly = false, stuck = false }) {
   const renderId = headerOnly ? `${id}-sticky` : id;
+  const probeId = `baseline-chat-work-${renderId}`;
   const weight = role.weight;
   const segments = typeof label === "string" ? [{ text: label }] : label;
   const labelText = segments.map(segment => segment.text).join("");
@@ -153,16 +155,19 @@ export function renderWorkLine({ id, label, milliseconds, live, open, hovered, f
   if (Number.isFinite(milliseconds)) heading.child(digitProbes(`chat-work-${renderId}`, metrics, role, weight));
   for (const [index, segment] of segments.entries()) {
     const truncates = segment.truncate ?? segment.weight !== undefined;
-    const ink = paintRole(truncates ? div().min_w(0).truncate() : div().flex_none().whitespace_nowrap(), role);
+    const ink = paintRole(truncates ? div().min_w(0).truncate() : div().flex_none().whitespace_nowrap(), role)
+      .id(`${probeId}-label-${index}`);
     if (segment.weight !== undefined) ink.font_weight(segment.weight);
     if (truncates) ink.tooltip(segment.text);
     const trailingSpace = index === segments.length - 1 && Number.isFinite(milliseconds) ? " " : "";
     heading.child(ink.child(segment.text + trailingSpace));
   }
-  if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, weight));
-  if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).child(dots(t, frame, hovered)));
-  if (open && !view) heading.child(h_flex().ml(role.sizeDip * 0.3).relative().top(-FOLD_BASELINE_RISE)
-    .child(rpcFold({ h_flex, svg }, true, t.foreground)));
+  if (Number.isFinite(milliseconds)) heading.child(duration(milliseconds, metrics, role, weight, probeId));
+  const baseline = typeof globalThis.window?.text_baselines === "function";
+  if (live) heading.child(h_flex().ml(role.sizeDip * 0.3).when(baseline, el => el.self_center()).child(dots(t, frame, hovered, probeId)));
+  if (open && !view) heading.child(h_flex().ml(role.sizeDip * 0.3)
+    .when(baseline, el => el.self_center()).when(!baseline, el => el.relative().top(-FOLD_BASELINE_RISE))
+    .child(rpcFold({ h_flex, svg: path => svg(path).id(`${probeId}-fold`) }, true, t.foreground, baseline)));
 
   if (open && view) {
     const surface = inBubble ? t.surface ?? t.background : t.raised ?? t.surface;

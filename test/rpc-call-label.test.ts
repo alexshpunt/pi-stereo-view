@@ -37,7 +37,34 @@ const theme = { background: "#ffffff", foreground: "#17171a", surface: "#f6f6f6"
 const wide = { theme, width: 440, fontFamily: "UI", fontSize: 14, monoFamily: "Mono", monoSize: 13, callHeight: 26 };
 // Available label widths after the clock and fold have been allocated, not pane widths.
 const narrow = { ...wide, width: 146 };
-type LabelContext = typeof wide & { showDuration?: boolean; firstLineEndInset?: number; firstLineActionOverlay?: number };
+type LabelContext = typeof wide & { showDuration?: boolean; firstLineEndInset?: number; firstLineActionOverlay?: number; textBaselines?: boolean };
+test("capable hosts align call name, metadata, and hint on one baseline while older hosts keep their layout", () => {
+  const row = { name: "bash", status: "failed", durationMs: 182, exitCode: 4, hint: "run command" };
+  const role = { family: "UI", sizeDip: 14, weight: 400, lineHeightDip: 20, lineHeight: null };
+  const ctx = { ...wide, toolName: role, toolHint: { ...role, family: "Mono" }, metaRole: { ...role, sizeDip: 12 }, singleLine: true };
+  const modern = render(row, { ...ctx, textBaselines: true });
+  const old = render(row, { ...ctx, textBaselines: false });
+  const modernName = modern.find("bash")!;
+  const modernHint = modern.find("run command")!;
+  const modernMetric = modern.find("182 ms")!;
+  const oldHint = old.find("run command")!;
+  function path(root: Element, target: Element): Element[] | undefined {
+    if (root === target) return [root];
+    for (const child of root.children) {
+      if (typeof child === "string") continue;
+      const suffix = path(child, target);
+      if (suffix) return [root, ...suffix];
+    }
+  }
+  const namePath = path(modern, modernName)!;
+  const hintPath = path(modern, modernHint)!;
+  const metricPath = path(modern, modernMetric)!;
+  const shared = namePath.filter((node, i) => hintPath[i] === node && metricPath[i] === node).at(-1)!;
+  expect(shared.styles.items_baseline).toBe(true);
+  expect(metricPath.slice(metricPath.indexOf(shared) + 1, -1).every(node => node.styles.items_baseline)).toBe(true);
+  expect(modernHint.styles.top).toBeUndefined();
+  expect(oldHint.styles.top).toBe(1);
+});
 const render = (row: object, ctx: LabelContext = wide) => paintCallLabel({ div: el, h_flex: el, v_flex: el }, row, {
   ...ctx, paintCallStatus: (color: string) => el().child(color),
 }) as Element;

@@ -222,9 +222,9 @@ function finishSheet(occupant, pc, maxHeight) {
   const answered = flow.questions.filter(question => isAnswered(form, question)).length;
   const head = h_flex().id("rpc-ask-finish-head").w_full().flex_none().items_center().gap(6).min_h(36).pt(4).pl(4).pr(12)
     .child(headerButton(pc, "rpc-ask-back", "ask-back", "Back to questions", () => ctx.stepTo(() => occupant.controller.back())))
-    .child(paintRole(div().flex_none(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child("Review answers"))
-    .child(div().flex_1())
-    .child(paintRole(text().flex_none(), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(`${answered} of ${flow.questions.length} answered`));
+    .child(h_flex().flex_1().min_w(0).items_baseline().gap(6)
+      .child(paintRole(div().flex_1().min_w(0).truncate(), ctx.typography.roles["composer.section"]).text_color(t.foreground).child("Review answers"))
+      .child(paintRole(text().flex_none(), ctx.typography.roles["composer.meta"]).text_color(t.muted).child(`${answered} of ${flow.questions.length} answered`)));
   const body = v_flex().id("rpc-ask-finish-body").w_full().min_w(0).min_h(0).flex_1().px(12).pt(6).pb(8).overflow_y_scroll()
     .child(occupant.review(flow, form, ctx, text));
   appendReviewEditor(occupant, pc, body, 1);
