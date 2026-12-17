@@ -16,7 +16,7 @@ export function contextMinimumHeight(ctx, question) {
   return measured?.key === key ? Math.min(measured.content ?? 0, ctx.lineHeight * 3) : 0;
 }
 
-export function contextViewport(ctx, question, id) {
+export function contextViewport(ctx, question, id, focusId = id) {
   const { t, flow, controller, contextScroll } = ctx;
   const loader = controller.contexts;
   const entry = loader?.entry(flow, question) ?? { text: question.context ?? "", state: "done" };
@@ -43,7 +43,7 @@ export function contextViewport(ctx, question, id) {
     if (measured.content !== undefined && measured.viewport !== undefined) ctx.reportContextHeight?.(measured.content, measured.viewport);
   };
   const measuredContent = div().id(`${id}-content`).w_full().min_w(0).on_size_change(size => report("content", size)).child(content);
-  const scroll = ctx.track(div().id(id).w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll(), id)
+  const scroll = ctx.track(div().id(id).w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll(), focusId)
     .accessibility_label("Question context")
     .focus_visible(el => el.border_1().border_color(ctx.ring.accent))
     .on_key_down((event, cx) => {

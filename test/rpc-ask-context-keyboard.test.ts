@@ -25,7 +25,7 @@ describe("question context keyboard access", () => {
     const ctx = {
       t: { background: "#fff", foreground: "#000", muted: "#777" },
       flow: { flowId: "flow" }, controller, contextScroll: scroll, typography: defaultTypography,
-      lineHeight: 20, palette: { form: "#eee" }, ring: { accent: "#000" },
+      lineHeight: 20, palette: { form: "#eee" }, ring: { accent: "#000" }, peekMeasureId: (id: string) => id,
       text: () => new Element("div"), track: (element: Element, id: string) => {
         element.styles.set("track_focus", [id]);
         element.styles.set("tab_stop", [true]);

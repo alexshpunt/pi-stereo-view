@@ -316,7 +316,7 @@ export function contextPeek(ctx, question) {
   // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
   if (inline && open) {
-    const reader = contextViewport(ctx, question, ctx.peekMeasureId(id("reader")));
+    const reader = contextViewport(ctx, question, ctx.peekMeasureId(id("reader")), id("reader"));
     return v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(contextMinimumHeight(ctx, question) + 20).flex_shrink(1)
       .rounded(8).overflow_hidden().bg(ctx.palette.form).px(12).py(10)
       .role("group").accessibility_label("Question context").child(reader);
