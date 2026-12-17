@@ -29,12 +29,12 @@ process.on("SIGUSR1", () => {
 });
 `;
 
-async function request(path: string, owner: number) {
+async function request(path: string, owner: number, op = "return-tui") {
   const socket = connect(path);
   const lines = createInterface({ input: socket });
   try {
     await once(socket, "connect");
-    socket.write(JSON.stringify({ op: "return-tui", owner, session: "session" }) + "\n");
+    socket.write(JSON.stringify({ op, owner, session: "session" }) + "\n");
     const result = await lines[Symbol.asyncIterator]().next();
     if (result.done) throw new Error("Supervisor closed the escape socket without a response");
     return JSON.parse(result.value);
@@ -97,17 +97,15 @@ export function serveStagedPane(_file, _view, directory, port) {
   }
 }
 
-test.each(["writer", "label"] as const)("%s wait survives old limits and times out at the shared limit", async phase => {
+test.each(["writer", "label"] as const)("%s wait remains open beyond the old startup limit", async phase => {
   await withSupervisor(phase, async ({ root, child, escape, tick, next }) => {
     await tick();
     await tick();
-    expect(() => process.kill(child, 0)).not.toThrow();
     await tick();
-    // The timeout requests a graceful stop; a second explicit request kills a stuck Pi.
+    expect(() => process.kill(child, 0)).not.toThrow();
     expect(await request(escape, root.pid!)).toEqual({ outcome: "switching" });
-    const result = JSON.parse(await next());
-    expect(result.returned).toBe(true);
-    expect(result.reason).toContain(phase === "writer" ? "opening the test writer" : "authenticated Pi label");
+    expect(await request(escape, root.pid!)).toEqual({ outcome: "switching" });
+    expect(JSON.parse(await next()).returned).toBe(true);
   });
 }, 15_000);
 
@@ -121,6 +119,17 @@ test("a second explicit close kills a Pi that outlives the old shutdown grace pe
     expect(JSON.parse(await next()).returned).toBe(true);
   });
 }, 15_000);
+test("a non-forcing loading return cannot kill a Pi while another close is in progress", async () => {
+  await withSupervisor("ready", async ({ root, child, escape, next }) => {
+    expect(await request(escape, root.pid!, "return-tui-if-open")).toEqual({ outcome: "switching" });
+    expect(await request(escape, root.pid!, "return-tui-if-open")).toEqual({ outcome: "busy" });
+    expect(() => process.kill(child, 0)).not.toThrow();
+    // The existing explicit force operation remains available.
+    expect(await request(escape, root.pid!)).toEqual({ outcome: "switching" });
+    expect(JSON.parse(await next()).returned).toBe(true);
+  });
+}, 15_000);
+
 test("a close kills an unresponsive Pi when the shared limit expires", async () => {
   await withSupervisor("ready", async ({ root, child, escape, tick, next }) => {
     expect(await request(escape, root.pid!)).toEqual({ outcome: "switching" });

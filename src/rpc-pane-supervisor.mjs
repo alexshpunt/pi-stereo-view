@@ -678,12 +678,16 @@ function acceptEscape(socket) {
       increaseSpoolQuota(socket, request.bytes);
       return;
     }
-    if (request.op !== "return-tui") {
+    if (request.op !== "return-tui" && request.op !== "return-tui-if-open") {
       socket.end('{"error":"Unknown pane control operation."}\n');
       return;
     }
     if (launch.headless) { socket.end('{"error":"This agent runs headless and has no terminal view to return to."}\n'); return; }
     if (closing) {
+      if (request.op === "return-tui-if-open") {
+        socket.end('{"outcome":"busy"}\n');
+        return;
+      }
       child?.kill("SIGKILL");
       socket.end('{"outcome":"switching"}\n');
       return;

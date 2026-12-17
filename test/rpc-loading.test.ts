@@ -8,10 +8,11 @@ vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-h
 const state = vi.hoisted(() => ({
   terminal: { address: "machine/t1", state: "live", pid: 17, labels: { "herdr.rpc": JSON.stringify({ owner: 17, session: "session-1", socket: "/tmp/pi-rpc-preview-ABCDEF/s" }) } },
   exec: vi.fn(),
+  machine: "machine",
 }));
 vi.mock("herdr", async () => {
   const { host } = await import("./fixtures/rpc-gui-v2-renderer-host.ts");
-  return { ...host, props: () => ({ ...host.props(), terminal: "machine/t1", rpcOwner: 17, rpcSession: "session-1" }),
+  return { ...host, props: () => ({ ...host.props(), terminal: "machine/t1", rpcOwner: 17, rpcSession: "session-1", rpcMachine: state.machine }),
     panes: () => [{ pane: host.props().pane, terminal: state.terminal.address }],
     terminals: () => [state.terminal], exec: state.exec };
 });
@@ -77,6 +78,19 @@ test("a changed route cannot redirect a loading-screen click", async () => {
     view.close();
   }
 });
+
+test.each([["", { timeout: 5000 }], ["remote", { on: "remote", timeout: 5000 }]])(
+  "the return command uses the selected machine %s without an empty remote target", async (machine, options) => {
+    const { view, drain } = fixture();
+    try {
+      state.machine = machine;
+      state.exec.mockReset().mockResolvedValue({ code: 0, stdout: '{"outcome":"switching"}' });
+      view.openLoadingInTui(view.loadingTarget());
+      await drain();
+      expect(state.exec).toHaveBeenCalledOnce();
+      expect(state.exec.mock.calls[0][2]).toEqual(options);
+    } finally { state.machine = "machine"; view.close(); }
+  });
 
 test("an unconfirmed TUI switch is not replayed", async () => {
   const { view, drain } = fixture();

@@ -693,15 +693,22 @@ export class RpcPreviewView {
     this.loadingReturnPending = true;
     this.loadingReturnError = undefined;
     this.wake();
-    const request = JSON.stringify({ op: "return-tui", owner: target.owner, session: target.session });
+    const request = JSON.stringify({ op: "return-tui-if-open", owner: target.owner, session: target.session });
     this.cx.spawn(async () => {
       try {
         const result = await exec("node", ["-e", RETURN_TUI_CLIENT, target.socket.slice(0, -1) + "e", request],
-          { on: target.machine, timeout: 5000 });
-        if (result.code !== 0 || JSON.parse(result.stdout)?.outcome !== "switching") {
-          console.warn("Loading return request was not confirmed", { code: result.code, stderr: String(result.stderr ?? "").slice(0, 300) });
+          { ...(target.machine ? { on: target.machine } : {}), timeout: 5000 });
+        const reply = result.code === 0 ? JSON.parse(result.stdout) : undefined;
+        if (reply?.outcome === "busy") {
+          this.loadingReturnError = "A switch is already in progress.";
+          this.wake();
+          return;
+        }
+        if (reply?.outcome !== "switching") {
+          console.warn("Loading return request was not confirmed", { code: result.code });
           throw new Error("Unconfirmed");
         }
+        console.info("Loading return request accepted");
       } catch (error) {
         console.warn("Loading return request failed", String(error?.message ?? error));
         // The request may have been accepted; never send it twice on an unknown result.
