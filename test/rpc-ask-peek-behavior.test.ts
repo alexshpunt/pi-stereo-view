@@ -4,6 +4,8 @@ import { AskStore } from "../herdr/mods/stereo-view/rpc-ask-store.js";
 import { AskFormController } from "../herdr/mods/stereo-view/rpc-ask-form-model.js";
 // @ts-expect-error The native mod ships as JavaScript.
 import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
+// @ts-expect-error The native mod ships as JavaScript.
+import { ContextLoader } from "../herdr/mods/stereo-view/rpc-ask-context.js";
 import { defaultTypography, Element, renderInHost, setHostTheme, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
@@ -40,7 +42,7 @@ function setup(questions: Array<typeof first | typeof second> = [first, second],
     focusHandle: () => ({ focus: () => {}, is_focused: () => false }),
     fitHeight, fold: (open: boolean) => new Element("fold", [open]), icon: (name: string) => new Element("icon", [name]) };
   const draw = () => renderInHost(() => occupant.render("expanded", ctx) as Element);
-  return { controller, draw, calls, store };
+  return { controller, draw, calls, store, ctx };
 }
 
 describe("ask form in the peek", () => {
@@ -50,7 +52,8 @@ describe("ask form in the peek", () => {
     controller.writable = () => owners.get("f1")?.owned === true;
     expect(ids(draw().byId("rpc-ask-footer-f1-0-1"))).toContain("rpc-ask-status");
     store.receive({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
-    expect(ids(draw().byId("rpc-ask-footer-f1-0-1"))).not.toContain("rpc-ask-status");
+    const footer = [...draw().walk()].find(node => String(node.identifier ?? "").startsWith("rpc-ask-footer-"))!;
+    expect(ids(footer)).not.toContain("rpc-ask-status");
   });
 
   test("waits for the initial ownership status and remeasures before fitting, then responds to context changes", () => {
@@ -85,6 +88,72 @@ describe("ask form in the peek", () => {
     expect(heights).toEqual([589]);
     content.fire("on_size_change", { width: 400, height: 300 });
     expect(heights.at(-1)).toBe(689);
+  });
+
+  test.each(["width", "owner"])("discards old layout callbacks after %s changes", change => {
+    const heights: number[] = [];
+    const { draw, controller, store, ctx } = setup([second], height => heights.push(height));
+    const owners = (store as typeof store & { owners: Map<string, { owned: boolean }> }).owners;
+    controller.writable = () => owners.get("f1")?.owned === true;
+    const measure = (tree: Element, prefix: string, height: number) => {
+      const node = [...tree.walk()].find(item => String(item.identifier ?? "").startsWith(prefix) && item.handlers.has("on_size_change"));
+      if (!node) throw new Error(`Missing ${prefix}`);
+      node.fire("on_size_change", { width: 400, height });
+    };
+    const layout = (tree: Element, footer: number) => {
+      measure(tree, "rpc-ask-footer-", footer);
+      measure(tree, "rpc-ask-question-rest-", 200);
+      measure(tree, "rpc-ask-options-scroll-", 100);
+      measure(tree, "rpc-ask-options-content-", 150);
+    };
+    const old = draw();
+    layout(old, 66);
+    expect(heights).toHaveLength(1);
+    if (change === "owner") store.receive({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    else ctx.width = 400;
+    const previousCount = heights.length;
+    layout(old, 66);
+    expect(heights).toHaveLength(previousCount);
+    const current = draw();
+    layout(old, 66);
+    expect(heights).toHaveLength(previousCount);
+    layout(current, 40);
+    expect(heights).toHaveLength(previousCount + 1);
+  });
+
+  test("discards context measurements when a page changes before redraw", () => {
+    const heights: number[] = [];
+    const { draw, controller } = setup([first], height => heights.push(height));
+    controller.contexts = new ContextLoader({ call: async () => ({}), wake: () => {} });
+    const old = draw();
+    const measure = (tree: Element, prefix: string, height: number) => {
+      const node = [...tree.walk()].find(item => String(item.identifier ?? "").startsWith(prefix) && item.handlers.has("on_size_change"));
+      if (!node) throw new Error(`Missing ${prefix}`);
+      node.fire("on_size_change", { width: 400, height });
+      return node;
+    };
+    const layout = (tree: Element, contextHeight: number) => {
+      measure(tree, "rpc-ask-footer-", 40);
+      measure(tree, "rpc-ask-question-rest-", 200);
+      measure(tree, "rpc-ask-options-scroll-", 100);
+      measure(tree, "rpc-ask-options-content-", 150);
+      const reader = measure(tree, "rpc-ask-context-reader-", 80);
+      const content = [...reader.walk()].find(item => String(item.identifier ?? "").endsWith("-content"))!;
+      content.fire("on_size_change", { width: 400, height: contextHeight });
+    };
+    layout(old, 200);
+    expect(heights).toHaveLength(1);
+    const entry = controller.contexts.entry(controller.flow(), controller.flow().questions[0]);
+    entry.text += "\nNew page";
+    entry.revision++;
+    layout(old, 300);
+    expect(heights).toHaveLength(1);
+    const current = draw();
+    layout(old, 300);
+    expect(heights).toHaveLength(1);
+    layout(current, 300);
+    expect(heights).toHaveLength(2);
+    expect(heights[1] - heights[0]).toBe(100);
   });
 
   test("reports natural form height instead of the clipped viewport height", () => {

@@ -364,7 +364,21 @@ export class AskFormOccupant {
     const multi = flow.questions.length > 1;
     const step = form.step;
     const contextTopGap = multi && !onReview && question?.context?.trim() ? PEEK_CONTEXT_GAP : 0;
-    const key = `${flow.flowId}\u0000${step}`;
+    // A measurement belongs to the rendered content, not just its step. Old layout callbacks can
+    // arrive after an owner, context page, or width changes, even before the next render.
+    const measureKey = () => {
+      const currentFlow = controller.flow();
+      const currentForm = controller.form();
+      if (!currentFlow || !currentForm) return undefined;
+      const currentQuestion = currentForm.step === reviewStep(currentFlow) ? undefined : currentFlow.questions[currentForm.step];
+      const entry = currentQuestion && controller.contexts?.entry(currentFlow, currentQuestion);
+      const owner = controller.store.owners.get(currentForm.flowId);
+      return JSON.stringify([currentFlow.flowId, currentForm.step, currentFlow.revision, currentQuestion?.id,
+        this.baseOfLastRender?.width, owner?.owned, owner?.claimed, controller.readOnly, controller.stale,
+        currentForm.phase, currentForm.notice, currentForm.guard, controller.queue.notice,
+        entry?.revision, entry?.state]);
+    };
+    const key = measureKey();
     if (this.peekMeasureKey !== key) {
       this.peekMeasureKey = key;
       this.peekMeasureVersion = (this.peekMeasureVersion ?? 0) + 1;
@@ -375,7 +389,7 @@ export class AskFormOccupant {
     ctx.peekMeasureId = id => `${id}-${flow.flowId}-${step}-${this.peekMeasureVersion}`;
     const measurements = this.peekMeasurements;
     const report = () => {
-      if (this.peekMeasurements !== measurements || this.controller.form()?.flowId !== flow.flowId || this.controller.form()?.step !== step) return;
+      if (this.peekMeasurements !== measurements || measureKey() !== key) return;
       if ([measurements.footer, measurements.body, measurements.context].some(value => value === undefined)) return;
       ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap);
     };
