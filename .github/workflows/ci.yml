@@ -93,9 +93,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pi-stereo-view-bin"
           ln -s "$(command -v fdfind)" "$RUNNER_TEMP/pi-stereo-view-bin/fd"
           echo "$RUNNER_TEMP/pi-stereo-view-bin" >> "$GITHUB_PATH"
-      - run: npm run check
+      - run: node --test scripts/typography.test.mjs
         env:
           TYPOGRAPHY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - run: npm run typecheck
+        if: success() || failure()
+      - run: npm test
+        if: success() || failure()
 
   real-core-gui:
     if: >-

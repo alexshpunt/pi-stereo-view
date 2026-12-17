@@ -27,14 +27,20 @@ export async function verifyTuiRelease({ repository, sha, token, apiUrl = "https
   matching.sort((a, b) => b.id - a.id);
   const run = matching[0];
   if (!run || !Number.isSafeInteger(run.id)) throw new Error(`No CI push run for ${sha}`);
-  // A GUI-only rerun need not rerun TUI. Select its newest job across attempts,
-  // including pending attempts, instead of requiring a TUI job in every attempt.
+  // A partial in-progress attempt cannot prove TUI was not selected for rerun.
   const jobs = await getPages(`/actions/runs/${run.id}/jobs?filter=all`, "jobs");
+  if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) throw new Error("Invalid CI attempt");
+  if (jobs.some(job => !Number.isSafeInteger(job.run_attempt) || job.run_attempt > run.run_attempt)) {
+    throw new Error("CI jobs do not match the observed run attempt");
+  }
   const tui = jobs.filter(job => job.name === "tui");
-  if (tui.some(job => !Number.isSafeInteger(job.id))) throw new Error("Invalid TUI job identity");
-  tui.sort((a, b) => b.id - a.id);
-  if (run.run_attempt > 1 && !jobs.some(job => job.run_attempt === run.run_attempt)) {
-    throw new Error("Latest CI attempt has not reported its jobs yet");
+  if (tui.some(job => !Number.isSafeInteger(job.id) || !Number.isSafeInteger(job.run_attempt))) {
+    throw new Error("Invalid TUI job identity");
+  }
+  tui.sort((a, b) => b.run_attempt - a.run_attempt || b.id - a.id);
+  const latestJobs = jobs.filter(job => job.run_attempt === run.run_attempt);
+  if (!latestJobs.length || (tui[0]?.run_attempt !== run.run_attempt && run.status !== "completed")) {
+    throw new Error("Latest CI attempt has not completed with a full job roster");
   }
   if (!tui[0] || tui[0].status !== "completed" || tui[0].conclusion !== "success") {
     throw new Error(`Required tui job for ${sha} is missing, pending or unsuccessful`);

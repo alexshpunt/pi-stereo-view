@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { verifyTuiRelease } from "./verify-tui-release.mjs";
 
 const sha = "a".repeat(40);
-const good = { id: 21, name: "tui", status: "completed", conclusion: "success" };
-const push = { id: 12, event: "push", head_sha: sha };
+const good = { id: 21, run_attempt: 1, name: "tui", status: "completed", conclusion: "success" };
+const push = { id: 12, event: "push", head_sha: sha, run_attempt: 1, status: "completed" };
 
 function fixture(runs, jobs, status = 200) {
   const requests = [];
@@ -17,7 +17,7 @@ function fixture(runs, jobs, status = 200) {
 }
 
 test("a successful TUI job permits a release even when GUI fails", async () => {
-  const f = fixture([push], [good, { name: "gui", status: "completed", conclusion: "failure" }]);
+  const f = fixture([push], [good, { name: "gui", run_attempt: 1, status: "completed", conclusion: "failure" }]);
   assert.deepEqual(await f.verify(), { runId: 12, sha });
   assert.equal(f.requests[0].searchParams.get("head_sha"), sha);
   assert.equal(f.requests[0].searchParams.get("event"), "push");
@@ -34,6 +34,13 @@ test("failed, pending, skipped or missing TUI jobs block release", async () => {
 });
 
 test("a GUI-only rerun retains the earlier TUI result", async () => {
+  const inProgress = { ...push, run_attempt: 2, status: "in_progress" };
+  const partialGui = { id: 22, run_attempt: 2, name: "gui", status: "completed", conclusion: "failure" };
+  await assert.rejects(fixture([inProgress], [{ ...good, run_attempt: 1 }, partialGui]).verify());
+  await assert.rejects(fixture([push], [good, partialGui]).verify());
+  await assert.rejects(fixture([{ ...inProgress, status: "completed" }], [{ ...good, run_attempt: 1 }]).verify());
+  await assert.rejects(fixture([inProgress], [{ ...good, run_attempt: 1 }, { ...good, id: 23, run_attempt: 2, status: "queued", conclusion: null }]).verify());
+  assert.deepEqual(await fixture([inProgress], [{ ...good, run_attempt: 1 }, { ...good, id: 23, run_attempt: 2 }]).verify(), { runId: 12, sha });
   const run = { ...push, run_attempt: 2 };
   const gui = { id: 22, run_attempt: 2, name: "gui", status: "in_progress", conclusion: null };
   assert.deepEqual(await fixture([run], [{ ...good, run_attempt: 1 }, gui]).verify(), { runId: 12, sha });
