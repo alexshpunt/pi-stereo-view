@@ -84,10 +84,10 @@ export class RpcPaneProcess extends EventEmitter {
         break;
       case "pi-closed":
         this.port.off("message", this.receive);
-        this.written?.(new Error("Pi RPC closed"));
-        this.written = undefined;
         this.exitCode = message.code ?? null;
         this.signalCode = message.signal ?? null;
+        this.written?.(new Error("Pi RPC closed"));
+        this.written = undefined;
         this.stdout.end();
         this.emit("close", this.exitCode, this.signalCode);
         break;

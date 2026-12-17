@@ -12,6 +12,7 @@ import * as diagnosticPath from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 const ESCAPE_REQUEST_BYTES = 1024;
+const FALLBACK_NOTICE = "Pi stopped. Opened the saved session in TUI.";
 // Discovery is optional: an unavailable Core must not hold up the ordinary handoff.
 const STARTUP_DISCOVERY_TIMEOUT_MS = 2_000;
 const launch = JSON.parse(process.argv[1]);
@@ -438,7 +439,11 @@ async function reopen(mode, reason = "", runtime, continueTurn = false) {
   closing = true;
   clearStartupTimer();
   try {
-    if (await stop(false, continueTurn)) reason = `${reason} Timed out waiting for Pi to exit; it was killed.`.trim();
+    if (await stop(false, continueTurn)) {
+      const stopped = "Timed out waiting for Pi to exit; it was killed.";
+      diagnostic("pane-failure", stopped);
+      if (launch.headless || reason !== FALLBACK_NOTICE) reason = `${reason} ${stopped}`.trim();
+    }
     cleanSocketDirectory();
     if (!launch.headless) {
       await waitForStoppedWorker();
@@ -464,8 +469,10 @@ async function reopen(mode, reason = "", runtime, continueTurn = false) {
       process.exit(1);
     }
     try {
+      const openingNotice = reason === FALLBACK_NOTICE
+        ? "Pi stopped. Opening the saved session in TUI…" : reason;
       await run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=",
-        "herdr.rpc.transition=", "herdr.rpc.wait=", `herdr.view=${mode}`, `herdr.rpc.error=${reason}`, `herdr.rpc.attempt=${attempt ?? ""}`], "the Core label update");
+        "herdr.rpc.transition=", "herdr.rpc.wait=", `herdr.view=${mode}`, `herdr.rpc.error=${openingNotice}`, `herdr.rpc.attempt=${attempt ?? ""}`], "the Core label update");
     } catch { /* The returning Pi publishes its own labels and acknowledges the fence. */ }
     cleanSocketDirectory();
     process.chdir(launch.cwd);
@@ -486,7 +493,8 @@ function failed(reason) {
   const note = launch.recovery?.note;
   // A headless pane has no terminal to reopen: it reports the reason and ends.
   const shared = sharedMode;
-  const message = `${reason}${launch.headless ? "" : " Reopening the saved Pi session in the terminal."}${note ? ` ${note}` : ""}`;
+  diagnostic("pane-failure", `${reason}${note ? ` ${note}` : ""}`);
+  const message = launch.headless ? `${reason}${note ? ` ${note}` : ""}` : FALLBACK_NOTICE;
   if (shared && launch.headless) void reopen("restart", message, launch.runtime, true);
   else void reopen("tui", message, undefined, shared);
 }
