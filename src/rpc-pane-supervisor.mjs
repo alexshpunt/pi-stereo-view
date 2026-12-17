@@ -683,11 +683,11 @@ function acceptEscape(socket) {
       return;
     }
     if (launch.headless) { socket.end('{"error":"This agent runs headless and has no terminal view to return to."}\n'); return; }
+    if (request.op === "return-tui-if-open" && loadingReturnAction({ closing, returning }) === "busy") {
+      socket.end('{"outcome":"busy"}\n');
+      return;
+    }
     if (closing) {
-      if (request.op === "return-tui-if-open") {
-        socket.end('{"outcome":"busy"}\n');
-        return;
-      }
       child?.kill("SIGKILL");
       socket.end('{"outcome":"switching"}\n');
       return;

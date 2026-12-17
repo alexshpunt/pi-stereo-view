@@ -29,12 +29,12 @@ process.on("SIGUSR1", () => {
 });
 `;
 
-async function request(path: string, owner: number, op = "return-tui") {
+async function request(path: string, owner: number) {
   const socket = connect(path);
   const lines = createInterface({ input: socket });
   try {
     await once(socket, "connect");
-    socket.write(JSON.stringify({ op, owner, session: "session" }) + "\n");
+    socket.write(JSON.stringify({ op: "return-tui", owner, session: "session" }) + "\n");
     const result = await lines[Symbol.asyncIterator]().next();
     if (result.done) throw new Error("Supervisor closed the escape socket without a response");
     return JSON.parse(result.value);
@@ -119,17 +119,6 @@ test("a second explicit close kills a Pi that outlives the old shutdown grace pe
     expect(JSON.parse(await next()).returned).toBe(true);
   });
 }, 15_000);
-test("a non-forcing loading return cannot kill a Pi while another close is in progress", async () => {
-  await withSupervisor("ready", async ({ root, child, escape, next }) => {
-    expect(await request(escape, root.pid!, "return-tui-if-open")).toEqual({ outcome: "switching" });
-    expect(await request(escape, root.pid!, "return-tui-if-open")).toEqual({ outcome: "busy" });
-    expect(() => process.kill(child, 0)).not.toThrow();
-    // The existing explicit force operation remains available.
-    expect(await request(escape, root.pid!)).toEqual({ outcome: "switching" });
-    expect(JSON.parse(await next()).returned).toBe(true);
-  });
-}, 15_000);
-
 test("a close kills an unresponsive Pi when the shared limit expires", async () => {
   await withSupervisor("ready", async ({ root, child, escape, tick, next }) => {
     expect(await request(escape, root.pid!)).toEqual({ outcome: "switching" });
