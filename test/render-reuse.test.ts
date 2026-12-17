@@ -10,7 +10,8 @@ import type { ToolSummary } from "../src/content.ts";
 
 const theme = { fg: (_color: string, text: string) => text, style: (text: string) => text } as unknown as Theme;
 class ToolExecutionComponent extends Text {
-  constructor(readonly toolCallId: string) { super("", 0, 0); }
+  readonly toolCallId: string;
+  constructor(toolCallId: string) { super("", 0, 0); this.toolCallId = toolCallId; }
 }
 const assistant = (id: string, timestamp: number): AssistantMessage => ({
   role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: { command: "true" } }], timestamp,

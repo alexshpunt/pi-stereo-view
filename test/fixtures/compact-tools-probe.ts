@@ -19,7 +19,8 @@ export default function compactToolsProbe(pi: ExtensionAPI): void {
   const renderWidths: Record<string, number> = {};
   const widths: Record<string, Record<string, number>> = {};
   class NativeCallText extends Text {
-    constructor(private readonly tag: string) { super("NATIVE-HEADER-" + tag, 0, 0); }
+    private readonly tag: string;
+    constructor(tag: string) { super("NATIVE-HEADER-" + tag, 0, 0); this.tag = tag; }
     override render(width: number): readonly string[] {
       renderWidths[this.tag] = width;
       return super.render(width);

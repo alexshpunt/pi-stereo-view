@@ -155,6 +155,27 @@ test("wheel scrolls the panel under the pointer and the proxy follows the active
   expect(second.isFollowingEnd).toBe(true);
 });
 
+test("wheel scrolls the panel while a text-selection drag is active", () => {
+  const tui = host();
+  const view = new ScrollView(lines(30, "line"), { follow: "end" });
+  const split = surface(tui, new VStack([{ component: view, basis: 0, grow: 1 }]));
+  split.render(20);
+  view.scrollTo(10);
+  split.render(20);
+  expect(split.handleMouse(mouse("press", 0, 0))?.capture).toBe(true);
+  split.handleMouse(mouse("drag", 2, 1));
+  const before = view.scrollTop;
+  const result = split.handleMouse(mouse("wheel", 2, 2, { wheelDelta: 1 }));
+  expect(result?.handled).toBe(true);
+  expect(view.scrollTop).toBe(before + 1);
+  // The drag stays active: moving the pointer updates the selection focus against the scrolled column.
+  const output = split.render(20);
+  expect(output.some(line => line.includes("\x1b[7m"))).toBe(true);
+  split.handleMouse(mouse("drag", 4, 2));
+  split.handleMouse(mouse("release", 4, 2));
+  expect(tui.copyTextToClipboard).toHaveBeenCalled();
+});
+
 test("restores Pi's selection commands on dispose", () => {
   const tui = host();
   const original = tui.hasActiveSelection;

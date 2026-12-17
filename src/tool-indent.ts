@@ -4,8 +4,12 @@ import { Container, truncateToWidth, type Component, type TuiMouseEvent } from "
 /** Keep hierarchy guides outside native rendering and pointer coordinates. */
 export class ToolIndent extends Container {
   private readonly prefix: string;
-  constructor(component: Component, depth: number, body: boolean, private readonly theme: () => Theme, gutter = 0) {
-    super(); this.addChild(component);
+  private readonly theme: () => Theme;
+
+  constructor(component: Component, depth: number, body: boolean, theme: () => Theme, gutter = 0) {
+    super();
+    this.theme = theme;
+    this.addChild(component);
     this.prefix = " ".repeat(gutter) + " │".repeat(depth) + (body ? " " : "");
   }
   // Expanded runs are re-indented on every frame; reuse rows while the native rows are unchanged.

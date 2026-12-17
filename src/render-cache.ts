@@ -168,8 +168,14 @@ export class NativeRenderCache {
   private readonly watched = new Map<Component, () => void>();
   private cached?: { width: number; theme: object; state: State; lines: readonly string[] };
 
+  private readonly component: Component;
+  private readonly notify?: () => void;
+
   /** notify runs when an observed native node invalidates, before the next render. */
-  constructor(private readonly component: Component, private readonly notify?: () => void) {}
+  constructor(component: Component, notify?: () => void) {
+    this.component = component;
+    this.notify = notify;
+  }
 
   /** Changes after each native render, even when it reuses a mutable row array. */
   get version(): number { return this.outputVersion; }

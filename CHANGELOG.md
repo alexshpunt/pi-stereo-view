@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.31 - 2026-12-17
+
+### Added
+
+- Experimental Herdr views for Conversation, Activity and Combined, with streamed history, local search and selection, and images.
+- A headless launch entry for Herdr panes, with session recovery after a restart.
+
+### Fixed
+
+- In Herdr GUI v2, keep slow but live startup in the GUI and offer **Open in TUI**; a crashed process still falls back to the terminal.
+- Restore Herdr GUI v2 sessions after a Core restart, including sessions whose extensions append bookkeeping at startup.
+- Keep Herdr history visible while resizing, and draw the saved panel layout in the first GUI frame.
+- Scroll the split panel under the pointer with the mouse wheel while dragging a text selection in the TUI. Thanks to @baoxiaohanly-cmd ([#445](https://github.com/alexshpunt/pi-stereo-view/pull/445)).
+- Ignore stale pointer events instead of reporting a controls error.
+
 ## 0.1.30 - 2026-12-04
 
 ### Fixed

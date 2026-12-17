@@ -6,6 +6,7 @@ import {
 import { afterEach, beforeAll, expect, test } from "vitest";
 import { sliceByColumn, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { loadPreferences } from "../src/preferences.js";
 
 beforeAll(async () => {
   await mkdir(path.resolve("tmp"), { recursive: true });
@@ -114,6 +115,10 @@ test("drags, swaps, restores native combined history, and remembers settings on 
   const cwd = await mkdtemp(path.resolve("tmp/controls-"));
   const agent = await columnAgent();
   directories.push(cwd);
+  const preferenceFile = path.join(agent, "transcript.json");
+  const initial = JSON.parse(await readFile(preferenceFile, "utf8"));
+  // Preserve even a pre-existing GUI-only default rather than rewriting the whole file.
+  await writeFile(preferenceFile, JSON.stringify({ ...initial, turnStripeWidth: 7 }));
   const run = (name: string, controls: boolean) => new PiIntegrationTest({
     testName: name,
     artifactsDir: path.resolve("tmp/test-runs"),
@@ -138,8 +143,11 @@ test("drags, swaps, restores native combined history, and remembers settings on 
   expect(clean(frames[6])).toContain("ANSWER MARKER");
 
   const preferences = JSON.parse(await readFile(path.join(agent, "transcript.json"), "utf8"));
-  expect(preferences).toEqual({ side: "left", chatWidth: 36, layout: "columns", chatHeight: 12, showToolbar: true, showPaneHeaders: true, autoPaneHeaderRows: 32, showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false, compactTools: false, groupTools: false, nestedTree: true, streamTools: false, streamDelay: 5, buttonStyle: "icons",
-    turns: false, turnClock: false, turnStripe: "off", turnBackground: false, turnSeparator: false, turnClockMix: 10, turnStripeMix: 8, turnBackgroundMix: 5, turnHoverMix: 5, turnHoverColor: "turn", turnHover: false, goTo: "off", piWindows: "inline" });
+  expect(preferences).toEqual({ side: "left", chatWidth: 36, layout: "columns", chatHeight: 12, showToolbar: true, showPaneHeaders: true, showTimestamps: true, showCopyButtons: true, showToolDurations: false, showModelUsage: false, compactTools: false, streamTools: false, streamDelay: 5, buttonStyle: "icons",
+    turns: false, turnClock: false, turnStripe: "off", turnStripeWidth: 7, turnBackground: false, turnSeparator: false, turnClockMix: 10, turnStripeMix: 8, turnBackgroundMix: 5, turnHoverMix: 5, turnHoverColor: "turn", turnHover: false, goTo: "off", piWindows: "inline" });
+  expect(await loadPreferences(path.join(agent, "transcript.json"))).toMatchObject({
+    autoPaneHeaderRows: 32, groupTools: false, nestedTree: true,
+  });
   expect(frames.map(frame => clean(frame).includes("Conversation")))
     .toEqual([true, true, true, true, true, true, false, true, true, true, true]);
   await run("layout-restart", false);
@@ -243,6 +251,89 @@ test("refuses an unknown fullscreen layout once and leaves its native history us
   expect(screen).toContain("ANSWER MARKER");
   expect(screen).not.toContain("Conversation");
   expect(screen.split("Pi's fullscreen layout is not supported.")).toHaveLength(2);
+});
+
+test.each(["dark", "light"])("resumes a synthetic Herdr delivery in Activity in the %s theme", async theme => {
+  const cwd = await mkdtemp(path.resolve("tmp/herdr-session-"));
+  directories.push(cwd);
+  const agent = await columnAgent();
+  await writeFile(path.join(agent, "settings.json"), JSON.stringify({ theme }));
+  const saved = path.join(cwd, "recorded-session.jsonl");
+  const run = async (prompt: string, resumed: boolean): Promise<string> => {
+    await new PiIntegrationTest({
+      testName: resumed ? "herdr-resumed" : "herdr-original", artifactsDir: path.resolve("tmp/test-runs"), cwd,
+      piCommand: path.resolve("test/fixtures/pi-host.sh"), isolateUserResources: false,
+      environment: { PI_CODING_AGENT_DIR: agent, PI_TRANSCRIPT_TEST_SESSION: resumed ? saved : "", TRANSCRIPT_PROBE_DELIVERY: resumed ? "1" : "0" },
+      rawMode: false, tuiSize: { cols: 120, rows: 35 },
+      extensions: [path.resolve("src/index.ts"), path.resolve("test/fixtures/native-probe.ts")], tools: [],
+      conversation: [assistantMessage([text("SYNTHETIC ANSWER")])],
+    }).run(prompt);
+    return clean(JSON.parse(await readFile(path.join(cwd, "native-snapshot.json"), "utf8")));
+  };
+  await run('<hc from="t3nh">SYNTHETIC DELIVERY\nSECOND DELIVERY LINE</hc>', false);
+  const savedSession = SessionManager.open(saved);
+  savedSession.appendCustomMessageEntry("herdr", "SYNTHETIC STOP NOTICE", false);
+  savedSession.appendCustomMessageEntry("herdr", "SYNTHETIC IDLE REMINDER", false);
+  const screen = await run("SYNTHETIC USER", true);
+  if (process.env.HERDR_EVIDENCE) console.log(screen);
+  expect(screen).not.toContain("SYNTHETIC STOP NOTICE");
+  expect(screen).not.toContain("SYNTHETIC IDLE REMINDER");
+  const rows = screen.split("\n").filter(line => line.includes("║"));
+  const activity = rows.map(line => line.split("║")[0]).join("\n");
+  const chat = rows.map(line => line.split("║").slice(1).join("║")).join("\n");
+  expect(activity).toContain("SYNTHETIC DELIVERY");
+  expect(chat).not.toContain("SYNTHETIC DELIVERY");
+  expect(chat).toContain("SYNTHETIC USER");
+  const frames: { collapsed: string[]; expanded: string[] } = JSON.parse(await readFile(path.join(cwd, "delivery-frames.json"), "utf8"));
+  expect(clean(frames.expanded)).toContain("SECOND DELIVERY LINE");
+  expect(clean(frames.expanded)).not.toEqual(clean(frames.collapsed));
+  if (process.env.HERDR_EVIDENCE) {
+    await mkdir(path.resolve("tmp/lpt-2535-evidence"), { recursive: true });
+    await writeFile(path.resolve(`tmp/lpt-2535-evidence/${theme}-terminal.json`), JSON.stringify(frames));
+  }
+});
+
+test("routes synthetic extension messages and ordinary near-misses live and after resume", async () => {
+  const cwd = await mkdtemp(path.resolve("tmp/custom-session-"));
+  directories.push(cwd);
+  const agent = await columnAgent();
+  const saved = path.join(cwd, "recorded-session.jsonl");
+  const run = async (resumed: boolean): Promise<string> => {
+    await new PiIntegrationTest({
+      testName: resumed ? "custom-resumed" : "custom-live", artifactsDir: path.resolve("tmp/test-runs"), cwd,
+      piCommand: path.resolve("test/fixtures/pi-host.sh"), isolateUserResources: false,
+      environment: { PI_CODING_AGENT_DIR: agent, PI_TRANSCRIPT_TEST_SESSION: resumed ? saved : "",
+        TRANSCRIPT_SYNTHETIC_MESSAGES: resumed ? "0" : "1" },
+      rawMode: false, tuiSize: { cols: 120, rows: 45 },
+      extensions: [path.resolve("src/index.ts"), path.resolve("test/fixtures/native-probe.ts"),
+        path.resolve("test/fixtures/synthetic-custom-messages.ts")], tools: [],
+      conversation: [assistantMessage([text("SYNTHETIC ANSWER")])],
+    }).run(resumed ? "RESUME USER" : '<hc from="invalid">NEAR MISS USER</hc>');
+    return clean(JSON.parse(await readFile(path.join(cwd, "native-snapshot.json"), "utf8")));
+  };
+  const assertRouting = (screen: string): void => {
+    const rows = screen.split("\n").filter(line => line.includes("║"));
+    const activity = rows.map(line => line.split("║")[0]).join("\n");
+    const chat = rows.map(line => line.split("║").slice(1).join("║")).join("\n");
+    for (const marker of ["SYNTHETIC FINDING", "SYNTHETIC CONTINUATION"]) {
+      expect(activity).toContain(marker);
+      expect(chat).not.toContain(marker);
+    }
+    for (const marker of ["SYNTHETIC STOP NOTICE", "SYNTHETIC IDLE REMINDER", "SYNTHETIC CONTEXT REMINDER"]) {
+      expect(screen).not.toContain(marker);
+    }
+    expect(chat).toMatch(/NEAR MISS\s+USER/);
+    expect(activity).not.toMatch(/NEAR MISS\s+USER/);
+  };
+  assertRouting(await run(false));
+  const entries = SessionManager.open(saved).getEntries();
+  for (const [customType, content, display] of [["throughput-finding", "SYNTHETIC FINDING", true],
+    ["pi-reload-self-continuation", "SYNTHETIC CONTINUATION", true], ["herdr", "SYNTHETIC STOP NOTICE", false],
+    ["herdr", "SYNTHETIC IDLE REMINDER", false], ["herdr", "SYNTHETIC CONTEXT REMINDER", false]] as const) {
+    expect(entries.some(entry => entry.type === "custom_message" && entry.customType === customType &&
+      entry.content === content && entry.display === display)).toBe(true);
+  }
+  assertRouting(await run(true));
 });
 
 test("resumes native history and shows only the selected session branch", async () => {

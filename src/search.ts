@@ -67,8 +67,13 @@ function candidates(entries: SearchEntry[]): SearchHit[] {
 }
 
 class SearchInput extends Input {
-  constructor(private readonly changed: () => void, private readonly previous: () => void) {
+  private readonly changed: () => void;
+  private readonly previous: () => void;
+
+  constructor(changed: () => void, previous: () => void) {
     super({ prompt: "Search: " });
+    this.changed = changed;
+    this.previous = previous;
   }
 
   /** Native overlays may refocus this removed Input even after its layout is gone. */
@@ -95,7 +100,12 @@ class SearchInput extends Input {
 }
 
 class SearchControls extends HStack {
-  constructor(private readonly count: () => string) { super([]); }
+  private readonly count: () => string;
+
+  constructor(count: () => string) {
+    super([]);
+    this.count = count;
+  }
   override render(width: number): string[] {
     // Keep room for at least one query character and the cursor.
     this.entries[1].basis = Math.min(this.count().length + 2, Math.max(2, width - 22));
@@ -125,15 +135,26 @@ export class PanelSearch extends VStack {
     return this.error ? "!" : this.pending ? "…" : `${this.hits.length ? this.selected + 1 : 0}/${this.hits.length}`;
   }
 
+  private readonly savedEntries: () => SearchEntry[];
+  private readonly tui: TUI;
+  private readonly theme: () => Theme;
+  private readonly match: (hit: SearchHit | undefined, query: string) => void;
+  private readonly close: () => void;
+
   constructor(
-    private readonly savedEntries: () => SearchEntry[],
-    private readonly tui: TUI,
-    private readonly theme: () => Theme,
-    private readonly match: (hit: SearchHit | undefined, query: string) => void,
-    private readonly close: () => void,
+    savedEntries: () => SearchEntry[],
+    tui: TUI,
+    theme: () => Theme,
+    match: (hit: SearchHit | undefined, query: string) => void,
+    close: () => void,
     buttonStyle: "icons" | "text" = "icons",
   ) {
     super();
+    this.savedEntries = savedEntries;
+    this.tui = tui;
+    this.theme = theme;
+    this.match = match;
+    this.close = close;
     this.input = new SearchInput(() => this.refresh(true), () => this.step(-1));
     this.input.onEscape = close;
     this.input.onSubmit = () => this.step(1);

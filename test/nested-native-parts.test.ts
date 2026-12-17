@@ -10,8 +10,12 @@ class ToolExecutionComponent extends Text {
   args: { path: string };
   isPartial = false;
   result: { content: { type: string; text: string }[]; isError: boolean };
-  constructor(readonly toolCallId: string, readonly toolName: string, value: string) {
+  readonly toolCallId: string;
+  readonly toolName: string;
+  constructor(toolCallId: string, toolName: string, value: string) {
     super(value, 0, 0);
+    this.toolCallId = toolCallId;
+    this.toolName = toolName;
     this.args = { path: toolCallId };
     this.result = { content: [{ type: "text", text: value }], isError: false };
   }

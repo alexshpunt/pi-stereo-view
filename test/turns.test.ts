@@ -18,7 +18,9 @@ class ToolExecutionComponent extends Text {
   args = {};
   result = { content: [], isError: false };
   isPartial = false;
-  constructor(readonly toolCallId: string, readonly toolName = "read") { super(toolName + " " + toolCallId, 0, 0); }
+  readonly toolCallId: string;
+  readonly toolName: string;
+  constructor(toolCallId: string, toolName = "read") { super(toolName + " " + toolCallId, 0, 0); this.toolCallId = toolCallId; this.toolName = toolName; }
   setExpanded(): void {}
 }
 class Markdown extends Text {}

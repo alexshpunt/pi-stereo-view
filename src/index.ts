@@ -1,17 +1,22 @@
 import path from "node:path";
 import { copyToClipboard, getAgentDir, getSettingsListTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, Box, Container, isKeyRelease, matchesKey, rgbColor, SettingsList, Text, type OverlayHandle, type SettingItem, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { backgroundAnsi, Box, Container, isKeyRelease, matchesKey, rgbColor, SettingsList, type OverlayHandle, type SettingItem, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { SteadySettings } from "./steady-settings.ts";
 import { HexInput } from "./hex-input.ts";
 import { SettingInput, type SettingInputTheme } from "./setting-input.ts";
 import { parseHex } from "./turns.ts";
 import { TranscriptLayout } from "./layout.ts";
 import { TOOL_START_ENTRY, TranscriptTimestamps } from "./timestamps.ts";
-import { HOVER_COLORS, TURN_MIXES, TURN_STRIPES, GO_TO, PI_WINDOWS, defaults, loadPreferences, savePreferences, validAutoPaneHeaderRows, type TurnStripe, type GoTo, type PiWindows, type Preferences } from "./preferences.ts";
+import { HOVER_COLORS, TURN_MIXES, TURN_STRIPES, GO_TO, PI_WINDOWS, defaults, loadPreferences, savePreferences, watchPreferences, validAutoPaneHeaderRows, type TurnStripe, type GoTo, type PiWindows, type Preferences } from "./preferences.ts";
 import { beforeFirstFrame } from "./startup.ts";
 import { observeNativeEditor } from "./native-editor.ts";
 import { NestedCalls } from "./nested-calls.ts";
 import { ProblemReporter } from "./report.ts";
+import { historyMetric } from "./rpc-history-telemetry.ts";
+// The GUI bridge loads only in a Herdr terminal (HC_TERMINAL_ID); plain Pi never reads these modules.
+import type { LivePageSession } from "./gui-live-page-session.ts";
+import type { GuiReplyInstruction } from "./gui-reply-instruction.ts";
+import type { GuiHold } from "./gui-hold.ts";
 
 const DELAYS = [1, 2, 3, 5, 10, 30];
 /**
@@ -37,22 +42,55 @@ const savedValue = (id: string, shown: string): string =>
 
 /** Split native fullscreen history without changing message content or the input dock. */
 export default async function transcript(pi: ExtensionAPI): Promise<void> {
+  if (process.env.PI_STEREO_HISTORY === "1") {
+    const { registerHistoryBridge } = await import("./rpc-history-bridge.ts");
+    registerHistoryBridge(pi);
+    const { registerStartupBridge } = await import("./rpc-startup-bridge.ts");
+    registerStartupBridge(pi);
+    const { registerModelCatalogueBridge } = await import("./rpc-model-catalogue.ts");
+    registerModelCatalogueBridge(pi);
+    if (process.env.PI_STEREO_PROCESS_SOCKET) {
+      const { registerProcessBridge } = await import("./process-bridge.ts");
+      registerProcessBridge(pi);
+    }
+  }
   let layout: TranscriptLayout | undefined;
   let host: TUI | undefined;
+  let stagePane: typeof import("./rpc-pane-runtime.ts")["stageRpcPane"] | undefined;
+  pi.events.on("herdr:prepare-rpc-pane", (value: unknown) => {
+    const request = value as { version?: number; probe?: boolean; refuse(reason: string): void; setStereo(stage: NonNullable<typeof stagePane>, plainRecovery: 1): void };
+    if (request?.version !== 1 || !layout || !host || !stagePane) return;
+    if (request.probe) { request.setStereo(stagePane, 1); return; }
+    const focused = (host as TUI & { getFocusedComponent(): import("@earendil-works/pi-tui").Component | null }).getFocusedComponent();
+    if (!focused || !layout.canLeaveEditor(focused) || settingsOpen) {
+      request.refuse("Close Pi’s current menu or dialog before switching.");
+      return;
+    }
+    request.setStereo(stagePane, 1);
+  });
   let timestamps: TranscriptTimestamps | undefined;
   const nested = new NestedCalls();
   const nativeEditor = observeNativeEditor();
   let unsubscribeInput: (() => void) | undefined;
+  let stopGuiBridge: (() => Promise<void>) | undefined;
+  let livePageSession: LivePageSession | undefined;
+  let guiHold: GuiHold | undefined;
+  let guiReply: GuiReplyInstruction | undefined;
   let writes = Promise.resolve();
   let preferences: Preferences = { ...defaults };
+  let preferenceBaseline: Preferences = { ...preferences };
+  let pendingWrites = 0;
+  let preferenceGeneration = 0;
   const file = path.join(getAgentDir(), "transcript.json");
   let preferenceWarning: string | undefined;
+  let stopWatchingPreferences: (() => void) | undefined;
   const readPreferences = async (): Promise<void> => {
     try { preferences = await loadPreferences(file); }
     catch (error) {
       preferences = { ...defaults };
       preferenceWarning = "Could not read pi-stereo-view preferences; using defaults: " + String(error);
     }
+    preferenceBaseline = { ...preferences };
   };
   await readPreferences();
 
@@ -302,10 +340,29 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   const ensureLayout = (): void => {
     if (host) layout?.attach(host);
   };
+  const applySharedPreferences = (next: Preferences): void => {
+    preferenceBaseline = { ...next };
+    if (layout) layout.applyPreferences(next);
+    else preferences = next;
+  };
+  const refreshSharedPreferences = (): void => {
+    const generation = ++preferenceGeneration;
+    if (pendingWrites) return;
+    void loadPreferences(file).then(next => {
+      if (!pendingWrites && generation === preferenceGeneration) applySharedPreferences(next);
+    }, () => { /* Keep the last valid options if the file cannot be read. */ });
+  };
   const persist = (ui: ExtensionContext["ui"]): void => {
     const snapshot = { ...preferences };
-    writes = writes.then(() => savePreferences(file, snapshot)).catch(error => {
+    const previous = preferenceBaseline;
+    preferenceBaseline = snapshot;
+    pendingWrites++;
+    ++preferenceGeneration;
+    writes = writes.then(() => savePreferences(file, snapshot, previous)).catch(error => {
       ui.notify("Could not save pi-stereo-view preferences: " + String(error), "error");
+    }).then(() => {
+      pendingWrites--;
+      if (!pendingWrites) refreshSharedPreferences();
     });
   };
 
@@ -348,6 +405,19 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
   pi.on("session_start", async (event, ctx) => {
     releaseStartup();
     if (ctx.mode !== "tui") return;
+    if (process.platform === "linux" && process.env.HC_TERMINAL_ID) {
+      stagePane = await import("./rpc-pane-runtime.ts").then(module => module.stageRpcPane).catch(() => undefined);
+      if (stagePane) {
+        const { fileURLToPath } = await import("node:url");
+        const { publishTerminalLabel } = await import("./gui-hold.ts");
+        const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+        const revision = path.basename(path.dirname(root)) === "revisions" ? path.basename(root) : "unmanaged";
+        await publishTerminalLabel(process.env.HC_TERMINAL_ID, "herdr.stereo.switch",
+          JSON.stringify({ pid: process.pid, contract: 1, revision })).catch(() => {
+          ctx.ui.notify("Could not publish GUI v2 switch support.", "warning");
+        });
+      }
+    }
     const early = event.reason === "startup" && earlySession === ctx.sessionManager.getSessionId() && layout !== undefined;
     earlySession = undefined;
     if (!early) {
@@ -360,20 +430,55 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       ctx.ui.notify(preferenceWarning, "warning");
       preferenceWarning = undefined;
     }
-    let finish: () => void = () => {};
-    await ctx.ui.custom<void>((tui, _theme, _keys, done) => {
-      if (early) host = tui;
-      else createLayout(tui, ctx.ui, ctx.sessionManager);
-      finish = done;
-      ensureLayout();
-      // Pi starts its terminal before session_start, also after an early layout mount.
-      layout?.markTerminalStarted();
-      return new Text("", 0, 0);
-    }, {
-      overlay: true,
-      overlayOptions: { visible: () => false, nonCapturing: true },
-      onHandle: () => finish(),
-    });
+    // A widget factory exposes the TUI without opening a modal prompt.
+    const hostWidget = "pi-stereo-view:host";
+    try {
+      ctx.ui.setWidget(hostWidget, (tui) => {
+        if (early) host = tui;
+        else createLayout(tui, ctx.ui, ctx.sessionManager);
+        ensureLayout();
+        // Pi starts its terminal before session_start, also after an early layout mount.
+        layout?.markTerminalStarted();
+        return { render: () => [], invalidate: () => {} };
+      });
+    } finally {
+      ctx.ui.setWidget(hostWidget, undefined);
+    }
+    if (stagePane) pi.events.emit("herdr:rpc-pane-support-changed", {});
+    const terminal = process.env.HC_TERMINAL_ID;
+    if (terminal && process.platform !== "win32") {
+      try {
+        const [{ LivePageSession }, { GuiReplyInstruction }] = await Promise.all([
+          import("./gui-live-page-session.ts"), import("./gui-reply-instruction.ts")]);
+        livePageSession = new LivePageSession(ctx.sessionManager);
+        guiReply ??= new GuiReplyInstruction();
+      } catch (error) { ctx.ui.notify("Native Stereo View is unavailable: " + String(error), "warning"); }
+    }
+    if (!stopGuiBridge && terminal && livePageSession && guiReply) {
+      try {
+        const reply = guiReply;
+        const [{ startGuiBridge }, { GuiHold, HOLD_LABEL, publishTerminalLabel }] = await Promise.all([
+          import("./gui-bridge.ts"), import("./gui-hold.ts")]);
+        stopGuiBridge = await startGuiBridge(terminal, () => layout?.guiIndex(), undefined, () => {
+          const current = layout;
+          return current ? { state: () => current.guiState(), richReply: ready => reply.report(ready),
+            action: action => current.guiAction(action),
+            setting: setting => current.guiSetting(setting), renderer: () => current.guiRenderer(),
+            surface: target => current.guiSurface(target), overlays: () => current.guiOverlays(),
+            search: () => current.guiSearchModel(), clock: entry => current.guiClock(entry),
+            projection: pane => current.guiProjection(pane), projectionAction: () => current.guiProjectionAction() } : undefined;
+        }, () => ctx.cwd, () => livePageSession);
+        // Herdr shows the terminal while Pi's screen is one the GUI cannot draw.
+        guiHold = new GuiHold(() => host as (TUI & { getFocusedComponent(): import("@earendil-works/pi-tui").Component | null }) | undefined,
+          focused => layout?.guiProjectable(focused) ?? true,
+          reason => publishTerminalLabel(terminal, HOLD_LABEL, reason));
+        await guiHold.start().catch(() => undefined);
+        // A bare HC_TERMINAL_ID is not a machine-qualified App identity.
+        // Leave the current tab alone until the App can verify the caller.
+      } catch (error) { ctx.ui.notify("Native Stereo View is unavailable: " + String(error), "warning"); }
+    }
+    // Only the Herdr Settings surface writes transcript.json from outside this process.
+    if (terminal) stopWatchingPreferences ??= watchPreferences(file, () => refreshSharedPreferences());
     unsubscribeInput = ctx.ui.onTerminalInput(data => {
       ensureLayout();
       const pane = layout?.searchPane();
@@ -383,42 +488,69 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
       return undefined;
     });
   });
+  pi.on("before_agent_start", async (event, ctx) => {
+    const terminal = process.env.HC_TERMINAL_ID;
+    if (ctx.mode !== "tui" || !terminal || !stopGuiBridge) return;
+    const systemPrompt = await guiReply?.prompt(event.systemPrompt, terminal, () => preferences.advancedRendering);
+    if (systemPrompt !== undefined) return { systemPrompt };
+  });
   pi.on("message_start", event => {
+    layout?.invalidateGui();
     timestamps?.observe(event.message);
     layout?.refreshSearch();
   });
   pi.on("message_update", event => {
+    layout?.invalidateGui();
     timestamps?.observe(event.message);
     layout?.refreshSearch();
     ensureLayout();
   });
   pi.on("message_end", event => {
+    livePageSession?.capture();
+    layout?.invalidateGui();
     if (nested.absorb(event.message)) host?.requestRender();
     timestamps?.observe(event.message, true);
     layout?.refreshSearch();
   });
   pi.on("tool_execution_update", () => {
+    layout?.invalidateGui();
     layout?.refreshSearch();
   });
   pi.on("tool_execution_end", event => {
+    layout?.invalidateGui();
     nested.end(event);
     layout?.refreshSearch();
     host?.requestRender();
   });
-  pi.on("tool_execution_start", event => {
+  pi.on("tool_execution_start", (event, ctx) => {
+    layout?.invalidateGui();
     if (event.parentToolCallId) {
       nested.start(event);
       layout?.refreshSearch();
       host?.requestRender();
       return;
     }
-    if (!timestamps) return;
+    if (!timestamps && !(ctx.mode === "rpc" && process.env.PI_HERDR_RPC_OWNER)) return;
     pi.appendEntry(TOOL_START_ENTRY, { toolCallId: event.toolCallId, time: Date.now() });
     host?.requestRender();
   });
-  pi.on("session_tree", (_event, ctx) => { closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
-  pi.on("session_compact", (_event, ctx) => { closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
+  pi.on("turn_end", () => { livePageSession?.capture(); });
+  pi.on("session_tree", (_event, ctx) => { livePageSession?.resetBranch(); layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
+  pi.on("session_compact", (_event, ctx) => { layout?.invalidateGui(); closeSearch(); nested.restore(ctx.sessionManager.getBranch()); timestamps?.reset(); host?.requestRender(); });
   pi.on("session_shutdown", async () => {
+    if (stagePane && process.env.HC_TERMINAL_ID) {
+      const { publishTerminalLabel } = await import("./gui-hold.ts");
+      await publishTerminalLabel(process.env.HC_TERMINAL_ID, "herdr.stereo.switch", "").catch(() => undefined);
+    }
+    if (stagePane) historyMetric({ diagnostic: "stereo-history-handoff", point: "stereo-shutdown-start" });
+    stopWatchingPreferences?.();
+    stopWatchingPreferences = undefined;
+    await guiHold?.dispose();
+    guiHold = undefined;
+    await stopGuiBridge?.();
+    stopGuiBridge = undefined;
+    livePageSession = undefined;
+    guiReply?.report(false);
     releaseStartup();
     nativeEditor.dispose();
     closeSearch();
@@ -429,6 +561,7 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     timestamps = undefined;
     host = undefined;
     await writes;
+    if (stagePane) historyMetric({ diagnostic: "stereo-history-handoff", point: "stereo-shutdown-finished" });
   });
 
   const toggle = (): void => {

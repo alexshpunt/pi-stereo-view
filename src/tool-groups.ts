@@ -11,7 +11,7 @@ export function toolGroups(entries: readonly ContentEntry[], present: (name: str
   for (const entry of entries) {
     if (entry.owner !== entry.source) continue;
     // A call still shown in full neither joins nor continues a group.
-    if (!entry.tool || live(entry.source)) { run = undefined; continue; }
+    if (!entry.tool || entry.kind === "delivery" || live(entry.source)) { run = undefined; continue; }
     const { name, status } = entry.tool();
     const identity = present(name);
     if (!run || run.key !== identity.key || run.status !== status || status === "error") run = { calls: [], ...identity, status };

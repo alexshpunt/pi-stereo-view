@@ -1,10 +1,10 @@
-import { matchesKey, wrapTextWithAnsi, type Component, type SettingItem, type SettingsList, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type SettingItem, type SettingsList, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
 /** Rows of Pi's settings list under its items: a blank row and the key hint. */
 const HINT_ROWS = 2;
 /** Pi's key hint, extended with the arrow keys this list adds. */
-const PI_HINT = "Enter/Space to change";
-const ARROW_HINT = "←/→ or Enter/Space to change";
+const PI_HINT = "to change";
+const ARROW_HINT = "or ←/→ to change";
 
 /** Group titles by the id of the setting each group starts with, and how a title looks. */
 export interface SettingGroups {
@@ -27,13 +27,25 @@ export interface SettingGroups {
 export class SteadySettings implements Component {
   private measured?: { width: number; rows: number };
 
+  private readonly list: SettingsList;
+  private readonly items: readonly SettingItem[];
+  private readonly visible: number;
+  private readonly change: (id: string, value: string) => void;
+  private readonly groups?: SettingGroups;
+
   constructor(
-    private readonly list: SettingsList,
-    private readonly items: readonly SettingItem[],
-    private readonly visible: number,
-    private readonly change: (id: string, value: string) => void,
-    private readonly groups?: SettingGroups,
-  ) {}
+    list: SettingsList,
+    items: readonly SettingItem[],
+    visible: number,
+    change: (id: string, value: string) => void,
+    groups?: SettingGroups,
+  ) {
+    this.list = list;
+    this.items = items;
+    this.visible = visible;
+    this.change = change;
+    this.groups = groups;
+  }
 
   render(width: number): readonly string[] {
     const rows = this.rows(width);
@@ -42,7 +54,10 @@ export class SteadySettings implements Component {
       const lines = this.list.render(width);
       return lines.length >= rows ? lines : [...lines, ...Array<string>(rows - lines.length).fill("")];
     }
-    const lines = this.withTitles(this.list.render(width).map(line => line.replace(PI_HINT, ARROW_HINT)));
+    const rendered = this.list.render(width);
+    const lines = this.withTitles(rendered.map((line, index) =>
+      index === rendered.length - 1 && line.includes(PI_HINT)
+        ? truncateToWidth(line.replace(PI_HINT, ARROW_HINT), width) : line));
     // A list taller than measured renders as it is.
     if (lines.length >= rows) return lines;
     const cut = Math.max(0, lines.length - HINT_ROWS);

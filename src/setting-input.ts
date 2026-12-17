@@ -20,8 +20,13 @@ export class SettingInput implements Component {
   private readonly input = new Input();
   private invalid = false;
 
-  constructor(current: string, private readonly theme: SettingInputTheme,
-    private readonly options: SettingInputOptions, done: (value?: string) => void) {
+  private readonly theme: SettingInputTheme;
+  private readonly options: SettingInputOptions;
+
+  constructor(current: string, theme: SettingInputTheme,
+    options: SettingInputOptions, done: (value?: string) => void) {
+    this.theme = theme;
+    this.options = options;
     this.input.focused = true;
     // Typed in, so the cursor ends after the text; setValue leaves it at the start.
     for (const key of current) this.input.handleInput(key);

@@ -111,12 +111,14 @@ export default function timestampProbe(pi: ExtensionAPI): void {
     if (process.env.TIMESTAMP_ZOOM_ACTIVITY === "1") await click("[ ↗ ]", "Activity");
     if (process.env.TIMESTAMP_SCROLLBAR === "1") {
       await click("[ ↗ ]", "Conversation");
+      // ScrollView clamps against its last layout; wait for the zoomed viewport first.
+      await capture();
       for (const view of views()) {
         view.setScrollbar("auto");
         const lines = view.children[0].render(tui.terminal.columns).map(stripTerminalSequences);
         const userRow = lines.findIndex(line => line.includes("USER MARKER"));
         // Combined history also contains the startup header; show the message and its clock.
-        view.scrollTo(Math.max(0, userRow - 3));
+        view.scrollTo(Math.max(0, userRow - 3), { disableFollow: true });
       }
       await capture();
       // Native pointer activation makes the auto scrollbar overlay visible.

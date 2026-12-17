@@ -59,7 +59,7 @@ test.each(["columns", "rows"] as const)("routes real native diagnostics and syst
     const activitySearch = capture.search.activity.map(entry => entry.text).join("\n");
     expect(chat).toContain("[Extension issues]");
     for (const marker of ["Warning: Extension package", "STARTUP INFO MARKER", "STARTUP WARNING MARKER", "STARTUP ERROR MARKER",
-      "RUNTIME WARNING MARKER", "RUNTIME ERROR MARKER", "UPDATED RUNTIME STATUS", "CUSTOM SYSTEM MARKER", "UNKNOWN SYSTEM MARKER",
+      "RUNTIME WARNING MARKER", "RUNTIME ERROR MARKER", "UPDATED RUNTIME STATUS", "UNKNOWN SYSTEM MARKER",
       "SAVED DIALOGUE MARKER", "USER DIALOGUE MARKER", "ASSISTANT DIALOGUE MARKER", "FINAL DIALOGUE MARKER"]) {
       expect(chat, marker).toContain(marker);
       expect(activity, marker).not.toContain(marker);
@@ -69,7 +69,7 @@ test.each(["columns", "rows"] as const)("routes real native diagnostics and syst
     expect(capture.reusedStatus).toBe(true);
     expect(chat).not.toContain("FIRST RUNTIME STATUS");
     expect(chatSearch).not.toContain("FIRST RUNTIME STATUS");
-    for (const marker of ["THINKING EXECUTION MARKER", "semantic-result.txt", "SHELL EXECUTION MARKER", "LINKED TOOL OUTPUT MARKER"]) {
+    for (const marker of ["CUSTOM SYSTEM MARKER", "THINKING EXECUTION MARKER", "semantic-result.txt", "SHELL EXECUTION MARKER", "LINKED TOOL OUTPUT MARKER"]) {
       expect(activity, marker).toContain(marker);
       expect(chat, marker).not.toContain(marker);
       expect(activitySearch, marker).toContain(marker);

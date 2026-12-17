@@ -303,7 +303,10 @@ test("restores repeated messages, branch-local starts, legacy approximations and
   expect(timeAbove(activity, "EXACT CALL MARKER")).toBe("14:06:07");
   expect(timeAbove(clean(frames.chat), "FIRST ANSWER")).toBe("11:03:04");
   expect(timeAbove(clean(frames.activity), "LEGACY CALL MARKER")).toBe("~11:03:04");
-  expect(timeAbove(clean(frames.rowsEnd), "[timestamp-note]")).toBe("15:07:08");
+  // Visible custom messages are compact Activity rows; their clocks sit on the row itself.
+  const customRow = clean(frames.activity).find(line => line.includes("timestamp-note"));
+  expect(customRow).toContain("CUSTOM MARKER");
+  expect(customRow).toContain("15:07:08");
   for (const frame of Object.values(frames)) expect(clean(frame).join("\n")).not.toContain("--:--:--");
   const end = clean(frames.rowsEnd);
   const unknownRow = end.findIndex(line => line.includes("UNKNOWN USER"));

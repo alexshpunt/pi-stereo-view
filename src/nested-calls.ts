@@ -1,5 +1,5 @@
 import type { ToolSummary } from "./content.ts";
-import type { RecordedUsage } from "./recorded-metrics.ts";
+import { includesNestedUsage, type RecordedUsage } from "./recorded-metrics.ts";
 
 type Start = { parentToolCallId?: string; toolCallId: string; toolName: string; args: unknown };
 type End = { toolCallId: string; isError: boolean; durationMs?: number; result?: { usage?: RecordedUsage } };
@@ -50,7 +50,7 @@ export class NestedCalls {
     const nested = message.nestedCalls;
     const hasNested = Array.isArray(nested?.calls);
     if (message.usage) this.usageByRoot.set(root, {
-      usage: message.usage, inclusive: hasNested && (nested.calls.length > 0 || !nested.complete),
+      usage: message.usage, inclusive: includesNestedUsage(nested),
     });
     if (!hasNested) return Boolean(message.usage);
     const ids = new Set(nested.calls.map(call => call.id));

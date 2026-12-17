@@ -109,6 +109,15 @@ export default function nativeProbe(pi: ExtensionAPI): void {
     }
     const initial = await capture();
     await writeFile(path.join(ctx.cwd, "native-snapshot.json"), JSON.stringify(initial));
+    if (process.env.TRANSCRIPT_PROBE_DELIVERY === "1") {
+      const plain = initial.map(stripTerminalSequences);
+      const row = plain.findIndex(line => line.includes("SYNTHETIC DELIVERY"));
+      if (row < 0) throw new Error("Synthetic delivery is not visible");
+      const column = plain[row].indexOf("SYNTHETIC DELIVERY");
+      tui.handleTerminalInput(`\x1b[<0;${column + 1};${row + 1}M`);
+      tui.handleTerminalInput(`\x1b[<0;${column + 1};${row + 1}m`);
+      await writeFile(path.join(ctx.cwd, "delivery-frames.json"), JSON.stringify({ collapsed: initial, expanded: await capture() }));
+    }
     const sessionFile = ctx.sessionManager.getSessionFile();
     if (process.env.TRANSCRIPT_PROBE_SELECTION === "1") {
       const copied: string[] = [];

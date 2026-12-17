@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -25,20 +25,35 @@ test("ships only public runtime files and loads the installed archive in real Pi
     });
     const [archive]: { filename: string; files: { path: string }[] }[] = JSON.parse(packed.stdout);
     const paths = archive.files.map(file => file.path).sort();
-    expect(paths.filter(file => !/^(package\.json|README\.md|CHANGELOG\.md|LICENSE|src\/.+\.ts)$/.test(file))).toEqual([]);
+    expect(paths.filter(file => !/^(package\.json|README\.md|CHANGELOG\.md|LICENSE|src\/rpc-switch-contract\.json|src\/.+\.(?:ts|mjs|d\.mts)|scripts\/(?:serve-herdr-rpc-preview\.ts|shared-broker-restart\.mjs)|herdr\/mods\/stereo-view\/.+)$/.test(file))).toEqual([]);
+    expect(paths).toContain("src/rpc-switch-contract.json");
+    expect(paths).toContain("herdr/mods/stereo-view/main.js");
     expect(paths).toContain("LICENSE");
     expect(paths).toContain("CHANGELOG.md");
     expect(paths).toContain("src/index.ts");
+    expect(paths).toContain("src/reply-diagram-renderer.mjs");
+    expect(paths).toContain("scripts/serve-herdr-rpc-preview.ts");
+    expect(paths).toContain("scripts/shared-broker-restart.mjs");
 
     await writeFile(path.join(runtime, "package.json"), JSON.stringify({ private: true }));
     await exec("npm", ["install", path.join(scratch, archive.filename), "--omit=dev", "--ignore-scripts",
       "--legacy-peer-deps", "--no-audit", "--no-fund"], { cwd: runtime, maxBuffer: 1024 * 1024 });
-    expect(await readdir(path.join(runtime, "node_modules"))).toEqual([".package-lock.json", "pi-stereo-view"]);
+    const packages = await readdir(path.join(runtime, "node_modules"));
+    expect(packages).toContain("pi-stereo-view");
+    expect(packages).not.toContain("@earendil-works");
+    expect(packages).not.toContain("vitest");
     const installed = path.join(runtime, "node_modules/pi-stereo-view");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
     expect(manifest.private).not.toBe(true);
     expect(manifest.license).toBe("MIT");
-    expect(manifest.dependencies ?? {}).toEqual({});
+    const guiPackages = ["@xmldom/xmldom", "beautiful-mermaid", "marked", "parse5", "vega", "vega-interpreter", "vega-lite"];
+    const guiManifest = JSON.parse(await readFile(path.resolve("gui-dependencies/package.json"), "utf8"));
+    expect(Object.keys(guiManifest.dependencies).sort()).toEqual([...guiPackages].sort());
+    for (const name of guiPackages) {
+      await expect(access(path.join(runtime, "node_modules", name))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(manifest.peerDependenciesMeta[name]).toEqual({ optional: true });
+      expect(manifest.peerDependencies[name]).toBe(guiManifest.dependencies[name]);
+    }
     expect(manifest.peerDependencies).toMatchObject({
       "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*",
     });
@@ -69,6 +84,11 @@ test("ships only public runtime files and loads the installed archive in real Pi
     }
     expect(lines.join("\n")).not.toContain("pi-stereo-view split is unavailable");
     expect(lines.slice(-5).some(line => line.includes("─".repeat(120)))).toBe(true);
+
+    // Standalone npm users opt in by installing the peers beside the package.
+    const guiSpecs = guiPackages.map(name => `${name}@${guiManifest.dependencies[name]}`);
+    await exec("npm", ["install", "--prefix", runtime, "--no-save", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund", ...guiSpecs]);
+    await exec(process.execPath, ["--input-type=module", "-e", `for (const name of ${JSON.stringify(guiPackages)}) await import(name)`], { cwd: installed });
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

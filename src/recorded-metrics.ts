@@ -20,6 +20,11 @@ export interface RecordedUsage {
   cost?: { total?: number };
 }
 
+/** A parent's recorded total covers nested calls when nested execution was reported. */
+export function includesNestedUsage(nested?: { calls: readonly unknown[]; complete: boolean }): boolean {
+  return Array.isArray(nested?.calls) && (nested.calls.length > 0 || !nested.complete);
+}
+
 const measured = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 export function durationLabel(ms: number | undefined): string {
