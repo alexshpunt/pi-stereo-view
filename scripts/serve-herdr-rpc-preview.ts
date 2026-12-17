@@ -447,9 +447,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       const id = String(++requestId);
       const response = pending.wait(id, type, timeout === null || timeout === 0 ? null : timeout ?? WAIT_LIMIT_MS);
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
-        // A broken pipe can arrive before the child close event. During startup,
-        // let close report the exit; the RPC timeout still bounds a live child.
-        if (error && !attached) return;
+        // A broken pipe can precede child exit; release even an unlimited startup wait.
         if (error) pending.respond(id, { success: false, error: error.message });
       });
       return response;
