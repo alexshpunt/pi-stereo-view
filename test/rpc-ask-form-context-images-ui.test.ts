@@ -43,6 +43,11 @@ afterEach(() => { setNativeTextViewMaxLines(false); setOldTextViewBridge(false);
 
 const texts = (tree: Element) => [...tree.walk()].flatMap(node => node.nodes.filter((child): child is string => typeof child === "string"));
 const ids = (tree: Element) => [...tree.walk()].map(node => node.identifier).filter(Boolean);
+const contextReader = (tree: Element) => {
+  const node = [...tree.walk()].find(element => /^rpc-ask-context-reader-f1-\d+-\d+$/.test(String(element.identifier ?? "")));
+  if (!node) throw new Error("Question context reader not rendered");
+  return node;
+};
 
 function form(withImages = true) {
   const calls: Array<{ name: string; fields: any }> = [];
@@ -95,10 +100,18 @@ describe("the context peek", () => {
     const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
     const expanded = drawPeek();
     expect(open).not.toHaveBeenCalled();
-    expect(ids(expanded)).toContain("rpc-ask-context-reader");
-    expect(expanded.byId("rpc-ask-context-reader").styles.get("pr")).toEqual([16]);
-    expect([...expanded.byId("rpc-ask-context-reader").walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(context);
+    expect(contextReader(expanded).styles.get("pr")).toEqual([16]);
+    expect([...contextReader(expanded).walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(context);
     expect(ids(expanded)).not.toContain("rpc-ask-context-open");
+  });
+  test("the remeasured context reader keeps its stable keyboard focus handle", () => {
+    const { occupant, ctx } = form();
+    const handle = { focus: vi.fn() };
+    const focusHandle = vi.fn((id: string) => id === "rpc-ask-context-reader" ? handle : undefined);
+    const tree = occupant.render("expanded", { ...ctx, placement: "peek", focusHandle }) as Element;
+    expect(focusHandle).toHaveBeenCalledWith("rpc-ask-context-reader");
+    expect(contextReader(tree).styles.has("track_focus")).toBe(true);
+    expect(contextReader(tree).styles.get("tab_stop")).toEqual([true]);
   });
   test("the default-expanded reader fetches clipped context once and shows the remainder", async () => {
     const { occupant, ctx, store, controller, settle } = form();
@@ -111,7 +124,7 @@ describe("the context peek", () => {
     drawPeek();
     await settle();
     expect(call).toHaveBeenCalledTimes(1);
-    expect([...drawPeek().byId("rpc-ask-context-reader").walk()].find(node => node.kind === "TextView.markdown")?.args[1])
+    expect([...contextReader(drawPeek()).walk()].find(node => node.kind === "TextView.markdown")?.args[1])
       .toBe("Prefix remainder");
   });
   test("switching questions shows the new question's context in place", () => {
@@ -119,9 +132,9 @@ describe("the context peek", () => {
     const next = { ...QUESTION, id: "stock", context: "Stock context" };
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", { questions: [QUESTION, next] })));
     const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
-    expect(ids(drawPeek())).toContain("rpc-ask-context-reader");
+    expect(contextReader(drawPeek())).toBeDefined();
     controller.go(1);
-    const reader = drawPeek().byId("rpc-ask-context-reader");
+    const reader = contextReader(drawPeek());
     expect([...reader.walk()].find(node => node.kind === "TextView.markdown")?.args[1]).toBe(next.context);
   });
   test("peek reads all of a literal file rather than only its preview", () => {
@@ -130,7 +143,7 @@ describe("the context peek", () => {
     store.receive(bridge.changed("e1", 1, bridge.flow("f1", { questions: [{ ...QUESTION, context,
       contextSource: { kind: "file", name: "data.txt" } }] })));
     const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
-    expect(texts(drawPeek().byId("rpc-ask-context-reader"))).toContain(context);
+    expect(texts(contextReader(drawPeek()))).toContain(context);
   });
 
   test("inline context uses Markdown; Open and a click on the preview toggle the context window", () => {

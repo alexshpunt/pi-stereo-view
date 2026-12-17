@@ -365,14 +365,17 @@ export class AskFormOccupant {
     const step = form.step;
     const contextTopGap = multi && !onReview && question?.context?.trim() ? PEEK_CONTEXT_GAP : 0;
     const key = `${flow.flowId}\u0000${step}`;
-    this.peekMeasurements ??= new Map();
-    let measurements = this.peekMeasurements.get(key);
-    if (!measurements) {
-      measurements = { footer: undefined, body: undefined, context: question?.context?.trim() ? undefined : 0 };
-      this.peekMeasurements.set(key, measurements);
+    if (this.peekMeasureKey !== key) {
+      this.peekMeasureKey = key;
+      this.peekMeasureVersion = (this.peekMeasureVersion ?? 0) + 1;
+      this.peekMeasurements = { footer: undefined, body: undefined, context: question?.context?.trim() ? undefined : 0 };
     }
+    // Native size observers only report changes for the same element identity.
+    // A new identity on every step visit guarantees fresh measurements, even for equal-sized elements.
+    ctx.peekMeasureId = id => `${id}-${flow.flowId}-${step}-${this.peekMeasureVersion}`;
+    const measurements = this.peekMeasurements;
     const report = () => {
-      if (this.controller.form()?.flowId !== flow.flowId || this.controller.form()?.step !== step) return;
+      if (this.peekMeasurements !== measurements || this.controller.form()?.flowId !== flow.flowId || this.controller.form()?.step !== step) return;
       if ([measurements.footer, measurements.body, measurements.context].some(value => value === undefined)) return;
       ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap);
     };
@@ -415,7 +418,7 @@ export class AskFormOccupant {
     }
     let body;
     if (onReview) {
-      const list = v_flex().w_full().min_w(0).gap(PEEK.reviewGap)
+      const list = v_flex().id(ctx.peekMeasureId("rpc-ask-review-list")).w_full().min_w(0).gap(PEEK.reviewGap)
         .on_size_change(size => { measurements.body = size.height / (settings().zoom || 1) + PEEK.top; report(); });
       flow.questions.forEach(item => {
         const answer = form.answers[item.id];
@@ -428,10 +431,10 @@ export class AskFormOccupant {
       body = v_flex().id("rpc-ask-review").relative().w_full().flex_shrink(1).min_h(0).pt(PEEK.top)
         .child(div().id("rpc-ask-review-scroll").w_full().min_h(0).flex_1().overflow_y_scroll().track_scroll(this.reviewScroll).child(list))
         .child(Scrollbar.vertical("rpc-ask-review-scroll").absolute().inset_0().viewport_from_layout().mode("hover"));
-    } else body = questionBody(ctx, question).id("rpc-ask-step-content").flex_1().min_h(0).pt(contextTopGap);
+    } else body = questionBody(ctx, question).id(ctx.peekMeasureId("rpc-ask-step-content")).flex_1().min_h(0).pt(contextTopGap);
     root.child(body);
     const status = this.status(form, ctx, text);
-    const footer = v_flex().id("rpc-ask-footer").w_full().flex_none().pt(PEEK.footerGap)
+    const footer = v_flex().id(ctx.peekMeasureId("rpc-ask-footer")).w_full().flex_none().pt(PEEK.footerGap)
       .on_size_change(size => { measurements.footer = size.height / (settings().zoom || 1); report(); });
     if (status) footer.child(h_flex().w_full().min_w(0).gap(4).pb(4).child(status)
       .when(form.phase === "unconfirmed", row => row.child(ctx.button("rpc-ask-check", "Check again", () => controller.retryConfirmation(), { enabled: true }))));
