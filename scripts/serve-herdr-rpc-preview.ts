@@ -1762,15 +1762,24 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       if (!pi.pid) await once(pi, "spawn");
       if (!pi.pid || pi.exitCode !== null || pi.signalCode !== null) throw new RpcPaneStartupError("exited");
       // Publish as soon as the child's identity is authenticated, while the rest of startup continues.
-      earlyRoute = live.start(path, pi.pid, readiness.signal).then(() => ({}), error => ({ error }));
+      earlyRoute = live.start(path, pi.pid, readiness.signal).then(() => ({}), error => {
+        if (!closing && !attached) {
+          startupFault ??= new RpcPaneStartupError("route");
+          readiness.abort();
+          pending.cancelAll("GUI v2 route publication failed.");
+          if (!attaching) pi.kill();
+        }
+        return { error };
+      });
     }
     advanceStartup(writerOpening);
-    const readState = () => rpc("get_state", {}, 0) as Promise<SessionState>;
-    const opened = await (live ? readState() : progressing(writerOpening, readState));
+    const noStartupDeadline = !!live && (!live.headless || "connect" in live);
+    const readState = () => rpc("get_state", {}, noStartupDeadline ? 0 : undefined) as Promise<SessionState>;
+    const opened = await (noStartupDeadline ? readState() : progressing(writerOpening, readState));
     if (!opened?.sessionId) throw new RpcPaneStartupError("controls");
     startupPhase = "controls";
     await progressing("loading Pi RPC controls", (_signal, report) => refreshComposer(true, opened, report),
-      advanceStartup("loading Pi RPC controls"), readiness.signal, !live);
+      advanceStartup("loading Pi RPC controls"), readiness.signal, !noStartupDeadline);
     if (!session) throw new RpcPaneStartupError("controls");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
       !("connect" in live && live.attachment === "reattach") && !live.headless &&
@@ -1783,7 +1792,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
     await progressing("reading the saved history window", async (signal, report) => {
       const reattaching = !!live && "connect" in live && live.attachment === "reattach";
       if (reattaching) await (live as AttachedPane).recovery!.waitForReplay(signal);
-      const captured = reattaching ? recoveryHead : await requestHistoryHead(live?.identity.leafId, !!live);
+      const captured = reattaching ? recoveryHead : await requestHistoryHead(live?.identity.leafId, noStartupDeadline);
       report(1);
       if (!captured || reattaching && !captured.head.boundary) throw new RpcPaneStartupError("position");
       if (reattaching && live) {
@@ -1801,7 +1810,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       }
       report(2);
       await commit(captured, signal, bytes => report(2 + bytes), reattaching);
-    }, advanceStartup("reading the saved history window"), readiness.signal, !live);
+    }, advanceStartup("reading the saved history window"), readiness.signal, !noStartupDeadline);
     if (live && startupFault) throw startupFault;
     startupPhase = "socket";
     advanceStartup("opening the private GUI v2 connection");

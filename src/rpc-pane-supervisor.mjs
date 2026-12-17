@@ -95,7 +95,7 @@ function publishWait(label) {
 
 function startTimer(label) {
   clearStartupTimer();
-  if (storageWaiting || (routePublished && !returning)) return;
+  if (storageWaiting || (routePublished && !returning && (!launch.headless || sharedMode))) return;
   publishWait(label);
   // GUI startup can include an arbitrarily slow Pi or history load. Keep the
   // existing headless policy and the deadline for an explicit return to TUI.
@@ -555,8 +555,10 @@ function handle(message) {
       break;
     case "route-published":
       routePublished = true;
-      clearStartupTimer();
-      if (!storageWaiting) publishWait("");
+      if (!launch.headless || sharedMode) {
+        clearStartupTimer();
+        if (!storageWaiting) publishWait("");
+      }
       break;
     case "ready":
       ready = true;
