@@ -6,7 +6,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "vitest";
 import { serveRpcPane, type LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 
-test("route publication failure interrupts a real Pi still starting", async () => {
+// White-box cleanup test: the Pi process is real; the route publication failure is injected.
+test("an injected route publication failure interrupts a real Pi still starting", async () => {
   const directory = mkdtempSync(join(tmpdir(), "rpc-route-failure-"));
   const marker = join(directory, "started");
   const extension = join(directory, "slow.ts");
