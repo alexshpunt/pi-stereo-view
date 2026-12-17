@@ -322,7 +322,8 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
 
   it("returns to TUI promptly if Pi exits while the interactive route waits for its label", async () => {
     const current = await launch("exit-before-label", "gui");
-    expect(await current.assertTui()).toMatch(/Pi RPC exited during startup/i);
+    expect(await current.assertTui()).toBe("Pi stopped. Opening the saved session in TUI…");
+    expect(readFileSync(join(current.dir, "herdr-orchestration/pane-recovery/t9.diagnostic.log"), "utf8")).toMatch(/Pi RPC exited during startup/i);
   }, 10_000);
 
   it("stops an interactive launch cancelled while waiting for the Pi label", async () => {
@@ -339,10 +340,11 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
     ["legacy-import", /broker.*load/i],
     ["broker-exit", /broker.*23/i],
     ["child", /Pi RPC exited during startup/i],
-    ["history", /^Pi RPC could not load the saved session history\. Reopening the saved Pi session in the terminal\.$/],
+    ["history", /Pi RPC could not load the saved session history/i],
   ] as const)("reopens the original TUI after a %s failure", async (failure, reason) => {
     const current = await launch(failure, "gui");
-    expect(await current.assertTui()).toMatch(reason);
+    expect(await current.assertTui()).toBe("Pi stopped. Opening the saved session in TUI…");
+    expect(readFileSync(join(current.dir, "herdr-orchestration/pane-recovery/t9.diagnostic.log"), "utf8")).toMatch(reason);
   });
 
   it.each(["later-history", "later-composer"])(
@@ -399,8 +401,10 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
       await handoff(route, mode);
       const note = await current.assertTui([...current.args.slice(0, -4), "--model", "offline/new", "--thinking", "low"]);
       if (failure.endsWith("return-timeout")) expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
-      if (reason) expect(note).toMatch(reason);
-      else expect(note).toBe("");
+      if (reason) {
+        expect(note).toBe("Pi stopped. Opening the saved session in TUI…");
+        expect(readFileSync(join(current.dir, "herdr-orchestration/pane-recovery/t9.diagnostic.log"), "utf8")).toMatch(reason);
+      } else expect(note).toBe("");
     });
 });
 
