@@ -285,7 +285,12 @@ function sameSavedStartup(descriptor) {
 }
 function ownsStartupPlan(record) {
   if (record?.address !== launch.terminal || record.state !== "live" || record.keep !== true || record.pid !== process.pid) return false;
-  const command = record.recovery?.command;
+  const recovery = record.recovery;
+  if (!recovery || !["armed", "launching", "running"].includes(recovery.state) ||
+      !Number.isSafeInteger(recovery.revision) || recovery.revision < 0 ||
+      !Object.hasOwn(recovery, "last_attempt_ms") ||
+      (recovery.last_attempt_ms !== null && (!Number.isSafeInteger(recovery.last_attempt_ms) || recovery.last_attempt_ms < 0))) return false;
+  const command = recovery.command;
   if (!Array.isArray(command)) return false;
   const { HERDR_PI_LOGIN_EXEC: script, HERDR_PI_LOGIN_SHELL: shell } = process.env;
   const prefix = script && shell && isAbsolute(script) && basename(script) === "login-exec.sh" && isAbsolute(shell)
@@ -310,11 +315,12 @@ function sameStartupRecovery(record) {
 
 function sameStartupRoute(record, descriptor) {
   const raw = record?.labels?.["herdr.rpc"];
-  if (!raw) return true;
+  if (raw === undefined || raw === "") return true;
+  if (typeof raw !== "string" || !Number.isSafeInteger(child?.pid) || child.pid <= 0) return false;
   try {
     const route = JSON.parse(raw);
     return route?.owner === descriptor.owner && route?.session === descriptor.session &&
-      route?.socket === join(directory, "s") && route?.pid === child?.pid;
+      route?.socket === join(directory, "s") && route?.pid === child.pid;
   } catch { return false; }
 }
 function startupCore(args, signal) {
