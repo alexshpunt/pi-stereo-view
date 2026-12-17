@@ -46,7 +46,7 @@ async function request(escape: string, value: object) {
 
 async function withHeadlessSupervisor(ready: boolean, check: (fixture: {
   root: ChildProcess; child: number; escape: string; tick(): Promise<void>; next(): Promise<string>; waitLabels(): Promise<string[]>;
-}) => Promise<void>, storageWait = true) {
+}) => Promise<void>, storageWait = true, mode: "headless" | "shared" | "ordinary" = "headless") {
   // Shared spool admission intentionally rejects tmpfs. The checkout filesystem is used instead of /tmp.
   const dir = await mkdtemp(join(process.cwd(), ".stereo-storage-test-"));
   let root: ChildProcess | undefined;
@@ -56,6 +56,7 @@ async function withHeadlessSupervisor(ready: boolean, check: (fixture: {
     await writeFile(hc, `#!/usr/bin/env node\nimport { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(labels)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`, { mode: 0o700 });
     const broker = join(dir, "broker.mjs");
     await writeFile(broker, `
+export function serveStagedPane(file, _view, directory, port) { serveSharedPane(file, directory, null, port); }
 export function serveSharedPane(_file, directory, _spool, port) {
   port.postMessage({ type: "shared-started" });
   if (${JSON.stringify(storageWait)}) port.postMessage({ type: "storage-wait", reason: ${JSON.stringify(storageReason)} });
@@ -77,12 +78,13 @@ export function serveSharedPane(_file, directory, _spool, port) {
 `);
     const planFile = join(dir, "plan.json");
     const plan = { version: 2, cwd: dir, lock: join(dir, "lock"), entry: broker, sessionFile: join(dir, "session"),
-      args: [], hc, terminal: "isolated", headless: true };
+      args: [], hc, terminal: "isolated", headless: mode === "headless" };
     await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
     root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + stagedSupervisorSource(), "--", JSON.stringify({
       ...plan, runtime: pathToFileURL(broker).href, sharedRuntime: pathToFileURL(broker).href,
-      file: planFile, view: "headless", fence: "", sessionId: "session",
-    })], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PI_STEREO_SHARED_BROKER: "1" } });
+      file: planFile, view: mode === "headless" ? "headless" : "gui-v2", fence: "", sessionId: "session",
+      sharedBroker: mode !== "ordinary",
+    })], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PI_STEREO_SHARED_BROKER: mode === "ordinary" ? "0" : "1" } });
     let stderr = "";
     root.stderr!.on("data", chunk => { stderr += String(chunk); });
     const lines = createInterface({ input: root.stdout! })[Symbol.asyncIterator]();
@@ -180,4 +182,14 @@ test("a headless child waits beyond the startup limit when the broker never beco
     expect(() => process.kill(child, 0)).not.toThrow();
     expect(root.exitCode).toBeNull();
   }, false);
+}, 15_000);
+test.each(["ordinary", "shared"] as const)("a %s GUI startup remains alive beyond the previous deadline", async mode => {
+  await withHeadlessSupervisor(false, async ({ root, child, tick }) => {
+    await tick();
+    await tick();
+    await tick();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(() => process.kill(child, 0)).not.toThrow();
+    expect(root.exitCode).toBeNull();
+  }, false, mode);
 }, 15_000);
