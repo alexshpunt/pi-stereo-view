@@ -698,8 +698,12 @@ export class RpcPreviewView {
       try {
         const result = await exec("node", ["-e", RETURN_TUI_CLIENT, target.socket.slice(0, -1) + "e", request],
           { on: target.machine, timeout: 5000 });
-        if (result.code !== 0 || JSON.parse(result.stdout)?.outcome !== "switching") throw new Error("Unconfirmed");
-      } catch {
+        if (result.code !== 0 || JSON.parse(result.stdout)?.outcome !== "switching") {
+          console.warn("Loading return request was not confirmed", { code: result.code, stderr: String(result.stderr ?? "").slice(0, 300) });
+          throw new Error("Unconfirmed");
+        }
+      } catch (error) {
+        console.warn("Loading return request failed", String(error?.message ?? error));
         // The request may have been accepted; never send it twice on an unknown result.
         this.loadingReturnError = "Pi did not confirm the switch. Check the pane before trying again.";
       }
