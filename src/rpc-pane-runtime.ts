@@ -262,6 +262,7 @@ async function runBroker(plan: Plan, mode: string, supervision: Supervision, fil
         ...(plan.headless ? { agentDir: plan.agentDir ?? effectiveAgentDir(process.env.PI_CODING_AGENT_DIR, plan.cwd) } : {}) }),
         "herdr.rpc.transition": "", "herdr.rpc.error": recovery?.note ?? "", "herdr.view": "gui-v2",
         "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
+      supervision.notify({ type: "route-published" });
     },
     async ready(signal) {
       // The GUI is already usable. Stop the startup watchdog even if Core is restarting.
@@ -402,7 +403,6 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
   const fallback = parseFallback(rawFallback);
   let plan: Plan;
   let env: Record<string, string>;
-  let restored: string[];
   let position: RecoveredLaunch["position"];
   let linkedTeleport = false;
   try {
@@ -415,14 +415,12 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
     host.checkEntry(plan.entry);
     env = storedLaunchEnvironment(plan.env) ?? {};
     const result = restoreLaunchEnvironment(host.env, env);
-    restored = result.restored;
     Object.assign(host.env, result.env);
     position = await savedSessionPosition(plan.sessionFile);
   } catch (error) {
     if (linkedTeleport) throw new PaneError("Teleport recovery could not be reconciled safely. Inspect the saved operation.");
     return reopenTui(fallback, error instanceof PaneError ? error.message : "The saved GUI v2 launch could not be used.", host);
   }
-  const note = restored.length ? ` Restored launch settings: ${restored.join(", ")}.` : "";
   // First, so a loss before the reopened Pi has started still finds a command (the old Core consumed it at relaunch).
   const command = recoverCommand(file, view, linkedTeleport ? "" : rawFallback ?? "", RUNTIME, plan.node);
   const keep = host.keep(plan.terminal, { command, folder: plan.cwd, env });
@@ -434,11 +432,11 @@ export async function recoverPane(file: string, view: string, rawFallback: strin
     host.chdir(plan.cwd);
     host.labels(plan.hc, plan.terminal, { "herdr.rpc.transition": "Opening GUI v2…", "herdr.rpc.error": "" });
     // The Core's recovery command started this pane, so its Pi continues an interrupted turn.
-    await host.serve(plan, file, view, { position, note: note.trim() });
+    await host.serve(plan, file, view, { position, note: "" });
   } catch {
     if (linkedTeleport) throw new PaneError("Teleport recovery could not start safely. Inspect the saved operation.");
     // The supervisor could not start; reopen waits for the writer lock, then execs the plain Pi.
-    return host.reopen(plan, `GUI v2 could not start.${plan.headless ? "" : " The saved terminal session was reopened."}${note}`);
+    return host.reopen(plan, `GUI v2 could not start.${plan.headless ? "" : " The saved terminal session was reopened."}`);
   }
 }
 

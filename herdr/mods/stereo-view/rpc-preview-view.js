@@ -9,7 +9,7 @@ import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import * as gpuiBase from "gpui-base";
-import { agents, checking, closeOverlay, focused, layoutOptions, panes, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
+import { agents, checking, closeOverlay, exec, focused, layoutOptions, panes, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { isRpcPeek } from "./view-placement.js";
 import { PeekFit } from "./rpc-peek-fit.js";
@@ -181,6 +181,14 @@ const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
   .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
 const SUMMARY_WIDTH_VARIANTS = 4;
+// The supervisor checks both identity fields and holds the writer fence before returning to TUI.
+const RETURN_TUI_CLIENT = `const net=require('node:net');
+const socket=process.argv[1], request=process.argv[2];
+if(!/^\\/tmp\\/pi-rpc-preview-[A-Za-z0-9]{6}\\/e$/.test(socket)||Buffer.byteLength(request)>1024)process.exit(2);
+let reply='',done=false;const c=net.createConnection(socket);
+const fail=()=>{if(!done){done=true;c.destroy();process.exitCode=1}};
+c.setEncoding('utf8');c.setTimeout(3000,fail);c.on('error',fail);c.on('connect',()=>c.write(request+'\\n'));
+c.on('data',part=>{reply+=part;if(reply.length>1024)return fail();if(reply.includes('\\n')&&!done){done=true;process.stdout.write(reply.slice(0,reply.indexOf('\\n')));c.end();}});c.on('end',()=>{if(!done)fail()});`;
 const TICK_MS = 100;
 /** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
 const DOCK_MAX_SHARE = 0.5;
@@ -357,6 +365,7 @@ export class RpcPreviewView {
     this.richRevision = 0;
     this.imageRevision = 0;
     this.ready = false;
+    this.loadingReturnFocus = cx.focus_handle();
     this.dialog = new RpcDialogView(cx, () => this.wake(), async (id, answer) => {
       this.clearNotice();
       const result = await this.client?.request("dialog", { id, answer });
@@ -657,6 +666,46 @@ export class RpcPreviewView {
       && this.width > 0 && this.height > 0);
   }
 
+  loading() {
+    // A relay can publish a non-writable composer before its startup history is ready.
+    return !!this.activity && !this.peek && !this.failure && !this.historyWindow;
+  }
+
+  loadingTarget() {
+    const placement = props() ?? {};
+    const pane = panes().find(item => item.pane === placement.pane);
+    const terminal = terminals().find(item => item.address === pane?.terminal);
+    let route;
+    try { route = JSON.parse(terminal?.labels?.["herdr.rpc"] ?? "null"); } catch { return undefined; }
+    if (terminal?.state !== "live" || route?.owner !== terminal.pid || route?.socket !== placement.rpcSocket ||
+        typeof route?.session !== "string" || !/^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/.test(route.socket)) return undefined;
+    return { terminal: terminal.address, machine: placement.rpcMachine, owner: route.owner, session: route.session, socket: route.socket };
+  }
+
+  openLoadingInTui(target) {
+    if (this.loadingReturnPending || !target) return;
+    if (JSON.stringify(this.loadingTarget()) !== JSON.stringify(target)) {
+      this.loadingReturnError = "The Pi pane changed. No switch was sent.";
+      this.wake();
+      return;
+    }
+    this.loadingReturnPending = true;
+    this.loadingReturnError = undefined;
+    this.wake();
+    const request = JSON.stringify({ op: "return-tui", owner: target.owner, session: target.session });
+    this.cx.spawn(async () => {
+      try {
+        const result = await exec("node", ["-e", RETURN_TUI_CLIENT, target.socket.slice(0, -1) + "e", request],
+          { on: target.machine, timeout: 5000 });
+        if (result.code !== 0 || JSON.parse(result.stdout)?.outcome !== "switching") throw new Error("Unconfirmed");
+      } catch {
+        // The request may have been accepted; never send it twice on an unknown result.
+        this.loadingReturnError = "Pi did not confirm the switch. Check the pane before trying again.";
+      }
+      this.wake();
+    });
+  }
+
   connect() {
     this.retryAt = undefined;
     this.reportedComposerState = undefined;
@@ -664,6 +713,8 @@ export class RpcPreviewView {
     this.composerClaimPending = true;
     this.composerClaimTimerStarted = false;
     this.ready = false;
+    this.loadingStartedAt = Date.now();
+    this.loadingSecond = -1;
     // Preserve the last read-only picture while reconnecting; ownership still
     // requires a fresh writable snapshot from the current client.
     if (this.composerState) this.composerState = { ...this.composerState, writable: false };
@@ -2010,6 +2061,10 @@ export class RpcPreviewView {
   tick() {
     if (this.closed) return;
     if (this.shown()) {
+      if (this.loading()) {
+        const second = Math.floor((Date.now() - this.loadingStartedAt) / 1000);
+        if (second !== this.loadingSecond) { this.loadingSecond = second; this.wake(); }
+      }
       // The visible work clock is stopped below when the window is hidden.
       if (this.retryAt && Date.now() >= this.retryAt) this.connect();
       this.composer?.tickUi(this.cx);
@@ -4669,6 +4724,18 @@ export class RpcPreviewView {
     this.rememberReloadPicture();
     const t = theme();
     if (this.askPeek) return this.renderAskPeek(t);
+    if (this.loading()) {
+      const seconds = Math.max(0, Math.floor((Date.now() - this.loadingStartedAt) / 1000));
+      const target = this.loadingTarget();
+      return this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
+        .items_center().justify_center().gap(GAP)
+        .child(paintRole(div(), this.metaRole()).text_color(t.muted).child(`Loading… ${seconds} s`))
+        .child(Button.new("rpc-loading-open-tui").role("button").track_focus(this.loadingReturnFocus).tab_stop(true).h(TOOL_HEIGHT).px(PART_GAP)
+          .border_1().border_color(t.accent + "00").focus_visible(el => el.border_color(t.accent))
+          .disabled(!!this.loadingReturnPending || !target).cursor_pointer().hover(el => el.bg(t.hover))
+          .on_click(() => this.openLoadingInTui(target)).child(this.loadingReturnPending ? "Opening TUI…" : "Open in TUI"))
+        .when(!!this.loadingReturnError, el => el.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.loadingReturnError)));
+    }
     const app = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
       .when(!!this.activity && !!this.historyWindow && !this.dialog.dialog, el => el.on_key_down((event, cx) => {
         if (!event.modifiers?.control || event.key?.toLowerCase() !== "f") return;

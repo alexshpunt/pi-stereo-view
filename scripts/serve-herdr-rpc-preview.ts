@@ -445,7 +445,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
   function rpc(type: string, fields: object = {}, timeout?: number | null): Promise<unknown> {
     return visibleWait(`Pi ${type}`, () => {
       const id = String(++requestId);
-      const response = pending.wait(id, type, timeout === null ? null : timeout || WAIT_LIMIT_MS);
+      const response = pending.wait(id, type, timeout === null || timeout === 0 ? null : timeout ?? WAIT_LIMIT_MS);
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
         // A broken pipe can arrive before the child close event. During startup,
         // let close report the exit; the RPC timeout still bounds a live child.
@@ -562,14 +562,14 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
     })();
   }
 
-  async function requestHistoryHead(baseLeaf?: string | null): Promise<CapturedHead> {
+  async function requestHistoryHead(baseLeaf?: string | null, startup = false): Promise<CapturedHead> {
     if (!historyBridge) throw new RpcPaneStartupError("history-bridge");
     const id = randomUUID();
     const contextRequest = ++contextRequestGeneration;
     contextSnapshot = undefined;
     requestedHeads.set(id, undefined);
     try {
-      const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: id, baseLeaf, ...(live?.headless ? { headless: true } : {}) })}` });
+      const result = await rpc("prompt", { message: `/${HISTORY_COMMAND} ${JSON.stringify({ request: id, baseLeaf, ...(live?.headless ? { headless: true } : {}) })}` }, startup ? 0 : undefined);
       const captured = requestedHeads.get(id);
       if ((result as { disposition?: string })?.disposition !== "handled" || captured?.head.sessionId !== session?.sessionId) {
         throw new RpcPaneStartupError("history-bridge");
@@ -648,7 +648,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
   async function refreshComposer(loadCatalogue = false, initial?: SessionState, startupProgress?: (value: number) => void): Promise<void> {
     let completed = 0;
     async function metadata(type: string): Promise<unknown> {
-      // Only startup metadata uses the shared inactivity timer; ordinary commands keep their request deadlines.
+      // Startup metadata is bounded by the startup watchdog where one applies; ordinary commands keep their request deadlines.
       const value = await rpc(type, {}, startupProgress ? 0 : undefined);
       startupProgress?.(++completed);
       return value;
@@ -1772,7 +1772,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
     if (!opened?.sessionId) throw new RpcPaneStartupError("controls");
     startupPhase = "controls";
     await progressing("loading Pi RPC controls", (_signal, report) => refreshComposer(true, opened, report),
-      advanceStartup("loading Pi RPC controls"), readiness.signal);
+      advanceStartup("loading Pi RPC controls"), readiness.signal, !live);
     if (!session) throw new RpcPaneStartupError("controls");
     if (live && (session.sessionId !== live.identity.sessionId || session.sessionFile !== live.identity.sessionFile ||
       !("connect" in live && live.attachment === "reattach") && !live.headless &&
@@ -1785,7 +1785,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
     await progressing("reading the saved history window", async (signal, report) => {
       const reattaching = !!live && "connect" in live && live.attachment === "reattach";
       if (reattaching) await (live as AttachedPane).recovery!.waitForReplay(signal);
-      const captured = reattaching ? recoveryHead : await requestHistoryHead(live?.identity.leafId);
+      const captured = reattaching ? recoveryHead : await requestHistoryHead(live?.identity.leafId, !!live);
       report(1);
       if (!captured || reattaching && !captured.head.boundary) throw new RpcPaneStartupError("position");
       if (reattaching && live) {
@@ -1803,7 +1803,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       }
       report(2);
       await commit(captured, signal, bytes => report(2 + bytes), reattaching);
-    }, advanceStartup("reading the saved history window"), readiness.signal);
+    }, advanceStartup("reading the saved history window"), readiness.signal, !live);
     if (live && startupFault) throw startupFault;
     startupPhase = "socket";
     advanceStartup("opening the private GUI v2 connection");
