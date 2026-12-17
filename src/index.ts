@@ -47,6 +47,8 @@ export default async function transcript(pi: ExtensionAPI): Promise<void> {
     registerHistoryBridge(pi);
     const { registerStartupBridge } = await import("./rpc-startup-bridge.ts");
     registerStartupBridge(pi);
+    const { registerModelCatalogueBridge } = await import("./rpc-model-catalogue.ts");
+    registerModelCatalogueBridge(pi);
     if (process.env.PI_STEREO_PROCESS_SOCKET) {
       const { registerProcessBridge } = await import("./process-bridge.ts");
       registerProcessBridge(pi);

@@ -18,6 +18,7 @@ import { HISTORY_COMMAND, HISTORY_STATUS, parseHistoryHead, verifyStartupHistory
 import { STARTUP_STATUS, parseStartupState, type StartupState } from "../src/rpc-startup-state.ts";
 import { STARTUP_CONTEXT_STATUS, parseStartupContext, type StartupContext } from "../src/rpc-startup-context.ts";
 import { startupCatalogue } from "../src/rpc-startup-catalogue.ts";
+import { MODEL_CATALOGUE_COMMAND, MODEL_CATALOGUE_STATUS, type ModelPage } from "../src/rpc-model-catalogue.ts";
 import { HistorySnapshot, type SessionBoundary } from "../src/rpc-history-jsonl.ts";
 import { readExactHistoryRecord } from "../src/rpc-history-record.ts";
 import { fullSavedHistoryRow } from "../src/rpc-history-full.ts";
@@ -394,6 +395,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
   type CapturedHead = { head: HistoryHead; cutoff: number; revision: number };
   const requestedHeads = new Map<string, CapturedHead | undefined>();
   const requestedContexts = new Map<string, StartupContext>();
+  const requestedModels = new Map<string, { sessionId: string; page?: ModelPage; ok?: boolean; error?: string } | undefined>();
   let contextSnapshot: { generation: number; data: StartupContext } | undefined;
   let contextRequestGeneration = 0;
   let headRevision = 0;
@@ -584,6 +586,21 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
     } finally { requestedHeads.delete(id); requestedContexts.delete(id); }
   }
 
+  async function requestModelCatalogue(sessionId: string, request: { cursor?: number; generation?: string; model?: string }): Promise<{ page?: ModelPage; ok?: boolean }> {
+    if (!historyBridge || !attached || busy || dialogs.current || shuttingDown || failure) throw new Error("Model catalogue is unavailable.");
+    const id = randomUUID();
+    requestedModels.set(id, undefined);
+    try {
+      const result = await rpc("prompt", { message: `/${MODEL_CATALOGUE_COMMAND} ${JSON.stringify({ request: id, sessionId, ...request })}` });
+      const reply = requestedModels.get(id);
+      if ((result as { disposition?: string })?.disposition !== "handled" || !reply || reply.sessionId !== sessionId || session?.sessionId !== sessionId) {
+        throw new Error("Model catalogue is unavailable.");
+      }
+      if (reply.error) throw new Error(reply.error);
+      return reply;
+    } finally { requestedModels.delete(id); }
+  }
+
   function commit(captured: CapturedHead, signal?: AbortSignal, progress?: (n: number) => void, requireComplete = false): Promise<void> {
     const file = session?.sessionFile;
     const run = savingTail.then(async () => {
@@ -719,6 +736,13 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
         if (context && requestedHeads.has(context.request) && context.sessionId === session?.sessionId) {
           requestedContexts.set(context.request, context);
         }
+      } else if (event.method === "setStatus" && event.statusKey === MODEL_CATALOGUE_STATUS && event.statusText && Buffer.byteLength(event.statusText) <= 128 * 1024) {
+        try {
+          const response = JSON.parse(event.statusText) as { request?: unknown; sessionId?: unknown; page?: ModelPage; ok?: boolean; error?: string };
+          if (typeof response.request === "string" && typeof response.sessionId === "string" && requestedModels.has(response.request)) {
+            requestedModels.set(response.request, { sessionId: response.sessionId, page: response.page, ok: response.ok, error: response.error });
+          }
+        } catch { /* Invalid extension data is unavailable, not an empty catalogue. */ }
       } else if (event.method === "setStatus" && event.statusKey === HISTORY_STATUS) {
         const head = event.statusText && parseHistoryHead(event.statusText);
         if (head) {
@@ -1276,7 +1300,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       if (op === "ask-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["set-opened-work-view", "processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["set-opened-work-view", "processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "model-catalogue", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
@@ -1300,6 +1324,16 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
           result = !busy && !mutation && captured?.sessionId === session.sessionId && captured.available
             ? { available: true, complete: captured.complete, entries: captured.entries, checkpoint: contextSnapshot!.generation }
             : { available: false };
+        } else if (op === "model-catalogue") {
+          if (writer !== socket || !session || message.session !== session.sessionId || mutation || !readyForWrites) throw new Error("Model catalogue is unavailable for this session.");
+          if ((message.cursor !== undefined && (!Number.isSafeInteger(message.cursor) || (message.cursor as number) < 0)) ||
+              (message.generation !== undefined && (typeof message.generation !== "string" || !/^[0-9a-f]{64}$/.test(message.generation)))) throw new Error("Invalid model catalogue request.");
+          mutation = true;
+          try {
+            const reply = await requestModelCatalogue(session.sessionId, { cursor: message.cursor as number | undefined, generation: message.generation as string | undefined });
+            if (!reply.page) throw new Error("Model catalogue is unavailable.");
+            result = reply.page;
+          } finally { mutation = false; }
         } else if (op === "startup-catalogue") {
           if (writer !== socket || !session || message.session !== session.sessionId || catalogueSessionId !== session.sessionId) {
             throw new Error("Startup commands are unavailable for this session.");
@@ -1473,12 +1507,20 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
                 } else result = await deliver();
                 if (message.source === "mini") await notifySend();
               } else {
-                const request = message.request as { action?: string; model?: string; level?: string; text?: string; id?: number } | null;
+                const request = message.request as { action?: string; model?: string; sessionId?: string; generation?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
                   if (busy) throw new Error("Wait for Pi to finish before changing model");
                   const model = modelList.find(item => modelKey(item) === request.model);
                   if (!model) throw new Error("Unknown model");
                   result = await rpc("set_model", { provider: model.provider, modelId: model.id });
+                  await refreshComposer();
+                } else if (request?.action === "scoped-model") {
+                  if (busy) throw new Error("Wait for Pi to finish before changing model");
+                  if (!session || request.sessionId !== session.sessionId || typeof request.model !== "string" ||
+                      typeof request.generation !== "string" || !/^[0-9a-f]{64}$/.test(request.generation)) throw new Error("Model catalogue is unavailable for this session.");
+                  const selected = await requestModelCatalogue(session.sessionId, { model: request.model, generation: request.generation });
+                  if (!selected.ok) throw new Error("Model could not be selected.");
+                  result = { ok: true };
                   await refreshComposer();
                 } else if (request?.action === "thinking") {
                   if (busy) throw new Error("Wait for Pi to finish before changing reasoning");
