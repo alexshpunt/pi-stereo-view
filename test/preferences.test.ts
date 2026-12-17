@@ -65,7 +65,7 @@ test("changing compact tools preserves inherited grouping in an old file", async
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("opened work view defaults for old files, round-trips each choice, and rejects invalid values", async () => {
+test.skipIf(process.env.STEREO_TUI_ONLY === "1")("opened work view defaults for old files, round-trips each choice, and rejects invalid values", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");
   try {
@@ -105,7 +105,7 @@ test("watches an atomic edit to shared turn and gap preferences", async () => {
     expect(await changed).toMatchObject({ activitySideGap: 23, goTo: "clock", turnClock: false, turnStripeWidth: 5 });
   } finally { stop(); await rm(directory, { recursive: true, force: true }); }
 });
-test("keeps settings only the Herdr GUI reads out of the saved file until they leave their default", async () => {
+test.skipIf(process.env.STEREO_TUI_ONLY === "1")("keeps settings only the Herdr GUI reads out of the saved file until they leave their default", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "stereo-preferences-"));
   const file = path.join(directory, "transcript.json");
   const keys = ["activitySideGap", "advancedRendering", "turnStripeWidth"];
