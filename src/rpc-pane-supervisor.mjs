@@ -97,8 +97,9 @@ function startTimer(label) {
   clearStartupTimer();
   if (storageWaiting || (routePublished && !returning)) return;
   publishWait(label);
-  // Shared headless panes have no TUI fallback and must wait for the broker.
-  if (sharedMode && launch.headless) return;
+  // GUI startup can include an arbitrarily slow Pi or history load. Keep the
+  // existing headless policy and the deadline for an explicit return to TUI.
+  if (!returning && (!launch.headless || sharedMode)) return;
   const generation = startupTimerGeneration;
   timer = setTimeout(() => {
     if (!storageWaiting && generation === startupTimerGeneration) failed(`Timed out while ${label}.`);
