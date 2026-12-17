@@ -26,7 +26,6 @@ const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
 const WRITER_WATCHDOG = new URL("./rpc-pane-writer-watchdog.mjs", import.meta.url);
 const WAIT_LIMIT = new URL("./rpc-wait-limit.mjs", import.meta.url);
 const DIAGNOSTICS = new URL("./rpc-pane-diagnostics.mjs", import.meta.url);
-const ESCAPE = new URL("./rpc-pane-escape.mjs", import.meta.url);
 const SHARED_STUB_SOURCES = ["rpc-pane-spool.mjs", "rpc-pane-journal.mjs", "rpc-pane-pending-ui.mjs",
   "rpc-pane-stream.mjs", "rpc-pane-child-identity.mjs", "rpc-pane-proxies.mjs", "rpc-pane-mutations.mjs", "rpc-pane-reattach.mjs",
   "rpc-pane-live.mjs", "rpc-pane-attachment.mjs"]
@@ -34,7 +33,7 @@ const SHARED_STUB_SOURCES = ["rpc-pane-spool.mjs", "rpc-pane-journal.mjs", "rpc-
 
 /** The kept root's recovery must work even if package files disappear after exec. */
 export function stagedSupervisorSource(): string {
-  return [WAIT_LIMIT, WRITER_WATCHDOG, DIAGNOSTICS, ESCAPE, ...SHARED_STUB_SOURCES, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
+  return [WAIT_LIMIT, WRITER_WATCHDOG, DIAGNOSTICS, ...SHARED_STUB_SOURCES, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
 }
 const PLAN = "PI_HERDR_PANE_RECOVERY";
 const FENCE = "PI_HERDR_PANE_FENCE";

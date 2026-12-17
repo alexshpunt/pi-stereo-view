@@ -964,6 +964,10 @@ export class RpcPreviewView {
 
   takeFocus() {
     if (this.peek && !this.canFocusDialog()) return;
+    if (this.loading()) {
+      if (this.canFocusDialog() && this.loadingTarget() && !this.loadingReturnPending) this.loadingReturnFocus.focus();
+      return;
+    }
     if (this.dialog.dialog) (this.dialog.field ?? this.dialog.focus).focus();
     else if (!this.toolImageFocus.restore(id => {
       const column = this.activity ?? this.chat;
@@ -4741,6 +4745,9 @@ export class RpcPreviewView {
       const target = this.loadingTarget();
       return this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
         .items_center().justify_center().gap(GAP)
+        .key_context(PREVIEW_TAB_CONTEXT)
+        .on_action(NEXT_CONTROL, () => this.takeFocus())
+        .on_action(PREVIOUS_CONTROL, () => this.takeFocus())
         .child(paintRole(div(), this.metaRole()).text_color(t.muted).child(`Loading… ${seconds} s`))
         .child(Button.new("rpc-loading-open-tui").role("button").accessibility_label("Open in TUI").track_focus(this.loadingReturnFocus).tab_stop(true).h(TOOL_HEIGHT).px(PART_GAP)
           .border_1().border_color(t.accent + "00").focus_visible(el => el.border_color(t.accent))

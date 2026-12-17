@@ -36,6 +36,23 @@ test("the initial view stays loading until startup history arrives", () => {
   } finally { view.close(); }
 });
 
+test("an explicit focus request reaches the loading action only for the active pane", () => {
+  const { view } = fixture();
+  try {
+    const focus = vi.fn();
+    view.loadingReturnFocus.focus = focus;
+    view.canFocusDialog = () => false;
+    view.takeFocus();
+    expect(focus).not.toHaveBeenCalled();
+    view.canFocusDialog = () => true;
+    view.takeFocus();
+    expect(focus).toHaveBeenCalledOnce();
+    view.loadingReturnPending = true;
+    view.takeFocus();
+    expect(focus).toHaveBeenCalledOnce();
+  } finally { view.close(); }
+});
+
 test("the TUI action is unavailable without a matching live owner and route", () => {
   const { view } = fixture();
   try {
