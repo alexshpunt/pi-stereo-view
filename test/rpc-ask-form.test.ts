@@ -451,10 +451,12 @@ function liveView(mode: "activity" | "peek" = "activity") {
   const view = new RpcPreviewView(viewContext(), () => stream, { get: () => "" }, () => true);
   const send = (packet: object) => receive(JSON.stringify(packet));
   const draw = (): Element => view.render();
-  if (mode !== "peek") draw().byId("rpc-history-area").fire("on_size_change", { width: 640 + 8 + 520, height: 800 });
+  draw();
   send({ type: "reset" });
   send({ type: "rows", at: 0, rows: [] });
-  send({ type: "ready", count: 0, display: defaults, composer: { writable: true } });
+  send({ type: "ready", count: 0, display: defaults, composer: { writable: true },
+    history: { sessionId: "fixture", branch: 1, start: 0, total: 0, before: null } });
+  if (mode !== "peek") draw().byId("rpc-history-area").fire("on_size_change", { width: 640 + 8 + 520, height: 800 });
   return { view, send, draw, written };
 }
 
@@ -470,7 +472,8 @@ describe("the form in the real view", () => {
     const blocking = bridge.flow("tool:same-title-2", { toolCallId: "same-title-2", title: "Opening plan", order: 2 });
     send({ type: "reset" });
     send({ type: "rows", at: 0, rows });
-    send({ type: "ready", count: rows.length, display: defaults, composer: { writable: true } });
+    send({ type: "ready", count: rows.length, display: defaults, composer: { writable: true },
+      history: { sessionId: "fixture", branch: 1, start: 0, total: 0, before: null } });
     send(bridge.state(true));
     send(bridge.snapshot("e1", 0, [queued, blocking]));
     expect(label(draw(), "rpc-tool-queued-call")).toContain("ask_user · waiting · Opening plan");

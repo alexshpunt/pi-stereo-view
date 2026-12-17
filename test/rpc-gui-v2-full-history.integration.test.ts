@@ -113,6 +113,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       timers.add(timer);
     } } };
     view = new RpcPreviewView(context, () => relay(socket), { get: () => undefined }, () => true);
+    view.render().fire("on_size_change", { width: 1168 * view.type.zoom, height: viewport * view.type.zoom });
+    await vi.waitFor(() => expect(view!.historyWindow).toBeDefined(), { timeout: 60_000 });
     const tree = view.render();
     tree.byId("rpc-history-area").fire("on_size_change", { width: 1168 * view.type.zoom, height: viewport * view.type.zoom });
     await vi.waitFor(() => {

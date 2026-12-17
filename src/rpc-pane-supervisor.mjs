@@ -2,9 +2,9 @@
 // This process must be able to reopen the TUI even when the GUI package cannot be loaded.
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import * as diagnosticFs from "node:fs";
@@ -12,6 +12,9 @@ import * as diagnosticPath from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 const ESCAPE_REQUEST_BYTES = 1024;
+const FALLBACK_NOTICE = "Pi stopped. Opened the saved session in TUI.";
+// Discovery is optional: an unavailable Core must not hold up the ordinary handoff.
+const STARTUP_DISCOVERY_TIMEOUT_MS = 2_000;
 const launch = JSON.parse(process.argv[1]);
 let diagnosticLog;
 let diagnosticWarning = false;
@@ -58,6 +61,7 @@ let directory;
 let escape;
 let timer;
 let ready = false;
+let routePublished = false;
 let returning = false;
 let closing = false;
 let brokerLost = false;
@@ -70,6 +74,9 @@ const brokerLabel = new AbortController();
 let waitLabel;
 let storageWaiting = false;
 let startupTimerGeneration = 0;
+let startupDescriptor;
+let startupRecovery;
+let startupCancelPending = false;
 
 function clearStartupTimer() {
   startupTimerGeneration++;
@@ -90,10 +97,11 @@ function publishWait(label) {
 
 function startTimer(label) {
   clearStartupTimer();
-  if (storageWaiting) return;
+  if (storageWaiting || (routePublished && !returning && (!launch.headless || sharedMode))) return;
   publishWait(label);
-  // Shared headless panes have no TUI fallback and must wait for the broker.
-  if (sharedMode && launch.headless) return;
+  // GUI startup can include an arbitrarily slow Pi or history load. Keep the
+  // existing headless policy and the deadline for an explicit return to TUI.
+  if (!returning && (!launch.headless || sharedMode)) return;
   const generation = startupTimerGeneration;
   timer = setTimeout(() => {
     if (!storageWaiting && generation === startupTimerGeneration) failed(`Timed out while ${label}.`);
@@ -211,13 +219,20 @@ async function closeSharedRegistration(force = false) {
     catch { done(); }
   });
 }
-async function stop(force = false, abortTurn = false) {
+async function stop(force = false, abortTurn = false, waitForStartupShutdown = false) {
   child?.stdout.resume();
   brokerLabel.abort();
+  if (waitForStartupShutdown) {
+    // Pi may be inside an arbitrary startup hook. EOF is queued until RPC is ready;
+    // forcing it after a timeout would skip that extension's shutdown cleanup.
+    publishWait("waiting for Pi to exit");
+    child?.stdin.end();
+    if (child) await childClosed;
+  }
   await closeSharedRegistration(force);
-  workerStopped = worker?.terminate().then(() => true, () => false);
+  workerStopped = worker ? worker.terminate().then(() => true, () => false) : Promise.resolve(true);
   if (sharedStarted && workerStopped) await waitForStoppedWorker();
-  if (!child) return;
+  if (waitForStartupShutdown || !child) return;
   const stopping = child;
   if (!force) publishWait("waiting for Pi to exit");
   if (force) stopping.kill("SIGKILL");
@@ -253,6 +268,131 @@ function readPrivateJson(file, checkDirectory = false) {
   }
 }
 
+// The normal RPC route authenticates a running Pi. This separate capability is
+// available only while that route is still being established.
+function makeStartupDescriptor() {
+  if (launch.headless || typeof launch.terminal !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(launch.terminal) ||
+      typeof launch.file !== "string" || !isAbsolute(launch.file) || resolve(launch.file) !== launch.file ||
+      typeof launch.sessionId !== "string" || !launch.sessionId) return;
+  const prefix = `${launch.terminal}-`;
+  const name = basename(launch.file);
+  if (!name.startsWith(prefix) || !name.endsWith(".json")) return;
+  const plan = name.slice(prefix.length, -5);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(plan)) return;
+  const descriptor = { version: 2, plan, owner: process.pid, session: launch.sessionId, escape: join(directory, "e"), attempt: randomUUID() };
+  return sameSavedStartup(descriptor) ? descriptor : undefined;
+}
+
+function sameSavedStartup(descriptor) {
+  try {
+    const saved = readPrivateJson(launch.file);
+    return [1, 2].includes(saved?.version) && saved.terminal === launch.terminal &&
+      saved.sessionId === descriptor.session && !saved.headless;
+  } catch { return false; }
+}
+function ownsStartupPlan(record) {
+  if (record?.address !== launch.terminal || record.state !== "live" || record.keep !== true || record.pid !== process.pid) return false;
+  const recovery = record.recovery;
+  if (!recovery || !["armed", "launching", "running"].includes(recovery.state) ||
+      !Number.isSafeInteger(recovery.revision) || recovery.revision < 0 ||
+      !Object.hasOwn(recovery, "last_attempt_ms") ||
+      (recovery.last_attempt_ms !== null && (!Number.isSafeInteger(recovery.last_attempt_ms) || recovery.last_attempt_ms < 0))) return false;
+  const command = recovery.command;
+  if (!Array.isArray(command)) return false;
+  const { HERDR_PI_LOGIN_EXEC: script, HERDR_PI_LOGIN_SHELL: shell } = process.env;
+  const prefix = script && shell && isAbsolute(script) && basename(script) === "login-exec.sh" && isAbsolute(shell)
+    ? ["/bin/sh", script, shell] : undefined;
+  let offset = 0;
+  if (prefix && command.length === prefix.length + 6 && prefix.every((part, index) => command[index] === part) &&
+      record.exit_fallback?.env_policy === "login" && Array.isArray(record.argv) && prefix.every((part, index) => record.argv[index] === part)) {
+    offset = prefix.length;
+  }
+  try {
+    return command.length === offset + 6 && command[offset] === (launch.node ?? process.execPath) &&
+      command[offset + 1] === fileURLToPath(launch.runtime) && command[offset + 2] === "recover" &&
+      command[offset + 3] === launch.file && command[offset + 4] === launch.view && typeof command[offset + 5] === "string";
+  } catch { return false; }
+}
+
+function sameStartupRecovery(record) {
+  return ownsStartupPlan(record) && record.recovery?.revision === startupRecovery?.revision &&
+    record.recovery?.last_attempt_ms === startupRecovery?.lastAttemptMs &&
+    JSON.stringify(record.recovery?.command) === JSON.stringify(startupRecovery?.command);
+}
+
+function sameStartupRoute(record, descriptor) {
+  const raw = record?.labels?.["herdr.rpc"];
+  if (raw === undefined || raw === "") return true;
+  if (typeof raw !== "string") return false;
+  try {
+    const route = JSON.parse(raw);
+    if (!route || typeof route !== "object" || Array.isArray(route) || route.version !== 1 ||
+        !Number.isSafeInteger(route.owner) || route.owner <= 0 || !Number.isSafeInteger(route.pid) ||
+        route.pid <= 0 || route.pid === route.owner || typeof route.session !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\s\S])/.test(route.session) ||
+        typeof route.socket !== "string" || !/^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s(?![\s\S])/.test(route.socket)) return false;
+    // A previous root's valid route is ignored, never used to connect to its worker.
+    if (route.owner !== descriptor.owner) return true;
+    return Number.isSafeInteger(child?.pid) && child.pid > 0 && route.session === descriptor.session &&
+      route.socket === join(directory, "s") && route.pid === child.pid;
+  } catch { return false; }
+}
+function startupCore(args, signal) {
+  return new Promise((resolve, reject) => {
+    execFile(launch.hc, args, { encoding: "utf8", signal, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      if (error) reject(error);
+      else {
+        try { resolve(stdout ? JSON.parse(stdout) : undefined); }
+        catch (cause) { reject(new Error("Invalid Core response", { cause })); }
+      }
+    });
+  });
+}
+
+function startupSignal() {
+  return AbortSignal.any([cancellation.signal, AbortSignal.timeout(STARTUP_DISCOVERY_TIMEOUT_MS)]);
+}
+
+async function publishStartupDescriptor() {
+  startupDescriptor = makeStartupDescriptor();
+  if (!startupDescriptor) return;
+  try {
+    const signal = startupSignal();
+    const before = await startupCore(["get", launch.terminal, "--json"], signal);
+    if (!ownsStartupPlan(before) || closing) return;
+    startupRecovery = { revision: before.recovery.revision, lastAttemptMs: before.recovery.last_attempt_ms,
+      command: [...before.recovery.command] };
+    await startupCore(["label", launch.terminal, "--json", `herdr.rpc.startup=${JSON.stringify(startupDescriptor)}`], signal);
+    const after = await startupCore(["get", launch.terminal, "--json"], signal);
+    if (!sameStartupRecovery(after) || after.labels?.["herdr.rpc.startup"] !== JSON.stringify(startupDescriptor)) {
+      throw new Error("Core did not confirm the startup descriptor");
+    }
+  } catch (error) {
+    if (!closing) diagnostic("startup-discovery", error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function cancelStartup(socket, request) {
+  const unavailable = () => socket.end('{"error":"The current Pi startup changed."}\n');
+  const descriptor = startupDescriptor;
+  if (!descriptor || !startupRecovery || launch.headless || closing || returning || brokerLost || startupCancelPending ||
+      request.terminal !== launch.terminal || request.plan !== descriptor.plan || request.owner !== descriptor.owner ||
+      request.session !== descriptor.session || request.attempt !== descriptor.attempt) return unavailable();
+  startupCancelPending = true;
+  let record;
+  try { record = await startupCore(["get", launch.terminal, "--json"], startupSignal()); }
+  catch { startupCancelPending = false; return unavailable(); }
+  if (!sameStartupRecovery(record) || record.labels?.["herdr.rpc.startup"] !== JSON.stringify(descriptor) ||
+      !sameStartupRoute(record, descriptor) || closing || returning || brokerLost ||
+      launch.sessionId !== descriptor.session || !sameSavedStartup(descriptor)) {
+    startupCancelPending = false;
+    return unavailable();
+  }
+  // Claim synchronously after the last Core check, before acknowledging the request.
+  void reopen("tui", "", undefined, false, true);
+  startupCancelPending = false;
+  socket.end('{"outcome":"switching"}\n');
+}
 // Pi reopens the last persisted entry as its leaf. Only an entry on that
 // branch proves that the operation's continuation will be visible.
 function hasContinuation(file, sessionId, operationId, customType) {
@@ -343,12 +483,16 @@ async function waitForStoppedWorker() {
   }
 }
 
-async function reopen(mode, reason = "", runtime, continueTurn = false) {
+async function reopen(mode, reason = "", runtime, continueTurn = false, waitForStartupShutdown = false) {
   if (closing) return;
   closing = true;
   clearStartupTimer();
   try {
-    if (await stop(false, continueTurn)) reason = `${reason} Timed out waiting for Pi to exit; it was killed.`.trim();
+    if (await stop(false, continueTurn, waitForStartupShutdown)) {
+      const stopped = "Timed out waiting for Pi to exit; it was killed.";
+      diagnostic("pane-failure", stopped);
+      if (launch.headless || reason !== FALLBACK_NOTICE) reason = `${reason} ${stopped}`.trim();
+    }
     cleanSocketDirectory();
     if (!launch.headless) {
       await waitForStoppedWorker();
@@ -374,8 +518,10 @@ async function reopen(mode, reason = "", runtime, continueTurn = false) {
       process.exit(1);
     }
     try {
+      const openingNotice = reason === FALLBACK_NOTICE
+        ? "Pi stopped. Opening the saved session in TUI…" : reason;
       await run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=",
-        "herdr.rpc.transition=", "herdr.rpc.wait=", `herdr.view=${mode}`, `herdr.rpc.error=${reason}`, `herdr.rpc.attempt=${attempt ?? ""}`], "the Core label update");
+        "herdr.rpc.transition=", "herdr.rpc.wait=", `herdr.view=${mode}`, `herdr.rpc.error=${openingNotice}`, `herdr.rpc.attempt=${attempt ?? ""}`], "the Core label update");
     } catch { /* The returning Pi publishes its own labels and acknowledges the fence. */ }
     cleanSocketDirectory();
     process.chdir(launch.cwd);
@@ -396,7 +542,8 @@ function failed(reason) {
   const note = launch.recovery?.note;
   // A headless pane has no terminal to reopen: it reports the reason and ends.
   const shared = sharedMode;
-  const message = `${reason}${launch.headless ? "" : " Reopening the saved Pi session in the terminal."}${note ? ` ${note}` : ""}`;
+  diagnostic("pane-failure", `${reason}${note ? ` ${note}` : ""}`);
+  const message = launch.headless ? `${reason}${note ? ` ${note}` : ""}` : FALLBACK_NOTICE;
   if (shared && launch.headless) void reopen("restart", message, launch.runtime, true);
   else void reopen("tui", message, undefined, shared);
 }
@@ -442,7 +589,9 @@ function handle(message) {
     case "pi-input":
       if (child && message.childId === childId) {
         const id = childId;
-        child.stdin.write(message.chunk, error => toBroker({ type: "pi-written", childId: id, error: error?.message }));
+        const target = child;
+        target.stdin.write(message.chunk, error => toBroker({ type: "pi-written", childId: id, error: error?.message,
+          ...(error ? { code: target.exitCode, signal: target.signalCode } : {}) }));
       }
       break;
     case "pi-drained":
@@ -461,6 +610,13 @@ function handle(message) {
         launch.cwd = message.cwd;
         launch.sessionId = message.sessionId;
         args = message.args;
+      }
+      break;
+    case "route-published":
+      routePublished = true;
+      if (!launch.headless || sharedMode) {
+        clearStartupTimer();
+        if (!storageWaiting) publishWait("");
       }
       break;
     case "ready":
@@ -559,6 +715,10 @@ function acceptEscape(socket) {
     socket.pause();
     let request;
     try { request = JSON.parse(line); } catch { socket.destroy(); return; }
+    if (request?.op === "cancel-startup") {
+      void cancelStartup(socket, request);
+      return;
+    }
     if (request?.owner !== process.pid || request?.session !== launch.sessionId) {
       socket.end('{"error":"The current Pi identity changed."}\n');
       return;
@@ -567,11 +727,15 @@ function acceptEscape(socket) {
       increaseSpoolQuota(socket, request.bytes);
       return;
     }
-    if (request.op !== "return-tui") {
+    if (request.op !== "return-tui" && request.op !== "return-tui-if-open") {
       socket.end('{"error":"Unknown pane control operation."}\n');
       return;
     }
     if (launch.headless) { socket.end('{"error":"This agent runs headless and has no terminal view to return to."}\n'); return; }
+    if (request.op === "return-tui-if-open" && (closing || returning)) {
+      socket.end('{"outcome":"busy"}\n');
+      return;
+    }
     if (closing) {
       child?.kill("SIGKILL");
       socket.end('{"outcome":"switching"}\n');
@@ -587,34 +751,51 @@ try {
   if (sharedMode) sharedMode = prepareSpoolDirectory();
   escape = createServer(acceptEscape);
   escape.on("error", error => failed(`The terminal recovery socket failed: ${error.message}.`));
-  escape.listen(join(directory, "e"));
-  // The thread shares the pane PID. It can stop without stopping the kept root
-  // or closing either of the live Pi child's pipes.
-  worker = new Worker(`
-    const { parentPort, workerData } = require("node:worker_threads");
-    import(workerData.shared ? workerData.sharedRuntime : workerData.runtime).then(runtime => workerData.shared
-      ? runtime.serveSharedPane(workerData.file, workerData.directory, workerData.spoolDirectory, parentPort, workerData.recovery, workerData.view)
-      : runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
-    ).catch(error => {
-      parentPort.postMessage({ type: "diagnostic", source: "broker-load", message: error?.stack ?? String(error) });
-      parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." });
-    });
-  `, { eval: true, execArgv: [], stderr: true, workerData: { runtime: launch.runtime,
-    sharedRuntime: sharedMode ? (launch.sharedRuntime ?? new URL("./rpc-pane-shared-worker.ts", launch.runtime).href) : undefined,
-    file: launch.file, view: launch.view, directory, recovery: launch.recovery, shared: sharedMode, spoolDirectory } });
-  captureStderr(worker.stderr, "broker-stderr");
-  worker.on("message", handle);
-  worker.once("error", error => {
-    diagnostic("broker-uncaught", error.stack ?? error.message);
-    lostBroker("The GUI v2 broker stopped unexpectedly.");
-  });
-  worker.once("exit", code => {
-    workerExited = true;
-    lostBroker(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`);
-  });
   startTimer(startLabel);
+  escape.listen(join(directory, "e"), () => {
+    try { chmodSync(join(directory, "e"), 0o600); }
+    catch (error) {
+      diagnostic("startup-discovery", error instanceof Error ? error.message : String(error));
+      if (!closing) startWorker();
+      return;
+    }
+    void publishStartupDescriptor().catch(error => diagnostic("startup-discovery", error instanceof Error ? error.message : String(error)))
+      .finally(() => { if (!closing) startWorker(); });
+  });
 } catch {
   failed("The GUI v2 broker could not start.");
+}
+
+function startWorker() {
+  try {
+    // The thread shares the pane PID. It can stop without stopping the kept root
+    // or closing either of the live Pi child's pipes.
+    worker = new Worker(`
+      const { parentPort, workerData } = require("node:worker_threads");
+      import(workerData.shared ? workerData.sharedRuntime : workerData.runtime).then(runtime => workerData.shared
+        ? runtime.serveSharedPane(workerData.file, workerData.directory, workerData.spoolDirectory, parentPort, workerData.recovery, workerData.view)
+        : runtime.serveStagedPane(workerData.file, workerData.view, workerData.directory, parentPort, workerData.recovery)
+      ).catch(error => {
+        parentPort.postMessage({ type: "diagnostic", source: "broker-load", message: error?.stack ?? String(error) });
+        parentPort.postMessage({ type: "failed", reason: "The GUI v2 broker could not load." });
+      });
+    `, { eval: true, execArgv: [], stderr: true, workerData: { runtime: launch.runtime,
+      sharedRuntime: sharedMode ? (launch.sharedRuntime ?? new URL("./rpc-pane-shared-worker.ts", launch.runtime).href) : undefined,
+      file: launch.file, view: launch.view, directory, recovery: launch.recovery, shared: sharedMode, spoolDirectory } });
+    captureStderr(worker.stderr, "broker-stderr");
+    worker.on("message", handle);
+    worker.once("error", error => {
+      diagnostic("broker-uncaught", error.stack ?? error.message);
+      lostBroker("The GUI v2 broker stopped unexpectedly.");
+    });
+    worker.once("exit", code => {
+      workerExited = true;
+      lostBroker(`The GUI v2 broker exited (${code})${returning ? " during return to Pi" : ""}.`);
+    });
+    startTimer(startLabel);
+  } catch {
+    failed("The GUI v2 broker could not start.");
+  }
 }
 
 // Closing the pane or App is an explicit forced stop, even during a view switch.

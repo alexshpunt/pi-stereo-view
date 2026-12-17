@@ -36,9 +36,11 @@ function fixture() {
     } };
   const view = new RpcPreviewView(viewContext(), () => stream, { get: () => path }, () => true);
   const draw = (): Element => view.render();
-  draw().byId("rpc-history-area").fire("on_size_change", { width: 1168, height: 1200 });
+  draw();
   for (const packet of [{ type: "reset" }, { type: "rows", at: 0, rows: [row] },
-    { type: "ready", count: 1, display: defaults, composer: { writable: true } }]) receive(JSON.stringify(packet));
+    { type: "ready", count: 1, display: defaults, composer: { writable: true },
+      history: { sessionId: "fixture", branch: 1, start: 0, total: 1, before: null } }]) receive(JSON.stringify(packet));
+  draw().byId("rpc-history-area").fire("on_size_change", { width: 1168, height: 1200 });
   view.syncVisible();
   return { view, draw, requests };
 }

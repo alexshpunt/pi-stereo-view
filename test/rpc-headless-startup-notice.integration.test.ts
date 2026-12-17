@@ -108,3 +108,42 @@ test.skipIf(unavailable)("real headless helpers accept the initial task while st
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 150_000);
+
+test.skipIf(unavailable)("non-shared headless startup retains its timeout with real Core and Pi", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "stereo-slow-start-")));
+  const agent = join(dir, "agent"), work = join(dir, "work"), run = join(dir, "run"), config = join(dir, "config"), state = join(dir, "state");
+  const slow = join(dir, "slow.ts");
+  const env = { PATH: `${join(root, "node_modules/.bin")}:/usr/bin:/bin`, HOME: dir, USER: process.env.USER,
+    LOGNAME: process.env.LOGNAME, LANG: "C.UTF-8", TERM: "xterm-256color", HC_SESSION: `slow-start-${process.pid}`,
+    HC_SOCKET: join(run, "core.sock"), HC_BIN: core!, XDG_CONFIG_HOME: config, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: run,
+    PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_STEREO_SHARED_BROKER: "0" };
+  const hc = async (...args: string[]) => (await exec(core!, args, { cwd: work, env })).stdout;
+  const record = async () => JSON.parse(await hc("get", "slow-start", "--json")) as Terminal;
+  let started = false;
+  try {
+    for (const path of [agent, work, run, join(config, "herdr-core"), state]) await mkdir(path, { recursive: true });
+    await writeFile(join(config, "herdr-core/config.toml"), "sleep_after = 0\nnotes = false\n");
+    await writeFile(join(agent, "settings.json"), JSON.stringify({ compaction: { enabled: false } }));
+    // Delay the real Pi's session startup, not the broker or a fake RPC process.
+    await writeFile(slow, `export default function(pi) { pi.on('session_start', async () => { await new Promise(resolve => setTimeout(resolve, 70000)); }); }`);
+    await hc("server", "start"); started = true;
+    await hc("run", "--bg", "--keep", "--no-parent", "--no-notify", "--name", "slow-start", "--cwd", work,
+      process.execPath, runtime, "launch", "-ne", "-ns", "-np", "-e", join(root, "src/index.ts"), "-e", provider,
+      "-e", paste!, "-e", orchestration!, "-e", slow, "--provider", "teleport-fixture", "--model", "base");
+    const route = await until(async () => {
+      const pane = await record();
+      if (pane.state !== "live") throw new Error(`slow-start exited: ${JSON.stringify(pane.labels)}`);
+      if (!pane.labels["herdr.rpc"]) return;
+      return JSON.parse(pane.labels["herdr.rpc"]) as Route;
+    }, "early route");
+    expect(route.owner).toBeGreaterThan(0);
+    const stopped = await until(async () => {
+      const pane = await record();
+      return pane.state !== "live" ? pane : undefined;
+    }, "non-shared headless startup timeout", 75_000);
+    expect(stopped.labels["herdr.rpc.error"]).toMatch(/timed out/i);
+  } finally {
+    if (started) { await hc("kill", "slow-start").catch(() => {}); await hc("server", "stop").catch(() => {}); }
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}, 130_000);

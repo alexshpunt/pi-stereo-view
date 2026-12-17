@@ -9,7 +9,7 @@ import { ToolImageFocus } from "./tool-renderers/image-focus.js";
 import { Background, PathBuilder, div, image, svg } from "gpui-kit";
 import { AnsiRows, Button, h_flex, Scrollbar, ScrollHandle, TextareaState, TextView, v_flex, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import * as gpuiBase from "gpui-base";
-import { agents, checking, closeOverlay, focused, layoutOptions, panes, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
+import { agents, checking, closeOverlay, exec, focused, layoutOptions, panes, props, run, setShared, shared, terminals, theme, typography, window as appWindow } from "herdr";
 import { RpcPreviewClient } from "./rpc-preview-client.js";
 import { isRpcPeek } from "./view-placement.js";
 import { PeekFit } from "./rpc-peek-fit.js";
@@ -181,6 +181,14 @@ const RECT_SHAPE = PathBuilder.fill().move_to(0, 0).line_to("100%", 0)
   .line_to("100%", "100%").line_to(0, "100%").close().build();
 const MAX_IN_FLIGHT = 4;
 const SUMMARY_WIDTH_VARIANTS = 4;
+// The supervisor checks both identity fields and holds the writer fence before returning to TUI.
+const RETURN_TUI_CLIENT = `const net=require('node:net');
+const socket=process.argv[1], request=process.argv[2];
+if(!/^\\/tmp\\/pi-rpc-preview-[A-Za-z0-9]{6}\\/e$/.test(socket)||Buffer.byteLength(request)>1024)process.exit(2);
+let reply='',done=false;const c=net.createConnection(socket);
+const fail=()=>{if(!done){done=true;c.destroy();process.exitCode=1}};
+c.setEncoding('utf8');c.setTimeout(3000,fail);c.on('error',fail);c.on('connect',()=>c.write(request+'\\n'));
+c.on('data',part=>{reply+=part;if(reply.length>1024)return fail();if(reply.includes('\\n')&&!done){done=true;process.stdout.write(reply.slice(0,reply.indexOf('\\n')));c.end();}});c.on('end',()=>{if(!done)fail()});`;
 const TICK_MS = 100;
 /** The dock stack never takes more than this share of its pane, so a short pane keeps its history. */
 const DOCK_MAX_SHARE = 0.5;
@@ -357,6 +365,7 @@ export class RpcPreviewView {
     this.richRevision = 0;
     this.imageRevision = 0;
     this.ready = false;
+    this.loadingReturnFocus = cx.focus_handle();
     this.dialog = new RpcDialogView(cx, () => this.wake(), async (id, answer) => {
       this.clearNotice();
       const result = await this.client?.request("dialog", { id, answer });
@@ -657,6 +666,64 @@ export class RpcPreviewView {
       && this.width > 0 && this.height > 0);
   }
 
+  loading() {
+    // A relay can publish a non-writable composer before its startup history is ready.
+    return !!this.activity && !this.peek && !this.failure && !this.historyWindow;
+  }
+
+  loadingTarget() {
+    const placement = props() ?? {};
+    const pane = panes().find(item => item.pane === placement.pane);
+    if (placement.rpcStartupActionOwner === "app") return undefined;
+    const terminal = terminals().find(item => item.address === pane?.terminal);
+    let route;
+    try { route = JSON.parse(terminal?.labels?.["herdr.rpc"] ?? "null"); } catch { return undefined; }
+    if (terminal?.state !== "live" || terminal.address !== placement.terminal || route?.owner !== terminal.pid ||
+        route?.owner !== placement.rpcOwner || route?.session !== placement.rpcSession || route?.socket !== placement.rpcSocket ||
+        typeof route?.session !== "string" || !/^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/.test(route.socket)) return undefined;
+    return { terminal: terminal.address, machine: placement.rpcMachine, owner: route.owner, session: route.session, socket: route.socket };
+  }
+
+  openLoadingInTui(target) {
+    if (props()?.rpcStartupActionOwner === "app" || this.loadingReturnPending || !target) return;
+    if (JSON.stringify(this.loadingTarget()) !== JSON.stringify(target)) {
+      this.loadingReturnError = "The Pi pane changed. No switch was sent.";
+      this.wake();
+      return;
+    }
+    this.loadingReturnPending = true;
+    this.loadingReturnError = undefined;
+    this.wake();
+    const request = JSON.stringify({ op: "return-tui-if-open", owner: target.owner, session: target.session });
+    this.cx.spawn(async () => {
+      if (props()?.rpcStartupActionOwner === "app") {
+        this.loadingReturnPending = false;
+        this.wake();
+        return;
+      }
+      try {
+        const result = await exec("node", ["-e", RETURN_TUI_CLIENT, target.socket.slice(0, -1) + "e", request],
+          { ...(target.machine ? { on: target.machine } : {}), timeout: 5000 });
+        const reply = result.code === 0 ? JSON.parse(result.stdout) : undefined;
+        if (reply?.outcome === "busy") {
+          this.loadingReturnError = "A switch is already in progress.";
+          this.wake();
+          return;
+        }
+        if (reply?.outcome !== "switching") {
+          console.warn("Loading return request was not confirmed", { code: result.code });
+          throw new Error("Unconfirmed");
+        }
+        console.info("Loading return request accepted");
+      } catch (error) {
+        console.warn("Loading return request failed", String(error?.message ?? error));
+        // The request may have been accepted; never send it twice on an unknown result.
+        this.loadingReturnError = "Pi did not confirm the switch. Check the pane before trying again.";
+      }
+      this.wake();
+    });
+  }
+
   connect() {
     this.retryAt = undefined;
     this.reportedComposerState = undefined;
@@ -664,6 +731,8 @@ export class RpcPreviewView {
     this.composerClaimPending = true;
     this.composerClaimTimerStarted = false;
     this.ready = false;
+    this.loadingStartedAt = Date.now();
+    this.loadingSecond = -1;
     // Preserve the last read-only picture while reconnecting; ownership still
     // requires a fresh writable snapshot from the current client.
     if (this.composerState) this.composerState = { ...this.composerState, writable: false };
@@ -901,6 +970,10 @@ export class RpcPreviewView {
 
   takeFocus() {
     if (this.peek && !this.canFocusDialog()) return;
+    if (this.loading()) {
+      if (this.canFocusDialog() && this.loadingTarget() && !this.loadingReturnPending) this.loadingReturnFocus.focus();
+      return;
+    }
     if (this.dialog.dialog) (this.dialog.field ?? this.dialog.focus).focus();
     else if (!this.toolImageFocus.restore(id => {
       const column = this.activity ?? this.chat;
@@ -1851,13 +1924,27 @@ export class RpcPreviewView {
     this.scrollColumnTo(column, column.starts.at(-1), "follow-end");
   }
 
+  // Preserve measurements delivered before the first usable parent width; only
+  // the remaining estimates need replacing when that width becomes known.
+  reestimateInitialWidth() {
+    for (const column of this.visibleColumns()) {
+      const geometry = this.estimateGeometry(column);
+      column.measured = Float64Array.from(column.rows, (row, index) =>
+        column.initialPaintedRows?.has(row) ? column.measured[index] : this.estimate(row, column, geometry));
+      column.initialPaintedRows = undefined;
+      this.rebuildPositions(column);
+    }
+  }
+
   measure(column, row, height, revision = this.type.revision) {
     if (revision !== this.type.revision) return;
     const { rows, measured, index: indices, starts, scroll } = column;
     const index = indices.get(row.id);
     if (rows[index] !== row) return;
     const size = Math.ceil(height);
-    if (size <= 0 || measured[index] === size) return;
+    if (size <= 0) return;
+    if (!this.initialWidthEstablished) (column.initialPaintedRows ??= new WeakSet()).add(row);
+    if (measured[index] === size) return;
     const offset = column.pendingScroll && column.scrollTarget !== undefined ? column.scrollTarget : scroll.offset().y;
     const shift = starts[index + 1] <= offset ? size - measured[index] : 0;
     // A native TextView may report its empty first layout before shaping the
@@ -2010,6 +2097,10 @@ export class RpcPreviewView {
   tick() {
     if (this.closed) return;
     if (this.shown()) {
+      if (this.loading()) {
+        const second = Math.floor((Date.now() - this.loadingStartedAt) / 1000);
+        if (second !== this.loadingSecond) { this.loadingSecond = second; this.wake(); }
+      }
       // The visible work clock is stopped below when the window is hidden.
       if (this.retryAt && Date.now() >= this.retryAt) this.connect();
       this.composer?.tickUi(this.cx);
@@ -4669,6 +4760,38 @@ export class RpcPreviewView {
     this.rememberReloadPicture();
     const t = theme();
     if (this.askPeek) return this.renderAskPeek(t);
+    if (this.loading()) {
+      const seconds = Math.max(0, Math.floor((Date.now() - this.loadingStartedAt) / 1000));
+      const target = this.loadingTarget();
+      return this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
+        .on_size_change(size => {
+          // Once the history area has measured, an older loading frame must not
+          // replace its geometry or discard row measurements from native paint.
+          if (!this.loading() && this.historyAreaMeasured) return;
+          const width = size.width / this.type.zoom;
+          if (this.width === width) return;
+          this.width = width;
+          this.reestimateInitialWidth();
+          if (width > 0) this.initialWidthEstablished = true;
+          this.wake();
+        })
+        .items_center().justify_center().gap(GAP)
+        .key_context(PREVIEW_TAB_CONTEXT)
+        .on_action(NEXT_CONTROL, () => globalThis.window.focus_next())
+        .on_action(PREVIOUS_CONTROL, () => globalThis.window.focus_prev())
+        .child(paintRole(div(), this.metaRole()).text_color(t.muted).child(`Loading… ${seconds} s`))
+        .when(props()?.rpcStartupActionOwner !== "app", el => el.child(Button.new("rpc-loading-open-tui").role("button").accessibility_label("Open in TUI").track_focus(this.loadingReturnFocus).tab_stop(true).h(TOOL_HEIGHT).px(PART_GAP)
+          .border_1().border_color(t.accent + "00").focus_visible(el => el.border_color(t.accent))
+          .disabled(!!this.loadingReturnPending || !target).cursor_pointer().hover(el => el.bg(t.hover))
+          .on_key_down((event, cx) => {
+            if (target && (event.key === "enter" || event.key === "space" || event.key === " ")) {
+              cx.stop_propagation();
+              this.openLoadingInTui(target);
+            }
+          })
+          .on_click(() => this.openLoadingInTui(target)).child(this.loadingReturnPending ? "Opening TUI…" : "Open in TUI")))
+        .when(!!this.loadingReturnError, el => el.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.loadingReturnError)));
+    }
     const app = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
       .when(!!this.activity && !!this.historyWindow && !this.dialog.dialog, el => el.on_key_down((event, cx) => {
         if (!event.modifiers?.control || event.key?.toLowerCase() !== "f") return;
@@ -4710,13 +4833,20 @@ export class RpcPreviewView {
       .on_size_change(size => {
         const zoom = this.type.zoom;
         const width = size.width / zoom, height = size.height / zoom;
+        if (width > 0) this.historyAreaMeasured = true;
         if (this.width === width && this.height === height) return;
         this.clearTurnHover();
         if (this.width !== width) this.drag = undefined;
+        const initialWidth = !this.initialWidthEstablished && width > 0;
         this.width = width;
         this.height = height;
-        for (const column of this.visibleColumns()) {
-          if (column.anchor) this.rebuildPositions(column);
+        if (initialWidth) {
+          this.reestimateInitialWidth();
+          this.initialWidthEstablished = true;
+        } else {
+          for (const column of this.visibleColumns()) {
+            if (column.anchor) this.rebuildPositions(column);
+          }
         }
         this.wake();
       });

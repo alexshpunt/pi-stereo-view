@@ -32,6 +32,7 @@ export type Plan = LivePane["identity"] & { version: number; entry: string; args
 
 export type BrokerNotice =
   | { type: "ready" }
+  | { type: "route-published" }
   | { type: "storage-wait"; reason: string }
   | { type: "storage-resumed" }
   | { type: "label-wait"; waiting: boolean }
@@ -192,6 +193,7 @@ export function sharedPaneLifecycle(file: string, recovery: RecoveredLaunch | un
         "herdr.rpc.attempt": recovery ? "" : plan.attempt ?? "" });
       verifySharedRoute(plan, socket, pid);
       publishedRoute = { socket, pid };
+      notify({ type: "route-published" });
     },
     async ready(signal: AbortSignal) {
       if (!publishedRoute) throw new Error("The Pi route was not published.");

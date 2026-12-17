@@ -28,10 +28,11 @@ function liveView() {
   const view = new RpcPreviewView(viewContext(), () => stream, { get: () => "" }, () => true);
   const send = (packet: object) => receive(JSON.stringify(packet));
   const draw = (): Element => view.render();
-  draw().byId("rpc-history-area").fire("on_size_change", { width: 640 + 8 + 520, height: 800 });
+  draw();
   send({ type: "reset" });
   send({ type: "rows", at: 0, rows: [] });
-  send({ type: "ready", count: 0, display: defaults });
+  send({ type: "ready", count: 0, display: defaults, history: { sessionId: "fixture", branch: 1, start: 0, total: 0, before: null } });
+  draw().byId("rpc-history-area").fire("on_size_change", { width: 640 + 8 + 520, height: 800 });
   return { view, send, draw };
 }
 

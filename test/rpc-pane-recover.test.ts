@@ -131,11 +131,11 @@ describe("recovering a GUI v2 pane", () => {
     const file = writePlan({ env: { PI_CODING_AGENT_DIR: "/agent", PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" } });
     const { host: h, calls } = host();
     await recoverPane(file, "tui", fallback(), h);
-    expect(h.env).toMatchObject({ PI_CODING_AGENT_DIR: "/agent", PI_OFFLINE: "1", PATH: "/new/login/path" });
+    expect(h.env).toMatchObject({ PI_CODING_AGENT_DIR: "/agent", PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PATH: "/new/login/path" });
     expect(calls.served).toHaveLength(1);
     expect(calls.execs).toHaveLength(0);
     expect(calls.waited).toBe(1);
-    expect(calls.served[0].recovery.note).toBe("Restored launch settings: PI_CODING_AGENT_DIR, PI_OFFLINE, PI_SKIP_VERSION_CHECK.");
+    expect(calls.served[0].recovery.note).toBe("");
   });
 
   it("does not report anything when the environment already matches", async () => {

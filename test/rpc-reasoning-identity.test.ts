@@ -39,14 +39,16 @@ test.each([
   const view = new RpcPreviewView(viewContext(), () => { throw new Error("No broker needed"); }, { get: () => undefined }, () => true);
   const draw = (): Element => renderInHost(() => view.render());
   try {
-    const initial = draw();
-    const zoom = view.type.zoom;
-    initial.byId("rpc-history-area").fire("on_size_change", { width: (640 + 8 + 520) * zoom, height: 1200 * zoom });
+    draw();
     const publish = (text: string) => view.updateRows([
       { id: "human", kind: "user", text: "Start work", turn: 1 },
       { id: "thought", kind: "reasoning", text, streaming: true, turn: 1 },
-    ], true, undefined, view.composerState, undefined, { ...defaults, openedWorkView }, undefined, undefined);
+    ], true, undefined, view.composerState, undefined, { ...defaults, openedWorkView },
+    { sessionId: "fixture", branch: 1, start: 0, total: 2, before: null }, undefined);
     publish("A thought");
+    const initial = draw();
+    const zoom = view.type.zoom;
+    initial.byId("rpc-history-area").fire("on_size_change", { width: (640 + 8 + 520) * zoom, height: 1200 * zoom });
     view.syncVisible();
     if (openedWorkView === "window") { view.workWindow("work:human"); view.syncVisible(); }
     if (openedWorkView === "whole") draw().byId("chat-work-work:human").fire("on_click");
