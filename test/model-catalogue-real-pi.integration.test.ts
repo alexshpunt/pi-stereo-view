@@ -119,9 +119,13 @@ it("uses the real Pi session scope for broker catalogue and model selection", as
     expect(await client.currentModel()).toBe(beta);
   });
   await withBroker([alpha], async (client, session) => {
+    expect(await client.select(session, "0".repeat(64), alpha)).toHaveProperty("error");
     const page = await client.catalogue(session);
     expect(page.scope).toBe("scoped");
     expect(page.models.map(model => model.id)).toEqual([alpha]);
+    expect(await client.request({ op: "control", request: { action: "scoped-model", sessionId: session, model: alpha } })).toHaveProperty("error");
+    expect(await client.request({ op: "control", request: { action: "scoped-model", generation: page.generation, model: alpha } })).toHaveProperty("error");
+    expect(await client.select("different-session", page.generation, alpha)).toHaveProperty("error");
     expect(page.generation).not.toBe(oldGeneration);
     expect(await client.select(session, oldGeneration, alpha)).toHaveProperty("error");
     expect(await client.select(session, page.generation, beta)).toHaveProperty("error");
