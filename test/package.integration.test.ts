@@ -27,7 +27,7 @@ test("ships only public runtime files and loads the installed archive in real Pi
     const paths = archive.files.map(file => file.path).sort();
     expect(paths.filter(file => !/^(package\.json|README\.md|CHANGELOG\.md|LICENSE|src\/rpc-switch-contract\.json|src\/.+\.(?:ts|mjs|d\.mts)|scripts\/(?:serve-herdr-rpc-preview\.ts|shared-broker-restart\.mjs)|herdr\/mods\/stereo-view\/.+)$/.test(file))).toEqual([]);
     expect(paths).toContain("src/rpc-switch-contract.json");
-    expect(paths).toContain("herdr/mods/stereo-view/main.js");
+    if (process.env.STEREO_TUI_ONLY !== "1") expect(paths).toContain("herdr/mods/stereo-view/main.js");
     expect(paths).toContain("LICENSE");
     expect(paths).toContain("CHANGELOG.md");
     expect(paths).toContain("src/index.ts");
@@ -46,13 +46,15 @@ test("ships only public runtime files and loads the installed archive in real Pi
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
     expect(manifest.private).not.toBe(true);
     expect(manifest.license).toBe("MIT");
-    const guiPackages = ["@xmldom/xmldom", "beautiful-mermaid", "marked", "parse5", "vega", "vega-interpreter", "vega-lite"];
-    const guiManifest = JSON.parse(await readFile(path.resolve("gui-dependencies/package.json"), "utf8"));
-    expect(Object.keys(guiManifest.dependencies).sort()).toEqual([...guiPackages].sort());
-    for (const name of guiPackages) {
-      await expect(access(path.join(runtime, "node_modules", name))).rejects.toMatchObject({ code: "ENOENT" });
-      expect(manifest.peerDependenciesMeta[name]).toEqual({ optional: true });
-      expect(manifest.peerDependencies[name]).toBe(guiManifest.dependencies[name]);
+    if (process.env.STEREO_TUI_ONLY !== "1") {
+      const guiPackages = ["@xmldom/xmldom", "beautiful-mermaid", "marked", "parse5", "vega", "vega-interpreter", "vega-lite"];
+      const guiManifest = JSON.parse(await readFile(path.resolve("gui-dependencies/package.json"), "utf8"));
+      expect(Object.keys(guiManifest.dependencies).sort()).toEqual([...guiPackages].sort());
+      for (const name of guiPackages) {
+        await expect(access(path.join(runtime, "node_modules", name))).rejects.toMatchObject({ code: "ENOENT" });
+        expect(manifest.peerDependenciesMeta[name]).toEqual({ optional: true });
+        expect(manifest.peerDependencies[name]).toBe(guiManifest.dependencies[name]);
+      }
     }
     expect(manifest.peerDependencies).toMatchObject({
       "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*",
@@ -85,10 +87,13 @@ test("ships only public runtime files and loads the installed archive in real Pi
     expect(lines.join("\n")).not.toContain("pi-stereo-view split is unavailable");
     expect(lines.slice(-5).some(line => line.includes("─".repeat(120)))).toBe(true);
 
-    // Standalone npm users opt in by installing the peers beside the package.
-    const guiSpecs = guiPackages.map(name => `${name}@${guiManifest.dependencies[name]}`);
-    await exec("npm", ["install", "--prefix", runtime, "--no-save", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund", ...guiSpecs]);
-    await exec(process.execPath, ["--input-type=module", "-e", `for (const name of ${JSON.stringify(guiPackages)}) await import(name)`], { cwd: installed });
+    // Standalone GUI users opt in by installing the peers beside the package.
+    if (process.env.STEREO_TUI_ONLY !== "1") {
+      const guiManifest = JSON.parse(await readFile(path.resolve("gui-dependencies/package.json"), "utf8"));
+      const guiSpecs = Object.entries(guiManifest.dependencies).map(([name, version]) => `${name}@${version}`);
+      await exec("npm", ["install", "--prefix", runtime, "--no-save", "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund", ...guiSpecs]);
+      await exec(process.execPath, ["--input-type=module", "-e", `for (const name of ${JSON.stringify(Object.keys(guiManifest.dependencies))}) await import(name)`], { cwd: installed });
+    }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

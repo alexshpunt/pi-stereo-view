@@ -15,7 +15,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
+  tui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci
+      - name: Install search runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep fd-find
+          mkdir -p "$RUNNER_TEMP/pi-stereo-view-bin"
+          ln -s "$(command -v fdfind)" "$RUNNER_TEMP/pi-stereo-view-bin/fd"
+          echo "$RUNNER_TEMP/pi-stereo-view-bin" >> "$GITHUB_PATH"
+      - run: node --test scripts/verify-tui-release.test.mjs
+      - run: npm run check:tui
+      - run: npm pack --dry-run
+      # Fork PRs run the public tests but cannot access private dependencies.
+      # Only push runs qualify for the release gate.
+      - name: Fetch pinned Herdr Core
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/alexshpunt/herdr-core/releases/download/fork-46-1/herdr-core-linux-x86_64.tar.gz \
+            --output "$RUNNER_TEMP/herdr-core.tar.gz"
+          echo '1ea081d4fe54b50aa0cfb926ba204a27d48a09aaf625f45a89dc80acd9fdf554  '"$RUNNER_TEMP/herdr-core.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/herdr-core.tar.gz" -C "$RUNNER_TEMP" herdr-core
+      - name: Fetch pinned orchestration
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: alexshpunt/herdr-app
+          ref: 8c19cc7d0735e6ec7cfa4caf35ff8b8a3569de6f
+          path: tmp/ci/herdr-app
+          sparse-checkout: integrations/orchestration
+          persist-credentials: false
+      - name: Fetch pinned Paste
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: alexshpunt/pi-agent-paste
+          ref: 664f462564377447117d58f94ac6e86decc5c9f3
+          path: tmp/ci/paste
+          ssh-key: ${{ secrets.PRIVATE_DEPS_SSH_KEY }}
+          persist-credentials: false
+      - name: Run shared Core and Pi integration tests
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          HERDR_TEST_CORE: ${{ runner.temp }}/herdr-core
+          PI_STEREO_TEST_PASTE: ${{ github.workspace }}/tmp/ci/paste/src/index.ts
+          PI_STEREO_TEST_ORCHESTRATION: ${{ github.workspace }}/tmp/ci/herdr-app/integrations/orchestration/index.ts
+        run: node scripts/ci-real-core-tests.mjs tui
+
+  gui:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,10 +96,8 @@ jobs:
       - run: npm run check
         env:
           TYPOGRAPHY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-      - run: npm pack --dry-run
 
-  real-core-pi:
-    # Never make the private dependency available to a fork PR or other events.
+  real-core-gui:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
       (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'develop' &&
@@ -78,9 +135,9 @@ jobs:
           path: tmp/ci/paste
           ssh-key: ${{ secrets.PRIVATE_DEPS_SSH_KEY }}
           persist-credentials: false
-      - name: Run real Core and Pi integration tests
+      - name: Run GUI Core and Pi integration tests
         env:
           HERDR_TEST_CORE: ${{ runner.temp }}/herdr-core
           PI_STEREO_TEST_PASTE: ${{ github.workspace }}/tmp/ci/paste/src/index.ts
           PI_STEREO_TEST_ORCHESTRATION: ${{ github.workspace }}/tmp/ci/herdr-app/integrations/orchestration/index.ts
-        run: node scripts/ci-real-core-tests.mjs
+        run: node scripts/ci-real-core-tests.mjs gui

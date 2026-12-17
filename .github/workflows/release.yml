@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 20
     environment: npm
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
@@ -35,15 +36,11 @@ jobs:
         run: |
           PACKAGE_VERSION=$(node -p 'require("./package.json").version')
           test "v$PACKAGE_VERSION" = "$RELEASE_TAG"
+      - name: Require exact-commit TUI check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: RELEASE_SHA="$(git rev-parse HEAD)" node scripts/verify-tui-release.mjs
       - run: npm ci
-      - name: Install search runtime
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ripgrep fd-find
-          mkdir -p "$RUNNER_TEMP/pi-stereo-view-bin"
-          ln -s "$(command -v fdfind)" "$RUNNER_TEMP/pi-stereo-view-bin/fd"
-          echo "$RUNNER_TEMP/pi-stereo-view-bin" >> "$GITHUB_PATH"
-      - run: npm run check
       - run: npm pack --dry-run
       - run: npm publish --access public --provenance
         env:

@@ -3,7 +3,6 @@ import { Container, Text, stripTerminalSequences, visibleWidth, type Component, 
 import { expect, test } from "vitest";
 import { NativeContentIndex } from "../src/content.ts";
 import { NativeDocument } from "../src/native.ts";
-import { GuiProjection } from "../src/gui-projection.ts";
 import { timestampLabel, TOOL_START_ENTRY, TranscriptTimestamps } from "../src/timestamps.ts";
 
 class ToolExecutionComponent extends Text {
@@ -101,7 +100,8 @@ test("projected group exposes the same header and toggle as the terminal", () =>
   expect(document.projection().map(node => node.kind)).toEqual(["group", "tool", "tool"]);
 });
 
-test("GUI projection preserves native disclosure order, identity and actions", () => {
+test.skipIf(process.env.STEREO_TUI_ONLY === "1")("GUI projection preserves native disclosure order, identity and actions", async () => {
+  const { GuiProjection } = await import("../src/gui-projection.ts");
   const first = new ToolExecutionComponent("one", { path: "first" });
   const second = new ToolExecutionComponent("two", { path: "second" });
   complete(first); complete(second);

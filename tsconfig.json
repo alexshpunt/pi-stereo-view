@@ -17,6 +17,7 @@
     "scripts/**/*.ts",
     "test/**/*.ts",
     "vitest.config.ts",
+    "vitest.tui.config.ts",
     "vitest.profile.config.ts"
   ]
 }
