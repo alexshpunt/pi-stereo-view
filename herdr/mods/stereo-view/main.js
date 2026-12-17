@@ -322,8 +322,8 @@ export default class StereoView extends View {
           const command = await nextCommand();
           if (command === "focus" && isShown()) this.rpcPreview.takeFocus();
           const handoff = /^rpc-return:(gui|tui)(?::([^:]+)(?::(3))?)?$/.exec(command ?? "");
-          if (handoff) this.rpcPreview.returnTo(handoff[1], handoff[2] ? (outcome, reason) => {
-            run("pane.view_result", { request: handoff[2], outcome, ...(reason ? { reason } : {}) });
+          if (handoff) this.rpcPreview.returnTo(handoff[1], handoff[2] ? (outcome, reason, reservation) => {
+            run("pane.view_result", { request: handoff[2], outcome, ...(reason ? { reason } : {}), ...(handoff[3] && outcome === "refused" && reservation ? { reservation } : {}) });
           } : undefined, handoff[3] ? handoff[2] : undefined);
         }
       });

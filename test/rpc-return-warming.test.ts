@@ -18,6 +18,9 @@ function fixture() {
   let onLine: (line: string) => void = () => {};
   let onExit: () => void = () => {};
   let text = "";
+  let response: unknown = { outcome: "switching" };
+  let pendingRequest: number | undefined;
+  let hold = false;
   const stream = {
     onLine(fn: typeof onLine) { onLine = fn; },
     onExit(fn: typeof onExit) { onExit = fn; },
@@ -25,7 +28,8 @@ function fixture() {
       const { op, rq } = JSON.parse(line) as { op: string; rq?: number };
       if (op !== "handoff") return;
       outgoing.push(op);
-      onLine(JSON.stringify({ type: "response", rq, result: { outcome: "switching" } }));
+      if (hold) pendingRequest = rq;
+      else onLine(JSON.stringify({ type: "response", rq, result: response }));
     },
     kill() {},
   };
@@ -37,6 +41,9 @@ function fixture() {
     input: { value: () => text }, pendingCount: () => 0, syncRpcDraft() {}, closeRpc() {},
   };
   return { view, outgoing, report: vi.fn(), timers,
+    setResponse: (value: unknown) => { response = value; },
+    holdResponse: () => { hold = true; },
+    respond: () => onLine(JSON.stringify({ type: "response", rq: pendingRequest, result: response })),
     ready: (snapshot: { refreshFailure?: string } = {}) => onLine(JSON.stringify({ type: "ready", count: 0, ...snapshot })),
     lose: () => onExit(),
     draft: (value: string) => { text = value; },
@@ -209,4 +216,59 @@ test("an actual relay exit settles a pending warm return as unavailable", async 
     expect(f.report.mock.calls).toEqual([["unavailable"]]);
     expect(f.outgoing).toEqual([]);
   } finally { f.view.close(); }
+});
+
+const reservation = "12345678-1234-4abc-8abc-123456789abc";
+
+test.each([
+  [reservation, reservation],
+  [reservation.toUpperCase(), undefined],
+  ["12345678-1234-1abc-8abc-123456789abc", undefined],
+  ["12345678-1234-4abc-7abc-123456789abc", undefined],
+  ["not-a-uuid", undefined],
+  [undefined, undefined],
+])("only a canonical v4 reservation is forwarded on v3 refusal (%s)", async (proof, expected) => {
+  const f = fixture();
+  try {
+    f.setResponse({ outcome: "refused", code: "busy", error: "Pi refused to switch views.", reservation: proof });
+    f.ready();
+    f.view.returnTo("tui", f.report, "attempt-3");
+    await f.drain();
+    expect(f.report.mock.calls).toEqual([expected ? ["refused", "busy", expected] : ["refused", "busy"]]);
+    expect(f.view.notice).not.toContain(reservation);
+  } finally { f.view.close(); }
+});
+
+test("legacy refusal does not forward a reservation", async () => {
+  const f = fixture();
+  try {
+    f.setResponse({ outcome: "refused", code: "busy", error: "Pi refused to switch views.", reservation });
+    f.ready();
+    f.view.returnTo("tui", f.report);
+    await f.drain();
+    expect(f.report.mock.calls).toEqual([["refused"]]);
+  } finally { f.view.close(); }
+});
+
+test.each(["owner", "session", "client"])("a stale %s cannot forward the refusal proof", async changed => {
+  const f = fixture();
+  const originalClient = f.view.client;
+  try {
+    f.setResponse({ outcome: "refused", code: "busy", error: "Pi refused to switch views.", reservation });
+    f.holdResponse();
+    f.ready();
+    f.view.returnTo("tui", f.report, "attempt-3");
+    const pending = f.drain();
+    if (changed === "owner") identity.rpcOwner++;
+    if (changed === "session") identity.rpcSession = "other";
+    if (changed === "client") f.view.client = {};
+    f.respond();
+    await pending;
+    expect(f.report.mock.calls).toEqual([["refused", "busy"]]);
+  } finally {
+    identity.rpcOwner = 17;
+    identity.rpcSession = "chat";
+    f.view.client = originalClient;
+    f.view.close();
+  }
 });
