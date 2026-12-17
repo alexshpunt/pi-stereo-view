@@ -88,7 +88,7 @@ function notePreview(ctx, note) {
 export function questionBody(ctx, question) {
   if (ctx.placement === "peek") {
     const column = v_flex().w_full().min_w(0).min_h(0).gap(PEEK_CONTEXT_GAP);
-    const key = `${ctx.flow.flowId}\u0000${question.id}`;
+    const key = ctx.peekMeasureId(`${ctx.flow.flowId}\u0000${question.id}`);
     let measured = questionMeasurements.get(ctx.controller);
     if (!measured || measured.key !== key) {
       measured = { key };
@@ -115,16 +115,17 @@ export function questionBody(ctx, question) {
       optionsNatural: measured.list,
     }) : undefined;
     if (context) column.child(allocation ? context.min_h(0).h(allocation.context).flex_none() : context);
-    const rest = v_flex().id("rpc-ask-question-rest").w_full().min_w(0).min_h(0).flex_none()
+    const rest = v_flex().id(ctx.peekMeasureId("rpc-ask-question-rest")).w_full().min_w(0).min_h(0).flex_none()
       .child(paintRole(div().w_full().min_w(0).whitespace_normal().mb(8).flex_none(), ctx.typography.roles["composer.section"])
         .text_color(ctx.t.foreground).child(question.prompt));
-    const list = div().id("rpc-ask-options-content").w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question, { excludeOwn: true }));
-    const viewport = div().id("rpc-ask-options-scroll").w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll()
+    const list = div().id(ctx.peekMeasureId("rpc-ask-options-content")).w_full().min_w(0).on_size_change(size => report("list", size)).child(choiceList(ctx, question, { excludeOwn: true }));
+    const viewportId = ctx.peekMeasureId("rpc-ask-options-scroll");
+    const viewport = div().id(viewportId).w_full().min_w(0).min_h(0).flex_shrink(1).overflow_y_scroll()
       .track_scroll(ctx.peekOptionsScroll).on_size_change(size => report("viewport", size)).child(list);
     rest.child(v_flex().id("rpc-ask-options-frame").relative().w_full().min_w(0).min_h(0).flex_shrink(1)
       .when(Boolean(allocation), el => el.h(allocation.options).flex_none())
       .child(viewport.flex_1())
-      .child(Scrollbar.vertical("rpc-ask-options-scroll").absolute().inset_0().viewport_from_layout().mode("hover")));
+      .child(Scrollbar.vertical(viewportId).absolute().inset_0().viewport_from_layout().mode("hover")));
     const answer = ctx.form.answers[question.id];
     const writingOwn = ctx.form.editor?.kind === "custom" && ctx.form.editor.questionId === question.id;
     rest.child(div().w_full().mt(6).flex_none().child(peekOwnField(ctx, question, answer?.customText ?? "", writingOwn)));
@@ -315,7 +316,7 @@ export function contextPeek(ctx, question) {
   // The divider under the header is inset by the box padding (F draws it inside the header's padding), not edge to edge.
   const divider = div().h(1).flex_none().mx(8).bg(ctx.palette.line);
   if (inline && open) {
-    const reader = contextViewport(ctx, question, id("reader"));
+    const reader = contextViewport(ctx, question, ctx.peekMeasureId(id("reader")));
     return v_flex().id("rpc-ask-context").w_full().min_w(0).min_h(contextMinimumHeight(ctx, question) + 20).flex_shrink(1)
       .rounded(8).overflow_hidden().bg(ctx.palette.form).px(12).py(10)
       .role("group").accessibility_label("Question context").child(reader);

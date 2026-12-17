@@ -49,27 +49,75 @@ describe("ask form in the peek", () => {
     const { draw } = setup([first, second], height => heights.push(height));
     const tree = draw();
     const measure = (id: string, height: number) => tree.byId(id).fire("on_size_change", { width: 400, height });
-    measure("rpc-ask-footer", 40);
-    measure("rpc-ask-question-rest", 200);
-    measure("rpc-ask-options-scroll", 100);
-    measure("rpc-ask-options-content", 150);
+    measure("rpc-ask-footer-f1-0-1", 40);
+    measure("rpc-ask-question-rest-f1-0-1", 200);
+    measure("rpc-ask-options-scroll-f1-0-1", 100);
+    measure("rpc-ask-options-content-f1-0-1", 150);
     expect(heights).toEqual([]);
-    measure("rpc-ask-context-reader", 80);
-    measure("rpc-ask-context-reader-content", 200);
+    measure("rpc-ask-context-reader-f1-0-1", 80);
+    measure("rpc-ask-context-reader-f1-0-1-content", 200);
     expect(heights.at(-1)).toBe(589);
-    measure("rpc-ask-context-reader-content", 300);
+    measure("rpc-ask-context-reader-f1-0-1-content", 300);
     expect(heights.at(-1)).toBe(689);
+  });
+  test("remeasures the form when moving between questions and Review even when element sizes match", () => {
+    const heights: number[] = [];
+    const { draw } = setup([first, second], height => heights.push(height));
+    const lastSizes = new Map<unknown, number>();
+    const observe = (node: Element, fallback: string, height: number) => {
+      const identity = node.identifier ?? fallback;
+      if (lastSizes.get(identity) === height) return;
+      lastSizes.set(identity, height);
+      node.fire("on_size_change", { width: 400, height });
+    };
+    const find = (tree: Element, prefix: string) => {
+      const node = [...tree.walk()].find(item => String(item.identifier ?? "").startsWith(prefix) && item.handlers.has("on_size_change"));
+      if (!node) throw new Error(`Missing ${prefix}`);
+      return node;
+    };
+    const questionLayout = (tree: Element, withContext: boolean) => {
+      observe(find(tree, "rpc-ask-footer"), "footer", 40);
+      observe(find(tree, "rpc-ask-question-rest"), "rest", 200);
+      observe(find(tree, "rpc-ask-options-scroll"), "viewport", 100);
+      observe(find(tree, "rpc-ask-options-content"), "list", 150);
+      if (withContext) {
+        const reader = find(tree, "rpc-ask-context-reader");
+        const content = [...reader.walk()].find(item => String(item.identifier ?? "").endsWith("-content"))!;
+        observe(content, "context-content", 200);
+        observe(reader, "context-viewport", 80);
+      }
+    };
+    let tree = draw();
+    questionLayout(tree, true);
+    const firstHeight = heights.at(-1);
+    expect(firstHeight).toBeDefined();
+    tree.byId("rpc-ask-tab-1").fire("on_click");
+    tree = draw();
+    questionLayout(tree, false);
+    const secondHeight = heights.at(-1);
+    expect(secondHeight).toBeLessThan(firstHeight!);
+    tree.byId("rpc-ask-tab-2").fire("on_click");
+    tree = draw();
+    observe(find(tree, "rpc-ask-footer"), "footer", 40);
+    const reviewScroll = tree.byId("rpc-ask-review-scroll");
+    const reviewList = reviewScroll.nodes.find((node): node is Element => node instanceof Element)!;
+    observe(reviewList, "review-list", 100);
+    expect(heights.at(-1)).toBeLessThan(secondHeight!);
+    tree.byId("rpc-ask-tab-0").fire("on_click");
+    tree = draw();
+    questionLayout(tree, true);
+    expect(heights.at(-1)).toBe(firstHeight);
   });
   test("allocates context and a scrollable option frame within the given height", () => {
     const { draw } = setup();
     const tree = draw();
     const measure = (id: string, height: number) => tree.byId(id).fire("on_size_change", { width: 400, height });
-    measure("rpc-ask-step-content", 500);
-    measure("rpc-ask-question-rest", 200);
-    measure("rpc-ask-options-scroll", 100);
-    measure("rpc-ask-options-content", 700);
-    measure("rpc-ask-context-reader", 100);
-    measure("rpc-ask-context-reader-content", 600);
+    measure("rpc-ask-step-content-f1-0-1", 500);
+    measure("rpc-ask-question-rest-f1-0-1", 200);
+    measure("rpc-ask-options-scroll-f1-0-1", 100);
+    measure("rpc-ask-options-content-f1-0-1", 700);
+    measure("rpc-ask-context-reader-f1-0-1", 100);
+    measure("rpc-ask-context-reader-f1-0-1-content", 600);
     const allocated = draw();
     const context = allocated.byId("rpc-ask-context").styles.get("h")?.[0] as number;
     const options = allocated.byId("rpc-ask-options-frame").styles.get("h")?.[0] as number;
@@ -77,8 +125,8 @@ describe("ask form in the peek", () => {
     expect(options).toBeGreaterThan(0);
     expect(options).toBeLessThan(700);
     expect(context + options).toBe(372); // 500 less top gap, context gap and 100 fixed.
-    expect(allocated.byId("rpc-ask-options-scroll").styles.has("overflow_y_scroll")).toBe(true);
-    expect([...allocated.byId("rpc-ask-options-scroll").walk()].some(node => node.identifier === "rpc-ask-own-field")).toBe(false);
+    expect(allocated.byId("rpc-ask-options-scroll-f1-0-1").styles.has("overflow_y_scroll")).toBe(true);
+    expect([...allocated.byId("rpc-ask-options-scroll-f1-0-1").walk()].some(node => node.identifier === "rpc-ask-own-field")).toBe(false);
   });
   test("question tabs navigate and mark an answered question; Review retains the chosen answer", () => {
     const { draw, controller } = setup();
@@ -99,7 +147,7 @@ describe("ask form in the peek", () => {
     const { draw } = setup();
     const tree = draw();
     const nodes = [...tree.walk()];
-    const contextIndex = nodes.findIndex(node => node.identifier === "rpc-ask-context-reader");
+    const contextIndex = nodes.findIndex(node => node.identifier === "rpc-ask-context-reader-f1-0-1");
     const promptIndex = nodes.findIndex(node => node.nodes.includes(first.prompt));
     expect(contextIndex).toBeGreaterThanOrEqual(0);
     expect(contextIndex).toBeLessThan(promptIndex);
@@ -108,8 +156,8 @@ describe("ask form in the peek", () => {
     for (const id of ["rpc-ask-jump", "rpc-ask-type", "rpc-ask-context-open", "rpc-ask-previous", "rpc-ask-next"]) {
       expect(ids(tree)).not.toContain(id);
     }
-    expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-ask-option-0", "rpc-ask-own-field", "rpc-ask-note", "rpc-ask-footer"]));
-    expect([...tree.byId("rpc-ask-context-reader").walk()].some(node => node.styles.has("overflow_y_scroll"))).toBe(true);
+    expect(ids(tree)).toEqual(expect.arrayContaining(["rpc-ask-option-0", "rpc-ask-own-field", "rpc-ask-note", "rpc-ask-footer-f1-0-1"]));
+    expect([...tree.byId("rpc-ask-context-reader-f1-0-1").walk()].some(node => node.styles.has("overflow_y_scroll"))).toBe(true);
   });
 
   test("a single question sends the selected answer without a Review step", async () => {
@@ -156,14 +204,14 @@ describe("ask form in the peek", () => {
     const root = tree.byId("rpc-ask-form");
     expect(root.styles.has("h_full")).toBe(true);
     expect(root.styles.has("min_h")).toBe(true);
-    expect(tree.byId("rpc-ask-footer").styles.has("flex_none")).toBe(true);
+    expect(tree.byId("rpc-ask-footer-f1-0-1").styles.has("flex_none")).toBe(true);
   });
 
   test("rendered tab stops are ordered from question tabs through the footer", () => {
     const { draw } = setup();
     const tree = draw();
     const stops = [...tree.walk()].filter(node => node.styles.get("tab_stop")?.[0] === true).map(node => node.identifier);
-    const expected = ["rpc-ask-tab-0", "rpc-ask-tab-1", "rpc-ask-tab-2", "rpc-ask-context-reader",
+    const expected = ["rpc-ask-tab-0", "rpc-ask-tab-1", "rpc-ask-tab-2", "rpc-ask-context-reader-f1-0-1",
       "rpc-ask-option-0", "rpc-ask-option-1", "rpc-ask-option-2", "rpc-ask-note", "rpc-ask-skip", "rpc-ask-continue"];
     for (const id of expected) expect(stops).toContain(id);
     expect(stops.filter(id => expected.includes(String(id)))).toEqual(expected);
