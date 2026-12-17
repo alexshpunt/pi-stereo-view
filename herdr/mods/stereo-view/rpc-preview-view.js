@@ -4734,6 +4734,12 @@ export class RpcPreviewView {
         .child(Button.new("rpc-loading-open-tui").role("button").accessibility_label("Open in TUI").track_focus(this.loadingReturnFocus).tab_stop(true).h(TOOL_HEIGHT).px(PART_GAP)
           .border_1().border_color(t.accent + "00").focus_visible(el => el.border_color(t.accent))
           .disabled(!!this.loadingReturnPending || !target).cursor_pointer().hover(el => el.bg(t.hover))
+          .on_key_down((event, cx) => {
+            if (target && (event.key === "enter" || event.key === "space" || event.key === " ")) {
+              cx.stop_propagation();
+              this.openLoadingInTui(target);
+            }
+          })
           .on_click(() => this.openLoadingInTui(target)).child(this.loadingReturnPending ? "Opening TUI…" : "Open in TUI"))
         .when(!!this.loadingReturnError, el => el.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.loadingReturnError)));
     }

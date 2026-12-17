@@ -336,9 +336,9 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
             lifecycle: {
               start: async (socket: string) => {
                 await lifecycle.start(socket, pid);
-                // Registration and route publication succeeded. Pi history can be
-                // slow; a later disconnect starts a new bounded recovery attempt.
-                deadline = undefined;
+                // Only an initial route can wait indefinitely for Pi history. A
+                // reattachment stays bounded until all recovery barriers are ready.
+                if (wasInitial) deadline = undefined;
               },
               ready: async () => {
                 await lifecycle.ready(deadline ? signal : controller.signal);
