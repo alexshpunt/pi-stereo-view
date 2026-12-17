@@ -34,17 +34,17 @@ test("a long context and three options can use the full space above the footer",
   const draw = () => renderInHost(() => occupant.render("expanded", ctx) as Element);
   let tree = draw();
   const measure = (id: string, height: number) => tree.byId(id).fire("on_size_change", { width: 400, height });
-  measure("rpc-ask-step-content", 250);
-  measure("rpc-ask-question-rest", 175);
-  measure("rpc-ask-options-scroll", 70);
-  measure("rpc-ask-options-content", 150);
-  measure("rpc-ask-context-reader", 50);
-  measure("rpc-ask-context-reader-content", 1000);
+  measure("rpc-ask-step-content-f1-0-1", 250);
+  measure("rpc-ask-question-rest-f1-0-1", 175);
+  measure("rpc-ask-options-scroll-f1-0-1", 70);
+  measure("rpc-ask-options-content-f1-0-1", 150);
+  measure("rpc-ask-context-reader-f1-0-1", 50);
+  measure("rpc-ask-context-reader-f1-0-1-content", 1000);
   tree = draw();
   // The available-height measurement must come from the full parent, not the
   // previous, already-clipped allocation. Otherwise it can never grow back.
-  expect(tree.byId("rpc-ask-step-content").styles.has("flex_1")).toBe(true);
-  measure("rpc-ask-step-content", 600);
+  expect(tree.byId("rpc-ask-step-content-f1-0-1").styles.has("flex_1")).toBe(true);
+  measure("rpc-ask-step-content-f1-0-1", 600);
   tree = draw();
   expect(tree.byId("rpc-ask-options-frame").styles.get("h")?.[0]).toBe(150);
 });
