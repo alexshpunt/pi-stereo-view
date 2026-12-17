@@ -1300,7 +1300,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       if (op === "ask-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { askHub.disconnectPlugin(); return; }
       // Spike-only hook: lets a test prove that the plugin reconnects.
       if (op === "terminal-test-disconnect" && !attaching && process.env.SPIKE_ALLOW_DISCONNECT === "1") { hub.disconnectPlugin(); return; }
-      if (!["set-opened-work-view", "processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
+      if (!["set-opened-work-view", "processes-kill", "terminal", "ask", "prompt", "abort", "control", "dialog", "handoff", "herdr-stop", "copy", "copy-tool", "history-full", "reply", "diagram", "livePage", "image", "tool", "tool-source", "history-page", "startup-catalogue", "startup-context", "model-catalogue", "user-image"].includes(String(op)) || !Number.isSafeInteger(rq)) return;
       reading++;
       let acknowledged = false;
       const attempt = op === "handoff" && typeof message.attempt === "string" && /^[a-z0-9-]{1,64}$/.test(message.attempt)
