@@ -75,6 +75,7 @@ let waitLabel;
 let storageWaiting = false;
 let startupTimerGeneration = 0;
 let startupDescriptor;
+let startupRecovery;
 let startupCancelPending = false;
 
 function clearStartupTimer() {
@@ -271,7 +272,7 @@ function makeStartupDescriptor() {
   if (!name.startsWith(prefix) || !name.endsWith(".json")) return;
   const plan = name.slice(prefix.length, -5);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(plan)) return;
-  const descriptor = { version: 1, plan, owner: process.pid, session: launch.sessionId, escape: join(directory, "e"), attempt: randomUUID() };
+  const descriptor = { version: 2, plan, owner: process.pid, session: launch.sessionId, escape: join(directory, "e"), attempt: randomUUID() };
   return sameSavedStartup(descriptor) ? descriptor : undefined;
 }
 
@@ -283,15 +284,37 @@ function sameSavedStartup(descriptor) {
   } catch { return false; }
 }
 function ownsStartupPlan(record) {
-  const command = record?.recovery?.command;
-  return record?.address === launch.terminal && record.state === "live" && record.keep === true && record.pid === process.pid &&
-    Array.isArray(command) && command[2] === "recover" && command[3] === launch.file;
+  if (record?.address !== launch.terminal || record.state !== "live" || record.keep !== true || record.pid !== process.pid) return false;
+  const command = record.recovery?.command;
+  if (!Array.isArray(command)) return false;
+  const { HERDR_PI_LOGIN_EXEC: script, HERDR_PI_LOGIN_SHELL: shell } = process.env;
+  const prefix = script && shell && isAbsolute(script) && basename(script) === "login-exec.sh" && isAbsolute(shell)
+    ? ["/bin/sh", script, shell] : undefined;
+  let offset = 0;
+  if (prefix && command.length === prefix.length + 6 && prefix.every((part, index) => command[index] === part) &&
+      record.exit_fallback?.env_policy === "login" && Array.isArray(record.argv) && prefix.every((part, index) => record.argv[index] === part)) {
+    offset = prefix.length;
+  }
+  try {
+    return command.length === offset + 6 && command[offset] === (launch.node ?? process.execPath) &&
+      command[offset + 1] === fileURLToPath(launch.runtime) && command[offset + 2] === "recover" &&
+      command[offset + 3] === launch.file && command[offset + 4] === launch.view && typeof command[offset + 5] === "string";
+  } catch { return false; }
 }
 
-function hasCurrentRoute(record, descriptor) {
+function sameStartupRecovery(record) {
+  return ownsStartupPlan(record) && record.recovery?.revision === startupRecovery?.revision &&
+    record.recovery?.last_attempt_ms === startupRecovery?.lastAttemptMs &&
+    JSON.stringify(record.recovery?.command) === JSON.stringify(startupRecovery?.command);
+}
+
+function sameStartupRoute(record, descriptor) {
+  const raw = record?.labels?.["herdr.rpc"];
+  if (!raw) return true;
   try {
-    const route = JSON.parse(record?.labels?.["herdr.rpc"] || "null");
-    return route?.owner === descriptor.owner && route?.session === descriptor.session;
+    const route = JSON.parse(raw);
+    return route?.owner === descriptor.owner && route?.session === descriptor.session &&
+      route?.socket === join(directory, "s") && route?.pid === child?.pid;
   } catch { return false; }
 }
 function startupCore(args, signal) {
@@ -317,9 +340,11 @@ async function publishStartupDescriptor() {
     const signal = startupSignal();
     const before = await startupCore(["get", launch.terminal, "--json"], signal);
     if (!ownsStartupPlan(before) || closing) return;
+    startupRecovery = { revision: before.recovery.revision, lastAttemptMs: before.recovery.last_attempt_ms,
+      command: [...before.recovery.command] };
     await startupCore(["label", launch.terminal, "--json", `herdr.rpc.startup=${JSON.stringify(startupDescriptor)}`], signal);
     const after = await startupCore(["get", launch.terminal, "--json"], signal);
-    if (!ownsStartupPlan(after) || after.labels?.["herdr.rpc.startup"] !== JSON.stringify(startupDescriptor)) {
+    if (!sameStartupRecovery(after) || after.labels?.["herdr.rpc.startup"] !== JSON.stringify(startupDescriptor)) {
       throw new Error("Core did not confirm the startup descriptor");
     }
   } catch (error) {
@@ -330,19 +355,23 @@ async function publishStartupDescriptor() {
 async function cancelStartup(socket, request) {
   const unavailable = () => socket.end('{"error":"The current Pi startup changed."}\n');
   const descriptor = startupDescriptor;
-  if (!descriptor || launch.headless || closing || returning || ready || routePublished || brokerLost || startupCancelPending ||
+  if (!descriptor || !startupRecovery || launch.headless || closing || returning || brokerLost || startupCancelPending ||
       request.terminal !== launch.terminal || request.plan !== descriptor.plan || request.owner !== descriptor.owner ||
       request.session !== descriptor.session || request.attempt !== descriptor.attempt) return unavailable();
   startupCancelPending = true;
-  try {
-    const record = await startupCore(["get", launch.terminal, "--json"], startupSignal());
-    if (!ownsStartupPlan(record) || record.labels?.["herdr.rpc.startup"] !== JSON.stringify(descriptor) ||
-        hasCurrentRoute(record, descriptor) || closing || returning || ready || routePublished || brokerLost ||
-        launch.sessionId !== descriptor.session || !sameSavedStartup(descriptor)) return unavailable();
-    socket.end('{"outcome":"switching"}\n');
-    void reopen("tui");
-  } catch { unavailable(); }
-  finally { startupCancelPending = false; }
+  let record;
+  try { record = await startupCore(["get", launch.terminal, "--json"], startupSignal()); }
+  catch { startupCancelPending = false; return unavailable(); }
+  if (!sameStartupRecovery(record) || record.labels?.["herdr.rpc.startup"] !== JSON.stringify(descriptor) ||
+      !sameStartupRoute(record, descriptor) || closing || returning || brokerLost ||
+      launch.sessionId !== descriptor.session || !sameSavedStartup(descriptor)) {
+    startupCancelPending = false;
+    return unavailable();
+  }
+  // Claim synchronously after the last Core check, before acknowledging the request.
+  void reopen("tui");
+  startupCancelPending = false;
+  socket.end('{"outcome":"switching"}\n');
 }
 // Pi reopens the last persisted entry as its leaf. Only an entry on that
 // branch proves that the operation's continuation will be visible.
