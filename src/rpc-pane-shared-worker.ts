@@ -334,9 +334,14 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
         await withAbort(Promise.race([run(async () => {
           attachment = createPaneAttachment({ fence, reattach: !wasInitial, journal, ui, mutations, live, proxies,
             lifecycle: {
-              start: (socket: string) => lifecycle.start(socket, pid),
+              start: async (socket: string) => {
+                await lifecycle.start(socket, pid);
+                // Registration and route publication succeeded. Pi history can be
+                // slow; a later disconnect starts a new bounded recovery attempt.
+                deadline = undefined;
+              },
               ready: async () => {
-                await lifecycle.ready(signal);
+                await lifecycle.ready(deadline ? signal : controller.signal);
                 if (!hookReady) { await hooks.ready(); hookReady = true; started(); }
                 deadline = undefined;
               }, status: lifecycle.status,
@@ -402,7 +407,7 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
         if (controller.signal.aborted || deadline?.aborted || code === "PANE_INCOMPATIBLE" || unrecoverable) throw error;
         const retryDelay = code === "PANE_REGISTRATION_REJECTED" ? rejectionDelay : REGISTRATION_RETRY_MIN_MS;
         if (code === "PANE_REGISTRATION_REJECTED") rejectionDelay = Math.min(rejectionDelay * 2, REGISTRATION_RETRY_MAX_MS);
-        await Promise.race([sleep(retryDelay, undefined, { signal }), fatal]);
+        await Promise.race([sleep(retryDelay, undefined, { signal: deadline ? signal : controller.signal }), fatal]);
       }
     }
   } catch (error) {
