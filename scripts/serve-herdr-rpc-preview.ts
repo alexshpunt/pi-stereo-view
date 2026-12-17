@@ -1510,6 +1510,12 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
                 const request = message.request as { action?: string; model?: string; sessionId?: string; generation?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
                   if (busy) throw new Error("Wait for Pi to finish before changing model");
+                  const model = modelList.find(item => modelKey(item) === request.model);
+                  if (!model) throw new Error("Unknown model");
+                  result = await rpc("set_model", { provider: model.provider, modelId: model.id });
+                  await refreshComposer();
+                } else if (request?.action === "scoped-model") {
+                  if (busy) throw new Error("Wait for Pi to finish before changing model");
                   if (!session || request.sessionId !== session.sessionId || typeof request.model !== "string" ||
                       typeof request.generation !== "string" || !/^[0-9a-f]{64}$/.test(request.generation)) throw new Error("Model catalogue is unavailable for this session.");
                   const selected = await requestModelCatalogue(session.sessionId, { model: request.model, generation: request.generation });

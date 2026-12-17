@@ -246,7 +246,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
       if (mode === "installed-broken") await writeFile(nextEntry, "this is not valid JavaScript!\n");
     }
     const catalogue = await client.request("model-catalogue", { session: before.child.session }) as { generation: string };
-    await client.request("control", { request: { action: "model", model: "teleport-fixture/thinking", sessionId: before.child.session, generation: catalogue.generation } });
+    await client.request("control", { request: { action: "scoped-model", model: "teleport-fixture/thinking", sessionId: before.child.session, generation: catalogue.generation } });
     await client.request("control", { request: { action: "thinking", level: "medium" } });
     await client.request("prompt", { message: "TELEPORT_TO_TARGET" });
     const operation = await until(async () => {

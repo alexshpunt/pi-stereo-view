@@ -673,7 +673,7 @@ it("reopens a single Pi RPC writer mid-stream and restores the same chronologica
     compare(withoutBrokerTextVersions(after), withoutBrokerTextVersions(await client.until(settled(8))));
     client.send({ op: "model-catalogue", rq: 39, session: owner.sessionId });
     const catalogue = await client.result(39) as { generation: string };
-    client.send({ op: "control", rq: 40, request: { action: "model", model: "rpc-preview-fixture/fixture-thinking", sessionId: owner.sessionId, generation: catalogue.generation } });
+    client.send({ op: "control", rq: 40, request: { action: "scoped-model", model: "rpc-preview-fixture/fixture-thinking", sessionId: owner.sessionId, generation: catalogue.generation } });
     expect(await client.result(40)).toEqual({ ok: true });
     client.send({ op: "control", rq: 41, request: { action: "thinking", level: "high" } });
     expect(await client.result(41)).toEqual({ ok: true });
@@ -752,7 +752,7 @@ it("rejects an oversized pasted draft without sending it or disconnecting the wr
     expect(copy).toMatchObject({ error: expect.any(String) });
     expect(copy).not.toHaveProperty("text");
     const catalogue = await client.request("model-catalogue", { session: sessionId }) as { generation: string };
-    expect(await client.request("control", { request: { action: "model", model: "rpc-preview-fixture/fixture-thinking", sessionId, generation: catalogue.generation } }))
+    expect(await client.request("control", { request: { action: "scoped-model", model: "rpc-preview-fixture/fixture-thinking", sessionId, generation: catalogue.generation } }))
       .toEqual({ ok: true });
     expect(await client.request("prompt", { message: SAVED_PROMPT })).not.toHaveProperty("error");
     await expect.poll(() => state).toMatchObject({

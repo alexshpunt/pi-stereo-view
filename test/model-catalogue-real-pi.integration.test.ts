@@ -93,9 +93,18 @@ class Client {
   }
   catalogue(session: string): Promise<Page> { return this.request({ op: "model-catalogue", session }); }
   select(session: string, generation: string, model: string) {
-    return this.request({ op: "control", request: { action: "model", sessionId: session, generation, model } });
+    return this.request({ op: "control", request: { action: "scoped-model", sessionId: session, generation, model } });
   }
 }
+
+it("preserves legacy model selection without catalogue tokens", async () => {
+  await withBroker([alpha], async client => {
+    expect(await client.request({ op: "control", request: { action: "model", model: beta } })).toMatchObject({ provider: "catalogue-fixture", id: "beta" });
+    expect(await client.currentModel()).toBe(beta);
+    expect(await client.request({ op: "control", request: { action: "model", model: "missing/model" } })).toHaveProperty("error");
+    expect(await client.currentModel()).toBe(beta);
+  });
+}, 90_000);
 
 it("uses the real Pi session scope for broker catalogue and model selection", async () => {
   let oldGeneration = "";
