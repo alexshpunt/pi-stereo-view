@@ -40,10 +40,53 @@ function setup(questions: Array<typeof first | typeof second> = [first, second],
     focusHandle: () => ({ focus: () => {}, is_focused: () => false }),
     fitHeight, fold: (open: boolean) => new Element("fold", [open]), icon: (name: string) => new Element("icon", [name]) };
   const draw = () => renderInHost(() => occupant.render("expanded", ctx) as Element);
-  return { controller, draw, calls };
+  return { controller, draw, calls, store };
 }
 
 describe("ask form in the peek", () => {
+  test("the pending ownership status occupies the footer only until ownership arrives", () => {
+    const { draw, controller, store } = setup();
+    const owners = (store as typeof store & { owners: Map<string, { owned: boolean }> }).owners;
+    controller.writable = () => owners.get("f1")?.owned === true;
+    expect(ids(draw().byId("rpc-ask-footer-f1-0-1"))).toContain("rpc-ask-status");
+    store.receive({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    expect(ids(draw().byId("rpc-ask-footer-f1-0-1"))).not.toContain("rpc-ask-status");
+  });
+
+  test("waits for the initial ownership status and remeasures before fitting, then responds to context changes", () => {
+    const heights: number[] = [];
+    const { draw, controller, store } = setup([first, second], height => heights.push(height));
+    const owners = (store as typeof store & { owners: Map<string, { owned: boolean }> }).owners;
+    controller.writable = () => owners.get("f1")?.owned === true;
+    let tree = draw();
+    const measure = (prefix: string, height: number) => {
+      const node = [...tree.walk()].find(item => String(item.identifier ?? "").startsWith(prefix) && item.handlers.has("on_size_change"));
+      if (!node) throw new Error(`Missing ${prefix}`);
+      node.fire("on_size_change", { width: 400, height });
+    };
+    const layout = (footer: number, context: number) => {
+      measure("rpc-ask-footer-", footer);
+      measure("rpc-ask-question-rest-", 200);
+      measure("rpc-ask-options-scroll-", 100);
+      measure("rpc-ask-options-content-", 150);
+      const reader = [...tree.walk()].find(item => String(item.identifier ?? "").startsWith("rpc-ask-context-reader-") && item.handlers.has("on_size_change"));
+      if (!reader) throw new Error("Missing context reader");
+      reader.fire("on_size_change", { width: 400, height: 80 });
+      const content = [...reader.walk()].find(item => String(item.identifier ?? "").endsWith("-content"));
+      if (!content) throw new Error("Missing context content");
+      content.fire("on_size_change", { width: 400, height: context });
+      return content;
+    };
+    layout(66, 200);
+    expect(heights).toEqual([]);
+    store.receive({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    tree = draw();
+    const content = layout(40, 200);
+    expect(heights).toEqual([589]);
+    content.fire("on_size_change", { width: 400, height: 300 });
+    expect(heights.at(-1)).toBe(689);
+  });
+
   test("reports natural form height instead of the clipped viewport height", () => {
     const heights: number[] = [];
     const { draw } = setup([first, second], height => heights.push(height));
