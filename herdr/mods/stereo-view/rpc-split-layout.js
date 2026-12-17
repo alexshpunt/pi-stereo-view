@@ -44,7 +44,7 @@ function parseState(value) {
 }
 
 /**
- * Read the preference for one pane, defaulting to the original split if
+ * Read the preference for one pane, defaulting to a collapsed History if
  * the pane has no saved state or the host does not provide storage.
  * @param {RpcSplitStorage | null | undefined} storage
  * @param {string | null | undefined} paneId
@@ -60,7 +60,7 @@ export function readRpcSplitState(storage, paneId) {
       }
     } catch { /* Invalid or unavailable storage does not prevent rendering. */ }
   }
-  return { open: true };
+  return { open: false };
 }
 
 /**
