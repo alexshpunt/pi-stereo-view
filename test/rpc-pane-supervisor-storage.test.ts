@@ -187,8 +187,10 @@ test("a headless child waits beyond the startup limit when the broker never beco
 test("non-shared headless startup retains its watchdog after route publication", async () => {
   await withHeadlessSupervisor(false, async ({ root, child, tick }) => {
     await tick(); await tick(); await tick();
-    await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow());
-    expect(root.exitCode !== null || root.signalCode !== null).toBe(true);
+    await vi.waitFor(() => {
+      expect(() => process.kill(child, 0)).toThrow();
+      expect(root.exitCode).toBe(1);
+    });
   }, false, "headless-ordinary");
 }, 15_000);
 

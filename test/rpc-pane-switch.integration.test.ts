@@ -508,7 +508,10 @@ describe.skipIf(process.platform !== "linux")("switching an App login-launched p
 
   it("falls back to the saved TUI without retrying a definitive readiness refusal", async () => {
     const current = await launch("normal", "tui", "cold", "refused");
-    expect(await current.assertTui()).toContain("Core could not confirm that GUI v2 was ready.");
+    expect(await current.assertTui()).toBe("Pi stopped. Opening the saved session in TUI…");
+    const diagnostics = readFileSync(join(current.dir, "herdr-orchestration/pane-recovery/t9.diagnostic.log"), "utf8")
+      .trim().split("\n").map(line => JSON.parse(line) as { source: string; message: string });
+    expect(diagnostics).toContainEqual(expect.objectContaining({ source: "pane-failure", message: "Core could not confirm that GUI v2 was ready." }));
     expect(current.readyRequests).toHaveLength(1);
   });
 
