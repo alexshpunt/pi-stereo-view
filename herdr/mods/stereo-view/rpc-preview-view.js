@@ -674,6 +674,7 @@ export class RpcPreviewView {
   loadingTarget() {
     const placement = props() ?? {};
     const pane = panes().find(item => item.pane === placement.pane);
+    if (placement.rpcStartupActionOwner === "app") return undefined;
     const terminal = terminals().find(item => item.address === pane?.terminal);
     let route;
     try { route = JSON.parse(terminal?.labels?.["herdr.rpc"] ?? "null"); } catch { return undefined; }
@@ -684,7 +685,7 @@ export class RpcPreviewView {
   }
 
   openLoadingInTui(target) {
-    if (this.loadingReturnPending || !target) return;
+    if (props()?.rpcStartupActionOwner === "app" || this.loadingReturnPending || !target) return;
     if (JSON.stringify(this.loadingTarget()) !== JSON.stringify(target)) {
       this.loadingReturnError = "The Pi pane changed. No switch was sent.";
       this.wake();
@@ -695,6 +696,11 @@ export class RpcPreviewView {
     this.wake();
     const request = JSON.stringify({ op: "return-tui-if-open", owner: target.owner, session: target.session });
     this.cx.spawn(async () => {
+      if (props()?.rpcStartupActionOwner === "app") {
+        this.loadingReturnPending = false;
+        this.wake();
+        return;
+      }
       try {
         const result = await exec("node", ["-e", RETURN_TUI_CLIENT, target.socket.slice(0, -1) + "e", request],
           { ...(target.machine ? { on: target.machine } : {}), timeout: 5000 });
@@ -4749,7 +4755,7 @@ export class RpcPreviewView {
         .on_action(NEXT_CONTROL, () => globalThis.window.focus_next())
         .on_action(PREVIOUS_CONTROL, () => globalThis.window.focus_prev())
         .child(paintRole(div(), this.metaRole()).text_color(t.muted).child(`Loading… ${seconds} s`))
-        .child(Button.new("rpc-loading-open-tui").role("button").accessibility_label("Open in TUI").track_focus(this.loadingReturnFocus).tab_stop(true).h(TOOL_HEIGHT).px(PART_GAP)
+        .when(props()?.rpcStartupActionOwner !== "app", el => el.child(Button.new("rpc-loading-open-tui").role("button").accessibility_label("Open in TUI").track_focus(this.loadingReturnFocus).tab_stop(true).h(TOOL_HEIGHT).px(PART_GAP)
           .border_1().border_color(t.accent + "00").focus_visible(el => el.border_color(t.accent))
           .disabled(!!this.loadingReturnPending || !target).cursor_pointer().hover(el => el.bg(t.hover))
           .on_key_down((event, cx) => {
@@ -4758,7 +4764,7 @@ export class RpcPreviewView {
               this.openLoadingInTui(target);
             }
           })
-          .on_click(() => this.openLoadingInTui(target)).child(this.loadingReturnPending ? "Opening TUI…" : "Open in TUI"))
+          .on_click(() => this.openLoadingInTui(target)).child(this.loadingReturnPending ? "Opening TUI…" : "Open in TUI")))
         .when(!!this.loadingReturnError, el => el.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.loadingReturnError)));
     }
     const app = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))

@@ -9,11 +9,13 @@ const state = vi.hoisted(() => ({
   terminal: { address: "machine/t1", state: "live", pid: 17, labels: { "herdr.rpc": JSON.stringify({ owner: 17, session: "session-1", socket: "/tmp/pi-rpc-preview-ABCDEF/s" }) } },
   exec: vi.fn(),
   machine: "machine",
+  actionOwner: undefined as string | undefined,
 }));
 vi.mock("herdr", async () => {
   const { host } = await import("./fixtures/rpc-gui-v2-renderer-host.ts");
-  return { ...host, props: () => ({ ...host.props(), terminal: "machine/t1", rpcOwner: 17, rpcSession: "session-1", rpcMachine: state.machine }),
+  return { ...host, props: () => ({ ...host.props(), terminal: "machine/t1", rpcOwner: 17, rpcSession: "session-1", rpcMachine: state.machine, rpcStartupActionOwner: state.actionOwner }),
     panes: () => [{ pane: host.props().pane, terminal: state.terminal.address }],
+    theme: () => ({ background: "#ffffff", foreground: "#111111", muted: "#777777", accent: "#444444", hover: "#eeeeee" }),
     terminals: () => [state.terminal], exec: state.exec };
 });
 
@@ -51,6 +53,35 @@ test("an explicit focus request reaches the loading action only for the active p
     view.takeFocus();
     expect(focus).toHaveBeenCalledOnce();
   } finally { view.close(); }
+});
+
+test("App ownership removes the loading control and blocks a previously captured callback", async () => {
+  const { view, drain } = fixture();
+  try {
+    const button = view.render().byId("rpc-loading-open-tui");
+    const focus = vi.fn();
+    view.loadingReturnFocus.focus = focus;
+    state.actionOwner = "app";
+    expect([...view.render().walk()].some(node => node.identifier === "rpc-loading-open-tui")).toBe(false);
+    view.canFocusDialog = () => true;
+    view.takeFocus();
+    expect(focus).not.toHaveBeenCalled();
+    state.exec.mockClear();
+    button.fire("on_click");
+    await drain();
+    expect(state.exec).not.toHaveBeenCalled();
+  } finally { state.actionOwner = undefined; view.close(); }
+});
+
+test("App ownership acquired before a queued return starts prevents dispatch", async () => {
+  const { view, drain } = fixture();
+  try {
+    state.exec.mockClear();
+    view.openLoadingInTui(view.loadingTarget());
+    state.actionOwner = "app";
+    await drain();
+    expect(state.exec).not.toHaveBeenCalled();
+  } finally { state.actionOwner = undefined; view.close(); }
 });
 
 test("the TUI action is unavailable without a matching live owner and route", () => {
