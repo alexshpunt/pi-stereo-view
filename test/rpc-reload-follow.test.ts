@@ -74,9 +74,10 @@ describe("following history across a hot reload", () => {
       const first = new RpcPreviewView(firstContext.context, () => firstBroker.stream, { get: () => undefined }, () => true);
       let restored: any;
       try {
+        first.render();
+        firstBroker.publish();
         const initial: Element = first.render();
         initial.byId("rpc-history-area").fire("on_size_change", { width: 1168, height: 500 });
-        firstBroker.publish();
         expect(first.chat.rows.length).toBeGreaterThan(0);
         expect(first.activity.rows.length).toBeGreaterThan(0);
         layout(first.chat, browsing === "chat" ? 200 : 400);

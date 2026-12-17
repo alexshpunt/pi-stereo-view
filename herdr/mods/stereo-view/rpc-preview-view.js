@@ -1924,13 +1924,27 @@ export class RpcPreviewView {
     this.scrollColumnTo(column, column.starts.at(-1), "follow-end");
   }
 
+  // Preserve measurements delivered before the first usable parent width; only
+  // the remaining estimates need replacing when that width becomes known.
+  reestimateInitialWidth() {
+    for (const column of this.visibleColumns()) {
+      const geometry = this.estimateGeometry(column);
+      column.measured = Float64Array.from(column.rows, (row, index) =>
+        column.initialPaintedRows?.has(row) ? column.measured[index] : this.estimate(row, column, geometry));
+      column.initialPaintedRows = undefined;
+      this.rebuildPositions(column);
+    }
+  }
+
   measure(column, row, height, revision = this.type.revision) {
     if (revision !== this.type.revision) return;
     const { rows, measured, index: indices, starts, scroll } = column;
     const index = indices.get(row.id);
     if (rows[index] !== row) return;
     const size = Math.ceil(height);
-    if (size <= 0 || measured[index] === size) return;
+    if (size <= 0) return;
+    if (!this.initialWidthEstablished) (column.initialPaintedRows ??= new WeakSet()).add(row);
+    if (measured[index] === size) return;
     const offset = column.pendingScroll && column.scrollTarget !== undefined ? column.scrollTarget : scroll.offset().y;
     const shift = starts[index + 1] <= offset ? size - measured[index] : 0;
     // A native TextView may report its empty first layout before shaping the
@@ -4750,6 +4764,17 @@ export class RpcPreviewView {
       const seconds = Math.max(0, Math.floor((Date.now() - this.loadingStartedAt) / 1000));
       const target = this.loadingTarget();
       return this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
+        .on_size_change(size => {
+          // Once the history area has measured, an older loading frame must not
+          // replace its geometry or discard row measurements from native paint.
+          if (!this.loading() && this.historyAreaMeasured) return;
+          const width = size.width / this.type.zoom;
+          if (this.width === width) return;
+          this.width = width;
+          this.reestimateInitialWidth();
+          if (width > 0) this.initialWidthEstablished = true;
+          this.wake();
+        })
         .items_center().justify_center().gap(GAP)
         .key_context(PREVIEW_TAB_CONTEXT)
         .on_action(NEXT_CONTROL, () => globalThis.window.focus_next())
@@ -4808,13 +4833,20 @@ export class RpcPreviewView {
       .on_size_change(size => {
         const zoom = this.type.zoom;
         const width = size.width / zoom, height = size.height / zoom;
+        if (width > 0) this.historyAreaMeasured = true;
         if (this.width === width && this.height === height) return;
         this.clearTurnHover();
         if (this.width !== width) this.drag = undefined;
+        const initialWidth = !this.initialWidthEstablished && width > 0;
         this.width = width;
         this.height = height;
-        for (const column of this.visibleColumns()) {
-          if (column.anchor) this.rebuildPositions(column);
+        if (initialWidth) {
+          this.reestimateInitialWidth();
+          this.initialWidthEstablished = true;
+        } else {
+          for (const column of this.visibleColumns()) {
+            if (column.anchor) this.rebuildPositions(column);
+          }
         }
         this.wake();
       });

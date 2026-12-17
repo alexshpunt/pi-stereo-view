@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 // @ts-expect-error The native mod ships as JavaScript.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
-import { viewContext } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
 vi.mock("gpui-base", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).base);
@@ -36,6 +36,49 @@ test("the initial view stays loading until startup history arrives", () => {
     view.historyWindow = { sessionId: "session-1" };
     expect(view.loading()).toBe(false);
   } finally { view.close(); }
+});
+
+test("loading measures early rows without overriding mounted history geometry", () => {
+  vi.stubGlobal("window", windowHost);
+  let receive = (_line: string) => {};
+  const stream = { onLine(fn: typeof receive) { receive = fn; }, onExit() {}, write() {}, kill() {} };
+  const view = new RpcPreviewView(viewContext(), () => stream, new Map(), () => true);
+  try {
+    const loading = view.render();
+    expect([...loading.walk()].some((node: { identifier: unknown }) => node.identifier === "rpc-history-area")).toBe(false);
+    const row = { id: "long-reasoning", kind: "reasoning", text: "Reasoning text ".repeat(150), streaming: true, turn: 1 };
+    receive(JSON.stringify({ type: "reset" }));
+    receive(JSON.stringify({ type: "rows", at: 0, rows: [row] }));
+    receive(JSON.stringify({ type: "ready", count: 1, composer: { writable: false } }));
+    const column = view.activity;
+    const index = column.index.get(row.id);
+    const zeroWidthEstimate = column.measured[index];
+    loading.fire("on_size_change", { width: 1168 * view.type.zoom, height: 800 * view.type.zoom });
+    const expected = view.estimate(column.rows[index], column, view.estimateGeometry(column));
+    expect(view.width).toBe(1168);
+    expect(view.height).toBe(0);
+    expect(zeroWidthEstimate).not.toBe(expected);
+    expect(column.measured[index]).toBe(expected);
+    receive(JSON.stringify({ type: "ready", count: 1, composer: { writable: true },
+      history: { sessionId: "session-1", branch: 1, start: 0, total: 0, sourceCount: 0, before: null } }));
+    const history = view.render().byId("rpc-history-area");
+    expect(column.measured[index]).toBe(expected);
+    // A queued loading measurement is still useful until the history area measures.
+    loading.fire("on_size_change", { width: 900 * view.type.zoom, height: 400 * view.type.zoom });
+    expect(view.width).toBe(900);
+    expect(view.height).toBe(0);
+    expect(column.measured[index]).toBe(view.estimate(column.rows[index], column, view.estimateGeometry(column)));
+    loading.fire("on_size_change", { width: 1168 * view.type.zoom, height: 800 * view.type.zoom });
+    expect(column.measured[index]).toBe(expected);
+    history.fire("on_size_change", { width: 1168 * view.type.zoom, height: 800 * view.type.zoom });
+    const painted = Math.ceil(expected) + 17;
+    view.measure(column, column.rows[index], painted);
+    expect(column.measured[index]).toBe(painted);
+    loading.fire("on_size_change", { width: 900 * view.type.zoom, height: 400 * view.type.zoom });
+    expect(view.width).toBe(1168);
+    expect(view.height).toBe(800);
+    expect(column.measured[index]).toBe(painted);
+  } finally { view.close(); vi.unstubAllGlobals(); }
 });
 
 test("an explicit focus request reaches the loading action only for the active pane", () => {
@@ -151,4 +194,52 @@ test("an unconfirmed TUI switch is not replayed", async () => {
     await drain();
     expect(state.exec).toHaveBeenCalledTimes(1);
   } finally { view.close(); }
+});
+
+function readyWithoutLoadingMeasurement() {
+  vi.stubGlobal("window", windowHost);
+  let receive = (_line: string) => {};
+  const stream = { onLine(fn: typeof receive) { receive = fn; }, onExit() {}, write() {}, kill() {} };
+  const view = new RpcPreviewView(viewContext(), () => stream, new Map(), () => true);
+  const loading = view.render();
+  const row = { id: "long-reasoning", kind: "reasoning", text: "Reasoning text ".repeat(150), streaming: true, turn: 1 };
+  for (const packet of [{ type: "reset" }, { type: "rows", at: 0, rows: [row] },
+    { type: "ready", count: 1, history: { sessionId: "session-1", branch: 1, start: 0, total: 1, before: null } }]) receive(JSON.stringify(packet));
+  const column = view.activity;
+  const index = column.index.get(row.id);
+  const history = view.render().byId("rpc-history-area");
+  return { view, loading, history, column, index };
+}
+
+test("first history-area width replaces estimates made with no layout width", () => {
+  const { view, loading, history, column, index } = readyWithoutLoadingMeasurement();
+  try {
+    const before = column.measured[index];
+    expect(view.width).toBe(0);
+    history.fire("on_size_change", { width: 1168 * view.type.zoom, height: 800 * view.type.zoom });
+    const expected = view.estimate(column.rows[index], column, view.estimateGeometry(column));
+    expect(view.width).toBe(1168);
+    expect(before).not.toBe(expected);
+    expect(column.measured[index]).toBe(expected);
+    loading.fire("on_size_change", { width: 900 * view.type.zoom, height: 400 * view.type.zoom });
+    expect(view.width).toBe(1168);
+    expect(column.measured[index]).toBe(expected);
+    const painted = Math.ceil(expected) + 17;
+    view.measure(column, column.rows[index], painted);
+    history.fire("on_size_change", { width: 900 * view.type.zoom, height: 800 * view.type.zoom });
+    expect(view.width).toBe(900);
+    expect(column.measured[index]).toBe(painted);
+  } finally { view.close(); vi.unstubAllGlobals(); }
+});
+
+test("first history-area width preserves a pre-existing row measurement", () => {
+  const { view, history, column, index } = readyWithoutLoadingMeasurement();
+  try {
+    // Synthetic ordering: directly emulate a native row measurement before its parent size callback.
+    view.measure(column, column.rows[index], 777);
+    expect(column.measured[index]).toBe(777);
+    history.fire("on_size_change", { width: 1168 * view.type.zoom, height: 800 * view.type.zoom });
+    expect(view.width).toBe(1168);
+    expect(column.measured[index]).toBe(777);
+  } finally { view.close(); vi.unstubAllGlobals(); }
 });

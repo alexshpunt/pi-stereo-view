@@ -285,6 +285,7 @@ let appTerminals: { address: string; state: string }[] = [];
 export function setAppTerminals(value: typeof appTerminals = []) { appTerminals = value; }
 
 export const host = {
+  panes: () => [],
   terminals: () => appTerminals,
   props: () => ({ view: "gui-v2", pane, rpcSocket: "/tmp/pi-rpc-preview-ABCDEF/s", rpcViewResults: rpcMountHost.version, rpcMachine: rpcMountHost.machine }),
   checking: () => rpcMountHost.checking === true,

@@ -102,7 +102,7 @@ function brokerFor(rows: HistoryRow[], completeHistory = false) {
       send({ type: "reset" });
       send({ type: "rows", at: 0, rows: rows.map(wireRow) });
       send({ type: "ready", count: rows.length, display, composer: { writable: true },
-        ...(completeHistory ? { history: { sessionId: "fixture", branch: 1, start: 0, total: rows.length, before: null } } : {}) });
+        history: { sessionId: "fixture", branch: 1, start: 0, total: rows.length, before: null } });
     },
     lose: () => disconnect({ error: "fixture disconnect" }),
     async drain() {
@@ -118,10 +118,12 @@ function renderSession(theme: keyof typeof themes, activityWidth: number, rows =
   const cachedImages = { get: (id: string) => `fixture-cache/${id}.png` };
   const view = new RpcPreviewView(viewContext(), () => broker.stream, cachedImages, () => true);
   const draw = (): Element => renderInHost(() => view.render());
-  const tree = draw();
+  const loading = draw();
   const zoom = view.type.zoom;
-  tree.byId("rpc-history-area").fire("on_size_change", { width: (paneWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
+  loading.fire("on_size_change", { width: (paneWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
   broker.publish();
+  const tree = draw();
+  tree.byId("rpc-history-area").fire("on_size_change", { width: (paneWidth + dividerWidth + activityWidth) * zoom, height: viewHeight * zoom });
   return { rows, view, draw, send: broker.send, diagnostics: broker.diagnostics, syncVisible: () => view.syncVisible(), drain: broker.drain, close: () => { view.close(); broker.close(); } };
 }
 
@@ -245,7 +247,7 @@ test.each([
   ];
   const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
   try {
-    view.updateRows(rows, true, undefined, view.composerState, undefined, { ...display, openedWorkView: "whole" }, undefined, undefined);
+    view.updateRows(rows, true, undefined, view.composerState, undefined, { ...display, openedWorkView: "whole" }, view.historyWindow, undefined);
     syncVisible();
     open(draw(), "chat-work-work:human");
     const lane = (tree: Element) => [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === laneId)!;
@@ -366,7 +368,7 @@ test.each([
   let now = 1000;
   clock.mockImplementation(() => now);
   try {
-    view.updateRows(rows, live, undefined, view.composerState, undefined, { ...display, openedWorkView: "whole" }, undefined, undefined);
+    view.updateRows(rows, live, undefined, view.composerState, undefined, { ...display, openedWorkView: "whole" }, view.historyWindow, undefined);
     syncVisible();
     const work = view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts[0];
     expect(work.label).toBe(label);
@@ -392,7 +394,7 @@ test.each([false, true])("question card remains a full-width row after the work 
   try {
     view.askCards.set("flow-1", { flowId: "flow-1", toolCallId: "call-1", title: "Greenhouse plans", questions: [{}] });
     if (answered) view.asks.closed.set("flow-1", { outcome: "answered" });
-    view.updateRows(rows, !answered, undefined, view.composerState, undefined, display, undefined, undefined);
+    view.updateRows(rows, !answered, undefined, view.composerState, undefined, display, view.historyWindow, undefined);
     syncVisible();
     const row = view.chat.rows.find((entry: { id: string }) => entry.id === "agent:human");
     const tree = view.row(view.chat, row, themes.Paper) as Element;
@@ -495,7 +497,7 @@ test.each(["Paper", "Ink"] as const)("nested Worked rows share the hover action 
   ];
   const { view, draw, syncVisible, close } = renderSession(theme, 520, []);
   try {
-    view.updateRows(rows, true, undefined, view.composerState, undefined, { ...display, showTimestamps: true, openedWorkView: "whole" }, undefined, undefined);
+    view.updateRows(rows, true, undefined, view.composerState, undefined, { ...display, showTimestamps: true, openedWorkView: "whole" }, view.historyWindow, undefined);
     syncVisible();
     open(draw(), "chat-work-work:human");
     const path = (node: Element, id: string): Element[] | undefined => {
@@ -739,7 +741,7 @@ test("a live work cut keeps both groups independent and repeats the waiting tool
   const incoming = { id: "incoming", kind: "user", text: '<hc from="t9 reviewer">Update</hc>', timestamp: time + 180_000, turn: 2 };
   const { view, syncVisible, close } = renderSession("Paper", 520, []);
   const publish = (rows: object[]) => {
-    view.updateRows(rows, true, undefined, view.composerState, undefined, display, undefined, undefined);
+    view.updateRows(rows, true, undefined, view.composerState, undefined, display, view.historyWindow, undefined);
     syncVisible();
   };
   try {
@@ -898,7 +900,7 @@ test("keeps Chat rows unchanged when History is hidden and shown", () => {
   ];
   const { view, draw, syncVisible, close } = renderSession("Paper", 520, []);
   try {
-    view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     syncVisible();
     const ids = (column: { rows: { id: string }[] }) => column.rows.map(row => row.id);
     expect(ids(view.activity)).toEqual(expect.arrayContaining(["tool", "ask", "thought", "delivery", "follow.send-receipt"]));
@@ -932,7 +934,7 @@ test.each([
   const user = { id: "human", kind: "user", text: "Start work", turn: 1 };
   const thought = { id: "thought", kind: "reasoning", text: "Consider the result", streaming: false, timestamp: 1000, turn: 1 };
   const publish = (rows: object[], busy: boolean) => {
-    view.updateRows(rows, busy, undefined, view.composerState, undefined, { ...display, openedWorkView }, undefined, undefined);
+    view.updateRows(rows, busy, undefined, view.composerState, undefined, { ...display, openedWorkView }, view.historyWindow, undefined);
     syncVisible();
   };
   const expanded = () => String(draw().byId("chat-work-work:human").styles.get("accessibility_label")?.[0]).endsWith("expanded");
@@ -949,10 +951,10 @@ test("a manually collapsed live group stays collapsed as work arrives", () => {
   const user = { id: "human", kind: "user", text: "Start", turn: 1 };
   const thought = { id: "thought", kind: "reasoning", text: "Working", streaming: true, turn: 1 };
   try {
-    view.updateRows([user, thought], true, undefined, view.composerState, undefined, display, undefined, undefined);
+    view.updateRows([user, thought], true, undefined, view.composerState, undefined, display, view.historyWindow, undefined);
     syncVisible();
     open(draw(), "chat-work-work:human");
-    view.updateRows([user, { ...thought, text: "Still working" }], true, undefined, view.composerState, undefined, display, undefined, undefined);
+    view.updateRows([user, { ...thought, text: "Still working" }], true, undefined, view.composerState, undefined, display, view.historyWindow, undefined);
     syncVisible();
     expect(view.workOpen(view.chat.rows.find((row: { id: string }) => row.id === "agent:human").chatParts[0])).toBe(false);
   } finally { close(); }
@@ -964,7 +966,7 @@ test("opening one work group survives re-projection without opening another", ()
   const reply = { id: "reply", kind: "assistant", text: "First result", timestamp: 3000, turn: 1 };
   const tool = { id: "tool", kind: "tool", name: "read", status: "completed", args: {}, startedAt: 4000, turn: 1 };
   const publish = (rows: object[]) => {
-    view.updateRows(rows, false, undefined, view.composerState, undefined, display, undefined, undefined);
+    view.updateRows(rows, false, undefined, view.composerState, undefined, display, view.historyWindow, undefined);
     syncVisible();
   };
   const state = (id: string) => String(draw().byId(`chat-work-work:${id}`).styles.get("accessibility_label")?.[0]);
@@ -1254,7 +1256,7 @@ test.each(["chat", "activity"])("%s streaming updates do not start a timer-drive
       { id: "tool", kind: "tool", turn: 1, name: "read", text: "Working" },
     ];
     view.historyWindow = undefined;
-    view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
     expect(timers).toHaveLength(0);
     expect(requests).toHaveLength(0);
@@ -1269,7 +1271,7 @@ test.each([false, true])("feed fades follow each column's jump control without c
         { id: "human", kind: "user", turn: 1, text: "Start work" },
         { id: "tool", kind: "tool", turn: 1, name: "read", text: "Working" },
         { id: "pending", kind: "user", text: "Queued message", pendingSend: { mode: "steer", state: "queued" } },
-      ], true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+      ], true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     }
     view.composerMissing = true;
     syncVisible();
@@ -1418,7 +1420,7 @@ test.each(["Paper", "Ink"] as const)("the floating composer clears the last repl
     measureComposer(72);
     const streaming = inspect();
     view.updateRows(rows.map(row => row.id === "reply" ? { ...row, streaming: false } : row),
-      true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+      true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     const settled = inspect();
     expect(settled.clearance).toBe(streaming.clearance);
     measureComposer(152);
@@ -1434,7 +1436,7 @@ test("queued preview layout settles while the image loads and becomes ready", ()
       input: { value: () => "" }, syncRpcDraft() {}, render() {}, closeRpc() {} };
     const pending = { id: "pending-preview", kind: "user", text: "Queued", pendingSend: { mode: "steer", state: "queued" } };
     const row = { ...pending, queuedPreviews: [{ name: "fixture.png", source: "/fixture.png" }] };
-    view.updateRows([row], true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    view.updateRows([row], true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     const column = view.chat;
     const geometry = view.estimateGeometry(column);
     const baseline = view.estimate(pending, column, geometry);
@@ -1473,7 +1475,7 @@ test("a failed row paint is isolated and reported once while other rows render",
     view.composer = { preview: () => ({ state: "loading" }), input: { value: () => "" },
       syncRpcDraft() {}, render() {}, closeRpc() {} };
     view.updateRows([queued, { id: "good-row", kind: "user", text: "Still visible" }], true,
-      undefined, view.composerState, undefined, view.display, undefined, undefined);
+      undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     view.composer.preview = () => { throw new Error("fixture preview failure"); };
     for (let frame = 0; frame < 5; frame++) expect(draw().byId("rpc-turn-part-good-row")).toBeDefined();
     expect(diagnostics).toHaveLength(1);
@@ -1518,7 +1520,7 @@ test("plain queued rows settle after measurement", () => {
   const { view, draw, close } = renderSession("Paper", 520, []);
   try {
     view.updateRows([{ id: "pending", kind: "user", text: "Queued", pendingSend: { mode: "steer", state: "queued" } }],
-      true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+      true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     const column = view.chat;
     const index = column.index.get("pending");
     const row = column.rows[index];
@@ -1566,7 +1568,7 @@ test("agent deliveries appear in work and Activity while user sends stay in Chat
     const before = { id: "before", kind: "tool", turn: 1, name: "read", text: "before" };
     const queuedAgent = { id: "agent-pending", kind: "user", text: envelope, pendingSend: { mode: "steer", state: "queued" } };
     const followUp = { id: "follow-pending", kind: "user", text: "My follow-up", pendingSend: { mode: "followUp", state: "queued" } };
-    const publish = (rows: object[]) => view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, undefined, undefined);
+    const publish = (rows: object[]) => view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     const ids = (column: { rows: { id: string }[] }) => column.rows.map(row => row.id);
 
     publish([user, before, queuedAgent, followUp]);
@@ -1644,6 +1646,17 @@ function mountFixture() {
   };
 }
 
+test("history area appears after the first history snapshot", () => {
+  setHostTheme(themes.Paper, 520);
+  const broker = brokerFor([]);
+  const view = new RpcPreviewView(viewContext(), () => broker.stream, { get: () => undefined }, () => true);
+  try {
+    expect([...view.render().walk()].some((node: Element) => node.identifier === "rpc-history-area")).toBe(false);
+    broker.publish();
+    expect(view.render().byId("rpc-history-area")).toBeDefined();
+  } finally { view.close(); broker.close(); }
+});
+
 test("renders startup and saved messages together in Chat", async () => {
   const fixture = renderSession("Paper", 520, savedRows(), true);
   try {
@@ -1659,8 +1672,8 @@ test("reports one mount proof per live snapshot and revokes it on disconnect", (
   const ready = (connected: boolean) => ({ name: "pane.view_result", args: { outcome: "ready", connected } });
   try {
     fixture.paint();
-    fixture.measure(640, 0);
     fixture.publish();
+    fixture.measure(640, 0);
     fixture.paint();
     expect(rpcMountCommands).toEqual([]);
 
@@ -1689,8 +1702,9 @@ test.each([{}, { version: 3, checking: true }])("is silent on an older or checki
   setRpcMountHost(options);
   const fixture = mountFixture();
   try {
-    fixture.measure(640, 400);
+    fixture.paint();
     fixture.publish();
+    fixture.measure(640, 400);
     fixture.paint();
     fixture.lose();
     expect(rpcMountCommands).toEqual([]);

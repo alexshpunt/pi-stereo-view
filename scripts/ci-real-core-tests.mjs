@@ -8,7 +8,7 @@ import { basename, join } from "node:path";
 const expected = new Map([
   ["rpc-pane-attach.integration.test.ts", 2],
   ["rpc-pane-incompatible-registration.integration.test.ts", 2],
-  ["rpc-headless-startup-notice.integration.test.ts", 1],
+  ["rpc-headless-startup-notice.integration.test.ts", 2],
   ["rpc-gui-v2-core-history.integration.test.ts", 1],
   ["rpc-gui-v2-full-history.integration.test.ts", 1],
 ]);

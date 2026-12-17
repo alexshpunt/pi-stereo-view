@@ -134,9 +134,13 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     view = new RpcPreviewView(context, () => relay(socket), { get: () => undefined }, () => true);
     const chat = view.chat;
     const scroll = scrollHandle(chat);
+    view.render().fire("on_size_change", { width: 1168 * view.type.zoom, height: viewport * view.type.zoom });
+    await vi.waitFor(() => {
+      expect(view!.ready).toBe(true);
+      expect(view!.historyWindow).toBeDefined();
+    }, { timeout: 30_000 });
     const tree = view.render();
     tree.byId("rpc-history-area").fire("on_size_change", { width: 1168 * view.type.zoom, height: viewport * view.type.zoom });
-    await vi.waitFor(() => expect(view!.ready).toBe(true), { timeout: 30_000 });
     // HistoryAll loads the entire source in the background, including the long
     // Activity-only run between Chat messages. Check every fixture entry rather
     // than expecting the removed per-column paging gutters.
