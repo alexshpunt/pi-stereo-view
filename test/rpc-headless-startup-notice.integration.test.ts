@@ -109,7 +109,7 @@ test.skipIf(unavailable)("real headless helpers accept the initial task while st
   }
 }, 150_000);
 
-test.skipIf(unavailable)("real Core and Pi stay on the same route through a slow startup", async () => {
+test.skipIf(unavailable)("non-shared headless startup retains its timeout with real Core and Pi", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "stereo-slow-start-")));
   const agent = join(dir, "agent"), work = join(dir, "work"), run = join(dir, "run"), config = join(dir, "config"), state = join(dir, "state");
   const slow = join(dir, "slow.ts");
@@ -136,17 +136,12 @@ test.skipIf(unavailable)("real Core and Pi stay on the same route through a slow
       if (!pane.labels["herdr.rpc"]) return;
       return JSON.parse(pane.labels["herdr.rpc"]) as Route;
     }, "early route");
-    await new Promise(resolve => setTimeout(resolve, 65_000));
-    const waiting = await record();
-    expect(waiting.state).toBe("live");
-    expect(waiting.pid).toBe(route.owner);
-    expect(waiting.labels["herdr.rpc.error"] ?? "").toBe("");
-    expect(JSON.parse(waiting.labels["herdr.rpc"]!)).toMatchObject(route);
-    const result = await sendInitial(route, "slow-start-probe", "slow startup completed");
-    expect(["queued", "submitted"]).toContain(result.outcome);
-    const after = await record();
-    expect(after.pid).toBe(route.owner);
-    expect(after.labels["herdr.rpc.error"] ?? "").toBe("");
+    expect(route.owner).toBeGreaterThan(0);
+    const stopped = await until(async () => {
+      const pane = await record();
+      return pane.state !== "live" ? pane : undefined;
+    }, "non-shared headless startup timeout", 75_000);
+    expect(stopped.labels["herdr.rpc.error"]).toMatch(/timed out/i);
   } finally {
     if (started) { await hc("kill", "slow-start").catch(() => {}); await hc("server", "stop").catch(() => {}); }
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

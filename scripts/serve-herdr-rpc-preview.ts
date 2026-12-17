@@ -448,7 +448,10 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       const response = pending.wait(id, type, timeout === null || timeout === 0 ? null : timeout ?? WAIT_LIMIT_MS);
       pi.stdin.write(JSON.stringify({ type, id, ...fields }) + "\n", error => {
         // A broken pipe can precede child exit; release even an unlimited startup wait.
-        if (error) pending.respond(id, { success: false, error: error.message });
+        if (error) {
+          if (!attached && (pi.exitCode !== null || pi.signalCode !== null)) startupFault ??= new RpcPaneStartupError("exited");
+          pending.respond(id, { success: false, error: error.message });
+        }
       });
       return response;
     });

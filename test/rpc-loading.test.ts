@@ -11,7 +11,8 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("herdr", async () => {
   const { host } = await import("./fixtures/rpc-gui-v2-renderer-host.ts");
-  return { ...host, panes: () => [{ pane: host.props().pane, terminal: state.terminal.address }],
+  return { ...host, props: () => ({ ...host.props(), terminal: "machine/t1", rpcOwner: 17, rpcSession: "session-1" }),
+    panes: () => [{ pane: host.props().pane, terminal: state.terminal.address }],
     terminals: () => [state.terminal], exec: state.exec };
 });
 
@@ -46,6 +47,17 @@ test("the TUI action is unavailable without a matching live owner and route", ()
   } finally {
     state.terminal.state = "live";
     state.terminal.pid = 17;
+    view.close();
+  }
+});
+
+test("a replacement session cannot enable a new action for stale App props", () => {
+  const { view } = fixture();
+  try {
+    state.terminal.labels["herdr.rpc"] = JSON.stringify({ owner: 17, session: "replacement", socket: "/tmp/pi-rpc-preview-ABCDEF/s" });
+    expect(view.loadingTarget()).toBeUndefined();
+  } finally {
+    state.terminal.labels["herdr.rpc"] = JSON.stringify({ owner: 17, session: "session-1", socket: "/tmp/pi-rpc-preview-ABCDEF/s" });
     view.close();
   }
 });

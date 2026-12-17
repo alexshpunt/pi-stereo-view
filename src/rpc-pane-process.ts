@@ -70,6 +70,10 @@ export class RpcPaneProcess extends EventEmitter {
         });
         break;
       case "pi-written": {
+        if (message.error && (message.code != null || message.signal != null)) {
+          this.exitCode = message.code ?? null;
+          this.signalCode = message.signal ?? null;
+        }
         const done = this.written;
         this.written = undefined;
         done?.(message.error ? new Error(message.error) : null);

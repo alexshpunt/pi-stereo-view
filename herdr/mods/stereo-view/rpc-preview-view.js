@@ -677,7 +677,8 @@ export class RpcPreviewView {
     const terminal = terminals().find(item => item.address === pane?.terminal);
     let route;
     try { route = JSON.parse(terminal?.labels?.["herdr.rpc"] ?? "null"); } catch { return undefined; }
-    if (terminal?.state !== "live" || route?.owner !== terminal.pid || route?.socket !== placement.rpcSocket ||
+    if (terminal?.state !== "live" || terminal.address !== placement.terminal || route?.owner !== terminal.pid ||
+        route?.owner !== placement.rpcOwner || route?.session !== placement.rpcSession || route?.socket !== placement.rpcSocket ||
         typeof route?.session !== "string" || !/^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/.test(route.socket)) return undefined;
     return { terminal: terminal.address, machine: placement.rpcMachine, owner: route.owner, session: route.session, socket: route.socket };
   }

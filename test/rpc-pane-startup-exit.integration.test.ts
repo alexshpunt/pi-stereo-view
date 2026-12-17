@@ -25,7 +25,7 @@ describe("RPC pane startup", () => {
       if (message.type === "pi-input") {
         child.stdin.write(message.chunk!, error => {
           inputFailed = !!error;
-          port2.postMessage({ type: "pi-written", childId: message.childId, error: error?.message });
+          port2.postMessage({ type: "pi-written", childId: message.childId, error: error?.message, code, signal });
           setImmediate(() => port2.postMessage({ type: "pi-closed", childId: message.childId, code, signal }));
         });
       }

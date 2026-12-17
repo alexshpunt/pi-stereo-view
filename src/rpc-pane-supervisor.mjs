@@ -532,7 +532,9 @@ function handle(message) {
     case "pi-input":
       if (child && message.childId === childId) {
         const id = childId;
-        child.stdin.write(message.chunk, error => toBroker({ type: "pi-written", childId: id, error: error?.message }));
+        const target = child;
+        target.stdin.write(message.chunk, error => toBroker({ type: "pi-written", childId: id, error: error?.message,
+          ...(error ? { code: target.exitCode, signal: target.signalCode } : {}) }));
       }
       break;
     case "pi-drained":
