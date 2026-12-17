@@ -46,7 +46,7 @@ async function request(escape: string, value: object) {
 
 async function withHeadlessSupervisor(ready: boolean, check: (fixture: {
   root: ChildProcess; child: number; escape: string; tick(): Promise<void>; next(): Promise<string>; waitLabels(): Promise<string[]>;
-}) => Promise<void>, storageWait = true, mode: "headless" | "shared" | "ordinary" = "headless") {
+}) => Promise<void>, storageWait = true, mode: "headless" | "headless-ordinary" | "shared" | "ordinary" = "headless") {
   // Shared spool admission intentionally rejects tmpfs. The checkout filesystem is used instead of /tmp.
   const dir = await mkdtemp(join(process.cwd(), ".stereo-storage-test-"));
   let root: ChildProcess | undefined;
@@ -61,6 +61,7 @@ export function serveSharedPane(_file, directory, _spool, port) {
   port.postMessage({ type: "shared-started" });
   if (${JSON.stringify(storageWait)}) port.postMessage({ type: "storage-wait", reason: ${JSON.stringify(storageReason)} });
   port.postMessage({ type: "startup-phase", phase: 1, label: "starting the test worker", writer: true });
+  if (${JSON.stringify(mode === "headless-ordinary")}) port.postMessage({ type: "route-published" });
   if (${JSON.stringify(ready)}) port.postMessage({ type: "ready" });
   port.on("message", message => {
     if (message.type === "pi-spawned") process.stdout.write(JSON.stringify({ child: message.pid, escape: directory + "/e" }) + "\\n");
@@ -78,13 +79,13 @@ export function serveSharedPane(_file, directory, _spool, port) {
 `);
     const planFile = join(dir, "plan.json");
     const plan = { version: 2, cwd: dir, lock: join(dir, "lock"), entry: broker, sessionFile: join(dir, "session"),
-      args: [], hc, terminal: "isolated", headless: mode === "headless" };
+      args: [], hc, terminal: "isolated", headless: mode === "headless" || mode === "headless-ordinary" };
     await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
     root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + stagedSupervisorSource(), "--", JSON.stringify({
       ...plan, runtime: pathToFileURL(broker).href, sharedRuntime: pathToFileURL(broker).href,
-      file: planFile, view: mode === "headless" ? "headless" : "gui-v2", fence: "", sessionId: "session",
-      sharedBroker: mode !== "ordinary",
-    })], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PI_STEREO_SHARED_BROKER: mode === "ordinary" ? "0" : "1" } });
+      file: planFile, view: plan.headless ? "headless" : "gui-v2", fence: "", sessionId: "session",
+      sharedBroker: mode !== "ordinary" && mode !== "headless-ordinary",
+    })], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PI_STEREO_SHARED_BROKER: mode === "ordinary" || mode === "headless-ordinary" ? "0" : "1" } });
     let stderr = "";
     root.stderr!.on("data", chunk => { stderr += String(chunk); });
     const lines = createInterface({ input: root.stdout! })[Symbol.asyncIterator]();
@@ -183,6 +184,14 @@ test("a headless child waits beyond the startup limit when the broker never beco
     expect(root.exitCode).toBeNull();
   }, false);
 }, 15_000);
+test("non-shared headless startup retains its watchdog after route publication", async () => {
+  await withHeadlessSupervisor(false, async ({ root, child, tick }) => {
+    await tick(); await tick(); await tick();
+    await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow());
+    expect(root.exitCode !== null || root.signalCode !== null).toBe(true);
+  }, false, "headless-ordinary");
+}, 15_000);
+
 test.each(["ordinary", "shared"] as const)("a %s GUI startup remains alive beyond the previous deadline", async mode => {
   await withHeadlessSupervisor(false, async ({ root, child, tick }) => {
     await tick();
