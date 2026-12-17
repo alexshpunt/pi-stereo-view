@@ -323,11 +323,18 @@ function sameStartupRecovery(record) {
 function sameStartupRoute(record, descriptor) {
   const raw = record?.labels?.["herdr.rpc"];
   if (raw === undefined || raw === "") return true;
-  if (typeof raw !== "string" || !Number.isSafeInteger(child?.pid) || child.pid <= 0) return false;
+  if (typeof raw !== "string") return false;
   try {
     const route = JSON.parse(raw);
-    return route?.owner === descriptor.owner && route?.session === descriptor.session &&
-      route?.socket === join(directory, "s") && route?.pid === child.pid;
+    if (!route || typeof route !== "object" || Array.isArray(route) || route.version !== 1 ||
+        !Number.isSafeInteger(route.owner) || route.owner <= 0 || !Number.isSafeInteger(route.pid) ||
+        route.pid <= 0 || route.pid === route.owner || typeof route.session !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\s\S])/.test(route.session) ||
+        typeof route.socket !== "string" || !/^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s(?![\s\S])/.test(route.socket)) return false;
+    // A previous root's valid route is ignored, never used to connect to its worker.
+    if (route.owner !== descriptor.owner) return true;
+    return Number.isSafeInteger(child?.pid) && child.pid > 0 && route.session === descriptor.session &&
+      route.socket === join(directory, "s") && route.pid === child.pid;
   } catch { return false; }
 }
 function startupCore(args, signal) {
