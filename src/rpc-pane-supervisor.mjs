@@ -219,13 +219,20 @@ async function closeSharedRegistration(force = false) {
     catch { done(); }
   });
 }
-async function stop(force = false, abortTurn = false) {
+async function stop(force = false, abortTurn = false, waitForStartupShutdown = false) {
   child?.stdout.resume();
   brokerLabel.abort();
+  if (waitForStartupShutdown) {
+    // Pi may be inside an arbitrary startup hook. EOF is queued until RPC is ready;
+    // forcing it after a timeout would skip that extension's shutdown cleanup.
+    publishWait("waiting for Pi to exit");
+    child?.stdin.end();
+    if (child) await childClosed;
+  }
   await closeSharedRegistration(force);
   workerStopped = worker ? worker.terminate().then(() => true, () => false) : Promise.resolve(true);
   if (sharedStarted && workerStopped) await waitForStoppedWorker();
-  if (!child) return;
+  if (waitForStartupShutdown || !child) return;
   const stopping = child;
   if (!force) publishWait("waiting for Pi to exit");
   if (force) stopping.kill("SIGKILL");
@@ -375,7 +382,7 @@ async function cancelStartup(socket, request) {
     return unavailable();
   }
   // Claim synchronously after the last Core check, before acknowledging the request.
-  void reopen("tui");
+  void reopen("tui", "", undefined, false, true);
   startupCancelPending = false;
   socket.end('{"outcome":"switching"}\n');
 }
@@ -469,12 +476,12 @@ async function waitForStoppedWorker() {
   }
 }
 
-async function reopen(mode, reason = "", runtime, continueTurn = false) {
+async function reopen(mode, reason = "", runtime, continueTurn = false, waitForStartupShutdown = false) {
   if (closing) return;
   closing = true;
   clearStartupTimer();
   try {
-    if (await stop(false, continueTurn)) {
+    if (await stop(false, continueTurn, waitForStartupShutdown)) {
       const stopped = "Timed out waiting for Pi to exit; it was killed.";
       diagnostic("pane-failure", stopped);
       if (launch.headless || reason !== FALLBACK_NOTICE) reason = `${reason} ${stopped}`.trim();
