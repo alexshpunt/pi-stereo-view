@@ -547,6 +547,7 @@ export class RpcPreviewView {
       const composer = this.composer;
       const revision = composer?.rpcDraftRevision;
       const session = this.composerState?.sessionId;
+      if (op === "prompt") this.followTail(this.chat);
       const response = await this.client?.request(op, fields);
       if (response?.error) throw new Error(response.error);
       if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
