@@ -97,16 +97,16 @@ describe.skipIf(!available)("the headless entry on real Core and Pi", () => {
   });
 
   it("keeps the published route readable after startup is ready without a transition fence", async () => {
-    const current = await setup();
+    const current = await setup({ env: { PANE_TEST_STARTUP_DELAY_MS: "2500" } });
     const name = await launch(current, ["--no-tools", "--provider", "offline", "--model", "fixture", "--thinking", "off"]);
     const { route } = await current.waitRoute(name);
     const client = await connectRoute(route.socket);
     client.close();
-    // Resolve as soon as either the real ready acknowledgement clears the wait label or a
-    // regressed supervisor overwrites the ownership transition during startup progress.
+    // Wait for the real Pi label so startup progress labels have been published; then
+    // require the committed ready state rather than an overwritten ownership fence.
     const final = await until(async () => {
       const record = await current.get(name);
-      if (!record) return undefined;
+      if (!record?.labels["herdr.pi"]) return undefined;
       if (!record.labels["herdr.rpc.wait"] || /^Waiting:/.test(record.labels["herdr.rpc.transition"] ?? "")) return record;
       return undefined;
     }, "the headless startup acknowledgement");
