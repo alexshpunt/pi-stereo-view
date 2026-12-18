@@ -76,6 +76,7 @@
     "test/rpc-pane-reattach.test.ts",
     "test/rpc-pane-recover.test.ts",
     "test/rpc-pane-route-cleanup.test.ts",
+    "test/rpc-pane-shared-storage-real-core.integration.test.ts",
     "test/rpc-pane-shared-storage.integration.test.ts",
     "test/rpc-pane-shared-teleport.integration.test.ts",
     "test/rpc-pane-spool.test.ts",
