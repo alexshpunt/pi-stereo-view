@@ -31,20 +31,21 @@ type TeleportAttempt = {
   file: string;
   record: TeleportRecord;
   side: "target" | "source";
-  signal: Promise<void>;
-  signalArrival(): void;
-  signalFailure(error: Error): void;
   arrival?: { resolve(value: { committed: boolean; error?: string }): void; reject(error: Error): void };
   signalled: boolean;
+  ready: boolean;
+  failed?: Error;
+  handshake: Promise<void>;
+  resolveHandshake(): void;
+  rejectHandshake(error: Error): void;
 };
 
 function teleportAttempt(file: string, record: TeleportRecord, side: "target" | "source"): TeleportAttempt {
-  let signalArrival!: () => void;
-  let signalFailure!: (error: Error) => void;
-  const signal = new Promise<void>((resolve, reject) => { signalArrival = resolve; signalFailure = reject; });
-  // An abort or timeout can arrive while Pi is still starting, before ready awaits the signal.
-  void signal.catch(() => undefined);
-  return { file, record, side, signal, signalArrival, signalFailure, signalled: false };
+  let resolveHandshake!: () => void;
+  let rejectHandshake!: (error: Error) => void;
+  const handshake = new Promise<void>((resolve, reject) => { resolveHandshake = resolve; rejectHandshake = reject; });
+  void handshake.catch(() => undefined);
+  return { file, record, side, signalled: false, ready: false, handshake, resolveHandshake, rejectHandshake };
 }
 
 /** Owns serial Pi launches and the durable move while the kept root owns each Pi process. */
@@ -59,11 +60,35 @@ export async function servePaneTeleport(initial: Plan, file: string, directory: 
   let timeoutError: Error | undefined;
   let rejectMove: ((error: Error) => void) | undefined;
 
-  function failAttempt(error: Error): void {
+  function failAttempt(error: Error, current = attempt): void {
     timeoutError ??= error;
     rejectMove?.(error);
-    attempt?.signalFailure(error);
-    attempt?.arrival?.reject(error);
+    if (!current || current.failed) return;
+    current.failed = error;
+    current.arrival?.reject(error);
+    current.arrival = undefined;
+    current.rejectHandshake(error);
+  }
+
+  function completeAttempt(current: TeleportAttempt): void {
+    if (current.failed || !current.ready || !current.arrival) return;
+    const arrival = current.arrival;
+    current.arrival = undefined;
+    try {
+      if (current.side === "target" && current.record.state === "prepared") {
+        const committed = { ...current.record, state: "committed" as const };
+        writeTeleportRecord(current.file, committed);
+        current.record = committed;
+        announceFallback();
+      }
+      arrival.resolve(current.side === "target" ? { committed: true }
+        : { committed: false, error: current.record.error ?? "The move did not complete." });
+      current.resolveHandshake();
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error("The Teleport outcome could not be persisted.");
+      arrival.reject(failure);
+      failAttempt(failure, current);
+    }
   }
 
   function verifyRequest(path: string, id: string): TeleportAttempt {
@@ -102,14 +127,14 @@ export async function servePaneTeleport(initial: Plan, file: string, directory: 
       if (current.signalled) throw new Error("Teleport arrival was already received.");
       current.signalled = true;
       const response = new Promise<{ committed: boolean; error?: string }>((resolve, reject) => { current.arrival = { resolve, reject }; });
-      current.signalArrival();
+      completeAttempt(current);
       return response;
     },
     async abort(path, id, reason) {
       const current = verifyRequest(path, id);
       if (current.side !== "target" || current.signalled) throw new Error("Teleport cannot abort this launch.");
       current.signalled = true;
-      failAttempt(new Error(reason));
+      failAttempt(new Error(reason), current);
     },
   });
 
@@ -134,7 +159,7 @@ export async function servePaneTeleport(initial: Plan, file: string, directory: 
     plan = next;
     attempt = current;
     const token = channel.rotateToken();
-    await host.start(plan, recovered, {
+    const hosting = host.start(plan, recovered, {
       // Herdr App resolves the broker and escape sockets in the supervision directory.
       directory,
       holdWritesUntilReady: !!current,
@@ -143,24 +168,18 @@ export async function servePaneTeleport(initial: Plan, file: string, directory: 
       relocation(close, currentSelection) { stop = close; selection = currentSelection; },
       async ready() {
         if (!current) return;
-        await current.signal;
-        if (!current.arrival) throw new Error("Teleport arrival was not received.");
-        if (current.side === "target" && current.record.state === "prepared") {
-          const committed = { ...current.record, state: "committed" as const };
-          writeTeleportRecord(current.file, committed);
-          current.record = committed;
-          announceFallback();
-        }
-        if (current.side === "target") current.arrival.resolve({ committed: true });
-        else current.arrival.resolve({ committed: false, error: current.record.error ?? "The move did not complete." });
-        current.arrival = undefined;
+        // Host readiness must not wait for Teleport arrival: a target that never
+        // arrives has to keep its broker attachment alive for safe retirement.
+        current.ready = true;
+        completeAttempt(current);
       },
       exited(reason) {
         if (!moving) return false;
-        failAttempt(new Error(reason ?? "The target Pi exited during the move."));
+        failAttempt(new Error(reason ?? "The target Pi exited during the move."), current);
         return true;
       },
     });
+    await Promise.all([hosting, ...(current ? [current.handshake] : [])]);
   }
 
   async function move(path: string, record: TeleportRecord): Promise<void> {
