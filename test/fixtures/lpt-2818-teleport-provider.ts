@@ -14,12 +14,16 @@ export default function teleportProvider(pi: ExtensionAPI): void {
   // Pi silently falls back when a model is unavailable; terminate the arriving
   // target process instead, so the real broker must recover the source.
   if (targetFailure) process.exit(83);
-  // Hold the real target before Teleport can report arrival, without changing the broker or Pi.
-  pi.on("session_start", async () => {
-    if (targetProcess && existsSync(join(process.env.HOME!, "hold-arrival"))) await new Promise<void>(() => {});
-  });
   // A real Teleport destination validation abort: the target lacks the source's selected model.
   const abortTarget = targetProcess && existsSync(join(process.env.HOME!, "abort-target"));
+  const holdArrival = targetProcess && existsSync(join(process.env.HOME!, "hold-arrival"));
+  pi.on("session_start", async () => {
+    // Let the target reach its safe shared-broker stop boundary before its real
+    // Teleport extension validates the destination and reports the abort.
+    if (abortTarget) await new Promise<void>(resolve => setTimeout(resolve, 1_500));
+    // The target starts normally but never reports its arrival to the broker.
+    if (holdArrival) delete process.env.PI_HERDR_TELEPORT_RECORD;
+  });
   const model = (id: string, reasoning: boolean) => ({ id, name: id, reasoning, input: ["text"] as ("text")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 4096 });
   pi.registerProvider("teleport-fixture", {
