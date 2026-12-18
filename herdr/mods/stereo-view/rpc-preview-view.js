@@ -949,17 +949,20 @@ export class RpcPreviewView {
       .role("group").accessibility_label("Question peek")
       .when(props()?.peekHeader !== "ask", el => el.child(bar));
     const app = typeof appWindow === "function" ? appWindow() : undefined;
+    const sharedValue = app?.ask_peek_shared_width;
+    const sharedWidth = typeof sharedValue === "number" && Number.isFinite(sharedValue) && sharedValue > 0 ? sharedValue : undefined;
     const widthCap = app?.ask_peek_max_form_width;
-    const widthFit = Number.isFinite(widthCap) && widthCap > 0;
-    const body = h_flex().flex_1().min_h(0).w_full().justify_center().px(widthFit ? 0 : INSET).py(PART_GAP)
+    const widthFit = sharedWidth === undefined && Number.isFinite(widthCap) && widthCap > 0;
+    const body = h_flex().flex_1().min_h(0).w_full().justify_center().px(widthFit || sharedWidth !== undefined ? 0 : INSET).py(PART_GAP)
       .on_size_change(size => { this.width = size.width / this.type.zoom; this.height = size.height / this.type.zoom; });
     const flow = this.askForm.flow();
     if (flow) body.child(v_flex().w_full().h_full().min_h(0)
-      .when(!widthFit, el => el.max_w(OVERLAY_CHAT_MAX_WIDTH))
-      .when(widthFit, el => el.items_center())
-      .child(this.askOccupant.render("expanded", { ...this.dockContext("peek", t), width: Math.min(this.width, OVERLAY_CHAT_MAX_WIDTH),
-        fitHeight: (height, width) => this.peekFit?.measure(height + 2 * PART_GAP, width),
+      .when(sharedWidth === undefined && !widthFit, el => el.max_w(OVERLAY_CHAT_MAX_WIDTH))
+      .when(widthFit || sharedWidth !== undefined, el => el.items_center())
+      .child(this.askOccupant.render("expanded", { ...this.dockContext("peek", t), width: sharedWidth ?? Math.min(this.width, OVERLAY_CHAT_MAX_WIDTH),
+        fitHeight: (height, width) => this.peekFit?.measure(height + 2 * PART_GAP, sharedWidth === undefined ? width : undefined),
         peekWidthCap: widthFit ? widthCap : undefined,
+        ...(sharedWidth === undefined ? {} : { peekAssignedWidth: sharedWidth }),
         escape: () => { if (this.askForm.form()?.jump) this.askForm.escape(); else closeOverlay(props()?.overlay); } })));
     else body.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.notice ?? (this.failure || "Loading questions…")));
     return root.child(body);

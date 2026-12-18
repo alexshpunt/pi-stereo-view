@@ -671,4 +671,27 @@ describe("the form in the real view", () => {
     draw();
     expect(fits()).toEqual([{ terminal: undefined, flowId: "f1", height: 250 }]);
   });
+
+  test("a shared waiting peek consumes the assigned width and reports height only", () => {
+    vi.stubGlobal("window", { ...windowHost, ask_peek_max_form_width: 300, ask_peek_shared_width: 640 });
+    rpcMountCommands.length = 0;
+    const { send, draw } = liveView("peek");
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [SHORT]));
+    send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    let tree = draw();
+    expect(tree.byId("rpc-ask-form").styles.get("w")).toEqual([640]);
+    expect(ids(tree).some(id => String(id).startsWith("rpc-ask-peek-width-probe-"))).toBe(false);
+    measureSimplePeek(tree, { footer: 50, rest: 120, viewport: 90, list: 140 });
+    draw();
+    expect(fits()).toEqual([{ terminal: undefined, flowId: "f1", height: 250 }]);
+
+    // A live width change relayouts the same mount at the new assigned width, still height-only.
+    vi.stubGlobal("window", { ...windowHost, ask_peek_max_form_width: 300, ask_peek_shared_width: 480 });
+    tree = draw();
+    expect(tree.byId("rpc-ask-form").styles.get("w")).toEqual([480]);
+    measureSimplePeek(tree, { footer: 44, rest: 130, viewport: 90, list: 150 });
+    draw();
+    expect(fits().at(-1)).toEqual({ terminal: undefined, flowId: "f1", height: 264 });
+  });
 });
