@@ -91,7 +91,7 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
 
 /** Keep the staged writer boundary and accept only the exact suffix proven from Pi's in-memory ancestry. */
 export async function verifyStartupHistory(file: string, staged: SessionBoundary, leaf: string | null, head: HistoryHead,
-  headless = false, selection?: { model: { provider: string; id: string } | undefined; thinking: string }) {
+  headless = false, selection?: { model: { provider: string; id: string } | undefined; stagedModel: string; thinking: string }) {
   const { boundary, proof } = head;
   const maxRecordBytes = headless ? SHARED_PANE_MAX_PI_LINE_BYTES : STARTUP_RECORD_BYTES;
   if (!boundary || !proof || proof.baseLeaf !== leaf || (proof.count === 0) !== (leaf === head.leafId) ||
@@ -112,7 +112,9 @@ export async function verifyStartupHistory(file: string, staged: SessionBoundary
         if (!headless) {
           const entry = JSON.parse(line.toString("utf8"));
           if (entry?.type === "model_change") {
-            if (!selection?.model || entry.provider !== selection.model.provider || entry.modelId !== selection.model.id) return false;
+            // The flattened staged key cannot prove a provider/model boundary when either part contains a slash.
+            if (!selection?.model || selection.stagedModel.indexOf("/") !== selection.stagedModel.lastIndexOf("/") ||
+                entry.provider !== selection.model.provider || entry.modelId !== selection.model.id) return false;
           } else if (entry?.type === "thinking_level_change") {
             if (!selection || entry.thinkingLevel !== selection.thinking) return false;
           } else if (entry?.type !== "custom") return false;

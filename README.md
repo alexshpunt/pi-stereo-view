@@ -79,6 +79,8 @@ pi --tui-mode fullscreen
 
 The package includes an experimental Herdr mod in `herdr/mods/stereo-view`. Copy that folder into the Herdr app's `mods` directory. In Herdr versions with pane views, switch the running Pi terminal pane to GUI to see Stereo View, or back to TUI to see Pi's terminal. Older versions can open **Stereo View** as an app tab and use **Terminal** to return. The two native panels scroll independently. The normal terminal view remains unchanged without Herdr.
 
+An empty-session switch may be refused if Pi appends model metadata and the provider or model ID contains `/`. The saved selection cannot distinguish those boundaries safely; use the terminal for that session.
+
 The GUI bridge needs extra packages that a terminal-only install does not download. Pierdr installs its locked GUI graph automatically. For a standalone Herdr setup using a personal npm install, install the GUI peers alongside Stereo View in Pi's npm directory:
 
 ```sh
