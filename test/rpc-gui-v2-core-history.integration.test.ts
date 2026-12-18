@@ -147,6 +147,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     XDG_CONFIG_HOME: config, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: run, PI_CODING_AGENT_DIR: agent,
     PI_OFFLINE: "1", PI_RPC_PREVIEW_PI: pi };
   let phase: "setup" | "history" | "primer-scroll" | "primer-prompt" | "attach-model" | "initial-frame" | "size-probe" | "initial-follow" | "real-prompt" | "first-chunk" | "first-frame" | "first-follow" | "follow-geometry" | "release-hold" | "repin" = "setup";
+  let initialFollow: { offset: number; end: number; follow: boolean } | undefined;
   let started = false;
   let view: InstanceType<typeof RpcPreviewView> | undefined;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -236,6 +237,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     phase = "initial-frame";
     measuredPrepaint();
     phase = "initial-follow";
+    initialFollow = { offset: model.offset(), end: model.end(), follow: chat.follow };
     expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
     phase = "real-prompt";
@@ -278,7 +280,9 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     expect(chat.follow).toBe(true);
     await streamingResponse;
   } catch (error) {
-    throw new Error(`LPT3027_PHASE=${phase}`, { cause: error });
+    const sample = phase === "initial-follow" && initialFollow && Number.isFinite(initialFollow.offset) && Number.isFinite(initialFollow.end)
+      ? `\nLPT3027_INITIAL_FOLLOW=${initialFollow.offset},${initialFollow.end},${initialFollow.follow ? 1 : 0}` : "";
+    throw new Error(`LPT3027_PHASE=${phase}${sample}`, { cause: error });
   } finally {
     setUserScroll(false);
     view?.close();

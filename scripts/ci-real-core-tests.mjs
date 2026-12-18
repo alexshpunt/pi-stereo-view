@@ -43,6 +43,18 @@ try {
       const messages = Array.isArray(test?.failureMessages) ? test.failureMessages : [];
       const phase = status === "failed" ? phases.find(value => messages.some(message => typeof message === "string" && message.includes(`LPT3027_PHASE=${value}\n`))) : undefined;
       console.log(`core-history diagnostic: ${status}, phase=${phase ?? "unknown"}`);
+      if (phase === "initial-follow") {
+        const numeric = "-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:e[+-]?\\d+)?";
+        const token = new RegExp(`^LPT3027_INITIAL_FOLLOW=(${numeric}),(${numeric}),([01])$`);
+        const samples = messages.flatMap(message => typeof message === "string" ? message.split("\n").map(line => token.exec(line)).filter(Boolean) : []);
+        if (samples.length === 1) {
+          const offset = Number(samples[0][1]);
+          const end = Number(samples[0][2]);
+          if (Number.isFinite(offset) && Number.isFinite(end)) {
+            console.log(`core-history initial-follow: offset=${offset} end=${end} follow=${samples[0][3] === "1" ? 1 : 0}`);
+          }
+        }
+      }
     }
     if (suites.length !== 1 || cases.length !== count || passing !== count) passed = false;
   }
