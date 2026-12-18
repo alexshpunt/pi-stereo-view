@@ -34,6 +34,42 @@ function registrationFailure(stage: string, error: unknown): string {
   const code = error instanceof Error && "code" in error ? String(error.code) : "";
   return `${stage}: verification failed${/^[A-Z][A-Z0-9_]{1,30}$/.test(code) ? ` (${code})` : ""}`;
 }
+// Keep the complete serialized event below the watchdog's line-splitting limit.
+function startupDiagnostic(error: unknown): string {
+  const clean = (value: string) => value.slice(0, 8000)
+    .replace(/\b(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+    .replace(/\b(api[_-]?key|token|password|secret|authorization)(["']?\s*[=:]\s*["']?)[^\s"',;]+/gi, "$1$2[redacted]");
+  let message = "Unprintable rejection", stack = "";
+  try {
+    if (error instanceof Error) {
+      try { if (typeof error.message === "string") message = clean(error.message); } catch { /* hostile getter */ }
+      try { if (typeof error.stack === "string") stack = clean(error.stack); } catch { /* hostile getter */ }
+    } else message = clean(String(error));
+  } catch { /* A rejection may have hostile coercion or prototype traps. */ }
+  message = message.slice(0, 1000);
+  stack = stack.slice(0, 4000);
+  let record = JSON.stringify({ event: "broker-load", stage: "controller-start", message, stack });
+  while (Buffer.byteLength(record) > 6000) {
+    if (stack.length) stack = stack.slice(0, Math.floor(stack.length * 0.75));
+    else message = message.slice(0, Math.floor(message.length * 0.75));
+    record = JSON.stringify({ event: "broker-load", stage: "controller-start", message, stack });
+  }
+  return record;
+}
+
+/** Observe startup separately so the receive loop remains live during startup. */
+export async function observeControllerStartup(startup: Promise<void>, retiring: () => boolean,
+  send: (message: { type: "unrecoverable"; reason: string } & SharedPaneFence) => Promise<void>,
+  destroy: () => void, fence: SharedPaneFence): Promise<void> {
+  try { await startup; }
+  catch (error) {
+    if (retiring()) return;
+    try { console.error(startupDiagnostic(error)); } catch { /* Diagnostics must not disrupt teardown. */ }
+    try { await send({ type: "unrecoverable", ...fence, reason: "Controller could not start" }); }
+    finally { destroy(); }
+  }
+}
+
 function startupIdentity(value: unknown): SharedBrokerIdentity {
   if (!value || typeof value !== "object") throw new Error("Invalid broker identity");
   const identity = value as SharedBrokerIdentity;
@@ -159,11 +195,8 @@ async function serve(identity: SharedBrokerIdentity): Promise<void> {
             send: (envelope, raw) => io.send({ ...envelope }, raw), onError: () => { socket.destroy(); } });
           await io.send({ type: "registered", protocolVersion: SHARED_PANE_PROTOCOL_VERSION, fence });
           startup = controller.start();
-          void startup.catch(async () => {
-            if (retiring) return;
-            try { await io.send({ type: "unrecoverable", ...fence!, reason: "Controller could not start" }); }
-            finally { socket.destroy(); }
-          }).catch(() => { socket.destroy(); });
+          void observeControllerStartup(startup, () => retiring, message => io.send({ ...message }),
+            () => { socket.destroy(); }, fence).catch(() => { socket.destroy(); });
           continue;
         }
         if (message.type === "register" || !fence || message.paneId !== fence.paneId || message.brokerGeneration !== fence.brokerGeneration) {
