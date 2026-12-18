@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { realpath, rm, writeFile } from "node:fs/promises";
+import { realpath, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   connectRoute, coreBinary, diagnosticLines, handoffTuiToGui, hooksExtension, modelExtension,
@@ -72,9 +74,188 @@ async function returnToTui(app: RealCore, name: string, route: Route, sessionId:
   }, "reopened TUI Pi", 60_000) as { record: TerminalRecord; pi: PiLabel };
 }
 
-async function waitFailedSwitchTui(app: RealCore, name: string, terminal: Awaited<ReturnType<typeof launchTui>>, oldLabel: string) {
+const OPENING_NOTICE = "Pi stopped. Opening the saved session in TUI…";
+const OPENED_NOTICE = "Pi stopped. Opened the saved session in TUI.";
+
+type SafePaneFields = {
+  present: boolean; live?: boolean; state?: string | null; address?: string | null; pid?: number | null;
+  view?: string | null; routePresent?: boolean; notice?: string; noticeMatchesExpected?: boolean;
+  noticeMatchesOpened?: boolean; piLabelPresent?: boolean; piLabelParseOk?: boolean; piLabelTruthy?: boolean;
+  piLabelChanged?: boolean; piRpcOwnerPresent?: boolean; piSocketPresent?: boolean; piTokenPresent?: boolean;
+  piSessionMatches?: boolean; piPid?: number | null; piPidEqualsPanePid?: boolean;
+};
+
+type WaitObservation = {
+  stateChanges: Array<{ at: string; firstFailedPredicate: string; fields: SafePaneFields }>;
+  lastAddress?: string;
+};
+
+function noticeClass(note: string | undefined) {
+  if (note === OPENING_NOTICE) return "opening";
+  if (note === OPENED_NOTICE) return "opened";
+  if (!note) return "none";
+  return "other";
+}
+
+function safePaneFields(record: TerminalRecord | undefined, terminal: Awaited<ReturnType<typeof launchTui>>, oldLabel: string): SafePaneFields {
+  if (!record) return { present: false };
+  const rawPi = record.labels["herdr.pi"];
+  const note = record.labels["herdr.rpc.error"];
+  let parsedPi: PiLabel | undefined;
+  let parseOk = false;
+  try { parsedPi = JSON.parse(rawPi ?? "") as PiLabel; parseOk = true; } catch { /* Record only a boolean. */ }
+  const piPid = typeof parsedPi?.pid === "number" && Number.isSafeInteger(parsedPi.pid) ? parsedPi.pid : null;
+  const view = record.labels["herdr.view"];
+  return {
+    present: true,
+    live: record.state === "live",
+    state: typeof record.state === "string" ? record.state.slice(0, 32) : null,
+    address: typeof record.address === "string" ? record.address : null,
+    pid: typeof record.pid === "number" && Number.isSafeInteger(record.pid) ? record.pid : null,
+    view: typeof view === "string" ? view.slice(0, 32) : null,
+    routePresent: !!record.labels["herdr.rpc"],
+    notice: noticeClass(note),
+    noticeMatchesExpected: note === OPENING_NOTICE,
+    noticeMatchesOpened: note === OPENED_NOTICE,
+    piLabelPresent: typeof rawPi === "string" && rawPi.length > 0,
+    piLabelParseOk: parseOk,
+    piLabelTruthy: !!parsedPi,
+    piLabelChanged: typeof rawPi === "string" && rawPi !== oldLabel,
+    piRpcOwnerPresent: !!parsedPi?.rpcOwner,
+    piSocketPresent: !!parsedPi?.socket,
+    piTokenPresent: !!parsedPi?.token,
+    piSessionMatches: parsedPi?.session === terminal.sessionId,
+    piPid,
+    piPidEqualsPanePid: piPid !== null && piPid === record.pid,
+  };
+}
+
+function firstFailedPredicate(fields: SafePaneFields) {
+  if (!fields.present) return "pane-absent";
+  if (!fields.live) return "state-not-live";
+  if (fields.view !== "tui") return "view-not-tui";
+  if (fields.routePresent) return "route-still-present";
+  if (!fields.noticeMatchesExpected) return `notice-mismatch:${fields.notice ?? "unknown"}`;
+  if (!fields.piLabelPresent || !fields.piLabelParseOk || !fields.piLabelTruthy) return "pi-label-absent-or-invalid";
+  if (fields.piRpcOwnerPresent) return "pi-rpc-owner";
+  if (!fields.piSocketPresent) return "pi-socket-absent";
+  if (!fields.piTokenPresent) return "pi-token-absent";
+  if (!fields.piSessionMatches) return "pi-session-mismatch";
+  if (!fields.piLabelChanged) return "pi-label-unchanged";
+  return "pass";
+}
+
+function observeFailedSwitchWaiter(terminal: Awaited<ReturnType<typeof launchTui>>, oldLabel: string, observation: WaitObservation) {
+  let lastSignature = "";
+  let changes = 0;
+  return (record: TerminalRecord | undefined) => {
+    try {
+      const fields = safePaneFields(record, terminal, oldLabel);
+      if (fields.address) observation.lastAddress = fields.address;
+      const signature = JSON.stringify([fields.present, fields.live, fields.state, fields.address, fields.pid, fields.view, fields.routePresent,
+        fields.notice, fields.piLabelPresent, fields.piLabelParseOk, fields.piLabelTruthy, fields.piLabelChanged, fields.piRpcOwnerPresent,
+        fields.piSocketPresent, fields.piTokenPresent, fields.piSessionMatches, fields.piPid]);
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+      if (changes >= 128) return;
+      changes++;
+      observation.stateChanges.push({ at: new Date().toISOString(), firstFailedPredicate: firstFailedPredicate(fields), fields });
+    } catch { /* Observation must not alter the waiter. */ }
+  };
+}
+
+function containsNotice(value: string, notice: string) {
+  return value.includes(notice) || value.includes(notice.replace("…", "\\u2026"));
+}
+
+async function probeSameSessionTui(fields: SafePaneFields, terminal: Awaited<ReturnType<typeof launchTui>>, record: TerminalRecord | undefined) {
+  if (!record || !fields.piLabelPresent || !fields.piLabelParseOk || !fields.piLabelTruthy) return { attempted: false, ok: false };
+  let pi: PiLabel;
+  try { pi = JSON.parse(record.labels["herdr.pi"] ?? "") as PiLabel; } catch { return { attempted: true, ok: false, errorClass: "invalid-label" }; }
+  if (!pi?.socket || !pi.token || !pi.pid || !pi.session) return { attempted: true, ok: false, errorClass: "incomplete-label" };
+  try {
+    const response = await new Promise<{ outcome?: string; error?: string }>((resolve, reject) => {
+      const socket = createConnection(pi.socket!);
+      const lines = createInterface({ input: socket });
+      const timer = setTimeout(() => { lines.close(); socket.destroy(); reject(new Error("timeout")); }, 5_000);
+      socket.on("error", reject);
+      socket.once("connect", () => socket.write(JSON.stringify({ token: pi.token, pid: pi.pid, session: pi.session, action: "inspect", assignment: false }) + "\n"));
+      lines.on("line", line => {
+        clearTimeout(timer);
+        lines.close();
+        socket.destroy();
+        try { resolve(JSON.parse(line) as { outcome?: string; error?: string }); } catch { reject(new Error("invalid-reply")); }
+      });
+    });
+    if (response.outcome === "inspected") return { attempted: true, ok: true, sameSession: pi.session === terminal.sessionId };
+    return { attempted: true, ok: false, errorClass: response.error ? "refused" : "unexpected-outcome" };
+  } catch {
+    return { attempted: true, ok: false, errorClass: "transport" };
+  }
+}
+
+async function checkVisibleNotices(app: RealCore, terminal: Awaited<ReturnType<typeof launchTui>>) {
+  try {
+    const output = await app.hc("read", terminal.name, "--json");
+    return {
+      readOk: true,
+      openingNoticeVisible: containsNotice(output, OPENING_NOTICE),
+      openedNoticeVisible: containsNotice(output, OPENED_NOTICE),
+    };
+  } catch {
+    return { readOk: false, openingNoticeVisible: false, openedNoticeVisible: false };
+  }
+}
+
+async function installSupervisorObservation(runtime: string) {
+  const supervisorPath = join(dirname(runtime), "rpc-pane-supervisor.mjs");
+  let source = await readFile(supervisorPath, "utf8");
+  const replacements: Array<[string, string]> = [
+    [
+      "function captureStderr(stream, source) {",
+      `function lpt2793Marker(marker) {\n  try { diagnostic("lpt2793-stage", \`marker=\${marker}\`); } catch { /* observation only */ }\n}\nfunction captureStderr(stream, source) {`,
+    ],
+    [
+      `async function reopen(mode, reason = "", runtime, continueTurn = false, waitForStartupShutdown = false) {\n  if (closing) return;\n  closing = true;\n  clearStartupTimer();\n  try {\n    if (await stop(false, continueTurn, waitForStartupShutdown)) {\n      const stopped = "Timed out waiting for Pi to exit; it was killed.";\n      diagnostic("pane-failure", stopped);\n      if (launch.headless || reason !== FALLBACK_NOTICE) reason = \`\${reason} \${stopped}\`.trim();\n    }\n    cleanSocketDirectory();\n    if (!launch.headless) {\n      await waitForStoppedWorker();\n      reconcileFallback();\n    }\n    publishWait("waiting for the writer lock");\n    await run("/usr/bin/flock", ["-x", launch.lock, "/usr/bin/true"], "the writer lock");\n    waitLabel?.abort();`,
+      `async function reopen(mode, reason = "", runtime, continueTurn = false, waitForStartupShutdown = false) {\n  if (closing) return;\n  closing = true;\n  clearStartupTimer();\n  lpt2793Marker("reopen-entry");\n  let lptStage = "stop";\n  try {\n    const stopTimedOut = await stop(false, continueTurn, waitForStartupShutdown);\n    lpt2793Marker(stopTimedOut ? "stage-stop-timed-out" : "stage-stop-ok");\n    if (stopTimedOut) {\n      const stopped = "Timed out waiting for Pi to exit; it was killed.";\n      diagnostic("pane-failure", stopped);\n      if (launch.headless || reason !== FALLBACK_NOTICE) reason = \`\${reason} \${stopped}\`.trim();\n    }\n    cleanSocketDirectory();\n    if (!launch.headless) {\n      lptStage = "worker-check";\n      await waitForStoppedWorker();\n      lpt2793Marker("stage-worker-check-ok");\n      lptStage = "reconcile";\n      reconcileFallback();\n      lpt2793Marker("stage-reconcile-ok");\n    }\n    lptStage = "lock";\n    publishWait("waiting for the writer lock");\n    await run("/usr/bin/flock", ["-x", launch.lock, "/usr/bin/true"], "the writer lock");\n    lpt2793Marker("stage-lock-ok");\n    waitLabel?.abort();`,
+    ],
+    [
+      `    try {\n      const openingNotice = reason === FALLBACK_NOTICE\n        ? "Pi stopped. Opening the saved session in TUI…" : reason;\n      await run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=",\n        "herdr.rpc.transition=", "herdr.rpc.wait=", \`herdr.view=\${mode}\`, \`herdr.rpc.error=\${openingNotice}\`, \`herdr.rpc.attempt=\${attempt ?? ""}\`], "the Core label update");\n    } catch { /* The returning Pi publishes its own labels and acknowledges the fence. */ }\n    cleanSocketDirectory();\n    process.chdir(launch.cwd);`,
+      `    lptStage = "label-update";\n    try {\n      const openingNotice = reason === FALLBACK_NOTICE\n        ? "Pi stopped. Opening the saved session in TUI…" : reason;\n      await run(launch.hc, ["label", launch.terminal, "--json", "herdr.rpc=", "herdr.pi=",\n        "herdr.rpc.transition=", "herdr.rpc.wait=", \`herdr.view=\${mode}\`, \`herdr.rpc.error=\${openingNotice}\`, \`herdr.rpc.attempt=\${attempt ?? ""}\`], "the Core label update");\n      lpt2793Marker("stage-label-update-ok");\n    } catch {\n      lpt2793Marker("stage-label-update-error");\n      /* The returning Pi publishes its own labels and acknowledges the fence. */\n    }\n    cleanSocketDirectory();\n    lptStage = "exec";\n    process.chdir(launch.cwd);`,
+    ],
+    [
+      `    process.execve(launch.node ?? process.execPath, [launch.node ?? process.execPath, launch.entry, ...args, ...(continueTurn ? ["--herdr-workflow-recovery"] : [])], env);\n  } catch (error) {\n    if (cancellation.signal.aborted) return;\n    console.error(error instanceof Error ? error.message : "Could not reopen the saved Pi terminal safely.");\n    process.exit(1);\n  }`,
+      `    lpt2793Marker("stage-exec-attempt");\n    process.execve(launch.node ?? process.execPath, [launch.node ?? process.execPath, launch.entry, ...args, ...(continueTurn ? ["--herdr-workflow-recovery"] : [])], env);\n  } catch (error) {\n    lpt2793Marker(\`stage-error-\${lptStage}\`);\n    if (cancellation.signal.aborted) return;\n    console.error(error instanceof Error ? error.message : "Could not reopen the saved Pi terminal safely.");\n    process.exit(1);\n  }`,
+    ],
+    [
+      `function failed(reason) {\n  const note = launch.recovery?.note;`,
+      `function failed(reason) {\n  lpt2793Marker("failed");\n  const note = launch.recovery?.note;`,
+    ],
+    [
+      `    worker.once("exit", code => {\n      workerExited = true;\n      lostBroker(\`The GUI v2 broker exited (\${code})\${returning ? " during return to Pi" : ""}.\`);\n    });`,
+      `    worker.once("exit", code => {\n      workerExited = true;\n      lpt2793Marker(\`worker-exit code=\${Number.isSafeInteger(code) ? code : "non-integer"}\`);\n      lostBroker(\`The GUI v2 broker exited (\${code})\${returning ? " during return to Pi" : ""}.\`);\n    });`,
+    ],
+  ];
+  for (const [before, after] of replacements) {
+    const parts = source.split(before);
+    if (parts.length !== 2) throw new Error("Supervisor observation anchor is missing or not unique");
+    source = parts[0] + after + parts[1];
+  }
+  await writeFile(supervisorPath, source);
+}
+
+async function writeReceipt(receipt: unknown, path: string) {
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, (JSON.stringify(receipt, null, 2) + "\n").slice(0, 262_144), { mode: 0o600 });
+  } catch { /* Diagnostics must not replace the real test result. */ }
+}
+
+async function waitFailedSwitchTui(app: RealCore, name: string, terminal: Awaited<ReturnType<typeof launchTui>>, oldLabel: string,
+  observe?: (record: TerminalRecord | undefined) => void) {
   return await until(async () => {
     const record = await app.get(name);
+    if (observe) { try { observe(record); } catch { /* observation only */ } }
     if (!record || record.state !== "live") return;
     const note = record.labels["herdr.rpc.error"];
     if (record.labels["herdr.view"] !== "tui" || record.labels["herdr.rpc"] || note !== "Pi stopped. Opening the saved session in TUI…") return;
@@ -146,18 +327,116 @@ describe.skipIf(!available)("switching a real Pi TUI to GUI v2 on real Core and 
   }, 90_000);
 
   it("reopens the saved real Pi TUI when the GUI v2 broker exits during startup", async () => {
-    const app = await setup({
-      copyRuntime: true,
-      runtimeMutations: [async ({ runtime }) => {
-        await writeFile(copyRuntimeBroker(runtime), "export function serveRpcPane() { process.exit(23); }\n");
-      }],
-    });
-    const terminal = await launchTui(app);
-    await waitTuiReady(app, terminal);
-    const initialLabel = (await app.get(terminal.name))!.labels["herdr.pi"];
-    await handoffTuiToGui(terminal.name, app);
-    const returned = await waitFailedSwitchTui(app, terminal.name, terminal, initialLabel);
-    expect(returned.record.labels["herdr.rpc.error"]).toBe("Pi stopped. Opening the saved session in TUI…");
-    expect(diagnosticLines(app.agent, returned.record.address).some(line => /broker.*23/i.test(line.message))).toBe(true);
+    const startedAt = Date.now();
+    const observation: WaitObservation = { stateChanges: [] };
+    const receiptPath = process.env.LPT2793_RECEIPT_PATH ?? join(process.cwd(), ".tmp", "lpt2793-switch-startup-exit-receipt.json");
+    let app: RealCore | undefined;
+    let terminal: Awaited<ReturnType<typeof launchTui>> | undefined;
+    let initialPiLabel = "";
+    let passed = false;
+    let failure: unknown;
+    try {
+      app = await setup({
+        copyRuntime: true,
+        runtimeMutations: [async ({ runtime }) => {
+          await writeFile(copyRuntimeBroker(runtime), "export function serveRpcPane() { process.exit(23); }\n");
+          await installSupervisorObservation(runtime);
+        }],
+      });
+      terminal = await launchTui(app);
+      await waitTuiReady(app, terminal);
+      const initialRecord = (await app.get(terminal.name))!;
+      initialPiLabel = initialRecord.labels["herdr.pi"] ?? "";
+      await handoffTuiToGui(terminal.name, app);
+      const returned = await waitFailedSwitchTui(app, terminal.name, terminal, initialPiLabel,
+        observeFailedSwitchWaiter(terminal, initialPiLabel, observation));
+      expect(returned.record.labels["herdr.rpc.error"]).toBe("Pi stopped. Opening the saved session in TUI…");
+      expect(diagnosticLines(app.agent, returned.record.address).some(line => /broker.*23/i.test(line.message))).toBe(true);
+      passed = true;
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      const finalApp = app;
+      const finalTerminal = terminal;
+      let finalRecord: TerminalRecord | undefined;
+      if (finalApp && finalTerminal) {
+        try { finalRecord = await finalApp.get(finalTerminal.name); } catch { /* final read only */ }
+      }
+      const finalFields = finalTerminal
+        ? safePaneFields(finalRecord, finalTerminal, initialPiLabel)
+        : { present: false } as SafePaneFields;
+      const diagnosticAddress = finalRecord?.address ?? observation.lastAddress;
+      const markers: Array<{ at?: string; marker: string; code?: number | string }> = [];
+      const workerExitCodes: number[] = [];
+      let broker23DiagnosticPresent = false;
+      let brokerLoadDiagnosticPresent = false;
+      let paneFailureDiagnosticPresent = false;
+      let diagnosticLineCount = 0;
+      if (finalApp && diagnosticAddress) {
+        try {
+          const lines = diagnosticLines(finalApp.agent, diagnosticAddress);
+          diagnosticLineCount = lines.length;
+          for (const line of lines) {
+            if (line.source === "lpt2793-stage" && typeof line.message === "string") {
+              const match = /^marker=([a-z0-9-]+)(?: code=(-?\d+|non-integer))?$/.exec(line.message);
+              if (!match) continue;
+              const marker = match[1]!;
+              if (match[2] !== undefined) {
+                const code = match[2] === "non-integer" ? "non-integer" : Number(match[2]);
+                markers.push({ at: line.at, marker, code });
+                if (marker === "worker-exit" && typeof code === "number") workerExitCodes.push(code);
+              } else {
+                markers.push({ at: line.at, marker });
+              }
+            }
+            if (line.source === "broker-load") brokerLoadDiagnosticPresent = true;
+            if (line.source === "pane-failure" && typeof line.message === "string") {
+              paneFailureDiagnosticPresent = true;
+              if (/^The GUI v2 broker exited \(23\)/.test(line.message)) broker23DiagnosticPresent = true;
+            }
+          }
+        } catch { /* Diagnostic read only. */ }
+      }
+      const tuiProbe = !passed && finalTerminal
+        ? await probeSameSessionTui(finalFields, finalTerminal, finalRecord)
+        : { attempted: false, ok: false };
+      const visibleNotices = !passed && finalApp && finalTerminal
+        ? await checkVisibleNotices(finalApp, finalTerminal)
+        : { readOk: false, openingNoticeVisible: false, openedNoticeVisible: false };
+      const errorMessage = failure instanceof Error ? failure.message : "";
+      const errorClass = failure === undefined ? null
+        : errorMessage === "Timed out waiting for reopened TUI after failed switch" ? "waiter-timeout"
+        : failure instanceof Error ? failure.name : typeof failure;
+      const stageOrder = ["stop", "worker-check", "reconcile", "lock", "label-update", "exec"];
+      let furthestFallbackStage = "none";
+      let stageError: string | null = null;
+      for (const item of markers) {
+        if (item.marker.startsWith("stage-")) {
+          const stage = item.marker.slice("stage-".length).replace(/-(ok|timed-out|error|attempt)$/, "").replace(/^error-/, "");
+          if (item.marker === "stage-exec-attempt") furthestFallbackStage = "exec";
+          else if (item.marker.startsWith("stage-error-")) { stageError = stage; if (furthestFallbackStage === "none") furthestFallbackStage = stage; }
+          else if (stageOrder.includes(stage) && stageOrder.indexOf(stage) > stageOrder.indexOf(furthestFallbackStage)) furthestFallbackStage = stage;
+        }
+      }
+      await writeReceipt({
+        schema: 1,
+        case: "reopens the saved real Pi TUI when the GUI v2 broker exits during startup",
+        caseExecuted: true,
+        executedCaseCount: 1,
+        result: passed ? "passed" : "failed",
+        errorClass,
+        durationMs: Date.now() - startedAt,
+        waiterStateChanges: observation.stateChanges,
+        finalPane: finalFields,
+        supervisor: {
+          markers, workerExitCodes, furthestFallbackStage, stageError,
+          broker23DiagnosticPresent, brokerLoadDiagnosticPresent, paneFailureDiagnosticPresent, diagnosticLineCount,
+        },
+        tuiProbe,
+        visibleNotices,
+        receiptPath,
+      }, receiptPath);
+    }
   }, 90_000);
 });
