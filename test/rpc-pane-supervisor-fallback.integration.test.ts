@@ -7,7 +7,7 @@ import { delimiter, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
+import { supervisorSource } from "../src/rpc-pane-runtime.ts";
 
 // PI_STEREO_TEST_PI points at the registry Pi under test; resolve the symlink because the
 // supervisor executes its entry with Node rather than invoking a shell command.
@@ -67,7 +67,7 @@ export function serveStagedPane(file, _view, _directory, port) {
   port.postMessage({ type: 'failed', reason: 'Broker failed after persisting Teleport.' });
 }
 `);
-  const root = spawn(process.execPath, ["--input-type=module", "--eval", stagedSupervisorSource(), "--", JSON.stringify({
+  const root = spawn(process.execPath, ["--input-type=module", "--eval", supervisorSource(), "--", JSON.stringify({
     runtime: pathToFileURL(runtime).href, file: planFile, ...plan, sessionId: "fixture",
   })], { stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
@@ -144,7 +144,7 @@ export function serveStagedPane(file, _view, _directory, port) {
   port.postMessage({ type: 'exit', mode: 'tui', args: ${JSON.stringify([...plan.args.slice(0,-1), returnThinking])} });` : `port.postMessage({ type: 'failed', reason: 'Broker failed before the fallback notice.' });`}
 }
 `);
-  const root = spawn(process.execPath, ["--input-type=module", "--eval", stagedSupervisorSource(), "--", JSON.stringify({
+  const root = spawn(process.execPath, ["--input-type=module", "--eval", supervisorSource(), "--", JSON.stringify({
     runtime: pathToFileURL(runtime).href, file: planFile, ...launch,
   })], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, HOME: work, PI_CODING_AGENT_DIR: join(work, "agent"), PI_OFFLINE: "1" } });
   let out = "";

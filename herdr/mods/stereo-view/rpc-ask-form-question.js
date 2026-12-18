@@ -17,7 +17,9 @@ import { renderMarkdown } from "./reply-renderer.js";
 import { isShown, toggleContext } from "./rpc-ask-context-window.js";
 import { contextMinimumHeight, contextViewport } from "./rpc-ask-context-viewport.js";
 import { allocatePeekHeights } from "./rpc-ask-peek-allocation.js";
-import { attachedText, imageStrip, previewTile } from "./rpc-ask-form-image-strip.js";
+import { attachedText, imageStrip, previewTile, tileName, tileProblem } from "./rpc-ask-form-image-strip.js";
+import { widthButton, widthIconButton, widthLines, widthText } from "./rpc-ask-peek-width.js";
+import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 
 const SMALL_CONTROL = 24;
 const PROMPT_ROW = 28; // the row of the prompt keeps the height of the note button
@@ -249,6 +251,12 @@ function peekOwnField(ctx, question, own, writing) {
         saveEditor(ctx);
       })
       .child(Textarea.new(controller.textarea).id("rpc-ask-editor").w_full().min_w(0));
+    const images = controller.images;
+    const imageTarget = !controller.answerInComposer && images?.available ? controller.imageTarget(form) : undefined;
+    if (imageTarget) {
+      box.child(editorImages(ctx, question, imageTarget));
+      box.child(ctx.iconButton("rpc-ask-attach", "ask-attach", "Attach the clipboard image", () => { void images.paste(imageTarget); }, { width: SMALL_CONTROL }));
+    }
   } else {
     const id = `rpc-ask-option-${question.options.length}`;
     box.child(focusRing(ctx.track(Button.new(id).w_full().min_w(0).p(0).justify_start().tab_stop(true)
@@ -260,8 +268,144 @@ function peekOwnField(ctx, question, own, writing) {
         controller.after(0, () => controller.textarea?.focus());
       })
       .child(ctx.text().whitespace_normal().text_color(own ? t.foreground : t.muted).child(own || "Write your own answer…")));
+    const pictures = attachedLine(ctx, attached(ctx, question, "custom"));
+    if (pictures) box.child(pictures);
   }
   return box;
+}
+
+/** Natural-width probe of the inline context (LPT-3043); matches contextPeek's inline box and contextViewport. */
+function contextWidthProbe(ctx, question) {
+  const { t, controller } = ctx;
+  const entry = controller.contexts?.entry(ctx.flow, question) ?? { text: question.context ?? "" };
+  const markdown = isMarkdownContext(question);
+  const mono = question.contextSource?.kind === "file" || looksLikeFile(entry.text);
+  let content;
+  if (markdown) {
+    content = renderMarkdown(TextView, "rpc-ask-peek-width-context", entry.text, {
+      theme: t, type: ctx.typography, markdownCategory: "chat", inlineCode: true, markdownParent: t.background,
+    }, false).w_auto().flex_none();
+  } else {
+    content = widthLines(ctx.typography.roles[mono ? "code.block" : "composer.body"], entry.text);
+  }
+  return v_flex().flex_none().items_start().px(12).py(10).rounded(8)
+    .child(h_flex().flex_none().items_start().pr(APP_SCROLLBAR_GUTTER).child(content));
+}
+
+/** Natural-width probe of one editor's image chips, matching editorImages/imageChip. */
+function editorImagesWidthProbe(ctx, question, target) {
+  const { controller, form } = ctx;
+  const tiles = controller.images?.tiles(question, target) ?? [];
+  const notice = form.imageNotice;
+  if (!tiles.length && !notice) return null;
+  const body = ctx.typography.roles["composer.body"];
+  const column = v_flex().flex_none().items_start().gap(2);
+  if (tiles.length) {
+    const strip = h_flex().flex_none().items_center().gap(4);
+    tiles.forEach((tile, slot) => {
+      const name = tileName(tile, slot + 1);
+      const shown = tileProblem(tile) ? `${name} · ${tile.state === "failed" ? "failed" : "missing"}` : name;
+      const chip = h_flex().flex_none().items_center().gap(4).rounded(6).border_1().pl(4)
+        .child(div().flex_none().w(56))
+        .child(widthText(body, shown));
+      if (tile.state === "failed") chip.child(widthButton(ctx, "Retry", { quiet: true }));
+      chip.child(widthIconButton(ctx, SMALL_CONTROL));
+      strip.child(chip);
+    });
+    column.child(strip);
+  }
+  if (notice) column.child(widthLines(body, notice));
+  return column;
+}
+
+/** Natural-width probe of the in-form editor box (peek placement). */
+function editorWidthProbe(ctx, question) {
+  const { form, controller } = ctx;
+  const { editor } = form;
+  const target = question ?? ctx.flow.questions.find(item => item.id === editor.questionId);
+  const box = v_flex().flex_none().items_start().p(8).gap(6).rounded(8).border_1();
+  box.child(widthText(ctx.typography.roles["composer.section"], editorLabel(form, target)));
+  box.child(div().flex_none().rounded(6).border_1().px(8).py(4));
+  const imageTarget = !controller.answerInComposer && controller.images?.available ? controller.imageTarget(form) : undefined;
+  if (imageTarget) {
+    const images = editorImagesWidthProbe(ctx, target, imageTarget);
+    if (images) box.child(images);
+  }
+  const actions = h_flex().flex_none().items_center().gap(4);
+  if (imageTarget) actions.child(widthIconButton(ctx, SMALL_CONTROL));
+  actions.child(div().flex_none());
+  if (editor.kind === "custom") {
+    actions.child(widthButton(ctx, "Save draft"));
+    actions.child(widthButton(ctx, "Save & continue", { primary: true }));
+  } else {
+    actions.child(widthButton(ctx, editor.kind === "comment" ? "Save note" : "Save", { primary: true }));
+  }
+  box.child(actions);
+  return box;
+}
+
+/** Natural-width probe of peekOwnField. */
+function ownFieldWidthProbe(ctx, question, own, writing) {
+  const { controller, form, palette, t } = ctx;
+  const box = v_flex().flex_none().items_start().mt(6).rounded(8).border_1().border_color(writing ? palette.accent : palette.line)
+    .bg(t.background).px(10).py(7);
+  if (writing && controller.textarea && controller.textareaFlow === form.flowId) {
+    const images = controller.images;
+    const imageTarget = !controller.answerInComposer && images?.available ? controller.imageTarget(form) : undefined;
+    if (imageTarget) {
+      const strip = editorImagesWidthProbe(ctx, question, imageTarget);
+      if (strip) box.child(strip);
+      box.child(widthIconButton(ctx, SMALL_CONTROL));
+    }
+  } else {
+    box.child(widthLines(ctx.typography.roles["composer.body"], own || "Write your own answer…"));
+    const pictures = attached(ctx, question, "custom");
+    if (pictures) box.child(widthText(ctx.typography.roles["composer.body"], pictures));
+  }
+  return box;
+}
+
+/** Natural-width probe of the peek question body (LPT-3043). No w_full or flex_1: content-sized. */
+export function peekQuestionWidthProbe(ctx, question) {
+  const { form } = ctx;
+  const bodyRole = ctx.typography.roles["composer.body"];
+  const sectionRole = ctx.typography.roles["composer.section"];
+  const column = v_flex().flex_none().items_start().gap(PEEK_CONTEXT_GAP);
+  if (peekLines(question.context ?? "", PEEK_LINES).length) column.child(contextWidthProbe(ctx, question));
+  const rest = v_flex().flex_none().items_start();
+  rest.child(widthLines(sectionRole, question.prompt).mb(8));
+  const list = v_flex().flex_none().items_start().gap(6);
+  const answer = form.answers[question.id];
+  question.options.forEach(option => {
+    const label = v_flex().flex_none().items_start();
+    label.child(widthLines(bodyRole, option.label));
+    if (option.recommended) label.child(widthLines(bodyRole, option.description ? `Recommended · ${option.description}` : "Recommended"));
+    else if (option.description) label.child(widthLines(bodyRole, option.description));
+    const writing = writingLine(ctx, question, "option", option.value);
+    if (writing) label.child(widthLines(bodyRole, writing));
+    else if (hasText(answer?.optionNotes?.[option.value])) label.child(widthLines(bodyRole, `Note · ${answer.optionNotes[option.value]}`));
+    const optionPictures = attached(ctx, question, "option", option.value);
+    if (optionPictures) label.child(widthLines(bodyRole, optionPictures));
+    const inner = h_flex().flex_none().items_start().gap(8).px(10).py(9).border_1()
+      .child(div().flex_none().w(13))
+      .child(label);
+    const row = h_flex().flex_none().items_start().gap(2).rounded(8).border_1()
+      .child(inner)
+      .child(div().flex_none().w(SMALL_CONTROL));
+    list.child(row);
+    if (form.editor?.kind === "option" && form.editor.questionId === question.id && form.editor.value === option.value) {
+      list.child(editorWidthProbe(ctx, question));
+    }
+  });
+  const own = answer?.customText ?? "";
+  const writingOwn = form.editor?.kind === "custom" && form.editor.questionId === question.id;
+  rest.child(list).child(ownFieldWidthProbe(ctx, question, own, writingOwn));
+  const note = answer?.note ?? "";
+  rest.child(widthButton(ctx, hasText(note) ? "Edit note to the agent" : "+ Note to the agent", { quiet: true }));
+  if (hasText(note)) rest.child(widthLines(bodyRole, note));
+  if (form.editor?.kind === "question" && form.editor.questionId === question.id) rest.child(editorWidthProbe(ctx, question));
+  column.child(rest);
+  return column;
 }
 
 /** One row of the choice list (mockup `.choice-wrap`): the mark and the label as a button, the note button beside it. */

@@ -16,6 +16,7 @@ const paste = process.env.PI_STEREO_TEST_PASTE;
 const orchestration = process.env.PI_STEREO_TEST_ORCHESTRATION;
 const teleport = process.env.PI_STEREO_TEST_TELEPORT;
 const provider = join(root, "test/fixtures/lpt-2818-teleport-provider.ts");
+const delay = join(root, "test/fixtures/lpt-2793-teleport-delay.ts");
 const pi = join(root, "node_modules/.bin/pi");
 
 type Labels = { pid: number; state?: string; labels: Record<string, string> };
@@ -99,9 +100,9 @@ async function readPlan(agent: string, sessionId: string): Promise<Plan | undefi
   }
 }
 
-async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" | "deploy-restart" | "initial-ack-lost" | "registration-rejected" | "installed-update" | "installed-broken") {
+async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "missing-arrival" | "lost-retirement" | "deploy-restart" | "initial-ack-lost" | "registration-rejected" | "installed-update" | "installed-broken" | "same-cwd") {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "stereo-shared-teleport-")));
-  const source = join(dir, "source"), target = join(dir, "target"), work = source;
+  const source = join(dir, "source"), target = join(dir, mode === "same-cwd" ? "source" : "target"), work = source;
   const agent = join(dir, "agent"), run = join(dir, "run"), config = join(dir, "config"), state = join(dir, "state"), runtime = join(dir, "runtime");
   const install = join(dir, "install"), bin = join(install, "bin");
   const packageDir = join(install, "node_modules/@earendil-works/pi-coding-agent");
@@ -157,6 +158,8 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
       await writeFile(service, text.replace(anchor, fault + anchor));
     }
     if (mode === "target-fails") await writeFile(join(dir, "fail-target"), "1");
+    if (mode === "target-abort") await writeFile(join(dir, "abort-target"), "1");
+    if (mode === "missing-arrival") await writeFile(join(dir, "hold-arrival"), "1");
     if (mode === "lost-retirement") {
       // Drop the reply after the real broker has retired the old registration.
       const service = join(runtime, "src/shared-broker-service.ts");
@@ -173,7 +176,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
     ownerPath = join(runtimeDirectory, `${key}.lock.owner`);
     await hc("run", "--bg", "--keep", "--no-parent", "--no-notify", "--name", "teleport-fixture", "--cwd", source,
       process.execPath, join(runtime, "src/rpc-pane-runtime.ts"), "launch", "-ne", "-ns", "-np",
-      "-e", join(runtime, "src/index.ts"), "-e", provider, "-e", paste!, "-e", orchestration!,
+      "-e", join(runtime, "src/index.ts"), "-e", provider, "-e", paste!, "-e", orchestration!, "-e", delay,
       ...(process.env.PI_STEREO_TEST_PROCESSES ? ["-e", process.env.PI_STEREO_TEST_PROCESSES] : []),
       ...(["deploy-restart", "initial-ack-lost", "registration-rejected"].includes(mode) ? [] : ["-e", teleport!]),
       "--provider", "teleport-fixture", "--model", "base");
@@ -186,6 +189,8 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
       if (route.pid !== child.pid) return;
       return { root: record.pid, child, route };
     }, "original shared Pi route");
+    const originalPlan = await until(() => readPlan(agent, before.child.session), "original recovery plan");
+    expect(originalPlan.terminal).toBeTruthy();
     const childEnvironment = (await readFile(`/proc/${before.child.pid}/environ`, "utf8")).split("\0");
     expect(childEnvironment).toContain("PI_STEREO_SHARED_PANE=1");
     const owner = JSON.parse(await readFile(ownerPath, "utf8")) as { pid: number };
@@ -248,7 +253,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
     const catalogue = await client.request("model-catalogue", { session: before.child.session }) as { generation: string };
     await client.request("control", { request: { action: "scoped-model", model: "teleport-fixture/thinking", sessionId: before.child.session, generation: catalogue.generation } });
     await client.request("control", { request: { action: "thinking", level: "medium" } });
-    await client.request("prompt", { message: "TELEPORT_TO_TARGET" });
+    await client.request("prompt", { message: mode === "same-cwd" ? "TELEPORT_SAME_CWD" : "TELEPORT_TO_TARGET" });
     const operation = await until(async () => {
       const plan = await readPlan(agent, before.child.session);
       if (!plan?.teleport) return;
@@ -302,22 +307,32 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
       }
       return;
     }
-    const expectedState = mode === "target-fails" || mode === "installed-broken" ? "failed" : "committed";
+    const expectedState = mode === "target-fails" || mode === "target-abort" || mode === "missing-arrival" || mode === "installed-broken" ? "failed" : "committed";
+    let observed: unknown = "unread";
     const settled = await until(async () => {
       const record = JSON.parse(await readFile(operation.path, "utf8")) as Operation;
+      observed = { state: record.state, error: record.error };
       if (record.state !== expectedState) return;
       const plan = await readPlan(agent, before.child.session);
       const endpoint = record.state === "committed" ? record.target : record.source;
+      observed = { state: record.state, error: record.error, plan: plan?.sessionFile, endpoint: endpoint.session };
       if (plan?.sessionFile !== endpoint.session) return;
       const current = await labels();
-      if (!current.labels["herdr.pi"] || !current.labels["herdr.rpc"]) return;
+      if (!current.labels["herdr.pi"] || !current.labels["herdr.rpc"]) {
+        observed = { state: record.state, error: record.error, plan: plan.sessionFile, endpoint: endpoint.session, current, before: before.child };
+        return;
+      }
       const child = JSON.parse(current.labels["herdr.pi"]) as { pid: number; session: string };
       const route = JSON.parse(current.labels["herdr.rpc"]) as { pid: number; owner: number; socket: string };
+      observed = { state: record.state, error: record.error, plan: plan.sessionFile, endpoint: endpoint.session, current,
+        before: before.child, child, route };
       if (child.pid === before.child.pid || route.pid !== child.pid || route.owner !== before.root) return;
       const text = await readFile(endpoint.session, "utf8");
+      observed = { ...(observed as object), hasContinuation: text.includes("Synthetic continuation completed."), tail: text.slice(-1500) };
       if (!text.includes("Synthetic continuation completed.")) return;
       return { record, plan, child, route, text };
-    }, `${expectedState} target and continuation`);
+    }, `${expectedState} target and continuation`, mode === "missing-arrival" ? 120_000 : 60_000)
+      .catch(error => { throw new Error(`${(error as Error).message}; observed=${JSON.stringify(observed)}`, { cause: error }); });
     expect(settled.child.session).toBe(before.child.session);
     expect(settled.plan.model).toBe("teleport-fixture/thinking");
     expect(settled.plan.thinking).toBe("medium");
@@ -357,13 +372,39 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
     }
     const entries = settled.text.trim().split("\n").map(line => JSON.parse(line) as { type?: string; details?: { brokerOperationId?: string } });
     expect(entries.filter(entry => entry.type === "custom_message" && entry.details?.brokerOperationId === operation.record.id)).toHaveLength(1);
-    if (mode === "target-fails" || mode === "installed-broken") {
+    if (mode === "target-fails" || mode === "target-abort" || mode === "missing-arrival" || mode === "installed-broken") {
       expect(settled.plan.cwd).toBe(source);
+      expect(settled.plan.terminal).toBe(originalPlan.terminal);
+      expect(settled.route.owner).toBe(before.root);
+      expect(settled.route.pid).toBe(settled.child.pid);
       expect(settled.record.error).toBeTruthy();
       if (mode === "installed-broken") {
         expect(settled.plan.entry).toBe(firstEntry);
         const argv = JSON.parse(await readFile(join(dir, `argv-${settled.child.pid}.json`), "utf8")) as string[];
         expect(argv[1]).toBe(firstEntry);
+      }
+      if (mode === "target-abort") {
+        expect(settled.record.error).toMatch(/Authentication is unavailable for teleport-fixture\/thinking/);
+        const destination = await readFile(settled.record.target.session, "utf8");
+        expect(destination).not.toContain('"customType":"pi-agent-teleport-continuation"');
+        expect(destination).not.toContain('"customType":"pi-agent-teleport-failure"');
+        expect(destination).not.toContain("Synthetic continuation completed.");
+      }
+      if (mode === "missing-arrival") {
+        expect(settled.record.error).toMatch(/did not complete within 60 seconds/);
+        const destination = await readFile(settled.record.target.session, "utf8");
+        expect(destination).not.toContain('"customType":"pi-agent-teleport-continuation"');
+        expect(destination).not.toContain('"customType":"pi-agent-teleport-failure"');
+        expect(destination).not.toContain("Synthetic continuation completed.");
+      }
+      if (mode === "target-abort" || mode === "missing-arrival") {
+        const lifecycle = (await readFile(join(dir, "teleport-lifecycle.jsonl"), "utf8")).trim().split("\n")
+          .map(line => JSON.parse(line) as { event: string; pid: number; code?: number });
+        const targetExit = lifecycle.findIndex(entry => entry.event === "target-exit" && entry.code === 0);
+        const sourceStart = lifecycle.findIndex(entry => entry.event === "source-start" && entry.pid === settled.child.pid);
+        expect(targetExit).toBeGreaterThanOrEqual(0);
+        expect(sourceStart).toBeGreaterThan(targetExit);
+        expect(() => process.kill(lifecycle[targetExit]!.pid, 0)).toThrow();
       }
       return;
     }
@@ -447,8 +488,17 @@ test.skipIf(recoveryUnavailable)("real Core and Pi reattach the same writable se
 test.skipIf(unavailable)("real Core and Pi preserve selection and continue exactly once across shared-broker local round trip", async () => {
   await exercise("roundtrip");
 }, 180_000);
+test.skipIf(unavailable)("real Core and Pi preserve selection and continue exactly once across same-directory shared-broker Teleport", async () => {
+  await exercise("same-cwd");
+}, 180_000);
 test.skipIf(unavailable)("real Core and Pi restore the source after a target arrival fails", async () => {
   await exercise("target-fails");
+}, 180_000);
+test.skipIf(unavailable)("real Core and Pi restore and continue the source when destination validation aborts", async () => {
+  await exercise("target-abort");
+}, 180_000);
+test.skipIf(unavailable)("real Core and Pi restore the source after a missing arrival times out", async () => {
+  await exercise("missing-arrival");
 }, 180_000);
 test.skipIf(unavailable)("lost retirement acknowledgement never starts another Pi writer", async () => {
   await exercise("lost-retirement");

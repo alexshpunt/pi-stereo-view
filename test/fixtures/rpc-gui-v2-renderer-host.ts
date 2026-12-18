@@ -301,6 +301,7 @@ export const host = {
   exec: () => { throw new Error("The renderer fixture must not run a command"); },
   openOverlay: () => {},
   closeOverlay: () => {},
+  window: () => (globalThis as { window?: unknown }).window,
 };
 
 export const windowHost = {

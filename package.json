@@ -52,6 +52,8 @@
     "test": "vitest run",
     "profile": "vitest run --config vitest.profile.config.ts",
     "check": "node --test scripts/typography.test.mjs && npm run typecheck && npm test",
+    "test:tui": "vitest run --config vitest.tui.config.ts",
+    "check:tui": "npm run test:tui",
     "check:package": "vitest run test/package.integration.test.ts"
   },
   "peerDependencies": {

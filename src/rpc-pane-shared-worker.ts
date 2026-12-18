@@ -308,12 +308,21 @@ async function serveSharedChild(file: string, directory: string, spoolDirectory:
         const retire = async () => {
           deliberateStop = true;
           try {
-            const closed = once(child, "close");
+            const waitClosed = () => {
+              if (childClosed) return Promise.resolve();
+              return new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(() => { cleanup(); reject(new Error("Pi RPC did not stop.")); }, recoveryMs);
+                const onClose = () => { cleanup(); resolve(); };
+                const cleanup = () => { clearTimeout(timer); child.off("close", onClose); };
+                child.once("close", onClose);
+              });
+            };
+            const closed = waitClosed();
             child.stdin.end();
-            try { await withAbort(closed, AbortSignal.timeout(recoveryMs)); }
+            try { await closed; }
             catch {
               child.kill("SIGKILL");
-              await withAbort(once(child, "close"), AbortSignal.timeout(recoveryMs));
+              await waitClosed();
             }
             const acknowledged = new Promise<void>((resolve, reject) => { retireReply = { resolve, reject }; });
             void acknowledged.catch(() => {});

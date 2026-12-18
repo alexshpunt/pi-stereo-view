@@ -5,7 +5,6 @@ import { NestedCalls } from "../src/nested-calls.ts";
 import { NestedTree, type NativeTreeBody } from "../src/nested-tree.ts";
 import { NativeContentIndex, type ContentEntry } from "../src/content.ts";
 import { NativeDocument } from "../src/native.ts";
-import { GuiProjection } from "../src/gui-projection.ts";
 import { TranscriptTimestamps } from "../src/timestamps.ts";
 
 const theme = { fg: (_color: string, value: string) => value, style: (value: string) => value } as unknown as Theme;
@@ -72,7 +71,8 @@ test("the nested projection follows the native disclosure tree", () => {
   ]);
 });
 
-test("GUI projection carries nested native nodes and stable identities", () => {
+test.skipIf(process.env.STEREO_TUI_ONLY === "1")("GUI projection carries nested native nodes and stable identities", async () => {
+  const { GuiProjection } = await import("../src/gui-projection.ts");
   const { tree, parent, panel } = setup();
   const projection = new GuiProjection("activity");
   const scan = () => projection.scan([{ kind: "tree", source: parent.entry.source, entry: parent.entry,

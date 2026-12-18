@@ -588,7 +588,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
   }
 
   async function requestModelCatalogue(sessionId: string, request: { cursor?: number; generation?: string; model?: string }): Promise<{ page?: ModelPage; ok?: boolean }> {
-    if (!historyBridge || !attached || busy || dialogs.current || shuttingDown || failure) throw new Error("Model catalogue is unavailable.");
+    if (!historyBridge || !attached || dialogs.current || shuttingDown || failure) throw new Error("Model catalogue is unavailable.");
     const id = randomUUID();
     requestedModels.set(id, undefined);
     try {
@@ -1510,13 +1510,11 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
               } else {
                 const request = message.request as { action?: string; model?: string; sessionId?: string; generation?: string; level?: string; text?: string; id?: number } | null;
                 if (request?.action === "model") {
-                  if (busy) throw new Error("Wait for Pi to finish before changing model");
                   const model = modelList.find(item => modelKey(item) === request.model);
                   if (!model) throw new Error("Unknown model");
                   result = await rpc("set_model", { provider: model.provider, modelId: model.id });
                   await refreshComposer();
                 } else if (request?.action === "scoped-model") {
-                  if (busy) throw new Error("Wait for Pi to finish before changing model");
                   if (!session || request.sessionId !== session.sessionId || typeof request.model !== "string" ||
                       typeof request.generation !== "string" || !/^[0-9a-f]{64}$/.test(request.generation)) throw new Error("Model catalogue is unavailable for this session.");
                   const selected = await requestModelCatalogue(session.sessionId, { model: request.model, generation: request.generation });
@@ -1524,7 +1522,6 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
                   result = { ok: true };
                   await refreshComposer();
                 } else if (request?.action === "thinking") {
-                  if (busy) throw new Error("Wait for Pi to finish before changing reasoning");
                   if (!(composer.levels as string[]).includes(request.level ?? "")) throw new Error("Unknown reasoning level");
                   result = await rpc("set_thinking_level", { level: request.level });
                   await refreshComposer();
@@ -1832,6 +1829,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       (!session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking))) {
       throw new RpcPaneStartupError("selection");
     }
+    const startupModel = session.model;
     if (live && !writableCommand) throw new RpcPaneStartupError("composer");
     assets.setSession(session.sessionId);
     startupPhase = "history";
@@ -1851,7 +1849,8 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
           await snapshot.verify();
         } finally { await snapshot.close(); }
       }
-      if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head, live.headless))) {
+      if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head, live.headless,
+        { model: startupModel, stagedModel: live.identity.model, thinking: live.identity.thinking }))) {
         throw new RpcPaneStartupError("position");
       }
       report(2);

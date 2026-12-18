@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
+import { supervisorSource } from "../src/rpc-pane-runtime.ts";
 
 // Advance the supervisor's 60-second waits without slowing the test or changing the worker's timers.
 const fakeClock = `
@@ -69,7 +69,7 @@ export function serveStagedPane(_file, _view, directory, port) {
     const plan = { version: 2, cwd: dir, lock: join(dir, "lock"), entry: tui, sessionFile: join(dir, "session"),
       args: [], hc: "/usr/bin/true", terminal: "isolated" };
     await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
-    root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + stagedSupervisorSource(), "--", JSON.stringify({
+    root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + supervisorSource(), "--", JSON.stringify({
       ...plan, runtime: pathToFileURL(broker).href, file: planFile, view: "tui", fence: "", sessionId: "session",
     })], { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";

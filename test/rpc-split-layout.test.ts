@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readRpcSplitState, rpcSplitLayout, saveRpcSplitState } from "../herdr/mods/stereo-view/rpc-split-layout.js";
 
 const open = { open: true };
+const closed = { open: false };
 const splitKey = (pane: string) => `stereo-view.rpc-split.v1:${pane}`;
 
 function memoryStorage() {
@@ -79,7 +80,9 @@ describe("GUI v2 split preferences", () => {
     saveRpcSplitState(storage, "right", { open: true, lastActivityWidth: 544.5 });
     expect(readRpcSplitState(storage, "left")).toEqual({ open: false, lastActivityWidth: 410 });
     expect(readRpcSplitState(storage, "right")).toEqual({ open: true, lastActivityWidth: 544.5 });
-    expect(readRpcSplitState(storage, "new")).toEqual(open);
+    expect(readRpcSplitState(storage, "new")).toEqual(closed);
+    expect(readRpcSplitState(storage, "left")).toEqual({ open: false, lastActivityWidth: 410 });
+    expect(readRpcSplitState(storage, "right")).toEqual({ open: true, lastActivityWidth: 544.5 });
     expect(JSON.parse(storage.getItem(splitKey("left"))!)).toEqual({ open: false, lastActivityWidth: 410 });
   });
 
@@ -96,7 +99,7 @@ describe("GUI v2 split preferences", () => {
   ])("falls back to the default for invalid stored state %s", invalid => {
     const storage = memoryStorage();
     storage.setItem(splitKey("pane"), invalid);
-    expect(readRpcSplitState(storage, "pane")).toEqual(open);
+    expect(readRpcSplitState(storage, "pane")).toEqual(closed);
   });
 
   it("skips invalid writes, missing pane identifiers and unavailable storage", () => {
@@ -106,8 +109,8 @@ describe("GUI v2 split preferences", () => {
     expect(readRpcSplitState(storage, "pane")).toEqual({ open: false, lastActivityWidth: 410 });
     saveRpcSplitState(storage, undefined, { open: false, lastActivityWidth: 410 });
     expect(storage.getItem(splitKey("undefined"))).toBeNull();
-    expect(readRpcSplitState(storage, undefined)).toEqual(open);
-    expect(readRpcSplitState(undefined, "pane")).toEqual(open);
+    expect(readRpcSplitState(storage, undefined)).toEqual(closed);
+    expect(readRpcSplitState(undefined, "pane")).toEqual(closed);
     expect(() => saveRpcSplitState(undefined, "pane", open)).not.toThrow();
   });
 
@@ -116,7 +119,7 @@ describe("GUI v2 split preferences", () => {
       getItem: () => { throw new Error("disabled"); },
       setItem: () => { throw new Error("disabled"); },
     };
-    expect(readRpcSplitState(disabled, "pane")).toEqual(open);
+    expect(readRpcSplitState(disabled, "pane")).toEqual(closed);
     expect(() => saveRpcSplitState(disabled, "pane", open)).not.toThrow();
   });
 });

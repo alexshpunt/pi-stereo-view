@@ -5,13 +5,23 @@ import { basename, join } from "node:path";
 
 // A failure can contain private extension source in its stack or captured stderr.
 // Keep the full Vitest report local and print only fixed filenames and counts.
-const expected = new Map([
-  ["rpc-pane-attach.integration.test.ts", 2],
-  ["rpc-pane-incompatible-registration.integration.test.ts", 2],
-  ["rpc-headless-startup-notice.integration.test.ts", 2],
-  ["rpc-gui-v2-core-history.integration.test.ts", 1],
-  ["rpc-gui-v2-full-history.integration.test.ts", 1],
-]);
+const groups = {
+  tui: [
+    ["rpc-pane-attach.integration.test.ts", 2],
+    ["rpc-pane-incompatible-registration.integration.test.ts", 2],
+    ["rpc-headless-startup-notice.integration.test.ts", 2],
+    ["rpc-pane-headless.integration.test.ts", 19],
+    ["rpc-headless-message-queue.integration.test.ts", 3],
+    ["rpc-pane-shared-storage-real-core.integration.test.ts", 2],
+  ],
+  gui: [
+    ["rpc-gui-v2-core-history.integration.test.ts", 1],
+    ["rpc-gui-v2-full-history.integration.test.ts", 1],
+  ],
+};
+const group = process.argv[2];
+if (!Object.hasOwn(groups, group)) throw new Error("Specify tui or gui real Core tests");
+const expected = new Map(groups[group]);
 const dir = mkdtempSync(join(tmpdir(), "stereo-ci-report-"));
 const reportPath = join(dir, "report.json");
 const start = Date.now();

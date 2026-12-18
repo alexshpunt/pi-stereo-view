@@ -6,14 +6,14 @@ export const HISTORY_STATUS = "stereo-history-head";
 export const HISTORY_COMMAND = "herdr-stereo-history-checkpoint";
 const HEAD_BYTES = 16 * 1024;
 const STARTUP_RECORD_BYTES = 64 * 1024;
-/** What Pi may append to a saved session while it starts, without changing its history: Herdr extensions' plain custom entries. */
-const STARTUP_ENTRY_TYPES: readonly string[] = ["custom"];
+// Model and thinking records are proved here; the broker validates their values against the staged selection.
+const STARTUP_ENTRY_TYPES: readonly string[] = ["custom", "model_change", "thinking_level_change"];
 /**
  * Headless startup can also run extension-triggered turns before the checkpoint. A terminal switch
  * must retain the staged selection and continues to reject these entries.
  */
 const HEADLESS_STARTUP_ENTRY_TYPES: readonly string[] = [
-  ...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info", "message", "custom_message",
+  ...STARTUP_ENTRY_TYPES, "session_info", "message", "custom_message",
 ];
 const PHASES = ["startup", "requested", "turn", "settled", "compaction", "tree"] as const;
 
@@ -91,7 +91,7 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
 
 /** Keep the staged writer boundary and accept only the exact suffix proven from Pi's in-memory ancestry. */
 export async function verifyStartupHistory(file: string, staged: SessionBoundary, leaf: string | null, head: HistoryHead,
-  headless = false) {
+  headless = false, selection?: { model: { provider: string; id: string } | undefined; stagedModel: string; thinking: string }) {
   const { boundary, proof } = head;
   const maxRecordBytes = headless ? SHARED_PANE_MAX_PI_LINE_BYTES : STARTUP_RECORD_BYTES;
   if (!boundary || !proof || proof.baseLeaf !== leaf || (proof.count === 0) !== (leaf === head.leafId) ||
@@ -109,6 +109,16 @@ export async function verifyStartupHistory(file: string, staged: SessionBoundary
         if (span.start < staged.size || span.end + 1 !== start || ++count > proof.count) return false;
         const line = await snapshot.read({ start: span.start, end: span.end + 1 }, maxRecordBytes);
         if (!line || line.at(-1) !== 0x0a) return false;
+        if (!headless) {
+          const entry = JSON.parse(line.toString("utf8"));
+          if (entry?.type === "model_change") {
+            // The flattened staged key cannot prove a provider/model boundary when either part contains a slash.
+            if (!selection?.model || selection.stagedModel.indexOf("/") !== selection.stagedModel.lastIndexOf("/") ||
+                entry.provider !== selection.model.provider || entry.modelId !== selection.model.id) return false;
+          } else if (entry?.type === "thinking_level_change") {
+            if (!selection || entry.thinkingLevel !== selection.thinking) return false;
+          } else if (entry?.type !== "custom") return false;
+        }
         hash.update(line);
         start = span.start;
         if (start === staged.size) break;

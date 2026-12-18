@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
+import { supervisorSource } from "../src/rpc-pane-runtime.ts";
 
 // The repository's development dependency may be older than the installed Pi.
 // This integration test must exercise the actual Pi selected by the test runner.
@@ -85,7 +85,7 @@ export function serveStagedPane(_file, _view, _directory, port) {
   port.postMessage({ type: 'pi-launch', childId: 'overlap', program: ${JSON.stringify(pi)}, args: [], env: process.env });
 }
 `);
-  const root = spawn(process.execPath, ["--input-type=module", "--eval", stagedSupervisorSource(), "--", JSON.stringify({
+  const root = spawn(process.execPath, ["--input-type=module", "--eval", supervisorSource(), "--", JSON.stringify({
     runtime: pathToFileURL(runtime).href, view: "tui", cwd: work, args: [], headless: true,
     hc: join(work, "no-core"), terminal: "fixture", lock: join(work, "session.lock"),
   })], { stdio: ["ignore", "pipe", "pipe"] });

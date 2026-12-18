@@ -22,6 +22,7 @@ import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
 import { PEEK_CONTEXT_GAP, choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
+import { PEEK, hiddenWidthProbeWrapper, peekWidthProbeTree } from "./rpc-ask-peek-width-probe.js";
 import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
@@ -58,8 +59,6 @@ const CLEAR = "#00000000";
 const JUMP = { inset: 8, maxWidth: 360, pad: 4, row: 28, gap: 2 };
 /** A label this long is likely cut by the trail, so it gets a tooltip with its full text (mockup `data-tip-cut`). */
 const LONG_LABEL = 28;
-/** Peek spacing, tab underline and review row gaps, in DIP. */
-const PEEK = { side: 12, top: 8, bottom: 10, tabGap: 16, tabHeight: 32, underline: 2, footerGap: 10, reviewGap: 12 };
 
 /**
  * The form's soft palette: variant F's own tokens (mockup `styles.css`, Paper and Ink). The accent of the App theme is a
@@ -358,13 +357,64 @@ export class AskFormOccupant {
     return this.trackForm(root, ctx);
   }
 
+  /** The status words and warning state shared by the real footer and the width probe. */
+  statusInfo(form, ctx) {
+    const { controller } = this;
+    if (form.phase === "unconfirmed") return { message: "Could not confirm whether Pi received your answer. Your answers are kept.", warn: true };
+    if (controller.stale) return { message: "Disconnected from Pi. Your answers are kept; reconnecting…", warn: true };
+    if (form.notice) return { message: form.notice, warn: Boolean(form.guard) || controller.readOnly };
+    if (ctx.placement === "peek" && controller.readOnly) {
+      const claimed = controller.store.owners.get(form.flowId)?.claimed;
+      return { message: claimed ? "This form is open in another view." : "Opening form…", warn: claimed === true };
+    }
+    if (form.phase === "sending") return { message: "Sending your answer…", warn: false };
+    if (form.phase === "checking") return { message: "Checking whether Pi received your answer…", warn: true };
+    if (controller.queue.notice) return { message: controller.queue.notice, warn: true };
+    return { message: "", warn: false };
+  }
+
+  /** Hidden content-sized tree reporting the peek form's unbounded natural form-box width (LPT-3043). */
+  peekWidthProbe(ctx, question, onReview) {
+    const { flow, form } = ctx;
+    const probe = peekWidthProbeTree({
+      ctx, flow, form, step: form.step, onReview, question,
+      status: this.statusInfo(form, ctx).message,
+      statusUnconfirmed: form.phase === "unconfirmed",
+      sequenceId: `rpc-ask-peek-width-probe-${this.peekWidthSequence ?? 1}`,
+      onSizeChange: size => {
+        const width = size.width / (settings().zoom || 1);
+        if (!Number.isFinite(width) || width <= 0) return;
+        if (this.peekNaturalWidth !== undefined && Math.abs(this.peekNaturalWidth - width) < 0.01) return;
+        this.peekNaturalWidth = width;
+        ctx.wake?.();
+      },
+    });
+    return hiddenWidthProbeWrapper(probe);
+  }
+
   /** The peek has its own chrome: the App supplies the title and the form supplies only its work. */
   renderPeek(ctx, question, onReview) {
     const { flow, form, controller, t, text, palette } = ctx;
     const multi = flow.questions.length > 1;
     const step = form.step;
+    const assignedValue = Number(ctx.peekAssignedWidth);
+    const assignedWidth = Number.isFinite(assignedValue) && assignedValue > 0 ? assignedValue : undefined;
+    const widthFit = assignedWidth === undefined && Number.isFinite(ctx.peekWidthCap) && ctx.peekWidthCap > 0;
+    if (widthFit) {
+      const widthKey = `${flow.flowId}\u0000${step}\u0000${question?.id ?? ""}\u0000${onReview ? 1 : 0}`;
+      if (this.peekWidthKey !== widthKey) {
+        this.peekWidthKey = widthKey;
+        this.peekWidthSequence = (this.peekWidthSequence ?? 0) + 1;
+        this.peekNaturalWidth = undefined;
+      }
+    }
+    const naturalWidth = widthFit ? this.peekNaturalWidth : undefined;
+    const targetWidth = assignedWidth ?? (naturalWidth === undefined ? undefined : Math.min(naturalWidth, ctx.peekWidthCap));
+    if (assignedWidth !== undefined) ctx.width = assignedWidth;
+    else if (widthFit && targetWidth !== undefined) ctx.width = targetWidth;
     const contextTopGap = multi && !onReview && question?.context?.trim() ? PEEK_CONTEXT_GAP : 0;
-    const key = `${flow.flowId}\u0000${step}`;
+    const key = widthFit ? `${flow.flowId}\u0000${step}\u0000${targetWidth ?? "measuring"}`
+      : assignedWidth !== undefined ? `${flow.flowId}\u0000${step}\u0000${assignedWidth}` : `${flow.flowId}\u0000${step}`;
     if (this.peekMeasureKey !== key) {
       this.peekMeasureKey = key;
       this.peekMeasureVersion = (this.peekMeasureVersion ?? 0) + 1;
@@ -377,7 +427,9 @@ export class AskFormOccupant {
     const report = () => {
       if (this.peekMeasurements !== measurements || this.controller.form()?.flowId !== flow.flowId || this.controller.form()?.step !== step) return;
       if ([measurements.footer, measurements.body, measurements.context].some(value => value === undefined)) return;
-      ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap);
+      if (widthFit && naturalWidth === undefined) return;
+      const height = PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap;
+      ctx.fitHeight?.(height, widthFit ? naturalWidth : undefined);
     };
     ctx.peekContextNatural = measurements.context === undefined ? undefined : Math.max(0, measurements.context - (question?.context?.trim() ? PEEK_CONTEXT_GAP : 0));
     ctx.peekContextTopGap = contextTopGap;
@@ -392,8 +444,11 @@ export class AskFormOccupant {
       if (onReview || !multi) controller.review("submit");
       else ctx.stepTo(() => controller.next());
     };
-    const root = v_flex().id("rpc-ask-form").w_full().h_full().flex_1().min_w(0).min_h(0)
+    const sizedWidth = assignedWidth !== undefined || (widthFit && targetWidth !== undefined);
+    const root = v_flex().id("rpc-ask-form").h_full().flex_1().min_w(0).min_h(0)
       .px(PEEK.side).pt(PEEK.top).pb(PEEK.bottom)
+      .when(sizedWidth, el => el.w(targetWidth))
+      .when(!sizedWidth, el => el.w_full())
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(controller.stale, el => el.opacity(STALE_OPACITY));
     if (multi) {
@@ -447,6 +502,7 @@ export class AskFormOccupant {
     const label = onReview || !multi ? "Send" : form.step === flow.questions.length - 1 ? "Review" : "Next";
     actions.child(ctx.button("rpc-ask-continue", label, ctx.peekAdvance, { primary: true }));
     root.child(footer.child(actions));
+    if (widthFit) root.child(this.peekWidthProbe(ctx, question, onReview));
     report();
     return root;
   }
@@ -883,19 +939,7 @@ export class AskFormOccupant {
   /** One honest line: not connected, sending, waiting to learn what happened, or the last refusal or confirmation prompt. */
   status(form, ctx, text) {
     const { t } = ctx;
-    const { controller } = this;
-    let message = "";
-    let warn = false;
-    if (form.phase === "unconfirmed") { message = "Could not confirm whether Pi received your answer. Your answers are kept."; warn = true; }
-    else if (controller.stale) { message = "Disconnected from Pi. Your answers are kept; reconnecting…"; warn = true; }
-    else if (form.notice) { message = form.notice; warn = Boolean(form.guard) || controller.readOnly; }
-    else if (ctx.placement === "peek" && controller.readOnly) {
-      message = controller.store.owners.get(form.flowId)?.claimed ? "This form is open in another view." : "Opening form…";
-      warn = controller.store.owners.get(form.flowId)?.claimed === true;
-    }
-    else if (form.phase === "sending") message = "Sending your answer…";
-    else if (form.phase === "checking") { message = "Checking whether Pi received your answer…"; warn = true; }
-    else if (controller.queue.notice) { message = controller.queue.notice; warn = true; }
+    const { message, warn } = this.statusInfo(form, ctx);
     if (!message) return null;
     return text().id("rpc-ask-status").flex_1().min_w(0).whitespace_normal().text_color(warn ? ctx.palette.gold : t.muted)
       .accessibility_label(message).child(message);
