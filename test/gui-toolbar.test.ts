@@ -29,6 +29,8 @@ import { skeletonWidth } from "../herdr/mods/stereo-view/skeleton.js";
 interface ProbeFixture {
   checking?: boolean;
   canStream?: boolean;
+  rpcSocket?: boolean;
+  rpcPreview?: new (...args: any[]) => any;
   loadComposer: () => Promise<unknown>;
 }
 
@@ -155,7 +157,7 @@ function harness(stored?: string, probe?: ProbeFixture) {
       })) });
     }
     return { code: 0, stdout: JSON.stringify(data) };
-  }, panes: () => [{ pane: "m/p", tab: "tab", terminal: "m/t", view: shownView, focused: paneFocused }], props: () => probe ? { rpcProbe: true } : paneView ? { pane: "m/p", terminal: "m/t", view: "gui" } : { pane: "m/p", origin: "m/t" }, run(command: string, args?: unknown) {
+  }, panes: () => [{ pane: "m/p", tab: "tab", terminal: "m/t", view: shownView, focused: paneFocused }], props: () => probe?.rpcSocket ? { rpcSocket: "/tmp/stereo.sock", view: "gui-v2", rpcOwner: 17, rpcSession: "chat" } : probe ? { rpcProbe: true } : paneView ? { pane: "m/p", terminal: "m/t", view: "gui" } : { pane: "m/p", origin: "m/t" }, run(command: string, args?: unknown) {
     runs.push(command);
     if (command === "pane.view_result") readyReplies.push(args);
   }, settings: () => ({ zoom, font_size: terminalSize }), spaces: () => [{ active: true, tabs: [{ id: "tab", active: true }] }], terminals: () => [terminal], theme: () => ({}), window: () => ({ visible: true }), parseAnsi, lineRange: () => ({ first: 0, last: 0 }) };
@@ -167,7 +169,7 @@ function harness(stored?: string, probe?: ProbeFixture) {
   const source = readFileSync(new URL("../herdr/mods/stereo-view/main.js", import.meta.url), "utf8")
     .replace(/^import .*;\n/gm, "").replace("export default class StereoView", "return class StereoView");
   const names = { ...ui, ...env, skeletonWidth, overlaysSignature, surfaceSignature, nextCommand, composerRoute, composerAlive, composerFieldCommand, dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SETTLE_MS, TICK_MS, UNUSABLE_LIMIT, blockAround, buttonRow, columnsFit, footerControls, leadingMarker, MIN_COLUMN_CELLS, padsToEnd, createSettingsPanel, createSearchBar, createSelection, dialogKey, createBoundedImageStore,
-    ...publish, paintRole, stereoViewShown, loadRpcComposer: probe?.loadComposer,
+    ...publish, paintRole, stereoViewShown, loadRpcComposer: probe?.loadComposer, RpcPreviewView: probe?.rpcPreview,
     hostApi: { ...(probe && probe.canStream !== false ? { spawnStream: () => { throw new Error("A hidden probe must not open a stream"); } } : {}),
       typography: () => ({ ...defaultTypography, zoom, roles: { ...defaultTypography.roles,
         "legacy.stereoHistory": { ...defaultTypography.roles["legacy.stereoHistory"],
@@ -239,6 +241,45 @@ test("checking the hidden probe neither loads the composer nor reports a reply",
   expect(h.runs).toEqual([]);
   expect(loads).toBe(0);
   h.view.close();
+});
+
+test("a v3 refusal result forwards the renderer reservation proof to the host", async () => {
+  const proof = "12345678-1234-4abc-8abc-123456789abc";
+  let captured: any;
+  class Preview {
+    returnTo(mode: string, report: (...args: any[]) => void, attempt?: string) { captured = { mode, report, attempt }; }
+    close() {}
+  }
+  const h = harness(undefined, { rpcSocket: true, rpcPreview: Preview, loadComposer: async () => {} });
+  try {
+    h.view.init({}, h.cx);
+    h.sendCommand("rpc-return:tui:request-3:3");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(captured?.attempt).toBe("request-3");
+    expect(captured?.mode).toBe("tui");
+    captured.report("refused", "busy", proof);
+    expect(h.readyReplies).toEqual([{ request: "request-3", outcome: "refused", reason: "busy", reservation: proof }]);
+    captured.report("failed", undefined, proof);
+    expect(h.readyReplies.at(-1)).toEqual({ request: "request-3", outcome: "failed" });
+  } finally { h.view.close(); }
+});
+
+test("a legacy refusal result keeps its code-only wire without a reservation", async () => {
+  const proof = "12345678-1234-4abc-8abc-123456789abc";
+  let captured: any;
+  class Preview {
+    returnTo(mode: string, report: (...args: any[]) => void, attempt?: string) { captured = { mode, report, attempt }; }
+    close() {}
+  }
+  const h = harness(undefined, { rpcSocket: true, rpcPreview: Preview, loadComposer: async () => {} });
+  try {
+    h.view.init({}, h.cx);
+    h.sendCommand("rpc-return:tui:request-2");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(captured?.attempt).toBeUndefined();
+    captured.report("refused", "busy", proof);
+    expect(h.readyReplies).toEqual([{ request: "request-2", outcome: "refused", reason: "busy" }]);
+  } finally { h.view.close(); }
 });
 
 test("placeholder widths are stable, varied, and fit the panel", () => {

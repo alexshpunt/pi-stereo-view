@@ -54,9 +54,22 @@ if (args[0] !== "--mode") {
       return;
     }
     if (type === "prompt" && message.startsWith("/herdr-rpc-fence reserve ")) {
-      reserved = true;
-      console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",
-        statusText: "reserved:" + message.split(" ").at(-1) }));
+      const reservation = message.split(" ").at(-1);
+      writeFileSync(CASE_FILE + ".reservation", reservation);
+      if (CASE_FAILURE === "refuse-exact") {
+        console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",
+          statusText: "refused:" + reservation }));
+      } else if (CASE_FAILURE === "refuse-mismatch") {
+        console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",
+          statusText: "refused:11111111-1111-4111-8111-111111111111" }));
+      } else if (CASE_FAILURE === "refuse-old") {
+        console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",
+          statusText: "refused" }));
+      } else {
+        reserved = true;
+        console.log(JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "herdr-rpc-fence",
+          statusText: "reserved:" + reservation }));
+      }
     }
     if (type === "prompt" && message.startsWith("/herdr-stereo-history-checkpoint ")) {
       if (CASE_FAILURE === "history") {
