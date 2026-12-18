@@ -1484,6 +1484,28 @@ test("a failed row paint is isolated and reported once while other rows render",
   } finally { close(); }
 });
 
+test.each([undefined, "steer"])("sending a prompt (%s) immediately returns paused Chat to the latest message", async (streamingBehavior) => {
+  const { view, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const chat = view.chat;
+    chat.follow = false;
+    chat.pendingScroll = false;
+    chat.scroll.offset = () => ({ x: 0, y: 200 });
+    chat.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    chat.scroll.content_size = () => ({ width: 800, height: 1200 });
+    const requests: number[] = [];
+    chat.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    let resolve!: (value: object) => void;
+    vi.spyOn(view.client, "request").mockImplementation(() => new Promise(done => { resolve = done; }));
+    const sending = view.requestComposer("prompt", { message: "fixture message", streamingBehavior });
+    expect(chat.follow).toBe(true);
+    expect(requests.length).toBeGreaterThan(0);
+    resolve({});
+    await sending;
+  } finally { close(); }
+});
+
 test("a failed send is reported without clearing the draft", async () => {
   const { view, diagnostics, close } = renderSession("Paper", 520, []);
   try {
@@ -1491,8 +1513,10 @@ test("a failed send is reported without clearing the draft", async () => {
     const draft = "private fixture draft";
     const setValue = vi.fn();
     view.composer = { rpcDraftRevision: 1, input: { value: () => draft, set_value: setValue }, closeRpc() {} };
+    view.chat.follow = false;
     vi.spyOn(view.client, "request").mockRejectedValue(new Error("fixture send failure"));
     await expect(view.requestComposer("prompt", { message: draft })).rejects.toThrow("fixture send failure");
+    expect(view.chat.follow).toBe(true);
     expect(setValue).not.toHaveBeenCalled();
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0]).toMatchObject({ op: "diagnostic", context: "send" });
