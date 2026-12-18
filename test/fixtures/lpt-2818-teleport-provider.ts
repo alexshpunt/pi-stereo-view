@@ -17,10 +17,7 @@ export default function teleportProvider(pi: ExtensionAPI): void {
   // A real Teleport destination validation abort: the target lacks the source's selected model.
   const abortTarget = targetProcess && existsSync(join(process.env.HOME!, "abort-target"));
   const holdArrival = targetProcess && existsSync(join(process.env.HOME!, "hold-arrival"));
-  pi.on("session_start", async () => {
-    // Let the target reach its safe shared-broker stop boundary before its real
-    // Teleport extension validates the destination and reports the abort.
-    if (abortTarget) await new Promise<void>(resolve => setTimeout(resolve, 1_500));
+  pi.on("session_start", () => {
     // The target starts normally but never reports its arrival to the broker.
     if (holdArrival) delete process.env.PI_HERDR_TELEPORT_RECORD;
   });

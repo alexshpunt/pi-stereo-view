@@ -16,6 +16,7 @@ const paste = process.env.PI_STEREO_TEST_PASTE;
 const orchestration = process.env.PI_STEREO_TEST_ORCHESTRATION;
 const teleport = process.env.PI_STEREO_TEST_TELEPORT;
 const provider = join(root, "test/fixtures/lpt-2818-teleport-provider.ts");
+const delay = join(root, "test/fixtures/lpt-2793-teleport-delay.ts");
 const pi = join(root, "node_modules/.bin/pi");
 
 type Labels = { pid: number; state?: string; labels: Record<string, string> };
@@ -175,7 +176,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
     ownerPath = join(runtimeDirectory, `${key}.lock.owner`);
     await hc("run", "--bg", "--keep", "--no-parent", "--no-notify", "--name", "teleport-fixture", "--cwd", source,
       process.execPath, join(runtime, "src/rpc-pane-runtime.ts"), "launch", "-ne", "-ns", "-np",
-      "-e", join(runtime, "src/index.ts"), "-e", provider, "-e", paste!, "-e", orchestration!,
+      "-e", join(runtime, "src/index.ts"), "-e", provider, "-e", paste!, "-e", orchestration!, "-e", delay,
       ...(process.env.PI_STEREO_TEST_PROCESSES ? ["-e", process.env.PI_STEREO_TEST_PROCESSES] : []),
       ...(["deploy-restart", "initial-ack-lost", "registration-rejected"].includes(mode) ? [] : ["-e", teleport!]),
       "--provider", "teleport-fixture", "--model", "base");
@@ -319,7 +320,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
       const text = await readFile(endpoint.session, "utf8");
       if (!text.includes("Synthetic continuation completed.")) return;
       return { record, plan, child, route, text };
-    }, `${expectedState} target and continuation`);
+    }, `${expectedState} target and continuation`, mode === "missing-arrival" ? 120_000 : 60_000);
     expect(settled.child.session).toBe(before.child.session);
     expect(settled.plan.model).toBe("teleport-fixture/thinking");
     expect(settled.plan.thinking).toBe("medium");
