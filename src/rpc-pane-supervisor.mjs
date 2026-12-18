@@ -91,7 +91,7 @@ function publishWait(label) {
   const value = label ? `Waiting: ${label} (since ${since})` : "";
   // transition is an ownership fence, not a progress indicator: keeping it set
   // after route publication prevents other agents from reading this session.
-  execFile(launch.hc, ["label", launch.terminal, "--json", `herdr.rpc.wait=${value}`],
+  execFile(launch.hc, ["label", launch.terminal, "--json", `herdr.rpc.transition=${value}`],
     { timeout: WAIT_LIMIT_MS, signal: waitLabel.signal, killSignal: "SIGKILL" }, () => { /* Core may be unavailable. */ });
 }
 
