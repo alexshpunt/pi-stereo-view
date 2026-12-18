@@ -189,6 +189,8 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
       if (route.pid !== child.pid) return;
       return { root: record.pid, child, route };
     }, "original shared Pi route");
+    const originalPlan = await until(() => readPlan(agent, before.child.session), "original recovery plan");
+    expect(originalPlan.terminal).toBeTruthy();
     const childEnvironment = (await readFile(`/proc/${before.child.pid}/environ`, "utf8")).split("\0");
     expect(childEnvironment).toContain("PI_STEREO_SHARED_PANE=1");
     const owner = JSON.parse(await readFile(ownerPath, "utf8")) as { pid: number };
@@ -372,6 +374,9 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
     expect(entries.filter(entry => entry.type === "custom_message" && entry.details?.brokerOperationId === operation.record.id)).toHaveLength(1);
     if (mode === "target-fails" || mode === "target-abort" || mode === "missing-arrival" || mode === "installed-broken") {
       expect(settled.plan.cwd).toBe(source);
+      expect(settled.plan.terminal).toBe(originalPlan.terminal);
+      expect(settled.route.owner).toBe(before.root);
+      expect(settled.route.pid).toBe(settled.child.pid);
       expect(settled.record.error).toBeTruthy();
       if (mode === "installed-broken") {
         expect(settled.plan.entry).toBe(firstEntry);
@@ -391,6 +396,15 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
         expect(destination).not.toContain('"customType":"pi-agent-teleport-continuation"');
         expect(destination).not.toContain('"customType":"pi-agent-teleport-failure"');
         expect(destination).not.toContain("Synthetic continuation completed.");
+      }
+      if (mode === "target-abort" || mode === "missing-arrival") {
+        const lifecycle = (await readFile(join(dir, "teleport-lifecycle.jsonl"), "utf8")).trim().split("\n")
+          .map(line => JSON.parse(line) as { event: string; pid: number; code?: number });
+        const targetExit = lifecycle.findIndex(entry => entry.event === "target-exit" && entry.code === 0);
+        const sourceStart = lifecycle.findIndex(entry => entry.event === "source-start" && entry.pid === settled.child.pid);
+        expect(targetExit).toBeGreaterThanOrEqual(0);
+        expect(sourceStart).toBeGreaterThan(targetExit);
+        expect(() => process.kill(lifecycle[targetExit]!.pid, 0)).toThrow();
       }
       return;
     }

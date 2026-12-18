@@ -50,7 +50,7 @@ describe.skipIf(process.platform === "win32")("Teleport broker channel", () => {
     const next = channel.rotateToken();
     release();
     expect(await arrival).toEqual({ committed: true });
-    expect(await request(channel.socket, { ...base, token: next, op: "abort", id, error: "fixture failure" })).toEqual({ accepted: true });
+    expect(await request(channel.socket, { ...base, token: next, op: "abort", id, error: "fixture failure" })).toEqual({ committed: false, error: "fixture failure" });
     expect(calls).toEqual([["restart", record], ["arrived", record, id], ["abort", record, id, "fixture failure"]]);
   });
 

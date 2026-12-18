@@ -85,7 +85,7 @@ export async function listenTeleportChannel(directory: string, handlers: Telepor
         return;
       }
       const response = request.op === "arrived" ? handlers.arrived(request.record, request.id)
-        : handlers.abort(request.record, request.id, request.error).then(() => ({ accepted: true }));
+        : handlers.abort(request.record, request.id, request.error).then(() => ({ committed: false, error: request.error }));
       void response.then(value => socket.end(JSON.stringify(value) + "\n"), () => {
         socket.end(JSON.stringify({ error: REQUEST_FAILED }) + "\n");
       });

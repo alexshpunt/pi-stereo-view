@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -8,8 +8,9 @@ export default function teleportProvider(pi: ExtensionAPI): void {
   if (process.env.PI_STEREO_TEST_RECORD_ARGV === "1") {
     writeFileSync(join(process.env.HOME!, `argv-${process.pid}.json`), JSON.stringify(process.argv));
   }
-  const targetProcess = process.cwd() === join(process.env.HOME!, "target") &&
-    !!process.env.PI_HERDR_TELEPORT_RECORD;
+  const record = process.env.PI_HERDR_TELEPORT_RECORD;
+  const targetProcess = process.cwd() === join(process.env.HOME!, "target") && !!record;
+  const restoredSource = process.cwd() === join(process.env.HOME!, "source") && !!record;
   const targetFailure = targetProcess && existsSync(join(process.env.HOME!, "fail-target"));
   // Pi silently falls back when a model is unavailable; terminate the arriving
   // target process instead, so the real broker must recover the source.
@@ -17,6 +18,13 @@ export default function teleportProvider(pi: ExtensionAPI): void {
   // A real Teleport destination validation abort: the target lacks the source's selected model.
   const abortTarget = targetProcess && existsSync(join(process.env.HOME!, "abort-target"));
   const holdArrival = targetProcess && existsSync(join(process.env.HOME!, "hold-arrival"));
+  if (process.env.PI_STEREO_TEST_RECORD_ARGV === "1") {
+    const lifecycle = join(process.env.HOME!, "teleport-lifecycle.jsonl");
+    if (restoredSource) appendFileSync(lifecycle, JSON.stringify({ event: "source-start", pid: process.pid }) + "\n");
+    if (targetProcess) process.on("exit", code => {
+      try { appendFileSync(lifecycle, JSON.stringify({ event: "target-exit", pid: process.pid, code }) + "\n"); } catch { /* The fixture home may already be removed. */ }
+    });
+  }
   pi.on("session_start", () => {
     // The target starts normally but never reports its arrival to the broker.
     if (holdArrival) delete process.env.PI_HERDR_TELEPORT_RECORD;
