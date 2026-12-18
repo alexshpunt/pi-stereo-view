@@ -249,6 +249,12 @@ function peekOwnField(ctx, question, own, writing) {
         saveEditor(ctx);
       })
       .child(Textarea.new(controller.textarea).id("rpc-ask-editor").w_full().min_w(0));
+    const images = controller.images;
+    const imageTarget = !controller.answerInComposer && images?.available ? controller.imageTarget(form) : undefined;
+    if (imageTarget) {
+      box.child(editorImages(ctx, question, imageTarget));
+      box.child(ctx.iconButton("rpc-ask-attach", "ask-attach", "Attach the clipboard image", () => { void images.paste(imageTarget); }, { width: SMALL_CONTROL }));
+    }
   } else {
     const id = `rpc-ask-option-${question.options.length}`;
     box.child(focusRing(ctx.track(Button.new(id).w_full().min_w(0).p(0).justify_start().tab_stop(true)
@@ -260,6 +266,8 @@ function peekOwnField(ctx, question, own, writing) {
         controller.after(0, () => controller.textarea?.focus());
       })
       .child(ctx.text().whitespace_normal().text_color(own ? t.foreground : t.muted).child(own || "Write your own answer…")));
+    const pictures = attachedLine(ctx, attached(ctx, question, "custom"));
+    if (pictures) box.child(pictures);
   }
   return box;
 }
