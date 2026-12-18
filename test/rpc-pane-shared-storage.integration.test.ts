@@ -83,7 +83,6 @@ const path = process.env.TEST_LABELS;
 if (operation === 'label') {
   const labels = JSON.parse(fs.readFileSync(path, 'utf8'));
   for (const field of fields) { const i = field.indexOf('='); labels[field.slice(0, i)] = field.slice(i + 1); }
-  fs.appendFileSync(process.env.TEST_LABEL_HISTORY, JSON.stringify(labels) + '\\n');
   const next = path + '.' + process.pid;
   fs.writeFileSync(next, JSON.stringify(labels));
   fs.renameSync(next, path);
