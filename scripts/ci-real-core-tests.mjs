@@ -39,7 +39,7 @@ try {
     if (name === "rpc-gui-v2-core-history.integration.test.ts") {
       const test = suites.length === 1 && cases.length === 1 && cases[0].fullName === "loads sparse history, scrolls it and continues streaming through a real Core and Pi" ? cases[0] : undefined;
       const status = test?.status === "passed" ? "passed" : test?.status === "failed" ? "failed" : test?.status === "pending" || test?.status === "skipped" ? "skipped" : "unknown";
-      const phases = ["setup", "history", "stream-start", "follow-geometry", "release-hold", "repin"];
+      const phases = ["setup", "history", "primer-scroll", "primer-prompt", "attach-model", "initial-frame", "size-probe", "initial-follow", "real-prompt", "first-chunk", "first-frame", "first-follow", "follow-geometry", "release-hold", "repin"];
       const messages = Array.isArray(test?.failureMessages) ? test.failureMessages : [];
       const phase = status === "failed" ? phases.find(value => messages.some(message => typeof message === "string" && message.includes(`LPT3027_PHASE=${value}\n`))) : undefined;
       console.log(`core-history diagnostic: ${status}, phase=${phase ?? "unknown"}`);

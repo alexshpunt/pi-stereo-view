@@ -146,7 +146,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     TERM: "xterm-256color", HC_SESSION: `stereo-${process.pid}`, HC_SOCKET: join(run, "core.sock"), HC_BIN: core,
     XDG_CONFIG_HOME: config, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: run, PI_CODING_AGENT_DIR: agent,
     PI_OFFLINE: "1", PI_RPC_PREVIEW_PI: pi };
-  let phase: "setup" | "history" | "stream-start" | "follow-geometry" | "release-hold" | "repin" = "setup";
+  let phase: "setup" | "history" | "primer-scroll" | "primer-prompt" | "attach-model" | "initial-frame" | "size-probe" | "initial-follow" | "real-prompt" | "first-chunk" | "first-frame" | "first-follow" | "follow-geometry" | "release-hold" | "repin" = "setup";
   let started = false;
   let view: InstanceType<typeof RpcPreviewView> | undefined;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -191,7 +191,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       for (let i = 0; i < 300; i++) expect(activityRows).toContain(`Saved activity ${i}.`);
     }, { timeout: 60_000 });
 
-    phase = "stream-start";
+    phase = "primer-scroll";
     view.render().byId(`${chat.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
     scroll.set(0);
     view.syncColumnScroll(chat);
@@ -201,6 +201,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     view.syncColumnScroll(chat);
     expect(chat.scroll.offset().y).toBeGreaterThan(0);
     expect(chat.follow).toBe(true);
+    phase = "primer-prompt";
     const response = view.client.request("prompt", { message: marker });
     await vi.waitFor(() => expect(chat.rows.some((row: { kind: string; text?: string }) => row.kind === "user" && row.text === marker)).toBe(true),
       { timeout: 30_000 });
@@ -208,6 +209,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
 
     // Unlike the native host, this fixture cannot shape text. Supply predictable
     // row heights as ordinary layout measurements while the real Pi streams.
+    phase = "attach-model";
     setUserScroll(true);
     const model = deferredScroll(chat);
     const frame = () => {
@@ -216,9 +218,12 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       const row = chat.rows.at(-1);
       if (row?.kind !== "assistant") return;
       const text = (row.mergedParts ?? [row]).map((part: { text?: string }) => part.text ?? "").join("");
+      const callerPhase = phase;
+      phase = "size-probe";
       const probe = [...rendered.walk()].find(node => String(node.identifier ?? "").startsWith(`rpc-row-size-${row.id}/`));
       expect(probe, `missing size probe for assistant row ${row.id}`).toBeDefined();
       probe!.fire("on_size_change", { width: 640, height: (80 + Math.floor(text.length / 50) * 20) * view!.type.zoom });
+      phase = callerPhase;
     };
     const replyLength = () => {
       const row = chat.rows.at(-1);
@@ -228,13 +233,19 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     // One frame delivers the text measurement; the next consumes the deferred
     // host scroll. Assert immediately afterwards, not inside a retry loop.
     const measuredPrepaint = () => { frame(); frame(); };
+    phase = "initial-frame";
     measuredPrepaint();
+    phase = "initial-follow";
     expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
+    phase = "real-prompt";
     const streamingResponse = view.client.request("prompt", { message: FOLLOW_PROMPT });
     await vi.waitFor(() => expect(chat.rows.some((row: { kind: string; text?: string }) => row.kind === "user" && row.text === FOLLOW_PROMPT)).toBe(true), { timeout: 15_000 });
+    phase = "first-chunk";
     await waitForReply(50);
+    phase = "first-frame";
     measuredPrepaint();
+    phase = "first-follow";
     expect(chat.follow).toBe(true);
     phase = "follow-geometry";
     const followingLength = replyLength();
