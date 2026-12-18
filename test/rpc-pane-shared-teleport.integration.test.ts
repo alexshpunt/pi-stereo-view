@@ -99,9 +99,9 @@ async function readPlan(agent: string, sessionId: string): Promise<Plan | undefi
   }
 }
 
-async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" | "deploy-restart" | "initial-ack-lost" | "registration-rejected" | "installed-update" | "installed-broken") {
+async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" | "deploy-restart" | "initial-ack-lost" | "registration-rejected" | "installed-update" | "installed-broken" | "same-cwd") {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "stereo-shared-teleport-")));
-  const source = join(dir, "source"), target = join(dir, "target"), work = source;
+  const source = join(dir, "source"), target = join(dir, mode === "same-cwd" ? "source" : "target"), work = source;
   const agent = join(dir, "agent"), run = join(dir, "run"), config = join(dir, "config"), state = join(dir, "state"), runtime = join(dir, "runtime");
   const install = join(dir, "install"), bin = join(install, "bin");
   const packageDir = join(install, "node_modules/@earendil-works/pi-coding-agent");
@@ -248,7 +248,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "lost-retirement" |
     const catalogue = await client.request("model-catalogue", { session: before.child.session }) as { generation: string };
     await client.request("control", { request: { action: "scoped-model", model: "teleport-fixture/thinking", sessionId: before.child.session, generation: catalogue.generation } });
     await client.request("control", { request: { action: "thinking", level: "medium" } });
-    await client.request("prompt", { message: "TELEPORT_TO_TARGET" });
+    await client.request("prompt", { message: mode === "same-cwd" ? "TELEPORT_SAME_CWD" : "TELEPORT_TO_TARGET" });
     const operation = await until(async () => {
       const plan = await readPlan(agent, before.child.session);
       if (!plan?.teleport) return;
@@ -446,6 +446,9 @@ test.skipIf(recoveryUnavailable)("real Core and Pi reattach the same writable se
 }, 180_000);
 test.skipIf(unavailable)("real Core and Pi preserve selection and continue exactly once across shared-broker local round trip", async () => {
   await exercise("roundtrip");
+}, 180_000);
+test.skipIf(unavailable)("real Core and Pi preserve selection and continue exactly once across same-directory shared-broker Teleport", async () => {
+  await exercise("same-cwd");
 }, 180_000);
 test.skipIf(unavailable)("real Core and Pi restore the source after a target arrival fails", async () => {
   await exercise("target-fails");

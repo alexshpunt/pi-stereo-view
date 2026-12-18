@@ -24,11 +24,12 @@ export default function teleportProvider(pi: ExtensionAPI): void {
       const user = context.messages.filter(message => message.role === "user").at(-1);
       const content = user?.content;
       const prompt = typeof content === "string" ? content : content?.map(part => part.type === "text" ? part.text : "").join("") ?? "";
-      const action = last?.role === "user" && prompt.includes("TELEPORT_TO_TARGET") ? "jump"
+      const action = last?.role === "user" && (prompt.includes("TELEPORT_TO_TARGET") || prompt.includes("TELEPORT_SAME_CWD")) ? "jump"
         : last?.role === "user" && prompt.includes("TELEPORT_BACK") ? "back" : undefined;
+      const destination = prompt.includes("TELEPORT_SAME_CWD") ? process.cwd() : join(process.env.HOME!, "target");
       const message: AssistantMessage = {
         role: "assistant", content: action ? [{ type: "toolCall", id: `move-${context.messages.length}`, name: "teleport",
-          arguments: action === "jump" ? { action, target: join(process.env.HOME!, "target") } : { action } }]
+          arguments: action === "jump" ? { action, target: destination } : { action } }]
           : [{ type: "text", text: "Synthetic continuation completed." }],
         api: selected.api, provider: selected.provider, model: selected.id, stopReason: action ? "toolUse" : "stop", timestamp: Date.now(),
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
