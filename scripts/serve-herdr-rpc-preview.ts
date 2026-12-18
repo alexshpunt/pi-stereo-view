@@ -1831,6 +1831,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
       (!session.model || modelKey(session.model) !== live.identity.model || session.thinkingLevel !== live.identity.thinking))) {
       throw new RpcPaneStartupError("selection");
     }
+    const startupModel = session.model;
     if (live && !writableCommand) throw new RpcPaneStartupError("composer");
     assets.setSession(session.sessionId);
     startupPhase = "history";
@@ -1851,7 +1852,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
         } finally { await snapshot.close(); }
       }
       if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head, live.headless,
-        { model: live.identity.model, thinking: live.identity.thinking }))) {
+        { model: startupModel, thinking: live.identity.thinking }))) {
         throw new RpcPaneStartupError("position");
       }
       report(2);

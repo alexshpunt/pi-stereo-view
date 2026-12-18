@@ -13,7 +13,7 @@ const STARTUP_ENTRY_TYPES: readonly string[] = ["custom", "model_change", "think
  * must retain the staged selection and continues to reject these entries.
  */
 const HEADLESS_STARTUP_ENTRY_TYPES: readonly string[] = [
-  ...STARTUP_ENTRY_TYPES, "model_change", "thinking_level_change", "session_info", "message", "custom_message",
+  ...STARTUP_ENTRY_TYPES, "session_info", "message", "custom_message",
 ];
 const PHASES = ["startup", "requested", "turn", "settled", "compaction", "tree"] as const;
 
@@ -91,7 +91,7 @@ export function startupHistoryProof(baseLeaf: string | null, leafId: string | nu
 
 /** Keep the staged writer boundary and accept only the exact suffix proven from Pi's in-memory ancestry. */
 export async function verifyStartupHistory(file: string, staged: SessionBoundary, leaf: string | null, head: HistoryHead,
-  headless = false, selection?: { model: string; thinking: string }) {
+  headless = false, selection?: { model: { provider: string; id: string } | undefined; thinking: string }) {
   const { boundary, proof } = head;
   const maxRecordBytes = headless ? SHARED_PANE_MAX_PI_LINE_BYTES : STARTUP_RECORD_BYTES;
   if (!boundary || !proof || proof.baseLeaf !== leaf || (proof.count === 0) !== (leaf === head.leafId) ||
@@ -112,8 +112,7 @@ export async function verifyStartupHistory(file: string, staged: SessionBoundary
         if (!headless) {
           const entry = JSON.parse(line.toString("utf8"));
           if (entry?.type === "model_change") {
-            if (!selection || typeof entry.provider !== "string" || typeof entry.modelId !== "string" ||
-                `${entry.provider}/${entry.modelId}` !== selection.model) return false;
+            if (!selection?.model || entry.provider !== selection.model.provider || entry.modelId !== selection.model.id) return false;
           } else if (entry?.type === "thinking_level_change") {
             if (!selection || entry.thinkingLevel !== selection.thinking) return false;
           } else if (entry?.type !== "custom") return false;

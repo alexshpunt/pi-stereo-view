@@ -36,11 +36,11 @@ it("proves exact saved custom startup appends with a metadata-only packet", asyn
 });
 
 it("accepts only unchanged Pi selection metadata appended on reopening an empty session", async () => {
-  const model = { type: "model_change", id: "model", parentId: null, provider: "fixture-provider", modelId: "fixture-model" };
+  const model = { type: "model_change", id: "model", parentId: null, provider: "fixture-provider", modelId: "fixture/model" };
   const thinking = { type: "thinking_level_change", id: "think", parentId: model.id, thinkingLevel: "high" };
   const modelAgain = { ...model, id: "model-again", parentId: thinking.id };
   const thinkingAgain = { ...thinking, id: "think-again", parentId: modelAgain.id };
-  const selection = { model: "fixture-provider/fixture-model", thinking: "high" };
+  const selection = { model: { provider: "fixture-provider", id: "fixture/model" }, thinking: "high" };
   await writeFile(file, jsonl(header, model, thinking));
   const base = sessionBoundary(file);
   const check = async (suffix: object[]) => {
@@ -54,6 +54,7 @@ it("accepts only unchanged Pi selection metadata appended on reopening an empty 
   expect(await check([modelAgain, thinkingAgain])).toBe(true);
   expect(await check([{ ...modelAgain, provider: "other" }, thinkingAgain])).toBe(false);
   expect(await check([{ ...modelAgain, modelId: "other" }, thinkingAgain])).toBe(false);
+  expect(await check([{ ...modelAgain, provider: "fixture-provider/fixture", modelId: "model" }, thinkingAgain])).toBe(false);
   expect(await check([modelAgain, { ...thinkingAgain, thinkingLevel: "low" }])).toBe(false);
   const changed = { ...modelAgain, provider: "other" };
   const reverted = { ...modelAgain, id: "reverted", parentId: changed.id };
