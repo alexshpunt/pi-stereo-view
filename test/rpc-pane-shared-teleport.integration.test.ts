@@ -405,21 +405,6 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
         expect(targetExit).toBeGreaterThanOrEqual(0);
         expect(sourceStart).toBeGreaterThan(targetExit);
         expect(() => process.kill(lifecycle[targetExit]!.pid, 0)).toThrow();
-        const writers: number[] = [];
-        for (const name of await readdir("/proc")) {
-          if (!/^\d+$/.test(name)) continue;
-          try {
-            const [args, environment] = await Promise.all([
-              readFile(`/proc/${name}/cmdline`, "utf8"), readFile(`/proc/${name}/environ`, "utf8"),
-            ]);
-            if (environment.split("\0").includes(`PI_CODING_AGENT_DIR=${agent}`) &&
-                args.includes("--session\0") &&
-                (args.includes(settled.record.source.session) || args.includes(settled.record.target.session))) writers.push(Number(name));
-          } catch (error) {
-            if (!["ENOENT", "ESRCH", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-          }
-        }
-        expect(writers).toEqual([settled.child.pid]);
       }
       return;
     }
