@@ -261,7 +261,7 @@ process.once("exit", () => {
   return { args, until, readCore, stderr: () => stderr, assertTui, assertLoginCount, readStaged, keepRequests, readyRequests, recoveredScope, prefix, waitForRoute, waitForReadinessRetry, dir };
 }
 
-async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
+async function handoffResult(route: { owner: number; socket: string; session: string }, mode: string, attempt?: string) {
   const socket = traceErrors(createConnection(route.socket), "GUI route client");
   const lines = createInterface({ input: socket });
   let requested = false;
@@ -273,15 +273,16 @@ async function handoff(route: { owner: number; socket: string; session: string }
       if (!requested && packet.type === "ready" && packet.composer?.writable === true) {
         requested = true;
         socket.write(JSON.stringify({ op: "handoff", rq: 1, mode, draft: false,
-          owner: route.owner, session: route.session }) + "\n");
+          owner: route.owner, session: route.session, ...(attempt ? { attempt } : {}) }) + "\n");
       }
-      if (packet.rq === 1) {
-        expect(packet.result).toEqual({ outcome: "switching" });
-        return;
-      }
+      if (packet.rq === 1) return packet.result as Record<string, unknown>;
     }
     throw new Error("GUI route closed before handoff completed");
   } finally { lines.close(); socket.destroy(); }
+}
+
+async function handoff(route: { owner: number; socket: string; session: string }, mode: string) {
+  expect(await handoffResult(route, mode)).toEqual({ outcome: "switching" });
 }
 
 describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI and GUI v2", () => {
@@ -406,6 +407,29 @@ describe.skipIf(process.platform !== "linux")("switching a kept pane between TUI
         expect(readFileSync(join(current.dir, "herdr-orchestration/pane-recovery/t9.diagnostic.log"), "utf8")).toMatch(reason);
       } else expect(note).toBe("");
     });
+});
+
+describe.skipIf(process.platform !== "linux")("return refusal reservation results", () => {
+  it.each(["refuse-mismatch", "refuse-old"] as const)("does not attach a reservation for a %s fence", async failure => {
+    const current = await launch(failure);
+    const route = await current.waitForRoute();
+    expect(await handoffResult(route, "tui", "attempt-1")).toEqual({ outcome: "failed", error: "Pi could not switch views." });
+  });
+
+  it("returns the exact Pi reservation on a matching v3 refusal", async () => {
+    const current = await launch("refuse-exact");
+    const route = await current.waitForRoute();
+    const result = await handoffResult(route, "tui", "attempt-1");
+    const reservation = readFileSync(join(current.dir, "core.json.reservation"), "utf8");
+    expect(reservation).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(result).toEqual({ outcome: "refused", code: "pending-work", error: "Pi refused to switch views.", reservation });
+  });
+
+  it("keeps the legacy refusal shape without an attempt", async () => {
+    const current = await launch("refuse-exact");
+    const route = await current.waitForRoute();
+    expect(await handoffResult(route, "tui")).toEqual({ error: "Pi has a pending turn, dialog, or extension operation." });
+  });
 });
 
 describe.skipIf(process.platform !== "linux")("switching an App login-launched pane", () => {

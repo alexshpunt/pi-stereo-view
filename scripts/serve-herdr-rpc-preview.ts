@@ -133,7 +133,8 @@ export class RpcWaitStatus {
 }
 class HandoffRefusal extends Error {
   readonly code: string;
-  constructor(code: string, message: string) { super(message); this.code = code; }
+  readonly reservation: string | undefined;
+  constructor(code: string, message: string, reservation?: string) { super(message); this.code = code; this.reservation = reservation; }
 }
 class HistoryTextChanged extends Error {
   constructor() { super("The message changed while it was loading."); }
@@ -1379,7 +1380,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
                 const running = runningBackground(hub.current());
                 const messageText = switchRefusal(transitionFence, reservation, running, message.mode);
                 if (transitionFence !== `refused:${reservation}`) throw new Error(messageText);
-                throw new HandoffRefusal(switchRefusalCode(transitionFenceReason, reservation, running), messageText);
+                throw new HandoffRefusal(switchRefusalCode(transitionFenceReason, reservation, running), messageText, reservation);
               }
               const current = await rpc("get_state", {}, RETURN_RESERVE_TIMEOUT_MS) as SessionState;
               if (current.sessionId !== live.identity.sessionId || current.sessionFile !== live.identity.sessionFile) {
@@ -1641,7 +1642,7 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
         else {
           const result = attempt
             ? error instanceof HandoffRefusal
-              ? { outcome: "refused", code: error.code, error: "Pi refused to switch views." }
+              ? { outcome: "refused", code: error.code, error: "Pi refused to switch views.", ...(error.reservation && { reservation: error.reservation }) }
               : { outcome: "failed", error: "Pi could not switch views." }
             : error instanceof HistoryTextChanged
               ? { error: error.message, code: "changed" }

@@ -1056,8 +1056,13 @@ export class RpcPreviewView {
       try {
         const result = await client.request("handoff", { owner, session, mode, draft: false, ...(attempt && { attempt }) });
         if (result?.outcome === "switching") { report("switching"); return; }
-        if (attempt && result?.outcome === "refused") report("refused", result.code);
-        else if (attempt && result?.outcome === "failed") report("failed");
+        if (attempt && result?.outcome === "refused") {
+          const current = props() ?? {};
+          const reservation = !this.closed && !client.closed && this.client === client && current.rpcOwner === owner && current.rpcSession === session
+            && typeof result.reservation === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(result.reservation)
+            ? result.reservation : undefined;
+          if (reservation) report("refused", result.code, reservation); else report("refused", result.code);
+        } else if (attempt && result?.outcome === "failed") report("failed");
         else if (attempt && !result?.error) report("unknown");
         else report(result?.error && !result.unavailable ? "refused" : "unavailable");
         this.notice = result?.error ?? "Pi did not confirm the switch. Use the pane’s recovery action if the view remains unavailable.";
