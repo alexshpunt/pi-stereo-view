@@ -189,6 +189,8 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
       if (route.pid !== child.pid) return;
       return { root: record.pid, child, route };
     }, "original shared Pi route");
+    const originalPlan = await until(() => readPlan(agent, before.child.session), "original recovery plan");
+    expect(originalPlan.terminal).toBeTruthy();
     const childEnvironment = (await readFile(`/proc/${before.child.pid}/environ`, "utf8")).split("\0");
     expect(childEnvironment).toContain("PI_STEREO_SHARED_PANE=1");
     const owner = JSON.parse(await readFile(ownerPath, "utf8")) as { pid: number };
@@ -372,7 +374,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
     expect(entries.filter(entry => entry.type === "custom_message" && entry.details?.brokerOperationId === operation.record.id)).toHaveLength(1);
     if (mode === "target-fails" || mode === "target-abort" || mode === "missing-arrival" || mode === "installed-broken") {
       expect(settled.plan.cwd).toBe(source);
-      expect(settled.plan.terminal).toBe("teleport-fixture");
+      expect(settled.plan.terminal).toBe(originalPlan.terminal);
       expect(settled.route.owner).toBe(before.root);
       expect(settled.route.pid).toBe(settled.child.pid);
       expect(settled.record.error).toBeTruthy();
