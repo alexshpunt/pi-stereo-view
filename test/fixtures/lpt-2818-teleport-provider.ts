@@ -8,16 +8,23 @@ export default function teleportProvider(pi: ExtensionAPI): void {
   if (process.env.PI_STEREO_TEST_RECORD_ARGV === "1") {
     writeFileSync(join(process.env.HOME!, `argv-${process.pid}.json`), JSON.stringify(process.argv));
   }
-  const targetFailure = process.cwd() === join(process.env.HOME!, "target") &&
-    !!process.env.PI_HERDR_TELEPORT_RECORD && existsSync(join(process.env.HOME!, "fail-target"));
+  const targetProcess = process.cwd() === join(process.env.HOME!, "target") &&
+    !!process.env.PI_HERDR_TELEPORT_RECORD;
+  const targetFailure = targetProcess && existsSync(join(process.env.HOME!, "fail-target"));
   // Pi silently falls back when a model is unavailable; terminate the arriving
   // target process instead, so the real broker must recover the source.
   if (targetFailure) process.exit(83);
+  // Hold the real target before Teleport can report arrival, without changing the broker or Pi.
+  pi.on("session_start", async () => {
+    if (targetProcess && existsSync(join(process.env.HOME!, "hold-arrival"))) await new Promise<void>(() => {});
+  });
+  // A real Teleport destination validation abort: the target lacks the source's selected model.
+  const abortTarget = targetProcess && existsSync(join(process.env.HOME!, "abort-target"));
   const model = (id: string, reasoning: boolean) => ({ id, name: id, reasoning, input: ["text"] as ("text")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 4096 });
   pi.registerProvider("teleport-fixture", {
     name: "Teleport fixture", baseUrl: "http://unused.invalid", apiKey: "fixture", api: "openai-completions",
-    models: [model("base", false), model("thinking", true)],
+    models: abortTarget ? [model("other", true)] : [model("base", false), model("thinking", true)],
     streamSimple(selected, context) {
       const stream = createAssistantMessageEventStream();
       const last = context.messages.at(-1);
