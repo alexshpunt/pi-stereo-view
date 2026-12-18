@@ -36,9 +36,11 @@ it("records one private redacted startup cause without changing the client failu
     // Never print diagnostic contents in a test failure.
     expect(records.length).toBe(1);
     const message = records[0].message as string;
-    expect(message.includes("broker-load") && message.includes("controller-start") && message.includes("fixture startup failure")).toBe(true);
+    const inner = JSON.parse(message) as { source?: string; phase?: string; message?: string; stack?: string };
+    expect(inner.source === "broker-load" && inner.phase === "controller-start").toBe(true);
+    expect(inner.message?.includes("fixture startup failure") === true).toBe(true);
+    expect(inner.stack?.includes("at fixture-startup (fixture.ts:12:3)") === true).toBe(true);
     expect(message.includes("fixture-secret")).toBe(false);
-    expect(message.includes("fixture-startup")).toBe(true);
     expect(serialized.includes("fixture-secret")).toBe(false);
     expect(!serialized.includes("\n") && Buffer.byteLength(serialized) <= 6000).toBe(true);
     expect(messages).toEqual([{ type: "unrecoverable", ...fence, reason: "Controller could not start" }]);
@@ -61,4 +63,14 @@ it("handles hostile rejection values and suppresses intentional retirement", asy
   expect(diagnostics.length).toBe(1);
   expect(sent.length).toBe(1);
   expect(closed).toBe(1);
+});
+it("sends the client failure and destroys the connection if diagnostic logging throws", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => { throw new Error("fixture logger failure"); });
+  const fence = { paneId: "pane", brokerGeneration: "generation" };
+  const sent: unknown[] = [];
+  let destroyed = false;
+  await observeControllerStartup(Promise.reject(new Error("fixture startup failure")), () => false,
+    async message => { sent.push(message); }, () => { destroyed = true; }, fence);
+  expect(sent).toEqual([{ type: "unrecoverable", ...fence, reason: "Controller could not start" }]);
+  expect(destroyed).toBe(true);
 });

@@ -48,11 +48,11 @@ function startupDiagnostic(error: unknown): string {
   } catch { /* A rejection may have hostile coercion or prototype traps. */ }
   message = message.slice(0, 1000);
   stack = stack.slice(0, 4000);
-  let record = JSON.stringify({ event: "broker-load", stage: "controller-start", message, stack });
+  let record = JSON.stringify({ source: "broker-load", phase: "controller-start", message, stack });
   while (Buffer.byteLength(record) > 6000) {
     if (stack.length) stack = stack.slice(0, Math.floor(stack.length * 0.75));
     else message = message.slice(0, Math.floor(message.length * 0.75));
-    record = JSON.stringify({ event: "broker-load", stage: "controller-start", message, stack });
+    record = JSON.stringify({ source: "broker-load", phase: "controller-start", message, stack });
   }
   return record;
 }
