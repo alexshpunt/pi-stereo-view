@@ -24,6 +24,18 @@ async function setup(options: Parameters<typeof startRealCore>[0] = {}) {
   return current;
 }
 
+async function waitTuiReady(app: RealCore, terminal: Awaited<ReturnType<typeof launchTui>>) {
+  const { record, pi } = await app.waitPi(terminal.name, value => !!value.socket && !!value.token && !value.rpcOwner);
+  const label = JSON.parse(record.labels["herdr.pi"] ?? "{}") as { rpcRefusal?: string };
+  if (label.rpcRefusal) throw new Error(`Pi TUI refused GUI v2: ${label.rpcRefusal}`);
+  return pi;
+}
+
+async function switchTuiToGui(app: RealCore, terminal: Awaited<ReturnType<typeof launchTui>>) {
+  await waitTuiReady(app, terminal);
+  return await handoffTuiToGui(terminal.name, app);
+}
+
 async function launchTui(app: RealCore, options: { sessionId?: string; sessionFile?: string } = {}) {
   const name = `switch-${++counter}`;
   const sessionId = options.sessionId ?? randomUUID();
@@ -79,8 +91,7 @@ describe.skipIf(!available)("switching a real Pi TUI to GUI v2 on real Core and 
   it("runs !ls as a real shell command after switching a visible pane to GUI v2", async () => {
     const app = await setup();
     const terminal = await launchTui(app);
-    await app.waitPi(terminal.name, pi => !!pi.socket && !!pi.token && !pi.rpcOwner);
-    const switched = await handoffTuiToGui(terminal.name, app);
+    const switched = await switchTuiToGui(app, terminal);
     expect(switched.pid).toBeGreaterThan(0);
     const { record, route } = await app.waitRoute(terminal.name);
     expect(record.labels["herdr.view"]).toBe("gui-v2");
@@ -103,8 +114,7 @@ describe.skipIf(!available)("switching a real Pi TUI to GUI v2 on real Core and 
   it("returns to the same real Pi TUI with the selected model and thinking after GUI v2", async () => {
     const app = await setup();
     const terminal = await launchTui(app);
-    await app.waitPi(terminal.name, pi => !!pi.socket && !!pi.token && !pi.rpcOwner);
-    await handoffTuiToGui(terminal.name, app);
+    await switchTuiToGui(app, terminal);
     const { route } = await app.waitRoute(terminal.name);
     const client = await connectRoute(route.socket);
     try {
@@ -127,7 +137,7 @@ describe.skipIf(!available)("switching a real Pi TUI to GUI v2 on real Core and 
       runtimeMutations: [async ({ runtime }) => { await rm(copyRuntimeBroker(runtime)); }],
     });
     const terminal = await launchTui(app);
-    await app.waitPi(terminal.name, pi => !!pi.socket && !!pi.token && !pi.rpcOwner);
+    await waitTuiReady(app, terminal);
     const initialLabel = (await app.get(terminal.name))!.labels["herdr.pi"];
     await handoffTuiToGui(terminal.name, app);
     const returned = await waitFailedSwitchTui(app, terminal.name, terminal, initialLabel);
@@ -143,7 +153,7 @@ describe.skipIf(!available)("switching a real Pi TUI to GUI v2 on real Core and 
       }],
     });
     const terminal = await launchTui(app);
-    await app.waitPi(terminal.name, pi => !!pi.socket && !!pi.token && !pi.rpcOwner);
+    await waitTuiReady(app, terminal);
     const initialLabel = (await app.get(terminal.name))!.labels["herdr.pi"];
     await handoffTuiToGui(terminal.name, app);
     const returned = await waitFailedSwitchTui(app, terminal.name, terminal, initialLabel);

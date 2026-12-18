@@ -24,8 +24,8 @@ export default function teleportProvider(pi: ExtensionAPI): void {
   const model = (id: string, reasoning: boolean) => ({ id, name: id, reasoning, input: ["text"] as ("text")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 4096 });
   pi.registerProvider("teleport-fixture", {
-    name: "Teleport fixture", baseUrl: "http://unused.invalid", apiKey: "fixture", api: "openai-completions",
-    models: abortTarget ? [model("other", true)] : [model("base", false), model("thinking", true)],
+    name: "Teleport fixture", baseUrl: "http://unused.invalid", apiKey: abortTarget ? "$TELEPORT_ABSENT_API_KEY" : "fixture", api: "openai-completions",
+    models: [model("base", false), model("thinking", true)],
     streamSimple(selected, context) {
       const stream = createAssistantMessageEventStream();
       const last = context.messages.at(-1);

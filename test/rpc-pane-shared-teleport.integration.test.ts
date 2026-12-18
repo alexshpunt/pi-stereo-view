@@ -379,7 +379,7 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
         expect(argv[1]).toBe(firstEntry);
       }
       if (mode === "target-abort") {
-        expect(settled.record.error).toMatch(/cannot restore teleport-fixture\/thinking/);
+        expect(settled.record.error).toMatch(/Authentication is unavailable for teleport-fixture\/thinking/);
         const destination = await readFile(settled.record.target.session, "utf8");
         expect(destination).not.toContain('"customType":"pi-agent-teleport-continuation"');
         expect(destination).not.toContain('"customType":"pi-agent-teleport-failure"');
