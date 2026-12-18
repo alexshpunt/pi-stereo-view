@@ -6,6 +6,7 @@ import { Type } from "typebox";
 export const SAVED_PROMPT = "# Review the sample\nKeep **this** and `that` literal.\n<sample> & [labels]";
 export const LIVE_PROMPT = "Run the file, command, and custom tools.";
 export const FOCUS_PROMPT = "Open the keyboard focus fixture.";
+export const FOLLOW_PROMPT = "Exercise a streaming follow fixture.";
 export const LIVE_PAGE_HTML = '<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.<br><button onclick="this.textContent=&quot;Click received&quot;">Click to verify</button>';
 export const REASONING_PROMPT = "Review the reasoning activity.";
 export const DURATION_PROMPT = "Measure the inventory call.";
@@ -97,8 +98,10 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
       const plain = prompt?.startsWith("History marker ");
       const instantFixture = prompt === SAVED_PROMPT || prompt === FOCUS_PROMPT;
       const noticesFixture = prompt === NOTICES_PROMPT || prompt === WAIT_NOTICE;
-      const plan = last?.role === "user" && !instantFixture && !stopProbe && !plain && !noticesFixture;
-      const text = noticesFixture ? (prompt === WAIT_NOTICE ? "I received the wait result." : "Waiting for the helper.")
+      const followFixture = prompt === FOLLOW_PROMPT;
+      const plan = last?.role === "user" && !instantFixture && !stopProbe && !plain && !noticesFixture && !followFixture;
+      const text = followFixture ? "A streaming response grows while the reader follows it. ".repeat(12)
+        : noticesFixture ? (prompt === WAIT_NOTICE ? "I received the wait result." : "Waiting for the helper.")
         : reasoningPrompt
         ? reasoningFixture ? "" : "The inventory contains an artifact and its validation report."
         : durationPrompt ? durationFixture ? "" : "The timed inventory call finished."

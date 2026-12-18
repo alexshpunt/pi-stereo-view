@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 // @ts-expect-error The mod runs against the Herdr host API.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
-import { setHostTheme, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { Element, setHostTheme, setUserScroll, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { FOLLOW_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 
 // The native host alone is substituted; Core, broker, Pi, socket client and renderer are real.
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -77,6 +78,41 @@ function scrollHandle(column: { starts: ArrayLike<number>; scroll: object }) {
     scroll_to_offset: set,
   });
   return { set, extent };
+}
+
+// Model the virtual list's deferred offset and prepaint clamp, not native text layout.
+// Script offsets are positive; GPUI stores the corresponding negative offset.
+function deferredScroll(column: { id: string; starts: ArrayLike<number>; scroll: { offset: () => { y: number }; content_size: () => { height: number } } }) {
+  let offset = column.scroll.offset().y;
+  let extent = column.scroll.content_size().height;
+  let pending: number | undefined;
+  let list: Element | undefined;
+  const end = () => Math.max(0, extent - viewport);
+  Object.assign(column.scroll, {
+    offset: () => ({ x: 0, y: offset }),
+    viewport_size: () => ({ width: 640, height: viewport }),
+    content_size: () => ({ width: 640, height: extent }),
+    scroll_to_offset: (next: number) => { pending = next; },
+    cancel_pending_scroll: () => { pending = undefined; },
+  });
+  return {
+    prepaint(tree: Element) {
+      list = [...tree.walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === column.id);
+      extent = column.starts[column.starts.length - 1] ?? 0;
+      offset = Math.max(0, Math.min(pending ?? offset, end()));
+      pending = undefined;
+    },
+    move(delta: number) {
+      const next = Math.max(0, Math.min(offset + delta, end()));
+      if (next === offset) return;
+      offset = next;
+      if (!list) throw new Error("Chat virtual list was not rendered");
+      list.fire("on_user_scroll", { x: 0, y: offset });
+    },
+    end,
+    extent: () => extent,
+    offset: () => offset,
+  };
 }
 
 // The required executable is explicit, so this test never starts or touches the user's Core.
@@ -166,7 +202,66 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     await vi.waitFor(() => expect(chat.rows.some((row: { kind: string; text?: string }) => row.kind === "user" && row.text === marker)).toBe(true),
       { timeout: 30_000 });
     await response;
+
+    // Unlike the native host, this fixture cannot shape text. Supply predictable
+    // row heights as ordinary layout measurements while the real Pi streams.
+    setUserScroll(true);
+    const model = deferredScroll(chat);
+    const frame = () => {
+      const rendered: Element = view!.render();
+      model.prepaint(rendered);
+      const row = chat.rows.at(-1);
+      if (row?.kind !== "assistant") return;
+      const text = (row.mergedParts ?? [row]).map((part: { text?: string }) => part.text ?? "").join("");
+      const probe = [...rendered.walk()].find(node => String(node.identifier ?? "").startsWith(`rpc-row-size-${row.id}/`));
+      expect(probe, `missing size probe for assistant row ${row.id}`).toBeDefined();
+      probe!.fire("on_size_change", { width: 640, height: (80 + Math.floor(text.length / 50) * 20) * view!.type.zoom });
+    };
+    const replyLength = () => {
+      const row = chat.rows.at(-1);
+      return row?.kind === "assistant" ? (row.mergedParts ?? [row]).reduce((n: number, part: { text?: string }) => n + (part.text?.length ?? 0), 0) : 0;
+    };
+    const waitForReply = async (minimum: number) => vi.waitFor(() => expect(replyLength()).toBeGreaterThan(minimum), { timeout: 15_000, interval: 25 });
+    // One frame delivers the text measurement; the next consumes the deferred
+    // host scroll. Assert immediately afterwards, not inside a retry loop.
+    const measuredPrepaint = () => { frame(); frame(); };
+    measuredPrepaint();
+    expect(model.offset()).toBe(model.end());
+    expect(chat.follow).toBe(true);
+    const streamingResponse = view.client.request("prompt", { message: FOLLOW_PROMPT });
+    await vi.waitFor(() => expect(chat.rows.some((row: { kind: string; text?: string }) => row.kind === "user" && row.text === FOLLOW_PROMPT)).toBe(true), { timeout: 15_000 });
+    await waitForReply(50);
+    measuredPrepaint();
+    expect(chat.follow).toBe(true);
+    const followingLength = replyLength();
+    const followingExtent = model.extent();
+    await waitForReply(followingLength + 70);
+    measuredPrepaint();
+    expect(model.extent()).toBeGreaterThan(followingExtent);
+    expect(model.offset()).toBe(model.end());
+    expect(chat.follow).toBe(true);
+    model.move(-120);
+    expect(chat.follow).toBe(false);
+    const releasedAt = model.offset();
+    const releasedLength = replyLength();
+    const releasedExtent = model.extent();
+    await waitForReply(releasedLength + 70);
+    measuredPrepaint();
+    expect(model.extent()).toBeGreaterThan(releasedExtent);
+    expect(model.offset()).toBe(releasedAt);
+    expect(chat.follow).toBe(false);
+    model.move(model.end());
+    expect(chat.follow).toBe(true);
+    const repinnedLength = replyLength();
+    const repinnedExtent = model.extent();
+    await waitForReply(repinnedLength + 70);
+    measuredPrepaint();
+    expect(model.extent()).toBeGreaterThan(repinnedExtent);
+    expect(model.offset()).toBe(model.end());
+    expect(chat.follow).toBe(true);
+    await streamingResponse;
   } finally {
+    setUserScroll(false);
     view?.close();
     for (const timer of timers) clearTimeout(timer);
     if (started) await exec(core!, ["server", "stop"], { cwd: work, env });
