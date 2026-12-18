@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
+import { supervisorSource } from "../src/rpc-pane-runtime.ts";
 
 const runtime = fileURLToPath(new URL("../src/rpc-pane-runtime.ts", import.meta.url));
 const session = "storage-test-session";
@@ -134,7 +134,7 @@ setInterval(() => {}, 1000);
     hc, terminal: "storage-fixture", headless: true, model: "offline/fixture", thinking: "off", leafId: null,
     agentDir, sessionBoundary: { dev: 1, ino: 1, size: 1 }, env: {}, fence: "" };
   await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
-  const root = spawn(process.execPath, ["--input-type=module", "--eval", stagedSupervisorSource(), "--", JSON.stringify({
+  const root = spawn(process.execPath, ["--input-type=module", "--eval", supervisorSource(), "--", JSON.stringify({
     ...plan, runtime: pathToFileURL(runtime).href, file: planFile, view: "headless",
   })], { cwd: dir, env: { ...process.env, HC_TERMINAL_ID: plan.terminal, HC_TERMINAL_SOCKET: join(dir, "unavailable-core"),
     PI_STEREO_SHARED_BROKER: "1", PI_STEREO_SHARED_SPOOL_BYTES: String(quota), TEST_LABELS: labels, TEST_CHILD_INFO: infoPath,

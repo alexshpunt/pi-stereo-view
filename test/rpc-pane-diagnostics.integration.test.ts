@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
+import { supervisorSource } from "../src/rpc-pane-runtime.ts";
 import { serveRpcPane, type LivePane } from "../scripts/serve-herdr-rpc-preview.ts";
 
 test("the kept pane records broker stderr and uncaught errors", async () => {
@@ -24,7 +24,7 @@ export function serveStagedPane(_file, _view, _directory, port) {
     args: ['-e', "console.error('fixture-pi-stderr')"], env: process.env, cwd: ${JSON.stringify(dir)} });
 }
 `);
-  const root = spawn(process.execPath, ["--input-type=module", "--eval", stagedSupervisorSource(), "--", JSON.stringify({
+  const root = spawn(process.execPath, ["--input-type=module", "--eval", supervisorSource(), "--", JSON.stringify({
     runtime: pathToFileURL(worker).href, file: join(dir, "plan.json"), terminal: "t42", view: "tui", cwd: dir,
     args: [], headless: true, hc: join(dir, "no-core"), lock: join(dir, "session.lock"),
   })], { stdio: ["ignore", "ignore", "pipe"] });

@@ -25,16 +25,16 @@ const RUNTIME = fileURLToPath(import.meta.url);
 const SUPERVISOR = new URL("./rpc-pane-supervisor.mjs", import.meta.url);
 const WRITER_WATCHDOG = new URL("./rpc-pane-writer-watchdog.mjs", import.meta.url);
 const WAIT_LIMIT = new URL("./rpc-wait-limit.mjs", import.meta.url);
-const DIAGNOSTICS = new URL("./rpc-pane-diagnostics.mjs", import.meta.url);
-const SHARED_STUB_SOURCES = ["rpc-pane-spool.mjs", "rpc-pane-journal.mjs", "rpc-pane-pending-ui.mjs",
-  "rpc-pane-stream.mjs", "rpc-pane-child-identity.mjs", "rpc-pane-proxies.mjs", "rpc-pane-mutations.mjs", "rpc-pane-reattach.mjs",
-  "rpc-pane-live.mjs", "rpc-pane-attachment.mjs"]
-  .map(name => new URL(`./${name}`, import.meta.url));
 
-/** The kept root's recovery must work even if package files disappear after exec. */
-export function stagedSupervisorSource(): string {
-  return [WAIT_LIMIT, WRITER_WATCHDOG, DIAGNOSTICS, ...SHARED_STUB_SOURCES, SUPERVISOR].map(path => readFileSync(path, "utf8")).join("\n");
+/** Assemble the kept root's recovery source from the exact installed files; it must work after package files disappear. */
+export function supervisorSource(installed: { supervisor: URL; watchdog: URL } = { supervisor: SUPERVISOR, watchdog: WRITER_WATCHDOG }): string {
+  const supervisor = readFileSync(installed.supervisor, "utf8");
+  const diagnosticPath = new URL("./rpc-pane-diagnostics.mjs", installed.supervisor);
+  // A managed profile can still point at an older compatible supervisor which has no diagnostic helper.
+  const diagnostics = supervisor.includes("createPaneDiagnosticLog(") ? readFileSync(diagnosticPath, "utf8") : "";
+  return [readFileSync(WAIT_LIMIT, "utf8"), readFileSync(installed.watchdog, "utf8"), diagnostics, supervisor].join("\n");
 }
+
 const PLAN = "PI_HERDR_PANE_RECOVERY";
 const FENCE = "PI_HERDR_PANE_FENCE";
 const VIEW = "PI_HERDR_PANE_VIEW";
@@ -131,11 +131,7 @@ export function stageRpcPane(input: Omit<Plan, "version" | "env" | "lock" | "cwd
 function stageSupervisor(plan: Plan, file: string, view: string, recovery?: RecoveredLaunch,
   installed = { runtime: import.meta.url, supervisor: SUPERVISOR, watchdog: WRITER_WATCHDOG }): () => never {
   const { lock, cwd, entry, args, hc, terminal, fence, sessionId } = plan;
-  const supervisor = readFileSync(installed.supervisor, "utf8");
-  const diagnosticPath = new URL("./rpc-pane-diagnostics.mjs", installed.supervisor);
-  // A managed profile can still point at an older compatible supervisor which has no diagnostic helper.
-  const diagnostics = supervisor.includes("createPaneDiagnosticLog(") ? readFileSync(diagnosticPath, "utf8") : "";
-  const source = [readFileSync(WAIT_LIMIT, "utf8"), readFileSync(installed.watchdog, "utf8"), diagnostics, supervisor].join("\n");
+  const source = supervisorSource(installed);
   const launch = JSON.stringify({ runtime: installed.runtime, view, file, lock, cwd, entry, node: plan.node, args, hc, terminal, fence, sessionId,
     recovery, attempt: recovery ? undefined : plan.attempt, headless: plan.headless, sharedBroker: sharedBrokerForPlan(plan) });
   return () => {

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, test, vi } from "vitest";
-import { stagedSupervisorSource } from "../src/rpc-pane-runtime.ts";
+import { supervisorSource } from "../src/rpc-pane-runtime.ts";
 
 // Move the supervisor's startup clock without changing the worker's timers.
 const storageReason = "fixture-storage-wait";
@@ -81,7 +81,7 @@ export function serveSharedPane(_file, directory, _spool, port) {
     const plan = { version: 2, cwd: dir, lock: join(dir, "lock"), entry: broker, sessionFile: join(dir, "session"),
       args: [], hc, terminal: "isolated", headless: mode === "headless" || mode === "headless-ordinary" };
     await writeFile(planFile, JSON.stringify(plan), { mode: 0o600 });
-    root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + stagedSupervisorSource(), "--", JSON.stringify({
+    root = spawn(process.execPath, ["--input-type=module", "--eval", fakeClock + supervisorSource(), "--", JSON.stringify({
       ...plan, runtime: pathToFileURL(broker).href, sharedRuntime: pathToFileURL(broker).href,
       file: planFile, view: plan.headless ? "headless" : "gui-v2", fence: "", sessionId: "session",
       sharedBroker: mode !== "ordinary" && mode !== "headless-ordinary",
