@@ -10,6 +10,9 @@ const groups = {
     ["rpc-pane-attach.integration.test.ts", 2],
     ["rpc-pane-incompatible-registration.integration.test.ts", 2],
     ["rpc-headless-startup-notice.integration.test.ts", 2],
+    ["rpc-pane-headless.integration.test.ts", 19],
+    ["rpc-headless-message-queue.integration.test.ts", 3],
+    ["rpc-pane-shared-storage-real-core.integration.test.ts", 2],
   ],
   gui: [
     ["rpc-gui-v2-core-history.integration.test.ts", 1],
