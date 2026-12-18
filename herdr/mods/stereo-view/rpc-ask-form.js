@@ -21,8 +21,8 @@ import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
-import { PEEK_CONTEXT_GAP, choiceList, contextPeek, editorBox, modeRow, openerId, peekQuestionWidthProbe, promptRow, questionBody } from "./rpc-ask-form-question.js";
-import { widthButton, widthLines, widthText } from "./rpc-ask-peek-width.js";
+import { PEEK_CONTEXT_GAP, choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
+import { PEEK, hiddenWidthProbeWrapper, peekWidthProbeTree } from "./rpc-ask-peek-width-probe.js";
 import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
@@ -59,8 +59,6 @@ const CLEAR = "#00000000";
 const JUMP = { inset: 8, maxWidth: 360, pad: 4, row: 28, gap: 2 };
 /** A label this long is likely cut by the trail, so it gets a tooltip with its full text (mockup `data-tip-cut`). */
 const LONG_LABEL = 28;
-/** Peek spacing, tab underline and review row gaps, in DIP. */
-const PEEK = { side: 12, top: 8, bottom: 10, tabGap: 16, tabHeight: 32, underline: 2, footerGap: 10, reviewGap: 12 };
 
 /**
  * The form's soft palette: variant F's own tokens (mockup `styles.css`, Paper and Ink). The accent of the App theme is a
@@ -378,59 +376,20 @@ export class AskFormOccupant {
   /** Hidden content-sized tree reporting the peek form's unbounded natural form-box width (LPT-3043). */
   peekWidthProbe(ctx, question, onReview) {
     const { flow, form } = ctx;
-    const multi = flow.questions.length > 1;
-    const bodyRole = ctx.typography.roles["composer.body"];
-    const sectionRole = ctx.typography.roles["composer.section"];
-    const metaRole = ctx.typography.roles["composer.meta"];
-    const probe = v_flex().id(`rpc-ask-peek-width-probe-${this.peekWidthSequence ?? 1}`).flex_none().items_start().px(PEEK.side).pt(PEEK.top).pb(PEEK.bottom)
-      .on_size_change(size => {
+    const probe = peekWidthProbeTree({
+      ctx, flow, form, step: form.step, onReview, question,
+      status: this.statusInfo(form, ctx).message,
+      statusUnconfirmed: form.phase === "unconfirmed",
+      sequenceId: `rpc-ask-peek-width-probe-${this.peekWidthSequence ?? 1}`,
+      onSizeChange: size => {
         const width = size.width / (settings().zoom || 1);
         if (!Number.isFinite(width) || width <= 0) return;
         if (this.peekNaturalWidth !== undefined && Math.abs(this.peekNaturalWidth - width) < 0.01) return;
         this.peekNaturalWidth = width;
         ctx.wake?.();
-      });
-    if (multi) {
-      const tabs = h_flex().flex_none().items_center().gap(PEEK.tabGap);
-      [...flow.questions, null].forEach((item, index) => {
-        const current = form.step === index;
-        const tab = h_flex().flex_none().items_center().gap(4);
-        if (item) tab.child(widthText(metaRole, isAnswered(form, item) ? "✓" : String(index + 1)));
-        tab.child(widthText(current ? sectionRole : bodyRole, item?.label ?? "Review"));
-        tabs.child(tab);
-      });
-      probe.child(tabs);
-    }
-    if (onReview) {
-      const list = v_flex().flex_none().items_start().gap(PEEK.reviewGap);
-      flow.questions.forEach(item => {
-        const answer = form.answers[item.id];
-        const chosen = (answer?.values ?? []).map(value => item.options.find(option => option.value === value)?.label ?? value);
-        if (answer?.customSelected && answer.customText?.trim()) chosen.push(answer.customText.trim());
-        list.child(v_flex().flex_none().items_start()
-          .child(widthLines(bodyRole, item.label))
-          .child(widthLines(sectionRole, chosen.join(", ") || "—")));
-      });
-      probe.child(list);
-    } else probe.child(peekQuestionWidthProbe(ctx, question));
-    const foot = v_flex().flex_none().items_start().pt(PEEK.footerGap);
-    const { message } = this.statusInfo(form, ctx);
-    if (message) {
-      const row = h_flex().flex_none().items_center().gap(4).pb(4).child(widthLines(bodyRole, message));
-      if (form.phase === "unconfirmed") row.child(widthButton(ctx, "Check again"));
-      foot.child(row);
-    }
-    const actions = h_flex().flex_none().items_center().gap(4)
-      .child(widthButton(ctx, form.guard === "dismiss" ? "Confirm cancel" : "Cancel", { quiet: true }));
-    if (!multi) actions.child(widthText(metaRole, `1–${flow.questions[0]?.options?.length ?? 0} choose · Enter sends`));
-    actions.child(div().flex_none());
-    if ((multi || onReview) && form.step > 0) actions.child(widthButton(ctx, "Back", { quiet: true }));
-    if (multi && !onReview) actions.child(widthButton(ctx, "Skip", { quiet: true }));
-    const label = onReview || !multi ? "Send" : form.step === flow.questions.length - 1 ? "Review" : "Next";
-    actions.child(widthButton(ctx, label, { primary: true }));
-    foot.child(actions);
-    probe.child(foot);
-    return h_flex().id("rpc-ask-peek-width-measure").absolute().left_0().top_0().w(100000).opacity(0).flex_none().child(probe);
+      },
+    });
+    return hiddenWidthProbeWrapper(probe);
   }
 
   /** The peek has its own chrome: the App supplies the title and the form supplies only its work. */
@@ -438,7 +397,9 @@ export class AskFormOccupant {
     const { flow, form, controller, t, text, palette } = ctx;
     const multi = flow.questions.length > 1;
     const step = form.step;
-    const widthFit = Number.isFinite(ctx.peekWidthCap) && ctx.peekWidthCap > 0;
+    const assignedValue = Number(ctx.peekAssignedWidth);
+    const assignedWidth = Number.isFinite(assignedValue) && assignedValue > 0 ? assignedValue : undefined;
+    const widthFit = assignedWidth === undefined && Number.isFinite(ctx.peekWidthCap) && ctx.peekWidthCap > 0;
     if (widthFit) {
       const widthKey = `${flow.flowId}\u0000${step}\u0000${question?.id ?? ""}\u0000${onReview ? 1 : 0}`;
       if (this.peekWidthKey !== widthKey) {
@@ -448,10 +409,12 @@ export class AskFormOccupant {
       }
     }
     const naturalWidth = widthFit ? this.peekNaturalWidth : undefined;
-    const targetWidth = naturalWidth === undefined ? undefined : Math.min(naturalWidth, ctx.peekWidthCap);
-    if (widthFit && targetWidth !== undefined) ctx.width = targetWidth;
+    const targetWidth = assignedWidth ?? (naturalWidth === undefined ? undefined : Math.min(naturalWidth, ctx.peekWidthCap));
+    if (assignedWidth !== undefined) ctx.width = assignedWidth;
+    else if (widthFit && targetWidth !== undefined) ctx.width = targetWidth;
     const contextTopGap = multi && !onReview && question?.context?.trim() ? PEEK_CONTEXT_GAP : 0;
-    const key = widthFit ? `${flow.flowId}\u0000${step}\u0000${targetWidth ?? "measuring"}` : `${flow.flowId}\u0000${step}`;
+    const key = widthFit ? `${flow.flowId}\u0000${step}\u0000${targetWidth ?? "measuring"}`
+      : assignedWidth !== undefined ? `${flow.flowId}\u0000${step}\u0000${assignedWidth}` : `${flow.flowId}\u0000${step}`;
     if (this.peekMeasureKey !== key) {
       this.peekMeasureKey = key;
       this.peekMeasureVersion = (this.peekMeasureVersion ?? 0) + 1;
@@ -481,7 +444,7 @@ export class AskFormOccupant {
       if (onReview || !multi) controller.review("submit");
       else ctx.stepTo(() => controller.next());
     };
-    const sizedWidth = widthFit && targetWidth !== undefined;
+    const sizedWidth = assignedWidth !== undefined || (widthFit && targetWidth !== undefined);
     const root = v_flex().id("rpc-ask-form").h_full().flex_1().min_w(0).min_h(0)
       .px(PEEK.side).pt(PEEK.top).pb(PEEK.bottom)
       .when(sizedWidth, el => el.w(targetWidth))

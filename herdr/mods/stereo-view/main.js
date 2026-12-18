@@ -15,6 +15,8 @@ import { dropStaleRows, pageUsable, paneDimensions, refreshPlan, rowHasText, SET
 import { createBoundedImageStore } from "./image-pruner.js";
 import { collectImage, publishImage } from "./publish-image.js";
 import { loadRpcComposer, RpcPreviewView } from "./rpc-preview-view.js";
+import { AskWidthProbe } from "./rpc-ask-peek-width-probe.js";
+import { askPalette } from "./rpc-ask-form.js";
 import { HeadlessMiniView } from "./headless-mini-view.js";
 import { paintRole } from "./rpc-typography.js";
 import { stereoViewShown } from "./view-placement.js";
@@ -274,6 +276,22 @@ function validState(value) {
 export default class StereoView extends View {
   /** @param {any} _props @param {any} cx */
   init(_props, cx) {
+    if (props()?.peekWidthProbe === true) {
+      // Passive shared-peek width probe (LPT-3054): no mounted view, selection or RPC writes.
+      this.widthProbe = new AskWidthProbe({ host: hostApi, palette: askPalette, wake: () => cx.notify() });
+      if (!checking()) {
+        const probe = this.widthProbe;
+        cx.spawn(async () => {
+          for (;;) {
+            let command;
+            try { command = await hostApi.nextCommand(); } catch { break; }
+            if (!probe || probe.closed) break;
+            probe.handle(command);
+          }
+        });
+      }
+      return;
+    }
     if (props()?.rpcProbe === true) {
       // The App needs a verdict before replacing the TUI writer. There is no
       // relay yet, so load the GUI dependencies without mounting a preview.
@@ -2022,10 +2040,13 @@ export default class StereoView extends View {
     this.chatOverflowZoom?.dispose();
     this.chatOverflowZoom = undefined;
     this.rpcPreview?.close();
+    this.widthProbe?.close();
+    this.widthProbe = undefined;
   }
 
   render() {
     const current = props();
+    if (this.widthProbe) return this.widthProbe.render();
     if (current?.rpcProbe === true) return div();
     if (current?.overlay && current?.toolImageDialog) return paintToolImageDialog(current, this.toolImageCloseFocus);
     if (current?.overlay && current?.kitWindow) return this.kitCopy?.render() ?? div().size_full();
