@@ -305,6 +305,7 @@
     "test/rpc-window-kit.test.ts",
     "test/semantic-wrap.test.ts",
     "test/settings-adapter.test.ts",
+    "test/shared-broker-startup.test.ts",
     "test/tool-header-layout.test.ts"
   ]
 }
