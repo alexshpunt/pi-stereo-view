@@ -1,0 +1,47 @@
+LPT-3027: Diagnostic RED (not an active test)
+
+This fixture records a synthetic provisional-to-saved alias transition. It
+failed against the baseline because the virtual-list item key, explicit
+ancestor IDs, and reply TextView ID changed. It does not prove a native layout
+collapse, its cause, or a persistent follow failure.
+
+To reproduce, temporarily add the following test to
+test/rpc-gui-v2-renderer.test.ts. In the host fixture, change the virtual-list
+key parameter from _key to key and add, after creating the list:
+  list.handlers.set("item_key", index => key(Number(index)));
+Then run the focused test by its name. Revert these temporary changes afterward.
+
+test("Chat keeps the same native reply document when a long streamed turn is saved", () => {
+  const text = "1. A long numbered entry with several words.\n".repeat(220);
+  const live = [
+    { id: "p:3", kind: "user", text: "List", turn: 1 },
+    { id: "p:5.0", kind: "assistant", text, turn: 1, streaming: true, saved: false },
+  ];
+  const saved = [
+    { ...live[0], id: "e:user", saved: true },
+    { ...live[1], id: "e:reply.0", saved: true, streaming: false, stopReason: "stop" },
+  ];
+  const { view, draw, close } = renderSession("Paper", 520, []);
+  try {
+    const history = { sessionId: "fixture", branch: 1, start: 0, total: 4, before: null, generation: 2 };
+    view.updateRows(live, true, undefined, view.composerState, undefined, view.display, history);
+    const document = () => {
+      const list = [...draw().walk()].find(node => node.kind === "v_virtual_list" && node.args[0] === view.chat.id)!;
+      const index = view.chat.rows.findIndex((row: { kind: string }) => row.kind === "assistant");
+      const path = (node: Element, ids: unknown[]): unknown[] | undefined => {
+        const next = node.identifier === undefined ? ids : [...ids, node.identifier];
+        if (node.kind === "TextView.markdown" && String(node.args[0]).startsWith("stereo-rich-reply-")) return [...next, node.args[0]];
+        for (const child of node.nodes) if (child instanceof Element) {
+          const found = path(child, next);
+          if (found) return found;
+        }
+      };
+      return { item: list.handlers.get("item_key")!(index), path: path(list.nodes[index] as Element, []) };
+    };
+    const streamingDocument = document();
+    expect(streamingDocument.path).toBeDefined();
+    view.updateRows(saved, false, undefined, view.composerState, undefined, view.display,
+      { ...history, generation: 4, total: 7, aliases: { "p:3": "e:user", "p:5": "e:reply" } });
+    expect(document()).toEqual(streamingDocument);
+  } finally { close(); }
+});
