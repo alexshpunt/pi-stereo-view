@@ -87,7 +87,7 @@ describe.skipIf(!available)("switching a real Pi TUI to GUI v2 on real Core and 
     expect(route.socket).toMatch(/^\/tmp\/pi-rpc-preview-[A-Za-z0-9]{6}\/s$/);
     const client = await connectRoute(route.socket);
     try {
-      expect(await client.request("prompt", { message: "!ls" })).toMatchObject({ ok: true });
+      expect(await client.request("prompt", { message: "!ls" })).toMatchObject({ exitCode: 0 });
     } finally { client.close(); }
     const entry = await until(() => {
       const text = readFileSync(terminal.sessionFile, "utf8");

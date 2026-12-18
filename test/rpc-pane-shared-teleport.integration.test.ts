@@ -306,21 +306,31 @@ async function exercise(mode: "roundtrip" | "target-fails" | "target-abort" | "m
       return;
     }
     const expectedState = mode === "target-fails" || mode === "target-abort" || mode === "missing-arrival" || mode === "installed-broken" ? "failed" : "committed";
+    let observed: unknown = "unread";
     const settled = await until(async () => {
       const record = JSON.parse(await readFile(operation.path, "utf8")) as Operation;
+      observed = { state: record.state, error: record.error };
       if (record.state !== expectedState) return;
       const plan = await readPlan(agent, before.child.session);
       const endpoint = record.state === "committed" ? record.target : record.source;
+      observed = { state: record.state, error: record.error, plan: plan?.sessionFile, endpoint: endpoint.session };
       if (plan?.sessionFile !== endpoint.session) return;
       const current = await labels();
-      if (!current.labels["herdr.pi"] || !current.labels["herdr.rpc"]) return;
+      if (!current.labels["herdr.pi"] || !current.labels["herdr.rpc"]) {
+        observed = { state: record.state, error: record.error, plan: plan.sessionFile, endpoint: endpoint.session, current, before: before.child };
+        return;
+      }
       const child = JSON.parse(current.labels["herdr.pi"]) as { pid: number; session: string };
       const route = JSON.parse(current.labels["herdr.rpc"]) as { pid: number; owner: number; socket: string };
+      observed = { state: record.state, error: record.error, plan: plan.sessionFile, endpoint: endpoint.session, current,
+        before: before.child, child, route };
       if (child.pid === before.child.pid || route.pid !== child.pid || route.owner !== before.root) return;
       const text = await readFile(endpoint.session, "utf8");
+      observed = { ...(observed as object), hasContinuation: text.includes("Synthetic continuation completed."), tail: text.slice(-1500) };
       if (!text.includes("Synthetic continuation completed.")) return;
       return { record, plan, child, route, text };
-    }, `${expectedState} target and continuation`, mode === "missing-arrival" ? 120_000 : 60_000);
+    }, `${expectedState} target and continuation`, mode === "missing-arrival" ? 120_000 : 60_000)
+      .catch(error => { throw new Error(`${(error as Error).message}; observed=${JSON.stringify(observed)}`, { cause: error }); });
     expect(settled.child.session).toBe(before.child.session);
     expect(settled.plan.model).toBe("teleport-fixture/thinking");
     expect(settled.plan.thinking).toBe("medium");
