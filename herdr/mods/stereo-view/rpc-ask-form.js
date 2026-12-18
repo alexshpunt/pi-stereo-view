@@ -21,7 +21,8 @@ import { rpcRowSurface } from "./rpc-turn-colors.js";
 import { APP_SCROLLBAR_GUTTER } from "./scrollbar-gutter.js";
 import { focusRing } from "./rpc-focus-ring.js";
 import { isAnswered, reviewStep, stepsOf } from "./rpc-ask-form-model.js";
-import { PEEK_CONTEXT_GAP, choiceList, contextPeek, editorBox, modeRow, openerId, promptRow, questionBody } from "./rpc-ask-form-question.js";
+import { PEEK_CONTEXT_GAP, choiceList, contextPeek, editorBox, modeRow, openerId, peekQuestionWidthProbe, promptRow, questionBody } from "./rpc-ask-form-question.js";
+import { widthButton, widthLines, widthText } from "./rpc-ask-peek-width.js";
 import { reviewBody } from "./rpc-ask-form-review.js";
 import { queueParts } from "./rpc-ask-queue.js";
 import { AskFormUi, FEED_GAP, FEED_KEEP, keyHeight } from "./rpc-ask-form-ui.js";
@@ -358,13 +359,99 @@ export class AskFormOccupant {
     return this.trackForm(root, ctx);
   }
 
+  /** The status words and warning state shared by the real footer and the width probe. */
+  statusInfo(form, ctx) {
+    const { controller } = this;
+    if (form.phase === "unconfirmed") return { message: "Could not confirm whether Pi received your answer. Your answers are kept.", warn: true };
+    if (controller.stale) return { message: "Disconnected from Pi. Your answers are kept; reconnecting…", warn: true };
+    if (form.notice) return { message: form.notice, warn: Boolean(form.guard) || controller.readOnly };
+    if (ctx.placement === "peek" && controller.readOnly) {
+      const claimed = controller.store.owners.get(form.flowId)?.claimed;
+      return { message: claimed ? "This form is open in another view." : "Opening form…", warn: claimed === true };
+    }
+    if (form.phase === "sending") return { message: "Sending your answer…", warn: false };
+    if (form.phase === "checking") return { message: "Checking whether Pi received your answer…", warn: true };
+    if (controller.queue.notice) return { message: controller.queue.notice, warn: true };
+    return { message: "", warn: false };
+  }
+
+  /** Hidden content-sized tree reporting the peek form's unbounded natural form-box width (LPT-3043). */
+  peekWidthProbe(ctx, question, onReview) {
+    const { flow, form } = ctx;
+    const multi = flow.questions.length > 1;
+    const bodyRole = ctx.typography.roles["composer.body"];
+    const sectionRole = ctx.typography.roles["composer.section"];
+    const metaRole = ctx.typography.roles["composer.meta"];
+    const probe = v_flex().id(`rpc-ask-peek-width-probe-${this.peekWidthSequence ?? 1}`).flex_none().items_start().px(PEEK.side).pt(PEEK.top).pb(PEEK.bottom)
+      .on_size_change(size => {
+        const width = size.width / (settings().zoom || 1);
+        if (!Number.isFinite(width) || width <= 0) return;
+        if (this.peekNaturalWidth !== undefined && Math.abs(this.peekNaturalWidth - width) < 0.01) return;
+        this.peekNaturalWidth = width;
+        ctx.wake?.();
+      });
+    if (multi) {
+      const tabs = h_flex().flex_none().items_center().gap(PEEK.tabGap);
+      [...flow.questions, null].forEach((item, index) => {
+        const current = form.step === index;
+        const tab = h_flex().flex_none().items_center().gap(4);
+        if (item) tab.child(widthText(metaRole, isAnswered(form, item) ? "✓" : String(index + 1)));
+        tab.child(widthText(current ? sectionRole : bodyRole, item?.label ?? "Review"));
+        tabs.child(tab);
+      });
+      probe.child(tabs);
+    }
+    if (onReview) {
+      const list = v_flex().flex_none().items_start().gap(PEEK.reviewGap);
+      flow.questions.forEach(item => {
+        const answer = form.answers[item.id];
+        const chosen = (answer?.values ?? []).map(value => item.options.find(option => option.value === value)?.label ?? value);
+        if (answer?.customSelected && answer.customText?.trim()) chosen.push(answer.customText.trim());
+        list.child(v_flex().flex_none().items_start()
+          .child(widthLines(bodyRole, item.label))
+          .child(widthLines(sectionRole, chosen.join(", ") || "—")));
+      });
+      probe.child(list);
+    } else probe.child(peekQuestionWidthProbe(ctx, question));
+    const foot = v_flex().flex_none().items_start().pt(PEEK.footerGap);
+    const { message } = this.statusInfo(form, ctx);
+    if (message) {
+      const row = h_flex().flex_none().items_center().gap(4).pb(4).child(widthLines(bodyRole, message));
+      if (form.phase === "unconfirmed") row.child(widthButton(ctx, "Check again"));
+      foot.child(row);
+    }
+    const actions = h_flex().flex_none().items_center().gap(4)
+      .child(widthButton(ctx, form.guard === "dismiss" ? "Confirm cancel" : "Cancel", { quiet: true }));
+    if (!multi) actions.child(widthText(metaRole, `1–${flow.questions[0]?.options?.length ?? 0} choose · Enter sends`));
+    actions.child(div().flex_none());
+    if ((multi || onReview) && form.step > 0) actions.child(widthButton(ctx, "Back", { quiet: true }));
+    if (multi && !onReview) actions.child(widthButton(ctx, "Skip", { quiet: true }));
+    const label = onReview || !multi ? "Send" : form.step === flow.questions.length - 1 ? "Review" : "Next";
+    actions.child(widthButton(ctx, label, { primary: true }));
+    foot.child(actions);
+    probe.child(foot);
+    return h_flex().id("rpc-ask-peek-width-measure").absolute().left_0().top_0().w(100000).opacity(0).flex_none().child(probe);
+  }
+
   /** The peek has its own chrome: the App supplies the title and the form supplies only its work. */
   renderPeek(ctx, question, onReview) {
     const { flow, form, controller, t, text, palette } = ctx;
     const multi = flow.questions.length > 1;
     const step = form.step;
+    const widthFit = Number.isFinite(ctx.peekWidthCap) && ctx.peekWidthCap > 0;
+    if (widthFit) {
+      const widthKey = `${flow.flowId}\u0000${step}\u0000${question?.id ?? ""}\u0000${onReview ? 1 : 0}`;
+      if (this.peekWidthKey !== widthKey) {
+        this.peekWidthKey = widthKey;
+        this.peekWidthSequence = (this.peekWidthSequence ?? 0) + 1;
+        this.peekNaturalWidth = undefined;
+      }
+    }
+    const naturalWidth = widthFit ? this.peekNaturalWidth : undefined;
+    const targetWidth = naturalWidth === undefined ? undefined : Math.min(naturalWidth, ctx.peekWidthCap);
+    if (widthFit && targetWidth !== undefined) ctx.width = targetWidth;
     const contextTopGap = multi && !onReview && question?.context?.trim() ? PEEK_CONTEXT_GAP : 0;
-    const key = `${flow.flowId}\u0000${step}`;
+    const key = widthFit ? `${flow.flowId}\u0000${step}\u0000${targetWidth ?? "measuring"}` : `${flow.flowId}\u0000${step}`;
     if (this.peekMeasureKey !== key) {
       this.peekMeasureKey = key;
       this.peekMeasureVersion = (this.peekMeasureVersion ?? 0) + 1;
@@ -377,7 +464,9 @@ export class AskFormOccupant {
     const report = () => {
       if (this.peekMeasurements !== measurements || this.controller.form()?.flowId !== flow.flowId || this.controller.form()?.step !== step) return;
       if ([measurements.footer, measurements.body, measurements.context].some(value => value === undefined)) return;
-      ctx.fitHeight?.(PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap);
+      if (widthFit && naturalWidth === undefined) return;
+      const height = PEEK.top + PEEK.bottom + (multi ? PEEK.tabHeight + 1 : 0) + measurements.footer + measurements.body + measurements.context + contextTopGap;
+      ctx.fitHeight?.(height, widthFit ? naturalWidth : undefined);
     };
     ctx.peekContextNatural = measurements.context === undefined ? undefined : Math.max(0, measurements.context - (question?.context?.trim() ? PEEK_CONTEXT_GAP : 0));
     ctx.peekContextTopGap = contextTopGap;
@@ -392,8 +481,11 @@ export class AskFormOccupant {
       if (onReview || !multi) controller.review("submit");
       else ctx.stepTo(() => controller.next());
     };
-    const root = v_flex().id("rpc-ask-form").w_full().h_full().flex_1().min_w(0).min_h(0)
+    const sizedWidth = widthFit && targetWidth !== undefined;
+    const root = v_flex().id("rpc-ask-form").h_full().flex_1().min_w(0).min_h(0)
       .px(PEEK.side).pt(PEEK.top).pb(PEEK.bottom)
+      .when(sizedWidth, el => el.w(targetWidth))
+      .when(!sizedWidth, el => el.w_full())
       .accessibility_label(`${flow.title ?? "Questions"}, question form`)
       .when(controller.stale, el => el.opacity(STALE_OPACITY));
     if (multi) {
@@ -447,6 +539,7 @@ export class AskFormOccupant {
     const label = onReview || !multi ? "Send" : form.step === flow.questions.length - 1 ? "Review" : "Next";
     actions.child(ctx.button("rpc-ask-continue", label, ctx.peekAdvance, { primary: true }));
     root.child(footer.child(actions));
+    if (widthFit) root.child(this.peekWidthProbe(ctx, question, onReview));
     report();
     return root;
   }
@@ -883,19 +976,7 @@ export class AskFormOccupant {
   /** One honest line: not connected, sending, waiting to learn what happened, or the last refusal or confirmation prompt. */
   status(form, ctx, text) {
     const { t } = ctx;
-    const { controller } = this;
-    let message = "";
-    let warn = false;
-    if (form.phase === "unconfirmed") { message = "Could not confirm whether Pi received your answer. Your answers are kept."; warn = true; }
-    else if (controller.stale) { message = "Disconnected from Pi. Your answers are kept; reconnecting…"; warn = true; }
-    else if (form.notice) { message = form.notice; warn = Boolean(form.guard) || controller.readOnly; }
-    else if (ctx.placement === "peek" && controller.readOnly) {
-      message = controller.store.owners.get(form.flowId)?.claimed ? "This form is open in another view." : "Opening form…";
-      warn = controller.store.owners.get(form.flowId)?.claimed === true;
-    }
-    else if (form.phase === "sending") message = "Sending your answer…";
-    else if (form.phase === "checking") { message = "Checking whether Pi received your answer…"; warn = true; }
-    else if (controller.queue.notice) { message = controller.queue.notice; warn = true; }
+    const { message, warn } = this.statusInfo(form, ctx);
     if (!message) return null;
     return text().id("rpc-ask-status").flex_1().min_w(0).whitespace_normal().text_color(warn ? ctx.palette.gold : t.muted)
       .accessibility_label(message).child(message);

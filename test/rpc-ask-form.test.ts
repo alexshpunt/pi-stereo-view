@@ -10,7 +10,7 @@ import { AskFormOccupant } from "../herdr/mods/stereo-view/rpc-ask-form.js";
 // @ts-expect-error The Herdr mod ships as JavaScript and runs against the native host API.
 import { renderPage } from "../herdr/mods/stereo-view/rpc-ask-page.js";
 import { defaults } from "../src/preferences.ts";
-import { defaultTypography, Element, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
+import { defaultTypography, Element, rpcMountCommands, setHostTheme, setHostTypography, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
 import * as bridge from "./fixtures/ask-bridge-v1/records.ts";
 
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -598,5 +598,77 @@ describe("the form in the real view", () => {
     view.asks.reset();
     expect(ids(draw())).toContain("rpc-ask-form");
     expect(view.askForm.stale).toBe(true);
+  });
+
+  const SHORT = bridge.flow("f1", { title: "Short", questions: [
+    { id: "q", label: "Q", prompt: "Pick one", type: "single", options: [{ value: "a", label: "A" }] },
+  ] });
+  const measureNode = (tree: Element, prefix: string, height: number) => {
+    const node = [...tree.walk()].find(item => String(item.identifier ?? "").startsWith(prefix) && item.handlers.has("on_size_change"));
+    if (!node) throw new Error(`Missing measurement node ${prefix}`);
+    node.fire("on_size_change", { width: 300, height });
+  };
+  const measureSimplePeek = (tree: Element, height: { footer: number; rest: number; viewport: number; list: number }) => {
+    measureNode(tree, "rpc-ask-footer-f1-0-", height.footer);
+    measureNode(tree, "rpc-ask-question-rest-f1-0-", height.rest);
+    measureNode(tree, "rpc-ask-options-scroll-f1-0-", height.viewport);
+    measureNode(tree, "rpc-ask-options-content-f1-0-", height.list);
+  };
+  const fits = () => rpcMountCommands.filter(command => command.name === "terminal.peek.fit").map(command => command.args as Record<string, number | string>);
+  const widthProbe = (tree: Element) => {
+    const node = [...tree.walk()].find(item => String(item.identifier ?? "").startsWith("rpc-ask-peek-width-probe-"));
+    if (!node) throw new Error("Missing width probe");
+    return node;
+  };
+
+  test("the peek pairs unbounded natural width with height measured at the effective cap", () => {
+    vi.stubGlobal("window", { ...windowHost, ask_peek_max_form_width: 400 });
+    rpcMountCommands.length = 0;
+    const { send, draw } = liveView("peek");
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [SHORT]));
+    send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    let tree = draw();
+    expect(widthProbe(tree)).toBeDefined();
+    expect(tree.byId("rpc-ask-form").styles.get("w")).toBeUndefined();
+
+    // Height measurements made before the natural width is known must not send the old-width height.
+    measureSimplePeek(tree, { footer: 40, rest: 100, viewport: 80, list: 120 });
+    draw();
+    expect(fits()).toEqual([]);
+
+    widthProbe(tree).fire("on_size_change", { width: 520, height: 100 });
+    tree = draw();
+    expect(tree.byId("rpc-ask-form").styles.get("w")).toEqual([400]);
+    expect(fits()).toEqual([]);
+    measureSimplePeek(tree, { footer: 50, rest: 120, viewport: 90, list: 140 });
+    draw();
+    expect(fits()).toEqual([{ terminal: undefined, flowId: "f1", height: 250, width: 520 }]);
+
+    // A live narrower cap re-measures height at the capped form width but still reports the unbounded width.
+    vi.stubGlobal("window", { ...windowHost, ask_peek_max_form_width: 300 });
+    tree = draw();
+    expect(tree.byId("rpc-ask-form").styles.get("w")).toEqual([300]);
+    measureSimplePeek(tree, { footer: 50, rest: 160, viewport: 90, list: 180 });
+    draw();
+    expect(fits().at(-1)).toEqual({ terminal: undefined, flowId: "f1", height: 330, width: 520 });
+
+    // A natural form narrower than the cap is laid out and reported at its own width.
+    vi.stubGlobal("window", { ...windowHost, ask_peek_max_form_width: 700 });
+    tree = draw();
+    expect(tree.byId("rpc-ask-form").styles.get("w")).toEqual([520]);
+  });
+
+  test("without the App width capability the peek keeps its legacy height-only report", () => {
+    rpcMountCommands.length = 0;
+    const { send, draw } = liveView("peek");
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [SHORT]));
+    send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    const tree = draw();
+    expect(ids(tree).some(id => String(id).startsWith("rpc-ask-peek-width-probe-"))).toBe(false);
+    measureSimplePeek(tree, { footer: 50, rest: 120, viewport: 90, list: 140 });
+    draw();
+    expect(fits()).toEqual([{ terminal: undefined, flowId: "f1", height: 250 }]);
   });
 });

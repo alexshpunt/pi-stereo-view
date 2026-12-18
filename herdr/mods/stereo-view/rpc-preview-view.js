@@ -263,7 +263,10 @@ export class RpcPreviewView {
     this.askPeek = placement?.peekView === "ask" && typeof placement.flowId === "string";
     this.askPeekId = this.askPeek ? placement.flowId : undefined;
     this.peekFit = this.askPeek ? new PeekFit(
-      height => run("terminal.peek.fit", { terminal: placement.terminal, flowId: this.askPeekId, height }),
+      (height, width) => run("terminal.peek.fit", {
+        terminal: placement.terminal, flowId: this.askPeekId, height,
+        ...(width === undefined ? {} : { width }),
+      }),
       () => this.wake(false),
     ) : undefined;
     this.askCards = new Map();
@@ -945,12 +948,18 @@ export class RpcPreviewView {
     const root = this.paintBody(v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground))
       .role("group").accessibility_label("Question peek")
       .when(props()?.peekHeader !== "ask", el => el.child(bar));
-    const body = h_flex().flex_1().min_h(0).w_full().justify_center().px(INSET).py(PART_GAP)
+    const app = typeof appWindow === "function" ? appWindow() : undefined;
+    const widthCap = app?.ask_peek_max_form_width;
+    const widthFit = Number.isFinite(widthCap) && widthCap > 0;
+    const body = h_flex().flex_1().min_h(0).w_full().justify_center().px(widthFit ? 0 : INSET).py(PART_GAP)
       .on_size_change(size => { this.width = size.width / this.type.zoom; this.height = size.height / this.type.zoom; });
     const flow = this.askForm.flow();
-    if (flow) body.child(v_flex().w_full().max_w(OVERLAY_CHAT_MAX_WIDTH).h_full().min_h(0)
+    if (flow) body.child(v_flex().w_full().h_full().min_h(0)
+      .when(!widthFit, el => el.max_w(OVERLAY_CHAT_MAX_WIDTH))
+      .when(widthFit, el => el.items_center())
       .child(this.askOccupant.render("expanded", { ...this.dockContext("peek", t), width: Math.min(this.width, OVERLAY_CHAT_MAX_WIDTH),
-        fitHeight: height => this.peekFit?.measure(height + 2 * PART_GAP),
+        fitHeight: (height, width) => this.peekFit?.measure(height + 2 * PART_GAP, width),
+        peekWidthCap: widthFit ? widthCap : undefined,
         escape: () => { if (this.askForm.form()?.jump) this.askForm.escape(); else closeOverlay(props()?.overlay); } })));
     else body.child(paintRole(div(), this.metaRole()).text_color(t.muted).child(this.notice ?? (this.failure || "Loading questions…")));
     return root.child(body);
