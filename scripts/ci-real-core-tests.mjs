@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -21,12 +21,13 @@ if (!Object.hasOwn(groups, group)) throw new Error("Specify tui or gui real Core
 const expected = new Map(groups[group]);
 const dir = mkdtempSync(join(tmpdir(), "stereo-ci-report-"));
 const reportPath = join(dir, "report.json");
+const samplePath = join(dir, "follow-samples.txt");
 const start = Date.now();
 try {
   const result = spawnSync(process.execPath, [
     "node_modules/vitest/vitest.mjs", "run", ...[...expected.keys()].map(name => `test/${name}`),
     "--reporter=json", "--outputFile", reportPath,
-  ], { stdio: "ignore" });
+  ], { stdio: "ignore", env: { ...process.env, LPT3027_SAMPLE_PATH: samplePath } });
   let report;
   try { report = JSON.parse(readFileSync(reportPath, "utf8")); }
   catch { throw new Error("Vitest did not produce a readable report; reproduce locally for diagnostics."); }
@@ -39,20 +40,26 @@ try {
     if (name === "rpc-gui-v2-core-history.integration.test.ts") {
       const test = suites.length === 1 && cases.length === 1 && cases[0].fullName === "loads sparse history, scrolls it and continues streaming through a real Core and Pi" ? cases[0] : undefined;
       const status = test?.status === "passed" ? "passed" : test?.status === "failed" ? "failed" : test?.status === "pending" || test?.status === "skipped" ? "skipped" : "unknown";
-      const phases = ["setup", "history", "primer-scroll", "primer-prompt", "attach-model", "initial-frame", "size-probe", "initial-follow", "real-prompt", "first-chunk", "first-frame", "first-follow", "follow-geometry", "release-hold", "repin"];
+      const phases = ["setup", "history", "primer-scroll", "primer-prompt", "primer-settle", "timer-order", "attach-model", "initial-frame", "size-probe", "initial-follow", "real-prompt", "first-chunk", "first-frame", "first-follow", "follow-geometry", "release-hold", "repin"];
       const messages = Array.isArray(test?.failureMessages) ? test.failureMessages : [];
       const phase = status === "failed" ? phases.find(value => messages.some(message => typeof message === "string" && message.includes(`LPT3027_PHASE=${value}\n`))) : undefined;
       console.log(`core-history diagnostic: ${status}, phase=${phase ?? "unknown"}`);
-      if (phase === "initial-follow") {
-        const numeric = "-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:e[+-]?\\d+)?";
-        const token = new RegExp(`^LPT3027_INITIAL_FOLLOW=(${numeric}),(${numeric}),([01])$`);
-        const samples = messages.flatMap(message => typeof message === "string" ? message.split("\n").map(line => token.exec(line)).filter(Boolean) : []);
-        if (samples.length === 1) {
-          const offset = Number(samples[0][1]);
-          const end = Number(samples[0][2]);
-          if (Number.isFinite(offset) && Number.isFinite(end)) {
-            console.log(`core-history initial-follow: offset=${offset} end=${end} follow=${samples[0][3] === "1" ? 1 : 0}`);
+      if (test) {
+        let match;
+        try {
+          const info = statSync(samplePath);
+          if (info.isFile() && info.size <= 256) {
+            const numeric = "-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:e[+-]?\\d+)?";
+            const sample = `(${numeric}),(${numeric}),([01])`;
+            match = new RegExp(`^${sample};${sample}\\n(?![\\s\\S])`).exec(readFileSync(samplePath, "utf8"));
           }
+        } catch { /* Missing diagnostic is reported as unknown. */ }
+        const values = match && [1, 2, 4, 5].map(index => Number(match[index]));
+        if (match && values && values.every(Number.isFinite)) {
+          console.log(`core-history early: offset=${values[0]} end=${values[1]} follow=${match[3]}`);
+          console.log(`core-history late: offset=${values[2]} end=${values[3]} follow=${match[6]}`);
+        } else {
+          console.log("core-history samples: unknown");
         }
       }
     }

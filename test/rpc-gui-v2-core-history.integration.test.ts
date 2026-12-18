@@ -104,10 +104,11 @@ function deferredScroll(column: { id: string; starts: ArrayLike<number>; scroll:
     },
     move(delta: number) {
       const next = Math.max(0, Math.min(offset + delta, end()));
-      if (next === offset) return;
+      if (next === offset) return false;
       offset = next;
       if (!list) throw new Error("Chat virtual list was not rendered");
       list.fire("on_user_scroll", { x: 0, y: offset });
+      return true;
     },
     end,
     extent: () => extent,
@@ -146,11 +147,12 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     TERM: "xterm-256color", HC_SESSION: `stereo-${process.pid}`, HC_SOCKET: join(run, "core.sock"), HC_BIN: core,
     XDG_CONFIG_HOME: config, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: run, PI_CODING_AGENT_DIR: agent,
     PI_OFFLINE: "1", PI_RPC_PREVIEW_PI: pi };
-  let phase: "setup" | "history" | "primer-scroll" | "primer-prompt" | "attach-model" | "initial-frame" | "size-probe" | "initial-follow" | "real-prompt" | "first-chunk" | "first-frame" | "first-follow" | "follow-geometry" | "release-hold" | "repin" = "setup";
+  let phase: "setup" | "history" | "primer-scroll" | "primer-prompt" | "primer-settle" | "timer-order" | "attach-model" | "initial-frame" | "size-probe" | "initial-follow" | "real-prompt" | "first-chunk" | "first-frame" | "first-follow" | "follow-geometry" | "release-hold" | "repin" = "setup";
   let initialFollow: { offset: number; end: number; follow: boolean } | undefined;
   let started = false;
   let view: InstanceType<typeof RpcPreviewView> | undefined;
   const timers = new Set<ReturnType<typeof setTimeout>>();
+  const pendingZero = new Set<object>();
   try {
     await exec(core!, ["server", "start"], { cwd: work, env });
     started = true;
@@ -166,7 +168,9 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     vi.stubGlobal("window", windowHost);
     setHostTheme(theme, 520);
     const context = { ...viewContext(), timer: { after: (ms: number, task: () => void) => {
-      const timer = setTimeout(() => { timers.delete(timer); task(); }, ms);
+      const token = {};
+      if (ms === 0) pendingZero.add(token);
+      const timer = setTimeout(() => { timers.delete(timer); pendingZero.delete(token); task(); }, ms);
       timers.add(timer);
     } } };
     view = new RpcPreviewView(context, () => relay(socket), { get: () => undefined }, () => true);
@@ -207,6 +211,16 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     await vi.waitFor(() => expect(chat.rows.some((row: { kind: string; text?: string }) => row.kind === "user" && row.text === marker)).toBe(true),
       { timeout: 30_000 });
     await response;
+    phase = "primer-settle";
+    await vi.waitFor(() => {
+      const row = chat.rows.at(-1);
+      expect(row?.kind).toBe("assistant");
+      const parts = row?.mergedParts ?? [row];
+      expect(parts.map((part: { text?: string }) => part?.text ?? "").join("\n\n"))
+        .toBe("Use the scroll wheel to continue through the sample history. The reply remains readable as the next message reaches the bottom of the view.");
+      expect(parts.every((part: { streaming?: boolean }) => !part?.streaming)).toBe(true);
+      expect(view!.busy).toBeFalsy();
+    }, { timeout: 30_000 });
 
     // Unlike the native host, this fixture cannot shape text. Supply predictable
     // row heights as ordinary layout measurements while the real Pi streams.
@@ -217,7 +231,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       const rendered: Element = view!.render();
       model.prepaint(rendered);
       const row = chat.rows.at(-1);
-      if (row?.kind !== "assistant") return;
+      if (row?.kind !== "assistant") return rendered;
       const text = (row.mergedParts ?? [row]).map((part: { text?: string }) => part.text ?? "").join("");
       const callerPhase = phase;
       phase = "size-probe";
@@ -225,64 +239,80 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       expect(probe, `missing size probe for assistant row ${row.id}`).toBeDefined();
       probe!.fire("on_size_change", { width: 640, height: (80 + Math.floor(text.length / 50) * 20) * view!.type.zoom });
       phase = callerPhase;
+      return rendered;
     };
     const replyLength = () => {
       const row = chat.rows.at(-1);
       return row?.kind === "assistant" ? (row.mergedParts ?? [row]).reduce((n: number, part: { text?: string }) => n + (part.text?.length ?? 0), 0) : 0;
     };
     const waitForReply = async (minimum: number) => vi.waitFor(() => expect(replyLength()).toBeGreaterThan(minimum), { timeout: 15_000, interval: 25 });
-    // One frame delivers the text measurement; the next consumes the deferred
-    // host scroll. Assert immediately afterwards, not inside a retry loop.
-    const measuredPrepaint = () => { frame(); frame(); };
+    // The timer is scheduled by the production range callback; its request
+    // takes effect at the next prepaint, not in the two measurement frames.
+    const measuredPrepaint = async (sampleInitial = false) => {
+      frame();
+      const rendered = frame();
+      if (sampleInitial) initialFollow = { offset: model.offset(), end: model.end(), follow: chat.follow };
+      const beforeBarrier = new Set(pendingZero);
+      await new Promise<void>(resolve => context.timer.after(0, resolve));
+      const callerPhase = phase;
+      phase = "timer-order";
+      expect([...beforeBarrier].some(token => pendingZero.has(token))).toBe(false);
+      phase = callerPhase;
+      model.prepaint(rendered);
+    };
     phase = "initial-frame";
-    measuredPrepaint();
+    await measuredPrepaint(true);
     phase = "initial-follow";
-    initialFollow = { offset: model.offset(), end: model.end(), follow: chat.follow };
-    expect(model.offset()).toBe(model.end());
-    expect(chat.follow).toBe(true);
+    const lateFollow = { offset: model.offset(), end: model.end(), follow: chat.follow };
+    if (initialFollow && process.env.LPT3027_SAMPLE_PATH) {
+      const encode = (sample: { offset: number; end: number; follow: boolean }) =>
+        `${sample.offset},${sample.end},${sample.follow ? 1 : 0}`;
+      await writeFile(process.env.LPT3027_SAMPLE_PATH, `${encode(initialFollow)};${encode(lateFollow)}\n`, { flag: "wx", mode: 0o600 });
+    }
+    expect(lateFollow.offset).toBe(lateFollow.end);
+    expect(lateFollow.follow).toBe(true);
     phase = "real-prompt";
     const streamingResponse = view.client.request("prompt", { message: FOLLOW_PROMPT });
     await vi.waitFor(() => expect(chat.rows.some((row: { kind: string; text?: string }) => row.kind === "user" && row.text === FOLLOW_PROMPT)).toBe(true), { timeout: 15_000 });
     phase = "first-chunk";
     await waitForReply(50);
     phase = "first-frame";
-    measuredPrepaint();
+    await measuredPrepaint();
     phase = "first-follow";
+    expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
     phase = "follow-geometry";
     const followingLength = replyLength();
     const followingExtent = model.extent();
     await waitForReply(followingLength + 70);
-    measuredPrepaint();
+    await measuredPrepaint();
     expect(model.extent()).toBeGreaterThan(followingExtent);
     expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
     phase = "release-hold";
-    model.move(-120);
+    expect(model.move(-120)).toBe(true);
     expect(chat.follow).toBe(false);
     const releasedAt = model.offset();
     const releasedLength = replyLength();
     const releasedExtent = model.extent();
     await waitForReply(releasedLength + 70);
-    measuredPrepaint();
+    await measuredPrepaint();
     expect(model.extent()).toBeGreaterThan(releasedExtent);
     expect(model.offset()).toBe(releasedAt);
     expect(chat.follow).toBe(false);
     phase = "repin";
-    model.move(model.end());
+    expect(model.move(model.end())).toBe(true);
     expect(chat.follow).toBe(true);
     const repinnedLength = replyLength();
     const repinnedExtent = model.extent();
     await waitForReply(repinnedLength + 70);
-    measuredPrepaint();
+    await measuredPrepaint();
     expect(model.extent()).toBeGreaterThan(repinnedExtent);
     expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
     await streamingResponse;
   } catch (error) {
-    const sample = phase === "initial-follow" && initialFollow && Number.isFinite(initialFollow.offset) && Number.isFinite(initialFollow.end)
-      ? `\nLPT3027_INITIAL_FOLLOW=${initialFollow.offset},${initialFollow.end},${initialFollow.follow ? 1 : 0}` : "";
-    throw new Error(`LPT3027_PHASE=${phase}${sample}`, { cause: error });
+    throw new Error(`LPT3027_PHASE=${phase}\n`, { cause: error });
   } finally {
     setUserScroll(false);
     view?.close();
