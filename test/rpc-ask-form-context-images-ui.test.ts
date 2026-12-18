@@ -242,6 +242,25 @@ describe("images in the editor", () => {
     await settle();
     expect(texts(drawPeek().byId("rpc-ask-own-field"))).toContain("1 attached image");
   });
+  test.each(["", "My answer"])("peek submits a staged image with custom text %j and no note leakage", async text => {
+    const { occupant, ctx, controller, list, calls, settle } = form();
+    const drawPeek = () => occupant.render("expanded", { ...ctx, placement: "peek" }) as Element;
+    drawPeek().byId("rpc-ask-option-2").fire("on_click");
+    drawPeek().byId("rpc-ask-attach").fire("on_click");
+    await settle();
+    controller.setEditorText(text);
+    list([{ id: "img-1", mimeType: "image/png", bytes: 9, sha256: sha, width: 40, height: 30 }]);
+    controller.saveEditor();
+    controller.go(1);
+    controller.review("submit");
+    await settle();
+    const submit = calls.filter(call => call.name === "submit");
+    expect(submit).toHaveLength(1);
+    expect(submit[0].fields.response).toEqual({ kind: "answer", answers: { print: {
+      ...(text ? { customText: text } : {}),
+      customImages: [{ id: "img-1", mimeType: "image/png", staged: true }],
+    } } });
+  });
   test("Attach pastes the clipboard image; its chip shows, Remove frees it, the editor then holds none", async () => {
     const { draw, controller, list, calls, settle } = form();
     controller.openEditor("custom");
