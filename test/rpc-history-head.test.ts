@@ -35,6 +35,32 @@ it("proves exact saved custom startup appends with a metadata-only packet", asyn
   expect(await verifyStartupHistory(file, base, root.id, head)).toBe(false);
 });
 
+it("accepts only unchanged Pi selection metadata appended on reopening an empty session", async () => {
+  const model = { type: "model_change", id: "model", parentId: null, provider: "fixture-provider", modelId: "fixture-model" };
+  const thinking = { type: "thinking_level_change", id: "think", parentId: model.id, thinkingLevel: "high" };
+  const modelAgain = { ...model, id: "model-again", parentId: thinking.id };
+  const thinkingAgain = { ...thinking, id: "think-again", parentId: modelAgain.id };
+  const selection = { model: "fixture-provider/fixture-model", thinking: "high" };
+  await writeFile(file, jsonl(header, model, thinking));
+  const base = sessionBoundary(file);
+  const check = async (suffix: object[]) => {
+    await writeFile(file, jsonl(header, model, thinking, ...suffix));
+    const entries = [model, thinking, ...suffix] as (typeof model | typeof thinking)[];
+    const leaf = entries.at(-1)!;
+    const head = { version: 1, sequence: 1, phase: "requested", sessionId: "session", leafId: leaf.id,
+      boundary: sessionBoundary(file), proof: startupHistoryProof(thinking.id, leaf.id, id => entries.find(entry => entry.id === id)) } as const;
+    return verifyStartupHistory(file, base, thinking.id, head, false, selection);
+  };
+  expect(await check([modelAgain, thinkingAgain])).toBe(true);
+  expect(await check([{ ...modelAgain, provider: "other" }, thinkingAgain])).toBe(false);
+  expect(await check([{ ...modelAgain, modelId: "other" }, thinkingAgain])).toBe(false);
+  expect(await check([modelAgain, { ...thinkingAgain, thinkingLevel: "low" }])).toBe(false);
+  const changed = { ...modelAgain, provider: "other" };
+  const reverted = { ...modelAgain, id: "reverted", parentId: changed.id };
+  expect(await check([changed, reverted, { ...thinkingAgain, parentId: reverted.id }])).toBe(false);
+  expect(await check([modelAgain, { ...thinkingAgain, type: "message" }])).toBe(false);
+});
+
 it("accepts the model, reasoning level and name Pi saves at start only for a headless pane", async () => {
   await writeFile(file, jsonl(header, root));
   const base = sessionBoundary(file);
@@ -49,8 +75,8 @@ it("accepts the model, reasoning level and name Pi saves at start only for a hea
     proof: startupHistoryProof(root.id, name.id, lookup, true),
   } as const;
   expect(head.proof?.count).toBe(3);
-  expect(await verifyStartupHistory(file, base, root.id, head)).toBe(true);
-  // A terminal switch staged its model, so it still refuses these entries and startup messages.
+  expect(await verifyStartupHistory(file, base, root.id, head, true)).toBe(true);
+  // A terminal switch still refuses session info and startup messages.
   expect(startupHistoryProof(root.id, name.id, lookup)).toBeNull();
   expect(startupHistoryProof(root.id, root.id, lookup, true)?.count).toBe(0);
   expect(startupHistoryProof(null, root.id, () => root)).toBeNull();
@@ -68,7 +94,7 @@ it("proves a headless pane's new session, whose first entries are Pi's own setup
     proof: startupHistoryProof(null, thinking.id, id => entries[id] as typeof model, true),
   } as const;
   expect(head.proof?.count).toBe(2);
-  expect(await verifyStartupHistory(file, base, null, head)).toBe(true);
+  expect(await verifyStartupHistory(file, base, null, head, true)).toBe(true);
 });
 
 it("proves a headless startup turn without accepting a different saved position", async () => {

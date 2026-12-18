@@ -1850,7 +1850,8 @@ async function runRpcPane(args: string[], live?: LivePane | AttachedPane): Promi
           await snapshot.verify();
         } finally { await snapshot.close(); }
       }
-      if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head, live.headless))) {
+      if (live && !reattaching && (!live.sessionBoundary || !await verifyStartupHistory(live.identity.sessionFile, live.sessionBoundary, live.identity.leafId, captured.head, live.headless,
+        { model: live.identity.model, thinking: live.identity.thinking }))) {
         throw new RpcPaneStartupError("position");
       }
       report(2);
