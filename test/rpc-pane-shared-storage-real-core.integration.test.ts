@@ -258,7 +258,7 @@ describe.skipIf(!available)("shared pane storage on real Core and Pi", () => {
       expect(session).toBeDefined();
 
       const attachmentBefore = await until(() => {
-        const lines = diagnosticLines(app.agent, name).filter(line => line.source === "shared-attachment");
+        const lines = diagnosticLines(app.agent, initial.address).filter(line => line.source === "shared-attachment");
         return lines.some(line => String(line.message).includes("initial-begun")) ? lines : undefined;
       }, "initial shared attachment fence", 10_000);
       expect(attachmentBefore.some(line => String(line.message).includes("initial-registered"))).toBe(true);
@@ -315,7 +315,7 @@ describe.skipIf(!available)("shared pane storage on real Core and Pi", () => {
       expect(pauseRecords.some(item => item.record.type === "message_end" &&
         (item.record.message as { role?: unknown } | undefined)?.role === "assistant")).toBe(false);
 
-      const pauseDiagnostics = diagnosticLines(app.agent, name);
+      const pauseDiagnostics = diagnosticLines(app.agent, initial.address);
       expect(pauseDiagnostics).toContainEqual(expect.objectContaining({ source: "shared-spool",
         message: "Pi output is paused because its spool quota is full; increase the quota to resume." }));
       expect(pauseDiagnostics.filter(line => line.source === "shared-attachment")).toEqual(attachmentBefore);
@@ -377,7 +377,7 @@ describe.skipIf(!available)("shared pane storage on real Core and Pi", () => {
       expect(recordedArgv(app.agent, route.pid)).toEqual(piArgv);
       expect(() => process.kill(finalPane!.pid, 0)).not.toThrow();
       expect(() => process.kill(route.pid, 0)).not.toThrow();
-      const finalDiagnostics = diagnosticLines(app.agent, name);
+      const finalDiagnostics = diagnosticLines(app.agent, initial.address);
       expect(finalDiagnostics).toContainEqual(expect.objectContaining({ source: "shared-spool",
         message: "Headless storage recovered." }));
       expect(finalDiagnostics.filter(line => line.source === "shared-attachment")).toEqual(attachmentBefore);
