@@ -6,6 +6,8 @@ import { Type } from "typebox";
 export const SAVED_PROMPT = "# Review the sample\nKeep **this** and `that` literal.\n<sample> & [labels]";
 export const LIVE_PROMPT = "Run the file, command, and custom tools.";
 export const FOCUS_PROMPT = "Open the keyboard focus fixture.";
+export const FOLLOW_PROMPT = "Exercise a streaming follow fixture.";
+export const RICH_FOLLOW_PROMPT = "Exercise a rich streaming follow fixture.";
 export const LIVE_PAGE_HTML = '<!doctype html><style>body{margin:0;padding:12px;background:#1a5668;color:white;border-radius:6px}strong{font-size:20px}</style><strong>Release summary</strong><br>Three stages in this preview.<br><button onclick="this.textContent=&quot;Click received&quot;">Click to verify</button>';
 export const REASONING_PROMPT = "Review the reasoning activity.";
 export const DURATION_PROMPT = "Measure the inventory call.";
@@ -67,7 +69,13 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
   }
   pi.registerTool({ name: "preview_inventory", label: "Inventory", description: "Return the deterministic fixture inventory.",
     parameters: Type.Object({ batch: Type.String(), filter: Type.Object({ active: Type.Boolean() }) }),
-    async execute(_id, args, signal) {
+    async execute(_id, args, signal, onUpdate) {
+      if (args.batch === "follow-reference") {
+        for (const text of ["Follow partial one.", "Follow partial one. Follow partial two grows the result."]) {
+          onUpdate?.({ content: [{ type: "text", text }], details: { batch: args.batch } });
+          await sleep(2500, undefined, { signal });
+        }
+      }
       if (args.batch === "duration-reference") await sleep(8_000, undefined, { signal });
       const usage = args.batch === "reasoning-reference" ? {
         input: 13, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 18,
@@ -89,7 +97,8 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
       const rawPrompt = typeof source === "string" ? source : source?.map(block => block.type === "text" ? block.text : "").join("");
       // The isolated desktop can load pi-chrono; the model sees the saved prefix.
       const prompt = rawPrompt?.replace(/^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\]\n/, "").trim();
-      const reasoningPrompt = model.id === "fixture-thinking" && prompt === REASONING_PROMPT;
+      const richFollow = model.id === "fixture-thinking" && prompt === RICH_FOLLOW_PROMPT;
+      const reasoningPrompt = model.id === "fixture-thinking" && (prompt === REASONING_PROMPT || richFollow);
       const reasoningFixture = reasoningPrompt && last?.role === "user";
       const durationPrompt = prompt === DURATION_PROMPT;
       const durationFixture = durationPrompt && last?.role === "user";
@@ -97,10 +106,13 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
       const plain = prompt?.startsWith("History marker ");
       const instantFixture = prompt === SAVED_PROMPT || prompt === FOCUS_PROMPT;
       const noticesFixture = prompt === NOTICES_PROMPT || prompt === WAIT_NOTICE;
-      const plan = last?.role === "user" && !instantFixture && !stopProbe && !plain && !noticesFixture;
-      const text = noticesFixture ? (prompt === WAIT_NOTICE ? "I received the wait result." : "Waiting for the helper.")
+      const followFixture = prompt === FOLLOW_PROMPT;
+      const plan = last?.role === "user" && !instantFixture && !stopProbe && !plain && !noticesFixture && !followFixture;
+      const text = followFixture ? "A streaming response grows while the reader follows it. ".repeat(12)
+        : noticesFixture ? (prompt === WAIT_NOTICE ? "I received the wait result." : "Waiting for the helper.")
         : reasoningPrompt
-        ? reasoningFixture ? "" : "The inventory contains an artifact and its validation report."
+        ? reasoningFixture ? "" : richFollow ? ("## Streaming follow\n\nThe **inventory** has a `checked` artifact and report.\n\n" + "- Follow the next item as the answer grows.\n").repeat(8)
+          : "The inventory contains an artifact and its validation report."
         : durationPrompt ? durationFixture ? "" : "The timed inventory call finished."
         : prompt === SAVED_PROMPT ? RICH_REPLY : prompt === FOCUS_PROMPT ? FOCUS_REPLY : stopProbe
         ? "The first chunk arrived. The scripted turn stays active until Stop is pressed."
@@ -143,7 +155,7 @@ export default function rpcPreviewProvider(pi: ExtensionAPI): void {
         }
         if (plan) for (const call of reasoningFixture || durationFixture ? calls.slice(-1) : calls) {
           const toolCall = reasoningFixture || durationFixture ? { ...call, id: `${call.id}-${context.messages.length}`,
-            arguments: { ...call.arguments, batch: durationFixture ? "duration-reference" : "reasoning-reference" } } : { ...call };
+            arguments: { ...call.arguments, batch: durationFixture ? "duration-reference" : richFollow ? "follow-reference" : "reasoning-reference" } } : { ...call };
           const callIndex = output.content.push(toolCall) - 1;
           stream.push({ type: "toolcall_start", contentIndex: callIndex, partial: output });
           stream.push({ type: "toolcall_end", contentIndex: callIndex, toolCall, partial: output });
