@@ -628,6 +628,45 @@ it("reopens specialized panels and transfers exact source, command and raw resul
   } finally { await preview.close(); }
 }, 15_000);
 
+it("allows model catalogue and model controls during a live turn without relaxing their fences", async () => {
+  const preview = await previewFixture();
+  try {
+    const { socket, sessionId } = await preview.start();
+    const writer = preview.open(socket);
+    await writer.until(settled(0));
+    const reader = preview.open(socket, undefined, false);
+    await reader.until(settled(0));
+    writer.send({ op: "prompt", rq: 1, message: "Abort the scripted reply" });
+    await writer.until((rows, busy) => busy && rows.some(row => row.streaming && row.text?.startsWith("The first chunk")));
+    expect(await writer.result(1)).toMatchObject({ disposition: "started" });
+
+    reader.send({ op: "model-catalogue", rq: 2, session: sessionId });
+    expect(await reader.result(2)).toMatchObject({ error: expect.any(String) });
+    reader.send({ op: "control", rq: 3, request: { action: "thinking", level: "high" } });
+    expect(await reader.result(3)).toMatchObject({ error: expect.any(String) });
+    writer.send({ op: "model-catalogue", rq: 4, session: "wrong-session" });
+    expect(await writer.result(4)).toMatchObject({ error: expect.any(String) });
+    writer.send({ op: "model-catalogue", rq: 5, session: sessionId });
+    const catalogue = await writer.result(5) as { generation: string; models: { id: string }[] };
+    expect(catalogue.models.map(model => model.id)).toContain("rpc-preview-fixture/fixture-thinking");
+    const scoped = { action: "scoped-model", model: "rpc-preview-fixture/fixture-thinking", sessionId, generation: catalogue.generation };
+    writer.send({ op: "control", rq: 6, request: { ...scoped, sessionId: "wrong-session" } });
+    expect(await writer.result(6)).toMatchObject({ error: expect.any(String) });
+    writer.send({ op: "control", rq: 7, request: { ...scoped, generation: "0".repeat(64) } });
+    expect(await writer.result(7)).toMatchObject({ error: expect.any(String) });
+    writer.send({ op: "control", rq: 8, request: { ...scoped, model: "rpc-preview-fixture/not-in-scope" } });
+    expect(await writer.result(8)).toMatchObject({ error: expect.any(String) });
+    writer.send({ op: "control", rq: 9, request: scoped });
+    expect(await writer.result(9)).toEqual({ ok: true });
+    writer.send({ op: "control", rq: 10, request: { action: "thinking", level: "high" } });
+    expect(await writer.result(10)).toEqual({ ok: true });
+    writer.send({ op: "control", rq: 11, request: { action: "model", model: "rpc-preview-fixture/fixture" } });
+    expect(await writer.result(11)).toMatchObject({ provider: "rpc-preview-fixture", id: "fixture" });
+    writer.send({ op: "abort", rq: 12 });
+    expect(await writer.result(12)).toEqual({ ok: true });
+  } finally { await preview.close(); }
+}, 30_000);
+
 it("reopens a single Pi RPC writer mid-stream and restores the same chronological history from its saved session", async () => {
   const { start, open, stop, close } = await previewFixture();
   function compare(a: Row[], b: Row[]) {
