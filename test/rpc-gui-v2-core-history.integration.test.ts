@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 // @ts-expect-error The mod runs against the Herdr host API.
 import { RpcPreviewView } from "../herdr/mods/stereo-view/rpc-preview-view.js";
 import { Element, setHostTheme, setUserScroll, viewContext, windowHost } from "./fixtures/rpc-gui-v2-renderer-host.ts";
-import { FOLLOW_PROMPT } from "./fixtures/rpc-preview-provider.ts";
+import { FOLLOW_PROMPT, RICH_FOLLOW_PROMPT } from "./fixtures/rpc-preview-provider.ts";
 
 // The native host alone is substituted; Core, broker, Pi, socket client and renderer are real.
 vi.mock("gpui-kit", async () => (await import("./fixtures/rpc-gui-v2-renderer-host.ts")).kit);
@@ -137,7 +137,7 @@ it.skipIf(!core)("loads sparse history, scrolls it and continues streaming throu
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const [route, broker, provider, session] = process.argv.slice(2);
-const child = spawn(process.execPath, [broker, '--', '-ne', '-ns', '-np', '-e', provider, '--provider', 'rpc-preview-fixture', '--model', 'fixture', '--session', session], { stdio: ['ignore', 'pipe', 'inherit'] });
+const child = spawn(process.execPath, [broker, '--', '-ne', '-ns', '-np', '-e', provider, '--provider', 'rpc-preview-fixture', '--model', 'fixture-thinking', '--session', session], { stdio: ['ignore', 'pipe', 'inherit'] });
 const lines = createInterface({ input: child.stdout });
 lines.once('line', line => writeFileSync(route, line, { mode: 0o600 }));
 child.on('exit', code => process.exit(code ?? 1));
@@ -147,7 +147,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     TERM: "xterm-256color", HC_SESSION: `stereo-${process.pid}`, HC_SOCKET: join(run, "core.sock"), HC_BIN: core,
     XDG_CONFIG_HOME: config, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: run, PI_CODING_AGENT_DIR: agent,
     PI_OFFLINE: "1", PI_RPC_PREVIEW_PI: pi };
-  let phase: "setup" | "history" | "primer-scroll" | "primer-prompt" | "primer-settle" | "timer-order" | "attach-model" | "initial-frame" | "size-probe" | "initial-follow" | "real-prompt" | "first-chunk" | "first-frame" | "first-follow" | "follow-geometry" | "release-hold" | "repin" = "setup";
+  let phase: "setup" | "history" | "primer-scroll" | "primer-prompt" | "primer-settle" | "timer-order" | "attach-model" | "initial-frame" | "size-probe" | "initial-follow" | "real-prompt" | "first-chunk" | "first-frame" | "first-follow" | "follow-geometry" | "release-hold" | "repin" | "rich-thinking" | "rich-tool-one" | "rich-tool-two" | "rich-text" | "rich-wheel" | "rich-release" | "rich-jump" | "rich-repin" = "setup";
   let initialFollow: { offset: number; end: number; follow: boolean } | undefined;
   let started = false;
   let view: InstanceType<typeof RpcPreviewView> | undefined;
@@ -227,12 +227,20 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     phase = "attach-model";
     setUserScroll(true);
     const model = deferredScroll(chat);
+    let richMeasuring = false;
     const frame = () => {
       const rendered: Element = view!.render();
       model.prepaint(rendered);
       const row = chat.rows.at(-1);
       if (row?.kind !== "assistant") return rendered;
-      const text = (row.mergedParts ?? [row]).map((part: { text?: string }) => part.text ?? "").join("");
+      let text = (row.mergedParts ?? [row]).map((part: { text?: string }) => part.text ?? "").join("");
+      if (richMeasuring) {
+        const content = rendered.byId(`rpc-row-content-${row.id}`);
+        const markdown = [...content.walk()].filter(node => node.kind === "TextView.markdown")
+          .map(node => String(node.args[1] ?? "")).join("");
+        expect(markdown).toContain("Streaming follow");
+        text = markdown;
+      }
       const callerPhase = phase;
       phase = "size-probe";
       const probe = [...rendered.walk()].find(node => String(node.identifier ?? "").startsWith(`rpc-row-size-${row.id}/`));
@@ -259,6 +267,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       expect([...beforeBarrier].some(token => pendingZero.has(token))).toBe(false);
       phase = callerPhase;
       model.prepaint(rendered);
+      return rendered;
     };
     phase = "initial-frame";
     await measuredPrepaint(true);
@@ -311,6 +320,108 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
     await streamingResponse;
+    await vi.waitFor(() => expect(view!.busy).toBeFalsy(), { timeout: 15_000 });
+    // History defaults closed; open it before observing the live tool card.
+    view.setActivityOpen(true);
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await measuredPrepaint();
+
+    // The provider emits real Pi thinking and tool updates. The broker exposes
+    // versions and detail snapshots, not the underlying raw Pi events.
+    const richResponse = view.client.request("prompt", { message: RICH_FOLLOW_PROMPT });
+    phase = "rich-thinking";
+    const liveThinking = () => view!.activity.rows.findLast((row: { kind: string; streaming?: boolean }) =>
+      row.kind === "reasoning" && row.streaming);
+    await vi.waitFor(() => expect(liveThinking()?.text?.length ?? 0).toBeGreaterThan(40), { timeout: 15_000, interval: 25 });
+    const thinkingLength = liveThinking().text.length;
+    await measuredPrepaint();
+    expect(chat.follow).toBe(true);
+    await vi.waitFor(() => expect(liveThinking()?.text?.length ?? 0).toBeGreaterThan(thinkingLength), { timeout: 15_000, interval: 25 });
+    await measuredPrepaint();
+    expect(chat.follow).toBe(true);
+
+    type ToolSummary = { id: string; kind: string; name?: string; version?: number };
+    const toolRow = () => view!.activity.rows.findLast((row: ToolSummary) =>
+      row.kind === "tool" && row.name === "preview_inventory") as ToolSummary | undefined;
+    const waitForToolText = async (text: string, afterVersion = 0) => {
+      let found: { id: string; version: number } | undefined;
+      await vi.waitFor(async () => {
+        const row = toolRow();
+        expect(row?.version).toBeGreaterThan(afterVersion);
+        const detail = await view!.client.request("tool", { id: row!.id });
+        expect(JSON.stringify(detail)).toContain(text);
+        found = { id: row!.id, version: row!.version! };
+      }, { timeout: 15_000, interval: 50 });
+      return found!;
+    };
+    phase = "rich-tool-one";
+    const firstTool = await waitForToolText("Follow partial one.");
+    view.render().byId(`rpc-tool-${firstTool.id}`).fire("on_click", {}, { stop_propagation() {} });
+    await vi.waitFor(() => {
+      expect(view!.expanded.has(firstTool.id)).toBe(true);
+      expect(view!.render().snapshot()).toContain("Follow partial one.");
+    }, { timeout: 10_000, interval: 25 });
+    await measuredPrepaint();
+    expect(chat.follow).toBe(true);
+    phase = "rich-tool-two";
+    const secondTool = await waitForToolText("Follow partial two grows the result.", firstTool.version);
+    expect(secondTool.id).toBe(firstTool.id);
+    expect(secondTool.version).toBeGreaterThan(firstTool.version);
+    await vi.waitFor(() => {
+      expect(view!.render().snapshot()).toContain("Follow partial two grows the result.");
+    }, { timeout: 10_000, interval: 25 });
+    await measuredPrepaint();
+    expect(chat.follow).toBe(true);
+
+    const recordRich = async (label: string) => {
+      if (process.env.LPT3027_RICH_SAMPLE_PATH) {
+        await appendFile(process.env.LPT3027_RICH_SAMPLE_PATH,
+          `${label},${model.offset()},${model.end()},${chat.follow ? 1 : 0}\n`);
+      }
+    };
+    phase = "rich-text";
+    await waitForReply(100);
+    richMeasuring = true;
+    let richTree = await measuredPrepaint();
+    await recordRich("text");
+    expect(chat.follow).toBe(true);
+    expect(model.offset()).toBe(model.end());
+
+    phase = "rich-wheel";
+    for (let i = 0; i < 3; i++) {
+      const length = replyLength();
+      const extent = model.extent();
+      await waitForReply(length + 70);
+      richTree = await measuredPrepaint();
+      expect(model.extent()).toBeGreaterThan(extent);
+      richTree.byId(`${chat.id}-viewport`).fire("on_scroll_wheel", { delta: { y: -1 } });
+      // At the clamped end, a wheel event has no corresponding list movement.
+      expect(model.move(120)).toBe(false);
+      await recordRich(`wheel${i + 1}`);
+      expect(model.offset()).toBe(model.end());
+      expect(chat.follow).toBe(true);
+      expect([...view!.render().walk()].some(node => node.identifier === `${chat.id}-latest`)).toBe(false);
+    }
+
+    phase = "rich-release";
+    expect(model.move(-120)).toBe(true);
+    expect(chat.follow).toBe(false);
+    const heldOffset = model.offset();
+    const heldLength = replyLength();
+    await waitForReply(heldLength + 70);
+    richTree = await measuredPrepaint();
+    await recordRich("hold");
+    expect(model.offset()).toBe(heldOffset);
+    expect(chat.follow).toBe(false);
+    phase = "rich-jump";
+    const latest = richTree.byId(`${chat.id}-latest`);
+    latest.fire("on_click", {}, { stop_propagation() {} });
+    phase = "rich-repin";
+    await measuredPrepaint();
+    await recordRich("repin");
+    expect(chat.follow).toBe(true);
+    expect(model.offset()).toBe(model.end());
+    await richResponse;
   } catch (error) {
     throw new Error(`LPT3027_PHASE=${phase}\n`, { cause: error });
   } finally {
@@ -320,4 +431,4 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     if (started) await exec(core!, ["server", "stop"], { cwd: work, env });
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
-}, 90_000);
+}, 120_000);
