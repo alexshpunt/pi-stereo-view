@@ -36,6 +36,14 @@ try {
     const cases = suites.flatMap(suite => suite.assertionResults ?? []);
     const passing = cases.filter(test => test.status === "passed").length;
     console.log(`${name}: ${passing}/${count} passed`);
+    if (name === "rpc-gui-v2-core-history.integration.test.ts") {
+      const test = suites.length === 1 && cases.length === 1 && cases[0].fullName === "loads sparse history, scrolls it and continues streaming through a real Core and Pi" ? cases[0] : undefined;
+      const status = test?.status === "passed" ? "passed" : test?.status === "failed" ? "failed" : test?.status === "pending" || test?.status === "skipped" ? "skipped" : "unknown";
+      const phases = ["setup", "history", "stream-start", "follow-geometry", "release-hold", "repin"];
+      const messages = Array.isArray(test?.failureMessages) ? test.failureMessages : [];
+      const phase = status === "failed" ? phases.find(value => messages.some(message => typeof message === "string" && message.includes(`LPT3027_PHASE=${value}\n`))) : undefined;
+      console.log(`core-history diagnostic: ${status}, phase=${phase ?? "unknown"}`);
+    }
     if (suites.length !== 1 || cases.length !== count || passing !== count) passed = false;
   }
   console.log(`Real Core/Pi test duration: ${((Date.now() - start) / 1000).toFixed(1)}s`);

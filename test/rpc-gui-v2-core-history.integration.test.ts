@@ -146,6 +146,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     TERM: "xterm-256color", HC_SESSION: `stereo-${process.pid}`, HC_SOCKET: join(run, "core.sock"), HC_BIN: core,
     XDG_CONFIG_HOME: config, XDG_STATE_HOME: state, XDG_RUNTIME_DIR: run, PI_CODING_AGENT_DIR: agent,
     PI_OFFLINE: "1", PI_RPC_PREVIEW_PI: pi };
+  let phase: "setup" | "history" | "stream-start" | "follow-geometry" | "release-hold" | "repin" = "setup";
   let started = false;
   let view: InstanceType<typeof RpcPreviewView> | undefined;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -177,6 +178,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     }, { timeout: 30_000 });
     const tree = view.render();
     tree.byId("rpc-history-area").fire("on_size_change", { width: 1168 * view.type.zoom, height: viewport * view.type.zoom });
+    phase = "history";
     // HistoryAll loads the entire source in the background, including the long
     // Activity-only run between Chat messages. Check every fixture entry rather
     // than expecting the removed per-column paging gutters.
@@ -189,6 +191,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
       for (let i = 0; i < 300; i++) expect(activityRows).toContain(`Saved activity ${i}.`);
     }, { timeout: 60_000 });
 
+    phase = "stream-start";
     view.render().byId(`${chat.id}-viewport`).fire("on_scroll_wheel", { delta: { y: 1 } });
     scroll.set(0);
     view.syncColumnScroll(chat);
@@ -233,6 +236,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     await waitForReply(50);
     measuredPrepaint();
     expect(chat.follow).toBe(true);
+    phase = "follow-geometry";
     const followingLength = replyLength();
     const followingExtent = model.extent();
     await waitForReply(followingLength + 70);
@@ -240,6 +244,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     expect(model.extent()).toBeGreaterThan(followingExtent);
     expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
+    phase = "release-hold";
     model.move(-120);
     expect(chat.follow).toBe(false);
     const releasedAt = model.offset();
@@ -250,6 +255,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     expect(model.extent()).toBeGreaterThan(releasedExtent);
     expect(model.offset()).toBe(releasedAt);
     expect(chat.follow).toBe(false);
+    phase = "repin";
     model.move(model.end());
     expect(chat.follow).toBe(true);
     const repinnedLength = replyLength();
@@ -260,6 +266,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
     expect(model.offset()).toBe(model.end());
     expect(chat.follow).toBe(true);
     await streamingResponse;
+  } catch (error) {
+    throw new Error(`LPT3027_PHASE=${phase}`, { cause: error });
   } finally {
     setUserScroll(false);
     view?.close();
