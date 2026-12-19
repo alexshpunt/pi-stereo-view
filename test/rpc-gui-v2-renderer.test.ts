@@ -1236,6 +1236,89 @@ test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out heigh
   } finally { close(); }
 });
 
+test.each(["chat", "activity"])("%s unchanged clamped layout samples are quiet", (lane) => {
+  const rows: HistoryRow[] = [
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `reply-${i}`, kind: "assistant" as const, turn: 1, text: `Reply ${i}\nline\nline` })),
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `tool-${i}`, kind: "tool" as const, turn: 1, name: "read", status: "completed" as const, args: {} })),
+  ];
+  const { view, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const column = view[lane];
+    const timers: (() => void)[] = [];
+    view.historyWindow = { sessionId: "fixture" };
+    view.cx.timer.after = (_ms: number, callback: () => void) => timers.push(callback);
+    const viewport = 400;
+    const layoutExtent = column.starts.at(-1)!;
+    const nativeExtent = Math.max(viewport, layoutExtent - 100);
+    expect(layoutExtent).toBeGreaterThan(viewport + 100);
+    let offset = Math.max(0, nativeExtent - viewport);
+    const requests: number[] = [];
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: viewport });
+    column.scroll.content_size = () => ({ width: 800, height: nativeExtent });
+    column.scroll.scroll_to_offset = (value: number) => {
+      requests.push(value);
+      offset = Math.max(0, Math.min(value, nativeExtent - viewport));
+    };
+    column.follow = true;
+    column.pendingScroll = false;
+    const drainTimers = () => {
+      for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
+      expect(timers).toHaveLength(0);
+    };
+    const layout = () => { view.afterHistoryLayout(column); drainTimers(); };
+    layout();
+    layout();
+    requests.length = 0;
+    const wake = vi.spyOn(view, "wake");
+    for (let sample = 0; sample < 5; sample++) layout();
+    expect(column.follow).toBe(true);
+    expect(requests).toHaveLength(0);
+    expect(wake).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+test.each(["chat", "activity"])("%s does not repeat a settled follow request when layout extent changes", (lane) => {
+  const rows: HistoryRow[] = [
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `reply-${i}`, kind: "assistant" as const, turn: 1, text: `Reply ${i}\nline\nline` })),
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `tool-${i}`, kind: "tool" as const, turn: 1, name: "read", status: "completed" as const, args: {} })),
+  ];
+  const { view, syncVisible, close } = renderSession("Paper", 520, rows);
+  try {
+    syncVisible();
+    const column = view[lane];
+    const timers: (() => void)[] = [];
+    view.historyWindow = { sessionId: "fixture" };
+    view.cx.timer.after = (_ms: number, callback: () => void) => timers.push(callback);
+    const viewport = 400;
+    const layoutExtent = column.starts.at(-1)!;
+    const nativeExtent = Math.max(viewport, layoutExtent - 100);
+    expect(layoutExtent).toBeGreaterThan(viewport + 100);
+    const offset = Math.max(0, nativeExtent - viewport);
+    const requests: number[] = [];
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: viewport });
+    column.scroll.content_size = () => ({ width: 800, height: nativeExtent });
+    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    column.scrollSample = { offset, height: viewport, extent: nativeExtent };
+    column.atEnd = true;
+    column.pastTop = offset > 0;
+    column.follow = true;
+    column.followExtent = nativeExtent - 100;
+    column.followHeight = viewport;
+    column.scrollTarget = layoutExtent;
+    column.scrollReason = "follow-end";
+    column.scrollRequestExtent = nativeExtent;
+    column.pendingScroll = true;
+    view.afterHistoryLayout(column);
+    for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
+    expect(timers).toHaveLength(0);
+    expect(column.follow).toBe(true);
+    expect(requests).toHaveLength(0);
+  } finally { close(); }
+});
+
 test.each(["chat", "activity"])("%s streaming updates request the tail directly without a timer-driven loop", (lane) => {
   const { view, syncVisible, close } = renderSession("Paper", 520);
   try {
@@ -1244,10 +1327,16 @@ test.each(["chat", "activity"])("%s streaming updates request the tail directly 
     const requests: number[] = [];
     const timers: (() => void)[] = [];
     view.cx.timer.after = (_ms: number, callback: () => void) => timers.push(callback);
-    column.scroll.offset = () => ({ x: 0, y: 800 });
-    column.scroll.viewport_size = () => ({ width: 800, height: 400 });
-    column.scroll.content_size = () => ({ width: 800, height: 1200 });
-    column.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    const viewport = 400;
+    const extent = () => column.starts.at(-1)!;
+    let offset = Math.max(0, extent() - viewport);
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: viewport });
+    column.scroll.content_size = () => ({ width: 800, height: extent() });
+    column.scroll.scroll_to_offset = (value: number) => {
+      requests.push(value);
+      offset = Math.max(0, Math.min(value, extent() - viewport));
+    };
     column.follow = true;
     column.pendingScroll = false;
     const rows = [
@@ -1260,7 +1349,41 @@ test.each(["chat", "activity"])("%s streaming updates request the tail directly 
     for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
     expect(timers).toHaveLength(0);
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toBeCloseTo(column.starts.at(-1)!);
+    expect(requests[0]).toBeCloseTo(extent());
+    expect(offset).toBeCloseTo(Math.max(0, extent() - viewport));
+  } finally { close(); }
+});
+
+test.each(["chat", "activity"])("%s appended live rows leave a scrolled-up reader detached", (lane) => {
+  const rows: HistoryRow[] = [
+    { id: "human", kind: "user", turn: 1, text: "Start" },
+    { id: "tool", kind: "tool", turn: 1, name: "read", status: "completed", args: {} },
+  ];
+  const { view, close } = renderSession("Paper", 520, rows);
+  try {
+    const column = view[lane];
+    const requests: number[] = [];
+    const viewport = 50;
+    const extent = () => column.starts.at(-1)!;
+    let offset = 0;
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: viewport });
+    column.scroll.content_size = () => ({ width: 800, height: extent() });
+    column.scroll.scroll_to_offset = (value: number) => {
+      requests.push(value);
+      offset = Math.max(0, Math.min(value, extent() - viewport));
+    };
+    column.follow = false;
+    column.pendingScroll = false;
+    column.scrollTarget = undefined;
+    const held = offset;
+    view.historyWindow = undefined;
+    view.updateRows([...rows, { id: "appended", kind: "tool", turn: 1, name: "read", text: "Appended" }],
+      true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
+    expect(extent()).toBeGreaterThan(viewport);
+    expect(requests).toHaveLength(0);
+    expect(offset).toBe(held);
+    expect(column.follow).toBe(false);
   } finally { close(); }
 });
 
@@ -1527,18 +1650,31 @@ test.each([undefined, "steer"])("sending a prompt (%s) immediately returns pause
   try {
     syncVisible();
     const chat = view.chat;
+    const viewport = 400;
+    const extent = () => chat.starts.at(-1)!;
+    const tail = () => Math.max(0, extent() - viewport);
+    let offset = Math.max(0, tail() - 240);
     chat.follow = false;
     chat.pendingScroll = false;
-    chat.scroll.offset = () => ({ x: 0, y: 200 });
-    chat.scroll.viewport_size = () => ({ width: 800, height: 400 });
-    chat.scroll.content_size = () => ({ width: 800, height: 1200 });
+    chat.scroll.offset = () => ({ x: 0, y: offset });
+    chat.scroll.viewport_size = () => ({ width: 800, height: viewport });
+    chat.scroll.content_size = () => ({ width: 800, height: extent() });
     const requests: number[] = [];
-    chat.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    chat.scroll.scroll_to_offset = (value: number) => {
+      requests.push(value);
+      offset = Math.max(0, Math.min(value, extent() - viewport));
+    };
     let resolve!: (value: object) => void;
     vi.spyOn(view.client, "request").mockImplementation(() => new Promise(done => { resolve = done; }));
     const sending = view.requestComposer("prompt", { message: "fixture message", streamingBehavior });
     expect(chat.follow).toBe(true);
     expect(requests.length).toBeGreaterThan(0);
+    expect(requests.at(-1)).toBeCloseTo(extent());
+    expect(offset).toBeCloseTo(tail());
+    expect(offset).toBeGreaterThan(0);
+    view.syncColumnScroll(chat);
+    expect(chat.follow).toBe(true);
+    expect(chat.pendingScroll).toBe(false);
     resolve({});
     await sending;
   } finally { close(); }

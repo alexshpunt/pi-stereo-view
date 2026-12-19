@@ -2097,15 +2097,15 @@ export class RpcPreviewView {
       }
       try {
         this.observeHistory("scroll-start", column);
+        // Capture a pending follow request before syncColumnScroll settles and clears it.
+        const followRequestExtent = column.pendingScroll && column.scrollReason === "follow-end"
+          ? column.scrollRequestExtent : undefined;
         this.syncColumnScroll(column);
         const sample = column.scrollSample;
-        if (sample) {
-          if (sample.extent !== column.followExtent || sample.height !== column.followHeight) {
-            column.followExtent = sample.extent;
-            column.followHeight = sample.height;
-          }
-          const pendingAtExtent = column.pendingScroll && column.scrollReason === "follow-end" &&
-            column.scrollRequestExtent === sample.extent;
+        if (sample && (sample.extent !== column.followExtent || sample.height !== column.followHeight)) {
+          column.followExtent = sample.extent;
+          column.followHeight = sample.height;
+          const pendingAtExtent = followRequestExtent !== undefined && followRequestExtent === sample.extent;
           const extent = Math.max(sample.extent, column.starts.at(-1) ?? 0);
           if (column.follow && !column.reflowAnchor && !pendingAtExtent &&
               sample.offset < Math.max(0, extent - sample.height)) {
