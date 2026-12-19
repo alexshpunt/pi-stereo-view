@@ -1192,6 +1192,33 @@ test.each(["chat", "activity"])("%s keeps following a layout clamp but releases 
   } finally { close(); }
 });
 
+test.each(["chat", "activity"])("%s keeps following a pixel-snapped layout clamp during live tail re-measure", (lane) => {
+  const { view, draw, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const column = view[lane];
+    let offset = 8878.1, extent = 9435.2;
+    const height = 557.1;
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height });
+    column.scroll.content_size = () => ({ width: 800, height: extent });
+    column.follow = true;
+    column.pendingScroll = true;
+    column.scrollReason = "follow-end";
+    column.scrollTarget = 9386;
+    column.scrollRequestExtent = 9435.2;
+    view.syncColumnScroll(column);
+    // Live working-group rows re-measure smaller; the native extent follows
+    // with a pixel snap and clamps the offset onto the new end (within 0.1).
+    extent = 9385.2;
+    offset = 8828.0;
+    view.syncColumnScroll(column);
+    expect(column.follow).toBe(true);
+    const tree = draw();
+    expect([...tree.walk()].some(node => node.identifier === `${column.id}-latest`)).toBe(false);
+  } finally { close(); }
+});
+
 test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out height while following", (lane) => {
   const { view, syncVisible, close } = renderSession("Paper", 520);
   try {
