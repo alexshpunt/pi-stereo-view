@@ -550,6 +550,8 @@ export class RpcPreviewView {
       const composer = this.composer;
       const revision = composer?.rpcDraftRevision;
       const session = this.composerState?.sessionId;
+      // Submitting our own message always returns to the live tail.
+      if (op === "prompt") this.followTail(this.chat);
       const response = await this.client?.request(op, fields);
       if (response?.error) throw new Error(response.error);
       if (!response) throw new Error("Pi did not confirm the action. Check the conversation before trying it again.");
@@ -1719,7 +1721,8 @@ export class RpcPreviewView {
     if (column.anchor) column.anchor.id = this.savedRowId(column.anchor.id);
     this.restoreColumnScroll(column);
     const nextAnchor = stable && index.get(this.savedRowId(stable.id));
-    if (column.follow && this.applyingHistoryPage && nextAnchor === undefined) this.scrollEnd(column);
+    if (column.follow && this.applyingLiveRows && !column.reflowAnchor) this.scrollEnd(column);
+    else if (column.follow && this.applyingHistoryPage && nextAnchor === undefined) this.scrollEnd(column);
     if (nextAnchor !== undefined && preserveVisible) {
       const target = Math.max(0, starts[nextAnchor] + stable.within);
       if (column.reflowAnchor || Math.abs(target - offset) >= 1) {
@@ -1932,6 +1935,9 @@ export class RpcPreviewView {
   }
 
   followTail(column) {
+    column.reflowAnchor = undefined;
+    column.wheelIntent = false;
+    column.toolReveal = undefined;
     this.setColumnFollow(column, true);
     this.syncHistoryColumns();
     this.scrollEnd(column);
@@ -1981,6 +1987,7 @@ export class RpcPreviewView {
         this.wake();
       });
     } else if (shift && (!column.follow || column.reflowAnchor) && !column.anchor) this.scrollColumnTo(column, offset + shift, "re-measure");
+    if (!reveal && column.follow && !column.reflowAnchor && !column.anchor && this.viewportHeight(column) > 0) this.scrollEnd(column);
     this.wake();
   }
 
@@ -2092,14 +2099,17 @@ export class RpcPreviewView {
         this.observeHistory("scroll-start", column);
         this.syncColumnScroll(column);
         const sample = column.scrollSample;
-        if (sample && (sample.extent !== column.followExtent || sample.height !== column.followHeight)) {
-          column.followExtent = sample.extent;
-          column.followHeight = sample.height;
+        if (sample) {
+          if (sample.extent !== column.followExtent || sample.height !== column.followHeight) {
+            column.followExtent = sample.extent;
+            column.followHeight = sample.height;
+          }
           const pendingAtExtent = column.pendingScroll && column.scrollReason === "follow-end" &&
             column.scrollRequestExtent === sample.extent;
+          const extent = Math.max(sample.extent, column.starts.at(-1) ?? 0);
           if (column.follow && !column.reflowAnchor && !pendingAtExtent &&
-              sample.offset < Math.max(0, sample.extent - sample.height)) {
-            this.scrollColumnTo(column, sample.extent, "follow-end");
+              sample.offset < Math.max(0, extent - sample.height)) {
+            this.scrollColumnTo(column, extent, "follow-end");
             this.wake();
           }
         }

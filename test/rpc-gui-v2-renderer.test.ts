@@ -1236,7 +1236,7 @@ test.each(["chat", "activity"])("%s schedules one tail scroll per laid-out heigh
   } finally { close(); }
 });
 
-test.each(["chat", "activity"])("%s streaming updates do not start a timer-driven tail scroll", (lane) => {
+test.each(["chat", "activity"])("%s streaming updates request the tail directly without a timer-driven loop", (lane) => {
   const { view, syncVisible, close } = renderSession("Paper", 520);
   try {
     syncVisible();
@@ -1259,7 +1259,45 @@ test.each(["chat", "activity"])("%s streaming updates do not start a timer-drive
     view.updateRows(rows, true, undefined, view.composerState, undefined, view.display, view.historyWindow, undefined);
     for (let count = 0; timers.length && count < 20; count++) timers.shift()!();
     expect(timers).toHaveLength(0);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toBeCloseTo(column.starts.at(-1)!);
+  } finally { close(); }
+});
+
+test.each(["chat", "activity"])("%s growth while following stays pinned and scrolled-up stays put", (lane) => {
+  const { view, close } = renderSession("Paper", 520);
+  try {
+    const column = view[lane];
+    const requests: number[] = [];
+    const viewport = 400;
+    const extent = () => column.starts.at(-1)!;
+    let offset = Math.max(0, extent() - viewport);
+    column.scroll.offset = () => ({ x: 0, y: offset });
+    column.scroll.viewport_size = () => ({ width: 800, height: viewport });
+    column.scroll.content_size = () => ({ width: 800, height: extent() });
+    column.scroll.scroll_to_offset = (value: number) => {
+      requests.push(value);
+      offset = Math.max(0, Math.min(value, extent() - viewport));
+    };
+    column.follow = true;
+    column.pendingScroll = false;
+    const row = column.rows.at(-1)!;
+    const index = column.index.get(row.id)!;
+    view.measure(column, row, column.measured[index] + 120);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.at(-1)).toBeCloseTo(column.starts.at(-1)!);
+    expect(column.follow).toBe(true);
+
+    requests.length = 0;
+    column.follow = false;
+    column.pendingScroll = false;
+    column.scrollTarget = undefined;
+    offset = Math.max(0, extent() - viewport - 120);
+    const held = offset;
+    view.measure(column, row, column.measured[index] + 240);
     expect(requests).toHaveLength(0);
+    expect(offset).toBe(held);
+    expect(column.follow).toBe(false);
   } finally { close(); }
 });
 
@@ -1484,6 +1522,28 @@ test("a failed row paint is isolated and reported once while other rows render",
   } finally { close(); }
 });
 
+test.each([undefined, "steer"])("sending a prompt (%s) immediately returns paused Chat to the latest message", async (streamingBehavior) => {
+  const { view, syncVisible, close } = renderSession("Paper", 520);
+  try {
+    syncVisible();
+    const chat = view.chat;
+    chat.follow = false;
+    chat.pendingScroll = false;
+    chat.scroll.offset = () => ({ x: 0, y: 200 });
+    chat.scroll.viewport_size = () => ({ width: 800, height: 400 });
+    chat.scroll.content_size = () => ({ width: 800, height: 1200 });
+    const requests: number[] = [];
+    chat.scroll.scroll_to_offset = (value: number) => requests.push(value);
+    let resolve!: (value: object) => void;
+    vi.spyOn(view.client, "request").mockImplementation(() => new Promise(done => { resolve = done; }));
+    const sending = view.requestComposer("prompt", { message: "fixture message", streamingBehavior });
+    expect(chat.follow).toBe(true);
+    expect(requests.length).toBeGreaterThan(0);
+    resolve({});
+    await sending;
+  } finally { close(); }
+});
+
 test("a failed send is reported without clearing the draft", async () => {
   const { view, diagnostics, close } = renderSession("Paper", 520, []);
   try {
@@ -1491,8 +1551,10 @@ test("a failed send is reported without clearing the draft", async () => {
     const draft = "private fixture draft";
     const setValue = vi.fn();
     view.composer = { rpcDraftRevision: 1, input: { value: () => draft, set_value: setValue }, closeRpc() {} };
+    view.chat.follow = false;
     vi.spyOn(view.client, "request").mockRejectedValue(new Error("fixture send failure"));
     await expect(view.requestComposer("prompt", { message: draft })).rejects.toThrow("fixture send failure");
+    expect(view.chat.follow).toBe(true);
     expect(setValue).not.toHaveBeenCalled();
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0]).toMatchObject({ op: "diagnostic", context: "send" });
