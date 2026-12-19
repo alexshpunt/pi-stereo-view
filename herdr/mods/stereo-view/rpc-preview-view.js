@@ -2034,7 +2034,12 @@ export class RpcPreviewView {
       const oldEnd = Math.max(0, previous.extent - previous.height);
       const newEnd = Math.max(0, sample.extent - sample.height);
       const clamp = Math.max(0, oldEnd - newEnd);
-      if (offset < previous.offset - clamp) direction = "earlier";
+      // During a live re-measure the native extent can trail the JS layout by
+      // a pixel snap. A clamp then lands on the new end within a fraction of a
+      // pixel, which must not read as a reader moving earlier.
+      const layoutChanged = previous.extent !== sample.extent || previous.height !== sample.height;
+      const slop = layoutChanged ? END_SLOP : 0;
+      if (offset < previous.offset - clamp - slop && offset < newEnd - slop) direction = "earlier";
     }
     if (direction) column.wheelIntent = false;
     const debugChanged = !column.scrollSample || Math.round(column.scrollSample.offset) !== Math.round(offset) ||
