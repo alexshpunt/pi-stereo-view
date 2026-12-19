@@ -1,0 +1,35 @@
+[workspace]
+members = ["crates/shared", "crates/rune_app", "crates/gpui_app", "crates/gui_v2_host", "crates/quickjs_rune"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+lpt3057-shared = { path = "crates/shared" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+pulldown-cmark = "=0.13.6"
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d832b5b1a5c09cdc3125a9e94a2de6939025200a" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }
+
+[profile.dev]
+debug = 1
+
+# Upstream 0.3.0 uses unstable str::trim_prefix and std::mem::DropGuard in these crates.
+# Patched copies keep the pinned 0.3.0 versions building on stable Rust 1.99.1.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
+gpui-macros = { path = "vendor/gpui-macros" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+
+# Match Herdr's pinned quickjs-jit rev with its two vendor fixes:
+# longbridge/quickjs-jit#38 (cold-refresh feedback clone / poll gate) and
+# Herdr's suspended-coroutine GC backport in quickjs-jit-sys.
+[patch."https://github.com/longbridge/quickjs-jit"]
+quickjs-jit-runtime = { path = "crates/quickjs_rune/vendor/quickjs-jit-runtime" }
+quickjs-jit-sys = { path = "crates/quickjs_rune/vendor/quickjs-jit-sys" }

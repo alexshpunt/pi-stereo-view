@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"synthetic-fold-tool-parity","timestamp":"2026-01-03T10:00:00.000Z","cwd":"/synthetic/fold-tool"}
+{"type":"session_info","id":"fti0","parentId":null,"timestamp":"2026-01-03T10:00:01.000Z","name":"Fold tool parity (synthetic)"}
+{"type":"message","id":"ft1","parentId":"fti0","timestamp":"2026-01-03T10:00:02.000Z","message":{"role":"user","content":"Check tool fold."}}
+{"type":"message","id":"ft2","parentId":"ft1","timestamp":"2026-01-03T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"ftcall-1","name":"bash","arguments":{"command":"cargo run -- --self-check","timeout":30}}]}}
+{"type":"message","id":"ft3","parentId":"ft2","timestamp":"2026-01-03T10:00:04.000Z","message":{"role":"toolResult","toolName":"bash","isError":false,"content":[{"type":"text","text":"SELF_CHECK_OK"}]}}
+{"type":"message","id":"ft4","parentId":"ft3","timestamp":"2026-01-03T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Tool fold complete."}]}}

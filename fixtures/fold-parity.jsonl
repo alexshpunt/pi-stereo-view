@@ -1,0 +1,5 @@
+{"type":"session","version":3,"id":"synthetic-fold-parity","timestamp":"2026-01-03T09:00:00.000Z","cwd":"/synthetic/folds"}
+{"type":"session_info","id":"fi0","parentId":null,"timestamp":"2026-01-03T09:00:01.000Z","name":"Fold parity (synthetic)"}
+{"type":"message","id":"f1","parentId":"fi0","timestamp":"2026-01-03T09:00:02.000Z","message":{"role":"user","content":"Check fold parity."}}
+{"type":"message","id":"f2","parentId":"f1","timestamp":"2026-01-03T09:00:03.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Fold parity reasoning: follow policy marker."},{"type":"toolCall","id":"fcall-1","name":"bash","arguments":{"command":"cargo run -- --self-check"}}]}}
+{"type":"message","id":"f4","parentId":"f2","timestamp":"2026-01-03T09:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fold parity complete."}]}}

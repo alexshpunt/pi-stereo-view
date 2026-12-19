@@ -1,0 +1,14 @@
+[package]
+name = "lpt3057-rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lpt3057-rune"
+path = "src/main.rs"
+
+[dependencies]
+lpt3057-shared.workspace = true
+rune.workspace = true
+serde_json.workspace = true

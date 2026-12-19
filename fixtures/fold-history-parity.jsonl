@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"synthetic-fold-history-parity","timestamp":"2026-01-03T11:00:00.000Z","cwd":"/synthetic/fold-history"}
+{"type":"session_info","id":"fhi0","parentId":null,"timestamp":"2026-01-03T11:00:01.000Z","name":"Fold history parity (synthetic)"}
+{"type":"message","id":"fh1","parentId":"fhi0","timestamp":"2026-01-03T11:00:02.000Z","message":{"role":"user","content":"Tool fold history."}}
+{"type":"message","id":"fh2","parentId":"fh1","timestamp":"2026-01-03T11:00:03.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"fhtcall-1","name":"bash","arguments":{"command":"cargo run -- --self-check"}}]}}

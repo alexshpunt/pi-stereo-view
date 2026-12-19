@@ -1,0 +1,15 @@
+[package]
+name = "lpt3057-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lpt3057-gpui"
+path = "src/main.rs"
+
+[dependencies]
+lpt3057-shared.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+serde_json.workspace = true

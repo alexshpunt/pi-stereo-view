@@ -1,0 +1,14 @@
+[package]
+name = "lpt3061-gui-v2-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lpt3061-gui-v2-host"
+path = "src/main.rs"
+
+[dependencies]
+lpt3057-shared.workspace = true
+serde.workspace = true
+serde_json.workspace = true

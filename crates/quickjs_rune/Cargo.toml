@@ -1,0 +1,18 @@
+[package]
+name = "lpt3061-quickjs-rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lpt3061-quickjs-rune"
+path = "src/main.rs"
+
+[dependencies]
+lpt3057-shared.workspace = true
+rune.workspace = true
+serde_json.workspace = true
+
+rquickjs = { package = "quickjs-jit", version = "0.12.11", git = "https://github.com/longbridge/quickjs-jit", rev = "96593cd7a54440ac060a391b8baea7e9a3cf1393", features = ["macro", "loader", "jit-abi"] }
+rquickjs-jit = { package = "quickjs-jit-runtime", version = "0.12.11", git = "https://github.com/longbridge/quickjs-jit", rev = "96593cd7a54440ac060a391b8baea7e9a3cf1393", features = ["compiler"] }
+serde = { workspace = true, features = ["rc"] }
