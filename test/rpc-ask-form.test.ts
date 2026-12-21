@@ -559,6 +559,38 @@ describe("the form in the real view", () => {
     expect(draft.opId).toMatch(/\S/);
   });
 
+  // These check the layout path, not painted glyph geometry; the native stand measures baselines.
+  test.each([true, false])("peek tabs and footer select the correct host layout: %s", supported => {
+    vi.stubGlobal("window", supported ? { ...windowHost, text_baselines: () => [] } : windowHost);
+    const { view, send, draw } = liveView("peek");
+    const question = { ...PRINT.questions[0]!, options: [{ value: "a", label: "Choice A", recommended: true, description: "Details" }] };
+    send(bridge.state(true));
+    send(bridge.snapshot("e1", 0, [{ ...PRINT, questions: [question, { ...question, id: "second" }] }]));
+    send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    const tree = draw();
+    const tab = tree.byId("rpc-ask-tab-0");
+    const row = tab.nodes.find(node => node instanceof Element && node.styles.has("items_baseline"));
+    expect(Boolean(row)).toBe(supported);
+    expect(tab.byId("rpc-ask-tab-0-number")).toBeDefined();
+    expect(tab.byId("rpc-ask-tab-0-label")).toBeDefined();
+    expect(tree.byId("rpc-ask-option-0-label")).toBeDefined();
+    expect(tree.byId("rpc-ask-option-0-description")).toBeDefined();
+    expect(tree.byId("rpc-ask-option-0-mark")).toBeDefined();
+    view.close();
+
+    const single = liveView("peek");
+    single.send(bridge.state(true));
+    single.send(bridge.snapshot("e1", 0, [{ ...PRINT, questions: [question] }]));
+    single.send({ v: 1, type: "ask.owner", flowId: "f1", owned: true, claimed: true });
+    const footer = single.draw().byId("rpc-ask-footer");
+    const actions = footer.nodes.find(node => node instanceof Element && node.styles.has(supported ? "items_baseline" : "items_center"));
+    expect(actions).toBeDefined();
+    expect(footer.byId("rpc-ask-footer-hint")).toBeDefined();
+    expect(footer.byId("rpc-ask-cancel-label")).toBeDefined();
+    expect(footer.byId("rpc-ask-continue-label")).toBeDefined();
+    single.view.close();
+  });
+
   test("the peek's Tab actions move focus while question tabs navigate the form", () => {
     const next = vi.fn(), previous = vi.fn();
     vi.stubGlobal("window", { ...windowHost, focus_next: next, focus_prev: previous });

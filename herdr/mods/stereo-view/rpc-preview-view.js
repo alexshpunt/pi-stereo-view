@@ -1375,17 +1375,19 @@ export class RpcPreviewView {
         slot.pending = result.pending;
         slot.last = now;
         const clock = this.visibleClock(member);
-        const leading = h_flex().flex_none().items_center().gap(CLOCK_TO_FOLD_GAP)
+        const baseline = typeof globalThis.window?.text_baselines === "function";
+        const leading = h_flex().flex_none().when(baseline, el => el.items_baseline()).when(!baseline, el => el.items_center()).gap(CLOCK_TO_FOLD_GAP)
           .child(this.activityClock(clock, t, member, false, fill, column))
           .child(h_flex().size(TOOL_FOLD_MAJOR).flex_none().items_center().justify_center()
-            .child(paintRole(div().text_color(t.muted), this.bodyRole(column)).child("·")));
+            .child(paintRole(div().id(`chat-work-dot-${member.id}`).text_color(t.muted), this.bodyRole(column)).child("·")));
         const reasoning = renderChatReasoning(TextView, { id: member.id, clock: "", text: result.text,
           source: member.text, html: member.thoughtHtml },
           { muted: t.muted, width: this.activityTextWidth(width - WORK_COPY_TEXT_RESERVE, false, column), size: this.bodyRole(column).sizeDip,
             codeSurface: rpcMarkdownCodeSurface(t, fill ?? t.background),
             textRole: view => textTypography(view, { body: this.bodyRole(column) }) });
         const thought = v_flex().id(`chat-work-thought-${member.id}`).flex_1().min_w(0).child(reasoning);
-        const row = h_flex().id(`chat-work-reasoning-row-${member.id}`).w_full().min_w(0).items_start().gap(this.activityColumnGap())
+        const row = h_flex().id(`chat-work-reasoning-row-${member.id}`).w_full().min_w(0)
+          .when(baseline, el => el.items_baseline()).when(!baseline, el => el.items_start()).gap(this.activityColumnGap())
           .when(!!onSelect, node => node.cursor_pointer().tab_stop(true).role("button")
             .accessibility_label("Open reasoning in work window")
             .on_click((_event, cx) => { cx.stop_propagation(); onSelect(member.id); })
@@ -1393,7 +1395,7 @@ export class RpcPreviewView {
               if (event.key !== "enter" && event.key !== "space" && event.key !== " ") return;
               cx.stop_propagation(); onSelect(member.id);
             }))
-          .child(h_flex().h(this.toolHeight()).flex_none().items_center().child(leading)).child(thought);
+          .child(baseline ? leading : h_flex().h(this.toolHeight()).flex_none().items_center().child(leading)).child(thought);
         const surface = this.headerSurface(member, t, fill);
         const header = div().id(`chat-work-reasoning-header-${member.id}`).w_full().min_w(0).relative().pr(WORK_COPY_TEXT_RESERVE);
         if (surface && surface !== fill) header.child(this.rowActionBand(surface));
@@ -1496,12 +1498,13 @@ export class RpcPreviewView {
     const decision = row.delivery.plannotator;
     const code = this.codeRole();
     const meta = this.metaRole(column);
+    const probe = `baseline-${column.id}-${row.id}-review`;
     const header = h_flex().w_full().min_w(0).items_center();
-    const title = h_flex().min_w(0).flex_1().items_center();
-    title.child(paintRole(div().text_color(t.muted), meta).child("Plannotator · "));
-    title.child(paintRole(div().text_color(t.muted), code).child(decision.id));
+    const title = h_flex().min_w(0).flex_1().items_baseline();
+    title.child(paintRole(div().id(`${probe}-label`).text_color(t.muted), meta).child("Plannotator · "));
+    title.child(paintRole(div().id(`${probe}-decision`).text_color(t.muted), code).child(decision.id));
     const clock = this.visibleClock(row);
-    if (clock) title.child(paintRole(div().text_color(t.muted), meta).child(` · ${clock}`));
+    if (clock) title.child(paintRole(div().id(`${probe}-clock`).text_color(t.muted), meta).child(` · ${clock}`));
     header.child(title);
     if (this.display?.showCopyButtons !== false) header.child(this.copyButton(row, t, fill));
     const content = v_flex().w_full().min_w(0).gap(PART_GAP).child(header);
@@ -1511,9 +1514,9 @@ export class RpcPreviewView {
     if (paths.length) {
       const target = v_flex().w_full().min_w(0);
       const add = (value, color, indent = 0) => target.child(paintRole(div().min_w(0).pl(indent).text_color(color), code).child(value));
-      const addFolder = (label, folder) => target.child(h_flex().min_w(0)
-        .child(paintRole(div().text_color(t.muted), meta).child(label))
-        .child(paintRole(div().min_w(0).text_color(t.muted), code).child(folder)));
+      const addFolder = (label, folder) => target.child(h_flex().min_w(0).items_baseline()
+        .child(paintRole(div().id(`${probe}-folder-label`).text_color(t.muted), meta).child(label))
+        .child(paintRole(div().id(`${probe}-folder-path`).min_w(0).text_color(t.muted), code).child(folder)));
       if (paths.length === 1) {
         const path = paths[0];
         const cut = path.lastIndexOf("/");
@@ -2917,6 +2920,7 @@ export class RpcPreviewView {
 
   deliveryRow(column, row, t, fill, restingTint, width = this.bodyWidth(column), inWork = false) {
     const { delivery } = row;
+    const probe = `baseline-${column.id}-${row.id}-${inWork ? "work-" : ""}delivery`;
     const clock = this.visibleClock(row);
     const open = this.expanded.has(row.id);
     // Sender labels are display-only, not contact routes.
@@ -2932,7 +2936,7 @@ export class RpcPreviewView {
     const base = open ? rpcCardSurface(t, t.raised ?? t.surface, restingTint) : fill;
     const surface = this.headerSurface(row, t, base);
     const jump = this.canGoTo(row, "clock", column);
-    const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id, column);
+    const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id, column, true);
     const card = v_flex().w_full().min_w(0).relative()
       .when(open, el => el.bg(base).rounded(TOOL_RADIUS));
     const header = h_flex().w_full().relative().items_center();
@@ -2946,14 +2950,16 @@ export class RpcPreviewView {
       .on_click(() => {
         this.toggleDisclosure(column, row);
         this.wake();
-      }).child(h_flex().w_full().min_w(0).h(this.toolHeight()).items_center().gap(this.activityColumnGap())
+      }).child(h_flex().w_full().min_w(0).h(this.toolHeight())
+        .when(typeof globalThis.window?.text_baselines === "function", el => el.items_baseline())
+        .when(typeof globalThis.window?.text_baselines !== "function", el => el.items_center()).gap(this.activityColumnGap())
         .child(leading)
-        .child(this.deliveryLabel(title, div().flex_none().text_color(t.foreground)
+        .child(this.deliveryLabel(title, div().id(`${probe}-title`).flex_none().text_color(t.foreground)
           .when(!!delivery.title, label => label.min_w(0).max_w("55%").truncate()), this.type.roles["chrome.title"]).tooltip(tooltip))
-        .when(!!caption && (open || !compact || !delivery.title || delivery.herdr), el => el.child(this.deliveryLabel(caption, div().min_w(0).truncate())
+        .when(!!caption && (open || !compact || !delivery.title || delivery.herdr), el => el.child(this.deliveryLabel(caption, div().id(`${probe}-caption`).min_w(0).truncate())
           .tooltip(tooltip).when(open, label => label.flex_1()).when(!open, label => label.max_w("55%"))))
-        .when(!open, el => el.child(this.deliveryLabel(delivery.plannotator ? plannotatorSubject(delivery.plannotator) : deliveryPreviewText(delivery.body), div().min_w(0).flex_1().truncate())))
-        .when(!!status, el => el.child(this.deliveryLabel(status, div().flex_none().text_color(t.muted))))), row, t));
+        .when(!open, el => el.child(this.deliveryLabel(delivery.plannotator ? plannotatorSubject(delivery.plannotator) : deliveryPreviewText(delivery.body), div().id(`${probe}-preview`).min_w(0).flex_1().truncate())))
+        .when(!!status, el => el.child(this.deliveryLabel(status, div().id(`${probe}-status`).flex_none().text_color(t.muted))))), row, t));
     if (jump) header.child(h_flex().absolute().left_0().top_0().h(this.toolHeight())
       .items_center().child(this.activityClock(clock, t, row, true, surface, column)));
     const actions = inWork
@@ -3161,7 +3167,7 @@ export class RpcPreviewView {
   }
 
   /** @param {{id: string, hint: string}} row @param {object} role @param {string} tint @param {number} width @param {boolean} inlineUsage */
-  activitySummary(row, role, tint, width, inlineUsage, chat = false) {
+  activitySummary(row, role, tint, width, inlineUsage, chat = false, baselineProbe = undefined) {
     const zoom = this.type.zoom;
     const measureChat = element => {
       if (!chat) return element;
@@ -3181,7 +3187,7 @@ export class RpcPreviewView {
     };
     const cell = (line = h_flex()) => paintRole(line.relative().min_w(0).when(!inlineUsage, el => el.flex_1()).overflow_hidden().items_center(), role).text_color(tint);
     const label = /** @type {ReturnType<typeof div> & {text_ellipsis_fit?: (reserve: number) => ReturnType<typeof div>}} */
-      (div().min_w(0).flex_1());
+      (div().when(!!baselineProbe, el => el.id(`${baselineProbe}-hint`)).min_w(0).flex_1());
     if ("text_ellipsis_fit" in label && typeof label.text_ellipsis_fit === "function" && !row.hint.includes("\n")) {
       // Numeric lengths are zoomed by the bridge; retain the old 2 logical px guard.
       return measureChat(cell().child(label.text_ellipsis_fit(2 / zoom).child(row.hint)));
@@ -3262,13 +3268,13 @@ export class RpcPreviewView {
 
   noticeLineHeight() { return Math.ceil(this.bodyRole().lineHeightDip); }
 
-  noticeClock(row, clock, t, fill, firstLine) {
+  noticeClock(row, clock, t, fill, firstLine, column = this.activity) {
     const layers = rpcClockLayers(t, this.turnColors(row, t), fill, this.rowIsHighlighted(row));
     return renderActivityClock({
       sizingInk: sample => this.clockInk(this.clockDigits(sample)).opacity(0),
       slot: (height, sizingInk, overlay) => h_flex().flex_none().relative().h(height).items_center()
         .child(sizingInk).child(overlay),
-      pill: ({ digits }) => this.clockInk(this.clockDigits(digits)).absolute().right_0()
+      pill: ({ digits }) => this.clockInk(this.clockDigits(digits)).id(`baseline-${column?.id ?? "activity"}-${row.id}-notice-clock`).absolute().right_0()
         .top((firstLine - this.clockInkHeight()) / 2).text_color(t.muted)
         .when(!!layers.rest, pill => pill.bg(layers.rest)),
     }, false, clock, firstLine);
@@ -3279,14 +3285,18 @@ export class RpcPreviewView {
    * @param {boolean | undefined} open
    * @param {{muted: string}} t
    */
-  activityLeading(clock, open, t, row, surface = undefined, disclosure = row?.id, column = this.activity) {
-    return h_flex().flex_none().items_center().gap(CLOCK_TO_FOLD_GAP)
+  activityLeading(clock, open, t, row, surface = undefined, disclosure = row?.id, column = this.activity, alignText = false) {
+    const baseline = alignText && typeof globalThis.window?.text_baselines === "function";
+    const fold = open === undefined ? div().size(TOOL_FOLD_MAJOR).flex_none() : this.activityFold(open, t, disclosure, surface, baseline)
+      .id(`baseline-${column?.id ?? "activity"}-${disclosure}-fold`);
+    return h_flex().flex_none().when(baseline, el => el.items_baseline()).when(!baseline, el => el.items_center()).gap(CLOCK_TO_FOLD_GAP)
       .child(this.activityClock(clock, t, row, false, surface, column))
-      .child(open === undefined ? div().size(TOOL_FOLD_MAJOR).flex_none() : this.activityFold(open, t, disclosure, surface));
+      .child(baseline ? fold.self_center() : fold);
   }
 
   activityStatusDot(color, size, active) {
-    return h_flex().size(TOOL_LIGHT_SIZE).flex_none().relative().top(0.667)
+    return h_flex().size(TOOL_LIGHT_SIZE).flex_none()
+      .when(typeof globalThis.window?.text_baselines !== "function", el => el.relative().top(0.667))
       .justify_center().items_center().rounded_full()
       .when(active, el => el.bg(color.slice(0, 7) + "24"))
       .child(div().size(size).rounded_full().bg(color));
@@ -3450,11 +3460,11 @@ export class RpcPreviewView {
     return this.activityMetric(metricRow, t, true);
   }
 
-  activityFold(open, t, id, surface) {
+  activityFold(open, t, id, surface, centered = false) {
     const control = `rpc-disclosure-${id}`;
     const hovered = this.turnHover.owns("header", id) || this.turnHover.owns("clock", id) || this.turnHover.owns("action", control);
     const color = rpcFoldChevronColor(t, surface, hovered);
-    return rpcFold({ h_flex, svg }, open, color);
+    return rpcFold({ h_flex, svg }, open, color, centered);
   }
 
   reasoningCard(column, row, t, fill, restingTint) {
@@ -3545,6 +3555,7 @@ export class RpcPreviewView {
     return { theme: t, toolSurface: surface, width, fontFamily: body.family, fontSize: body.sizeDip,
       monoFamily: code.family, monoSize: code.sizeDip, toolHint, toolName,
       metaRole: meta, sectionRole: this.activity ? title : body,
+      textBaselines: typeof globalThis.window?.text_baselines === "function",
       boldWeight: this.activity ? title.weight : this.type.weights.label,
       showDuration: this.display?.showToolDurations !== false,
       callHeight: this.toolHeight(),
@@ -3569,7 +3580,7 @@ export class RpcPreviewView {
   activityHeader(row, open, width, t, surface, endInset = 0, shown = row, column = this.activity, inWork = false) {
     const clock = this.visibleClock(row);
     const jump = this.canGoTo(row, "clock", column);
-    const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id, column);
+    const leading = this.activityLeading(clock, open, t, jump && clock ? undefined : row, surface, row.id, column, true);
     // The controls live beside the name, not beside the full disclosure.
     const actionWidth = this.activityActionWidth(row);
     const showActions = open || this.activityControlsVisible(row);
@@ -3580,13 +3591,19 @@ export class RpcPreviewView {
     const firstLineActionOverlay = column === this.chat || inWork ? 0 : showActions ? 0 : reserved;
     const available = this.activityTextWidth(width, false, column);
     const ctx = { ...this.callLabelContext(t, surface, available, column), firstLineEndInset, firstLineActionOverlay,
+      baselineProbeId: `baseline-${column.id}-${row.id}-${inWork ? "work-" : ""}call`,
+      paintCallSummary: (shownRow, summaryWidth, inlineUsage) => this.activitySummary(shownRow,
+        this.codeRole(), t.muted, summaryWidth, inlineUsage, column === this.chat,
+        `baseline-${column.id}-${row.id}-${inWork ? "work-" : ""}call`),
       singleLine: shown.askStatus !== "Waiting for your answer", hideCallStatus: true,
       paintCallNamePlaceholder: row.placeholder ? () => this.skeleton(t, SKELETON_TOOL_WIDTH) : undefined,
       paintResponseUsage: this.display?.showModelUsage === true ? (row.responseUsage
         ? () => this.responseUsageMetric(row, t) : row.usagePending ? () => this.skeleton(t, SKELETON_USAGE_WIDTH) : undefined) : undefined };
     const height = callLabelHeight(shown, ctx);
-    const content = h_flex().w_full().min_w(0).h(height).flex_none().items_start()
-      .gap(this.activityColumnGap()).child(h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
+    const content = h_flex().w_full().min_w(0).h(height).flex_none()
+      .when(ctx.textBaselines, el => el.items_baseline()).when(!ctx.textBaselines, el => el.items_start())
+      .gap(this.activityColumnGap())
+      .child(ctx.textBaselines ? leading : h_flex().h(ctx.callHeight).flex_none().items_center().child(leading))
       .child(paintCallLabel({ div, h_flex, v_flex }, shown, ctx));
     const active = ["generating", "queued", "running"].includes(row.status);
     const start = clock?.startsWith("~") ? `Approximate call time ${clock.slice(1)}`
@@ -4010,9 +4027,9 @@ export class RpcPreviewView {
       const clock = this.visibleClock(row);
       const copy = this.display?.showCopyButtons === false ? null
         : this.copyButton(row, t, fill, this.activityControlsVisible(row));
-      const notice = renderNotice(row, { t, firstLine, copy,
+      const notice = renderNotice(row, { t, firstLine, copy, probe: `baseline-${column.id}-${row.id}-notice`,
         textRole: view => this.activity ? textTypography(view, { body: this.bodyRole(column) }) : this.paintBody(view, column),
-        clock: clock ? this.noticeClock(row, clock, t, fill, firstLine) : null });
+        clock: clock ? this.noticeClock(row, clock, t, fill, firstLine, column) : null });
       content.child(this.watchTurnPointer(notice, row, "header"));
     } else if (row.kind === "assistant") {
       let bodyIndex = 0;
@@ -4065,9 +4082,9 @@ export class RpcPreviewView {
           const surface = bubbleColor ?? fill;
           const copy = this.display?.showCopyButtons === false ? null
             : this.copyButton(part, t, surface, this.activityControlsVisible(part));
-          const notice = renderNotice(part, { t, firstLine, copy,
+          const notice = renderNotice(part, { t, firstLine, copy, probe: `baseline-${column.id}-${part.id}-notice`,
             textRole: view => textTypography(view, { body: this.bodyRole(column) }),
-            clock: clock ? this.noticeClock(part, clock, t, surface, firstLine) : null });
+            clock: clock ? this.noticeClock(part, clock, t, surface, firstLine, column) : null });
           addPart(part, this.watchTurnPointer(notice, part, "header"));
           continue;
         }

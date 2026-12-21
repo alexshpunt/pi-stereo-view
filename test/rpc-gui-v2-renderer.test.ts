@@ -294,6 +294,52 @@ test.each([
   } finally { close(); }
 });
 
+// This checks the renderer's structural contract, not shaped glyph geometry.
+// A native measurement is still needed to prove the 0.5 DIP tolerance.
+function elementPath(root: Element, target: Element): Element[] | undefined {
+  if (root === target) return [root];
+  for (const child of root.nodes) {
+    if (!(child instanceof Element)) continue;
+    const path = elementPath(child, target);
+    if (path) return [root, ...path];
+  }
+  return undefined;
+}
+
+test.each([true, false])("reasoning uses the supported host's alignment path: %s", supported => {
+  vi.stubGlobal("window", supported ? { ...windowHost, text_baselines: () => [] } : windowHost);
+  const { view, close } = renderSession("Paper", 520, []);
+  try {
+    for (const text of ["One short thought", "First line of thought.\n\nAnother paragraph."]) {
+      const row = { id: "baseline-thought", kind: "reasoning", clock: "09:23:15", text,
+        thoughtHtml: inertThoughtHtml(text), streaming: false, turn: 1 };
+      const body = view.workBody(view.chat, { members: [row] }, themes.Paper, 500, themes.Paper.surface, {}, {}, undefined) as Element;
+      const line = body.byId("chat-work-reasoning-row-baseline-thought");
+      expect(line.styles.has(supported ? "items_baseline" : "items_start")).toBe(true);
+      expect([...line.walk()].some(node => node.identifier === "rpc-clock-baseline-thought")).toBe(true);
+      expect([...line.walk()].some(node => node.kind.startsWith("TextView.") && node.args[0] === "chat-reasoning-baseline-thought")).toBe(true);
+    }
+  } finally { close(); }
+});
+
+test.each([true, false])("review card retains mixed text baseline alignment on either host: %s", supported => {
+  vi.stubGlobal("window", supported ? { ...windowHost, text_baselines: () => [] } : windowHost);
+  const { view, close } = renderSession("Paper", 520, []);
+  const decision = { id: "pn-fixture", outcome: "Approved", comments: 0, body: "", targets: ["/fixture/folder/file.md"] };
+  try {
+    const card = view.reviewBody(view.chat, { id: "review-fixture", kind: "user", delivery: { plannotator: decision } },
+      themes.Paper, themes.Paper.surface) as Element;
+    for (const value of [decision.id, "/fixture/folder/"]) {
+      const text = [...card.walk()].find(node => node.nodes.includes(value));
+      expect(text).toBeDefined();
+      const path = elementPath(card, text!)!;
+      const parent = path.at(-2)!;
+      expect(parent.styles.has("items_baseline")).toBe(true);
+      expect(parent.nodes.filter(node => node instanceof Element).length).toBeGreaterThan(1);
+    }
+  } finally { close(); }
+});
+
 test.each(["Paper", "Ink"] as const)("worked reasoning displays all paragraphs without a fold control in %s", theme => {
   const { view, close } = renderSession(theme, 520, []);
   const text = "First paragraph with several words.\n\nSecond paragraph with more words.\n\nFinal paragraph remains visible.";

@@ -97,40 +97,49 @@ export function paintCallLabel(gpui, row, ctx) {
   const ink = mutedToolStatus(t, color);
   // A failed terminal ending keeps the full error hue (mockup preset 3); other dots stay muted.
   const strong = row.status === "failed" && !!row.terminal;
+  // The caller supplies a pane- and row-scoped prefix for native layout probes.
+  const probe = (el, part) => ctx.baselineProbeId ? el.id(`${ctx.baselineProbeId}-${part}`) : el;
   const dot = ctx.paintCallStatus?.(color, queued ? 5 : 6, waiting, strong) ??
-    h_flex().size(DOT_SLOT).flex_none().relative().top(.667).rounded_full()
+    h_flex().size(DOT_SLOT).flex_none().rounded_full()
+      .when(!ctx.textBaselines, el => el.relative().top(.667))
       .justify_center().items_center().when(waiting && !!ink, el => el.bg(ink.slice(0, 7) + "24"))
-      .child(div().size(queued ? 5 : 6).rounded_full().bg(strong ? color : ink));
+      .child(probe(div().size(queued ? 5 : 6).rounded_full().bg(strong ? color : ink), "status-dot"));
   const mono = (height = nameHeight) => div().font_family(monoFamily).text_size(monoSize).line_height(`${height}px`);
   const name = () => ctx.toolName ? paintRole(div(), ctx.toolName).font_weight(ctx.boldWeight ?? ctx.toolName.weight) : mono();
   const hint = () => ctx.toolHint ? paintRole(div(), ctx.toolHint)
-    .when(ctx.singleLine, el => el.relative().top(ACTIVITY_MONO_BASELINE_OFFSET)) : mono();
+    .when(ctx.singleLine && !ctx.textBaselines, el => el.relative().top(ACTIVITY_MONO_BASELINE_OFFSET)) : mono();
   const metadata = () => ctx.metaRole ? paintRole(div(), ctx.metaRole) : mono(metricHeight);
-  const metric = (text, color = tint) => metadata().flex_none().whitespace_nowrap().text_color(color).child(text);
+  const metric = (part, text, color = tint) => probe(metadata().flex_none().whitespace_nowrap().text_color(color).child(text), part);
   // Leave the actions their own lane. At 280 DIP the remaining line may
   // be shorter than its measured text, so let the native text ellipsize.
   const askDone = finishedAsk(row);
-  const completedLine = () => metadata().min_w(0).when(!ctx.paintResponseUsage, el => el.flex_1()).pr(4).truncate().text_color(tint)
-    .child([[metrics.duration, metrics.exit].filter(Boolean).join(" "), row.hint].filter(Boolean).join(METRIC_SEPARATOR));
-  const metricLine = () => h_flex().h(metricHeight).flex_none().items_center()
-    .when(!!metrics.duration, el => el.child(metric(metrics.duration)))
-    .when(!!metrics.duration && !!metrics.exit, el => el.child(metric(METRIC_SEPARATOR)))
-    .when(!!metrics.exit, el => el.child(metric(row.askStatus && row.hint ? metrics.exit + " ·" : metrics.exit,
+  const completedLine = () => probe(metadata().min_w(0).when(!ctx.paintResponseUsage, el => el.flex_1()).pr(4).truncate().text_color(tint)
+    .child([[metrics.duration, metrics.exit].filter(Boolean).join(" "), row.hint].filter(Boolean).join(METRIC_SEPARATOR)), "completion");
+  const metricLine = () => h_flex().h(metricHeight).flex_none()
+    .when(ctx.textBaselines, el => el.items_baseline()).when(!ctx.textBaselines, el => el.items_center())
+    .when(!!metrics.duration, el => el.child(metric("duration", metrics.duration)))
+    .when(!!metrics.duration && !!metrics.exit, el => el.child(metric("separator", METRIC_SEPARATOR)))
+    .when(!!metrics.exit, el => el.child(metric("exit", row.askStatus && row.hint ? metrics.exit + " ·" : metrics.exit,
       !row.askStatus && (row.terminal ? row.terminal.tone === "bad" : row.exitCode !== 0) ? danger : tint)))
     .when(!!row.askStatus && wrapped && !!row.hint, el => el.child(
-      hint().pl(CALL_LABEL_GAP).min_w(0).flex_1().truncate().text_color(tint).child(row.hint)));
-  const line = h_flex().w_full().min_w(0).items_center().gap(CALL_LABEL_GAP).h(callHeight).flex_none()
+      probe(hint().pl(CALL_LABEL_GAP).min_w(0).flex_1().truncate().text_color(tint).child(row.hint), "hint")));
+  const line = h_flex().w_full().min_w(0).gap(CALL_LABEL_GAP).flex_none()
+    .when(ctx.textBaselines, el => el.items_baseline())
+    .when(!ctx.textBaselines, el => el.items_center().h(callHeight))
     .when(firstLineEndInset > 0, el => el.pr(firstLineEndInset))
-    .child(h_flex().flex_none().items_center().gap(DOT_GAP)
-      .when(!ctx.hideCallStatus, el => el.child(dot))
-      .child(ctx.paintCallNamePlaceholder ? ctx.paintCallNamePlaceholder() : name().flex_none().text_color(t.foreground).child(label)))
+    .child(h_flex().flex_none().gap(DOT_GAP)
+      .when(ctx.textBaselines, el => el.items_baseline()).when(!ctx.textBaselines, el => el.items_center())
+      .when(!ctx.hideCallStatus, el => el.child(probe(ctx.textBaselines ? dot.self_center() : dot, "status-box")))
+      .child(ctx.paintCallNamePlaceholder ? ctx.paintCallNamePlaceholder() : probe(name().flex_none().text_color(t.foreground).child(label), "name")))
     .when(!!metrics.metrics && !wrapped && !metricsHidden, el => el.child(askDone ? completedLine() : metricLine()))
-    .when(showStatus, el => el.child(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status)))
+    .when(showStatus, el => el.child(probe(metadata().flex_none().whitespace_nowrap().text_color(tint).child(status), "status")))
     .when(showHint && (!askDone || metricsHidden), el => el.child((row.askStatus ? undefined : ctx.paintCallSummary?.(row, ctx.width - firstLineEndInset, !!ctx.paintResponseUsage)
-      ?.when(ctx.singleLine, summary => summary.relative().top(ACTIVITY_MONO_BASELINE_OFFSET))) ??
-      hint().min_w(0).when(!ctx.paintResponseUsage, el => el.flex_1()).truncate().text_color(tint).child(row.hint)))
+      ?.when(ctx.singleLine && !ctx.textBaselines, summary => summary.relative().top(ACTIVITY_MONO_BASELINE_OFFSET))) ??
+      probe(hint().min_w(0).when(!ctx.paintResponseUsage, el => el.flex_1()).truncate().text_color(tint).child(row.hint), "hint")))
     .when(!!ctx.paintResponseUsage, el => el.child(h_flex().flex_none().child(ctx.paintResponseUsage())));
-  return v_flex().flex_1().min_w(0).child(line)
+  // Center the first baseline-aligned line as a unit without giving its text boxes a fixed height.
+  const firstLine = ctx.textBaselines ? h_flex().w_full().h(callHeight).flex_none().items_center().child(line) : line;
+  return v_flex().flex_1().min_w(0).child(firstLine)
     .when(wrapped, el => el.child((askDone ? h_flex().h(metricHeight).child(completedLine()) : metricLine())
       .w_full().min_w(0).pl(ctx.hideCallStatus ? 0 : DOT_SLOT + DOT_GAP).mt(beforeMetric).mb(afterMetric).overflow_hidden()));
 }

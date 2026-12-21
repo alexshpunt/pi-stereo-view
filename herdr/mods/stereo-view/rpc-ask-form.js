@@ -464,10 +464,19 @@ export class AskFormOccupant {
         if (enabled) tab = tab.cursor_pointer().hover(style => style.bg(t.hover));
         tab = focusRing(tab, ctx.ring).on_key_down(ctx.keys()).accessibility_label(`${label}${current ? ", current" : ""}`)
           .on_click(() => { if (enabled) { controller.go(index); ctx.focus(id); } });
-        if (item) tab.child(paintRole(text(), ctx.typography.roles["composer.meta"]).text_color(t.muted)
-          .child(isAnswered(form, item) ? "✓" : String(index + 1)));
-        tabs.child(tab.child(text().truncate().text_color(current ? t.foreground : t.muted)
-          .when(current, el => paintRole(el, ctx.typography.roles["composer.section"])).child(label)));
+        const number = item ? paintRole(text().id(`${id}-number`), ctx.typography.roles["composer.meta"]).text_color(t.muted)
+          .child(isAnswered(form, item) ? "✓" : String(index + 1)) : null;
+        const caption = text().id(`${id}-label`).truncate().text_color(current ? t.foreground : t.muted)
+          .when(current, el => paintRole(el, ctx.typography.roles["composer.section"])).child(label);
+        if (typeof globalThis.window?.text_baselines === "function") {
+          const line = h_flex().min_w(0).items_baseline().gap(4);
+          if (number) line.child(number);
+          tab.child(line.child(caption));
+        } else {
+          if (number) tab.child(number);
+          tab.child(caption);
+        }
+        tabs.child(tab);
       });
       root.child(tabs);
     }
@@ -493,9 +502,11 @@ export class AskFormOccupant {
       .on_size_change(size => { measurements.footer = size.height / (settings().zoom || 1); report(); });
     if (status) footer.child(h_flex().w_full().min_w(0).gap(4).pb(4).child(status)
       .when(form.phase === "unconfirmed", row => row.child(ctx.button("rpc-ask-check", "Check again", () => controller.retryConfirmation(), { enabled: true }))));
-    const actions = h_flex().w_full().min_w(0).items_center().gap(4)
+    const baseline = typeof globalThis.window?.text_baselines === "function";
+    const actions = h_flex().w_full().min_w(0)
+      .when(baseline, el => el.items_baseline()).when(!baseline, el => el.items_center()).gap(4)
       .child(ctx.button("rpc-ask-cancel", form.guard === "dismiss" ? "Confirm cancel" : "Cancel", () => controller.dismiss("Cancel", { cancel: true }), { quiet: true }));
-    if (!multi) actions.child(paintRole(text(), ctx.typography.roles["composer.meta"]).text_color(t.dim ?? t.muted).child(`1–${flow.questions[0].options.length} choose · Enter sends`));
+    if (!multi) actions.child(paintRole(text().id("rpc-ask-footer-hint"), ctx.typography.roles["composer.meta"]).text_color(t.dim ?? t.muted).child(`1–${flow.questions[0].options.length} choose · Enter sends`));
     actions.child(div().flex_1());
     if ((multi || onReview) && form.step > 0) actions.child(ctx.button("rpc-ask-back", "Back", () => ctx.stepTo(() => controller.back()), { quiet: true }));
     if (multi && !onReview) actions.child(ctx.button("rpc-ask-skip", "Skip", () => ctx.stepTo(() => controller.skip()), { quiet: true }));
@@ -619,7 +630,7 @@ export class AskFormOccupant {
       // The primary action is F's green: dark green with white text in Paper, mint with dark text in Ink.
       if (primary) el = el.bg(enabled ? palette.solid : t.hover);
       const color = primary ? (enabled ? palette.solidText : t.dim ?? t.muted) : danger ? palette.danger : quiet ? t.muted : t.foreground;
-      return el.child(text().whitespace_nowrap().text_color(color).when(primary || hold, node => paintRole(node, ctx.typography.roles["composer.section"])).child(label));
+      return el.child(text().id(`${id}-label`).whitespace_nowrap().text_color(color).when(primary || hold, node => paintRole(node, ctx.typography.roles["composer.section"])).child(label));
     };
   }
 
